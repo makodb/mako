@@ -150,6 +150,14 @@ and the value read back. Ordering among fields in the observation predicate
 establishes binding scope. All calls in a C history are prepared in advance.
 No value from an endpoint is used to author an expectation.
 
+For [collection aggregation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_aggregate.rst#L11-L39)
+accept a BSON array or a document with a pipeline array. Move a specified
+batch size into the cursor subdocument. On continuation carry the bound
+and comment. The public
+[option tests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/aggregate-allowdiskuse.json#L37-L146)
+distinguish omission from either value of `allowDiskUse`. Verify the
+absence explicitly on the first command when the caller omits it.
+
 ## Persistent profile
 
 A journal-acknowledged write with `w: 1, j: true` or a successful unlocked

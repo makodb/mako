@@ -26,6 +26,17 @@ def histories():
     measures = {"cardinality": {"$count": {}}, "n": {"$sum": 1},
                 "lo": {"$min": "$v"}, "hi": {"$max": "$v"},
                 "sum": {"$sum": "$v"}, "mean": {"$avg": "$v"}}
+    options = Model("aggregate-options", "agg_options")
+    c = options.collection
+    options.issue({"insert": c, "documents": rows})
+    for disk, hint in ((True, "_id_"), (False, {"_id": 1})):
+        handle = options.issue({"aggregate": c, "allowDiskUse": disk, "hint": hint,
+                                "comment": {"option": disk}, "maxTimeMS": 0,
+                                "pipeline": [{"$sort": {"_id": 1}}], "cursor": {"batchSize": 2}})
+        options.issue({"getMore": handle, "collection": c})
+    options.issue({"find": c, "sort": {"_id": 1}})
+    yield options.finish()
+
     yield run("totals", rows, [
         [{"$group": {"_id": "$key", **measures}}],
         [{"$group": {"_id": "$meta.region", **measures}}],

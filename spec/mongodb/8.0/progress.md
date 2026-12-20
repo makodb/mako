@@ -62,6 +62,11 @@ There are 133 non-removed commands without a raw witness at this point.
 Four aggregation histories exercise counts, grouped numeric results,
 ordered folds and sets. The [aggregation domain](interface.md#aggregation)
 records restrictions on key types, input order and arithmetic.
+Another history covers read-only aggregation options. The C model checks
+both pipeline forms, the distinction between an omitted option and false,
+and comment propagation during cursor iteration. The source audit checks
+46 driver examples in 19 files. Resource limits and actual disk spill
+are still open.
 
 ## 4. Sessions and deployments
 

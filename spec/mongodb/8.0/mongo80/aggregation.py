@@ -5,6 +5,16 @@ from .query import nat, order, predicate, project, simple
 from .terms import Bag, require
 
 
+def options(opts):
+    require(not set(opts) - {"hint", "maxTimeMS", "comment", "allowDiskUse", "batchSize"},
+            "unmodeled aggregate option")
+    require(type(opts.get("allowDiskUse", False)) is bool, "boolean disk use")
+    require(nat(opts.get("maxTimeMS", 0)) == 0, "no finite time limits in this profile")
+    require(opts.get("hint", "_id_") in ("_id_", {"_id": 1}), "only the primary index")
+    if "batchSize" in opts:
+        require(nat(opts["batchSize"]) > 0, "positive client batch size")
+
+
 def pipeline(rows, stages, rules):
     require(type(stages) is list, "pipeline must be an array")
     ordered = False

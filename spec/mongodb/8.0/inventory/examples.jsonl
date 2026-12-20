@@ -3,6 +3,15 @@
 {"suite": "updateOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
 {"suite": "replaceOne-sort", "testIndex": 1, "status": "other-version"}
+{"suite": "aggregate", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "aggregate", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate", "testIndex": 3, "status": "other-version"}
+{"suite": "aggregate", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "aggregate", "testIndex": 5, "status": "other-version"}
+{"suite": "aggregate-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
 {"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .histories import seed
 from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, require
-from . import query, writes
+from . import aggregation, query, writes
 
 
 @dataclass(frozen=True)
@@ -21,8 +21,8 @@ class ClientHistory:
     steps: tuple[Call, ...]
 
 
-def event(command):
-    return {"name": next(iter(command)), "database": "contract", "command": Contains(command)}
+def event(command, absent=()):
+    return {"name": next(iter(command)), "database": "contract", "command": Contains(command, absent)}
 
 
 class Client:
@@ -37,9 +37,9 @@ class Client:
     def finish(self):
         return ClientHistory("driver-" + self.name, tuple(self.calls))
 
-    def call(self, api, args, rules, commands, *, success=True, **result):
+    def call(self, api, args, rules, commands, *, success=True, absent=(), **result):
         request = {"api": "mongoc_collection_" + api, "collection": self.collection, **args}
-        events = [event(cmd) for cmd in commands]
+        events = [event(cmd, absent if i == 0 else ()) for i, cmd in enumerate(commands)]
         if events:
             rules = (*rules, "client.monitor")
         expect = Contains({"events": events, "success": success, **result},
@@ -124,6 +124,30 @@ class Client:
             rules += ("client.more",)
         self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, rows=result)
 
+    def aggregate(self, stages, *, wrapped=False, **opts):
+        aggregation.options(opts)
+        command = {"aggregate": self.collection, "pipeline": stages, "cursor": {},
+                   **{k: v for k, v in opts.items() if k != "batchSize"}}
+        args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
+        rules = ["client.aggregate", "client.agg_disk"]
+        if "comment" in opts:
+            rules.append("client.comment")
+        absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
+        rows = aggregation.pipeline(list(self.data.values()), stages, set())
+        commands = [command]
+        if size := opts.get("batchSize"):
+            length = len(rows.members) if type(rows) is Bag else len(rows)
+            require(not length or length % size, "undetermined final getMore")
+            command["cursor"]["batchSize"] = size
+            rules.append("client.agg_batches")
+            for _ in range(size, length, size):
+                continuation = {"getMore": Kind.LIVE_CURSOR, "collection": self.collection,
+                                "batchSize": Long(size)}
+                if "comment" in opts:
+                    continuation["comment"] = opts["comment"]
+                commands.append(continuation)
+        self.call("aggregate", args, tuple(rules), commands, absent=absent, rows=rows)
+
     def count(self, selector, **opts):
         match = query.predicate(selector, set())
         rows = [r for r in self.data.values() if match(r)]
@@ -152,6 +176,9 @@ def example_call(c, name, args):
                  many=name == "updateMany", replace=replacement, sort=args.get("sort"))
     elif name in ("deleteOne", "deleteMany"):
         c.delete(selector, many=name == "deleteMany")
+    elif name == "aggregate":
+        c.aggregate(args["pipeline"], **{k: v for k, v in args.items() if k != "pipeline"})
+        return c.calls[-1]
     elif name == "countDocuments":
         c.count(selector)
     elif name == "find":
@@ -212,6 +239,14 @@ def example_histories():
 
 def histories():
     yield from example_histories()
+    c = Client("aggregate")
+    c.insert(seed(), many=True)
+    c.aggregate([{"$sort": {"_id": 1}}], batchSize=2, comment={"operation": 5})
+    c.aggregate([{"$group": {"_id": "$group", "total": {"$sum": "$v"}}}],
+                wrapped=True, allowDiskUse=False)
+    c.aggregate([{"$match": {"v": {"$gt": 5}}}, {"$count": "total"}],
+                allowDiskUse=True, hint="_id_")
+    yield c.finish()
     c = Client("identity")
     doc = {"tag": "generated"}
     sent = {"_id": Bind("created", Kind.OBJECT_ID), **doc}

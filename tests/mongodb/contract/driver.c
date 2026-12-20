@@ -123,6 +123,12 @@ static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
     bool ok;
     if (!strcmp(api, "mongoc_collection_find_with_opts")) {
         ok = drain(mongoc_collection_find_with_opts(coll, &filter, &opts, NULL), output, &error);
+    } else if (!strcmp(api, "mongoc_collection_aggregate")) {
+        bson_t pipeline;
+        subdoc(req, "pipeline", &pipeline);
+        ok = drain(mongoc_collection_aggregate(coll, MONGOC_QUERY_NONE, &pipeline, &opts, NULL),
+                   output, &error);
+        bson_destroy(&pipeline);
     } else if (!strcmp(api, "mongoc_collection_count_documents")) {
         int64_t count = mongoc_collection_count_documents(coll, &filter, &opts, NULL, NULL, &error);
         BSON_APPEND_INT64(output, "count", count);

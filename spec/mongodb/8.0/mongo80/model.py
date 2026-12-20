@@ -152,7 +152,12 @@ class Model:
             size = nat(request.get("batchSize", 101))
             return self._batch(state, values, size, single, "firstBatch", rules)
         if command == "aggregate":
-            fields(request, ["aggregate", "pipeline", "cursor"])
+            required = ("aggregate", "pipeline", "cursor")
+            fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS"])
+            opts = {key: v for key, v in request.items() if key not in required}
+            if opts:
+                aggregation.options(opts)
+                rules.add("aggregate.options")
             fields(request["cursor"], [], ["batchSize"])
             rules.add("aggregate.read")
             values = aggregation.pipeline(rows, request["pipeline"], rules)

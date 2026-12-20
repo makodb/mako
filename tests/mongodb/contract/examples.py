@@ -12,7 +12,8 @@ from mongo80.terms import Bag, Contains, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
-SUITES = ("find", "updateOne-sort", "replaceOne-sort", *(name + "-comment" for name in COMMENT))
+SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse",
+          *(name + "-comment" for name in COMMENT))
 BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options")
 
 
@@ -31,6 +32,7 @@ def applicable(test):
 
 def implies(published, modeled, path):
     """Only check explicitly constrained subfields of these published examples."""
+    open_fields = modeled.absent if type(modeled) is Contains else None
     if type(modeled) is Contains:
         modeled = modeled.fields
     if type(modeled) is Number:
@@ -43,7 +45,7 @@ def implies(published, modeled, path):
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
             if value == {"$$exists": False}:
-                if key in modeled:
+                if key in modeled or open_fields is not None and key not in open_fields:
                     raise ValueError(f"{path}.{key} must be absent")
                 continue
             if type(value) is dict and "$$unsetOrMatches" in value:
@@ -71,7 +73,8 @@ def audit(data, test, name):
         raise ValueError("unsupported error example")
     client = Client("audit")
     client.collection = initial["collectionName"]
-    client.insert(initial["documents"], many=True)
+    if initial["documents"]:
+        client.insert(initial["documents"], many=True)
     call = example_call(client, operation["name"], operation["arguments"])
     expected = call.expect.fields
     [group] = test["expectEvents"]

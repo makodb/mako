@@ -2,7 +2,7 @@ import unittest
 
 import contract
 import examples
-from mongo80.terms import ObjectId, Violation, check
+from mongo80.terms import Contains, ObjectId, Violation, check
 
 
 class ClientTests(unittest.TestCase):
@@ -18,6 +18,24 @@ class ClientTests(unittest.TestCase):
         examples.implies({"x": {"$$unsetOrMatches": False}}, {}, "event")
         with self.assertRaises(ValueError):
             examples.implies({"x": {"$$exists": False}}, {"x": None}, "result")
+        with self.assertRaises(ValueError):
+            examples.implies({"x": {"$$exists": False}}, Contains({}), "result")
+        examples.implies({"x": {"$$exists": False}}, Contains({}, ("x",)), "result")
+
+    def test_aggregate_absence_is_observable(self):
+        _, default, disabled, enabled = self.steps("aggregate")
+        events = default.expect.fields["events"]
+        command = events[0]["command"]
+        self.assertEqual(command.fields["cursor"], {"batchSize": 2})
+        self.assertEqual(len(events), 3)
+        for key, value in (("allowDiskUse", False), ("batchSize", 2)):
+            with self.assertRaises(Violation):
+                check(command, {**command.fields, key: value}, {})
+        for step, flag in ((disabled, False), (enabled, True)):
+            cmd = step.expect.fields["events"][0]["command"]
+            self.assertIs(cmd.fields["allowDiskUse"], flag)
+            with self.assertRaises(Violation):
+                check(cmd, {k: v for k, v in cmd.fields.items() if k != "allowDiskUse"}, {})
 
     def test_comments_follow_cursor(self):
         step = self.steps("paged_comment")[1]
