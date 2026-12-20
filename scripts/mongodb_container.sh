@@ -36,6 +36,19 @@ if [ "${1:-}" = --staged ]; then
   fi
 else
   mounts+=(-v "$checkout:$checkout" -v "$target:/mako-target")
+  # A full worktree scan is much cheaper before crossing the container
+  # mount, particularly for submodules on a network filesystem. Preserve
+  # the same Git revision and dirty marker for the production binary.
+  if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
+        ( "${3:-}" == native || ( "${3:-}" == run && "${4:-}" == durable ) ) ]]; then
+    revision=$(git -C "$checkout" rev-parse HEAD)
+    if ! changes=$(git -C "$checkout" status --porcelain --untracked-files=normal); then
+      revision+=-unverified
+    elif [ -n "$changes" ]; then
+      revision+=-dirty
+    fi
+    mounts+=(-e "MAKO_MONGODB_SOURCE_REVISION=$revision")
+  fi
   common_git=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)
   case "$common_git" in
     "$checkout"/*) ;;
