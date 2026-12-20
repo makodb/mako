@@ -27,7 +27,11 @@ pub(crate) fn validate_fields(request: &super::Request<'_>, name: &str, typed: b
 }
 
 fn duplicate(name: &bson::FieldName) -> Error {
-    Error::new(9,"FailedToParse",format!("Parsed command object contains duplicate top level key: {name}"))
+    Error::new(
+        9,
+        "FailedToParse",
+        format!("Parsed command object contains duplicate top level key: {name}"),
+    )
 }
 
 pub(crate) fn check_top_level(fields: &crate::request_fields::Fields<'_>) -> Result<()> {

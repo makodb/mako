@@ -293,7 +293,8 @@ impl Registry {
                     {
                         format!("{database}.$cmd.aggregate")
                     } else if name == Some("waitForFailPoint")
-                        || name == Some("getMore") && collection.is_some_and(|name| name.starts_with("$cmd."))
+                        || name == Some("getMore")
+                            && collection.is_some_and(|name| name.starts_with("$cmd."))
                     {
                         format!("{database}.$cmd")
                     } else if let Some(collection) = collection {
