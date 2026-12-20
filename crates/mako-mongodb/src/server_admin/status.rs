@@ -157,6 +157,9 @@ pub(super) fn describe(
             Document::new()
         };
         let mut metrics = data.metrics(cursor);
+        if let Some(engine) = engine {
+            metrics.insert("ttl", engine.ttl_metrics());
+        }
         if let Ok(options) = cmd.get_document("metrics") {
             filter_metrics(&mut metrics, options)?;
         }

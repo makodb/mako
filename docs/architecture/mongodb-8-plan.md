@@ -4625,6 +4625,27 @@ The earlier streaming release with digest prefix `6e066be93c7efa13`
 finished at 10:40 UTC on 2026-12-20. It passed 2,295,764 Python
 comparisons and 110 Node scenarios across 107 scripts.
 
+## Runtime TTL monitoring on replica members
+
+The TTL monitor has six startup and runtime controls for its enabled
+state, sleep interval, batching, deletion targets by time and document
+count, and sub-pass duration. Each primary expires replicated rows and
+logs the deletes. Every voter also expires its own private rows, even
+when the primary monitor is disabled. Storage commits stay bounded and
+recheck catalog and index identity. Busy indexes keep their scan position
+when the monitor yields to another index. The deferred queue holds up
+to 1,024 targets. The server reports deleted documents, passes and
+sub-passes through serverStatus. Per-collection scheduling priorities,
+counter timing, elections during a pass and sharded TTL require more work.
+
+Build `75461992` passed 214 group checks, 1,020 single-member checks,
+6,456 comparisons across 11 live suites and ten focused storage tests
+with strict Clippy. In this run, the real expiry check took 3.62 seconds
+and the two-cycle hashed TTL check took 2.19 seconds. Earlier runs
+using the default interval took 60.77 and 92.43 seconds respectively.
+Both tests now restore the prior parameters when they exit. The raw
+parameter comparison still checks the defaults and error boundaries.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

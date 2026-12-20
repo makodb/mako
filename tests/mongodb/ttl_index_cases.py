@@ -1,4 +1,5 @@
 """TTL definition diagnostics, catalog normalization, conflicts, and real expiration."""
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timedelta
 from itertools import product
 import time
@@ -96,6 +97,25 @@ def ttl_index_conflicts(addresses, client):
     return len(cases)
 
 
+@contextmanager
+def ttl_clients(addresses, client, database, **settings):
+    """Shorten only the test interval. Restore all settings on exit."""
+    with ExitStack() as stack:
+        connections = []
+        for address in addresses:
+            connection = stack.enter_context(client(address))
+            connections.append(connection)
+            for key, value in {"ttlMonitorSleepSecs": 1, **settings}.items():
+                old = connection.admin.command({"setParameter": 1, key: value})["was"]
+                stack.callback(connection.admin.command, {"setParameter": 1, key: old})
+            stack.callback(connection.drop_database, database)
+        yield connections
+
+
+def metrics(connection):
+    return connection.admin.command({"serverStatus": 1, "none": True, "metrics": 1})["metrics"]["ttl"]
+
+
 def ttl_expiration(addresses, client):
     old = datetime.now() - timedelta(days=1)
     future = datetime.now() + timedelta(days=1)
@@ -110,8 +130,9 @@ def ttl_expiration(addresses, client):
     ] + [{'_id': n, 'a': {'t': old}} for n in range(11, 111)]
     survivors = [1, 5, 6, 7, 8, 9, 10]
     names = ['ascending', 'descending', 'hidden_sparse']
-    connections = [client(address) for address in addresses]
-    try:
+    with ttl_clients(addresses, client, "ttl_expiration", ttlMonitorEnabled=False,
+                     ttlIndexDeleteTargetDocs=8, ttlMonitorSubPassTargetSecs=0) as connections:
+        before = [metrics(connection) for connection in connections]
         for connection in connections:
             database = connection.ttl_expiration
             for name, direction, options in zip(names, [1, -1, -1], [{}, {}, {'hidden': True, 'sparse': True}]):
@@ -119,7 +140,13 @@ def ttl_expiration(addresses, client):
                 collection.insert_many([{**row, 'tag': row['_id']} for row in rows])
                 collection.create_index('tag', name='tag', unique=True)
                 collection.create_index([('a.t', direction)], name='ttl', expireAfterSeconds=1, **options)
-        deadline = time.monotonic() + 130
+        # Let a full interval pass with the monitor disabled.
+        time.sleep(1.25)
+        for connection in connections:
+            for name in names:
+                assert connection.ttl_expiration[name].count_documents({}) == len(rows)
+            assert connection.admin.command({"setParameter": 1, "ttlMonitorEnabled": True})["was"] is False
+        deadline = time.monotonic() + 30
         pending = {(engine, name) for engine in range(len(connections)) for name in names}
         captures = []
         while pending and time.monotonic() < deadline:
@@ -135,7 +162,16 @@ def ttl_expiration(addresses, client):
                 time.sleep(.25)
         observe(captures, False)
         assert not pending, ('expiration did not finish', pending)
-        for connection in connections:
+        for connection, initial in zip(connections, before, strict=True):
+            while time.monotonic() < deadline:
+                after = metrics(connection)
+                if (after["passes"] > initial["passes"] and after["subPasses"] > initial["subPasses"]
+                        and after["deletedDocuments"] - initial["deletedDocuments"] >=
+                        len(names) * (len(rows) - len(survivors))):
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError((initial, metrics(connection)))
             for name in names:
                 collection = connection.ttl_expiration[name]
                 # Expiration must release unique index entries and identifiers.
@@ -143,9 +179,4 @@ def ttl_expiration(addresses, client):
                 assert collection.find_one({'tag': 0}, hint='tag')['_id'] == 0
                 assert collection.count_documents({}) == len(survivors) + 1
                 assert collection.count_documents({}, hint='tag') == len(survivors) + 1
-    finally:
-        for connection in connections:
-            connection.drop_database('ttl_expiration')
-            connection.close()
-    print('ttl_expiration', len(names) * 5, 'passed', flush=True)
-    return len(names) * 5
+    return len(names) * 6 + 4

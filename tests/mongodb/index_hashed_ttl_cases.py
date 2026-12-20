@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import time
 from bson import BSON
 from bulk_write_cases import canonical, raw_command
+from ttl_index_cases import ttl_clients
 
 
 def observe(rows, reference):
@@ -16,8 +17,8 @@ def index_hashed_ttl(addresses, client):
     old=datetime(1999,1,1,tzinfo=timezone.utc)
     documents=[{'_id':0,'k':old,'m':1},{'_id':1,'k':datetime(2099,1,1,tzinfo=timezone.utc),'m':1},
                {'_id':2,'k':'old','m':1},{'_id':3,'k':None,'m':1},{'_id':4,'m':1},{'_id':5,'k':old,'m':0}]
-    connections=[client(address) for address in addresses];captures=[[] for _ in addresses];traces=[[] for _ in addresses]
-    try:
+    captures=[[] for _ in addresses];traces=[[] for _ in addresses]
+    with ttl_clients(addresses, client, "index_hashed_ttl_probe", ttlMonitorBatchDeletes=False) as connections:
         for engine,(address,connection) in enumerate(zip(addresses,connections)):
             db=connection.index_hashed_ttl_probe;connection.drop_database(db.name)
             for name,direction,options in definitions:
@@ -34,7 +35,7 @@ def index_hashed_ttl(addresses, client):
                 for name in ['ascending','descending']:
                     connection.index_hashed_ttl_probe[name].insert_one({'_id':100+phase,'k':old,'m':1})
             pending={(engine,name) for engine in range(len(connections)) for name in ['ascending','descending']}
-            deadline=time.monotonic()+130
+            deadline=time.monotonic()+30
             while pending and time.monotonic()<deadline:
                 for engine,name in list(pending):
                     ids=sorted(row['_id'] for row in connections[engine].index_hashed_ttl_probe[name].find({}, {'_id':1}))
@@ -50,8 +51,6 @@ def index_hashed_ttl(addresses, client):
                     captures[engine].append({'case':[phase,name],'commands':[BSON.encode(command).hex()],'trace':[reply.raw.hex()]})
                     traces[engine].append(canonical(reply))
         assert traces[0]==traces[1]
-        return 12
-    finally:
         for engine,connection in enumerate(connections):
             observe(captures[engine],engine==1)
-            connection.drop_database('index_hashed_ttl_probe');connection.close()
+        return 12

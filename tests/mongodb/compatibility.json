@@ -1709,7 +1709,13 @@
         "crates/mako-mongodb/src/storage/journal/images.rs",
         "crates/mako-mongodb/src/change_stream/event.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
-        "tests/mongodb/replica_changes.py"
+        "tests/mongodb/replica_changes.py",
+        "crates/mako-mongodb/src/storage/ttl/monitor.rs",
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/server_admin/status.rs",
+        "tests/mongodb/parameter_cases.py",
+        "tests/mongodb/replica_group.py",
+        "tests/mongodb/ttl_index_cases.py"
       ]
     },
     "collStats": {
@@ -2489,7 +2495,7 @@
         "collated index edge cases, remaining index options, complete hashed index build diagnostics and broader planning",
         "Text indexes need broader legacy tokenization, language dictionaries, nesting, malformed BSON, large document limits, failed builds and concurrency tests.",
         "2d and 2dsphere indexes still need exhaustive covering and multikey parity, competing plans, cache and explain output, additional automatic consumers, failed builds, resource limits and recovery under concurrent writes.",
-        "Single-field and partial TTL indexes have local expiration coverage. Monitor configuration and metrics, replica-set state and distributed expiration remain pending.",
+        "Single-field and partial TTL indexes have expiration coverage. Each voter expires private rows. Replicated deletes are logged by the primary. Fairness across very large catalogs, changing eligibility during elections and sharded expiry need additional validation.",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
@@ -2753,7 +2759,11 @@
         "tests/mongodb/replica_concern.py",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/ttl/monitor.rs",
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/server_admin/status.rs",
+        "tests/mongodb/parameter_cases.py"
       ]
     },
     "createRole": {
@@ -5533,14 +5543,21 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
         "crates/mako-mongodb/src/replica/clock.rs",
-        "tests/mongodb/replica_clock.py"
+        "tests/mongodb/replica_clock.py",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/src/storage/ttl/monitor.rs",
+        "crates/mako-mongodb/src/server_admin/status.rs",
+        "tests/mongodb/replica_group.py",
+        "tests/mongodb/ttl_index_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py"
       ],
       "gaps": [
         "Fifteen settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open.",
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
-        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open."
+        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
+        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests."
       ]
     },
     "getShardMap": {
@@ -7654,7 +7671,12 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/tests/protocol.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/src/storage/ttl/monitor.rs",
+        "tests/mongodb/parameter_cases.py",
+        "tests/mongodb/ttl_index_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
@@ -7663,7 +7685,8 @@
         "Single-member counts track transaction lifetimes and retryable writes. Prepared transaction execution remains open.",
         "The single-member transactions section includes the last nonempty commit and logical operation size. Storage metrics, per-engine overhead, prepared transactions and distributed accounting still need coverage.",
         "Single-member oplog bounds and minimum retention are available. Truncation counts and timing reflect commit-time scans. Additional storage-engine metrics and concurrent reset behavior remain open.",
-        "Active streaming hello and legacy handshakes expose connection counts. Per-frame operation counters, interrupted monitors and transition timing need more coverage."
+        "Active streaming hello and legacy handshakes expose connection counts. Per-frame operation counters, interrupted monitors and transition timing need more coverage.",
+        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests."
       ]
     },
     "setAllowMigrations": {
@@ -7786,14 +7809,21 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
         "crates/mako-mongodb/src/replica/clock.rs",
-        "tests/mongodb/replica_clock.py"
+        "tests/mongodb/replica_clock.py",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/src/storage/ttl/monitor.rs",
+        "crates/mako-mongodb/src/server_admin/status.rs",
+        "tests/mongodb/replica_group.py",
+        "tests/mongodb/ttl_index_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py"
       ],
       "gaps": [
         "Runtime changes include allowDiskUseByDefault, SCRAM iteration counts and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open.",
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
-        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open."
+        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
+        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests."
       ]
     },
     "setQuerySettings": {

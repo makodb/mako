@@ -12,13 +12,19 @@ LIFETIME = "transactionLifetimeLimitSeconds"
 DRIFT = "maxAcceptableLogicalClockDriftSecs"
 INTERVAL = "periodicNoopIntervalSecs"
 NOOPS = "writePeriodicNoops"
+TTL_COUNTS = {"ttlIndexDeleteTargetDocs": 50_000, "ttlIndexDeleteTargetTimeMS": 1000,
+              "ttlMonitorSleepSecs": 60, "ttlMonitorSubPassTargetSecs": 60}
+TTL_FLAGS = ["ttlMonitorBatchDeletes", "ttlMonitorEnabled"]
+TTL_NAMES = sorted([*TTL_COUNTS, *TTL_FLAGS])
 NAMES = [DISK, "authenticationMechanisms", "disableLogicalSessionCacheRefresh",
          "enableLocalhostAuthBypass", "enableTestCommands",
          "featureCompatibilityVersion",
          "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", DRIFT, "maxSessions",
-         HISTORY, INTERVAL, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME, NOOPS]
+         HISTORY, INTERVAL, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
+         *TTL_NAMES, NOOPS]
 COMMANDS = ("getParameter", "setParameter")
-RUNTIME = [DISK, HISTORY, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME, NOOPS]
+RUNTIME = [DISK, HISTORY, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
+           *TTL_NAMES, NOOPS]
 
 
 def cases():
@@ -59,12 +65,12 @@ def cases():
                       Decimal128("1E100"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
-    for field, default in [(HISTORY, 300), (LIFETIME, 60)]:
+    for field, default in [(HISTORY, 300), (LIFETIME, 60), *TTL_COUNTS.items()]:
         for value in [*VALUES, 0, 1, 2, -1, 4.5, True, False, "3", Int64(4), Int64(2**33),
                       float("inf"), float("nan"), Decimal128("3.8"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
-    for key in (DISK, NOOPS):
+    for key in (DISK, NOOPS, *TTL_FLAGS):
         for value in [*VALUES, "false", False, True]:
             yield BSON.encode({"setParameter": 1, key: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, key: 1, "$db": "admin"})

@@ -17,6 +17,20 @@ const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
 const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
 const INTERVAL: &str = "periodicNoopIntervalSecs";
 const NOOPS: &str = "writePeriodicNoops";
+const TTL_DOCS: &str = "ttlIndexDeleteTargetDocs";
+const TTL_TIME: &str = "ttlIndexDeleteTargetTimeMS";
+const TTL_BATCH: &str = "ttlMonitorBatchDeletes";
+const TTL_ENABLED: &str = "ttlMonitorEnabled";
+const TTL_SLEEP: &str = "ttlMonitorSleepSecs";
+const TTL_SUBPASS: &str = "ttlMonitorSubPassTargetSecs";
+
+#[derive(Clone, Copy)]
+pub(crate) struct TtlPolicy {
+    pub batch: bool,
+    pub documents: usize,
+    pub time: Duration,
+    pub subpass: Duration,
+}
 
 pub(crate) struct Limits {
     lifetime: AtomicI32,
@@ -24,6 +38,12 @@ pub(crate) struct Limits {
     drift: AtomicI64,
     interval: AtomicI32,
     noops: AtomicBool,
+    ttl_documents: AtomicI32,
+    ttl_time: AtomicI32,
+    ttl_batch: AtomicBool,
+    ttl_enabled: AtomicBool,
+    ttl_sleep: AtomicI32,
+    ttl_subpass: AtomicI32,
 }
 
 impl Default for Limits {
@@ -34,11 +54,31 @@ impl Default for Limits {
             drift: AtomicI64::new(31_536_000),
             interval: AtomicI32::new(10),
             noops: AtomicBool::new(true),
+            ttl_documents: AtomicI32::new(50_000),
+            ttl_time: AtomicI32::new(1000),
+            ttl_batch: AtomicBool::new(true),
+            ttl_enabled: AtomicBool::new(true),
+            ttl_sleep: AtomicI32::new(60),
+            ttl_subpass: AtomicI32::new(60),
         }
     }
 }
 
 impl Limits {
+    pub(crate) fn ttl_interval(&self) -> Duration {
+        Duration::from_secs(self.ttl_sleep.load(Ordering::Relaxed) as u64)
+    }
+    pub(crate) fn ttl_enabled(&self) -> bool {
+        self.ttl_enabled.load(Ordering::Relaxed)
+    }
+    pub(crate) fn ttl_policy(&self) -> TtlPolicy {
+        TtlPolicy {
+            batch: self.ttl_batch.load(Ordering::Relaxed),
+            documents: self.ttl_documents.load(Ordering::Relaxed) as usize,
+            time: Duration::from_millis(self.ttl_time.load(Ordering::Relaxed) as u64),
+            subpass: Duration::from_secs(self.ttl_subpass.load(Ordering::Relaxed) as u64),
+        }
+    }
     pub(crate) fn clock_drift(&self) -> i64 {
         self.drift.load(Ordering::Relaxed)
     }
@@ -58,11 +98,20 @@ impl Limits {
             LIFETIME => (&self.lifetime, 1),
             HISTORY => (&self.history, 0),
             INTERVAL => (&self.interval, 1),
+            TTL_DOCS => (&self.ttl_documents, 0),
+            TTL_TIME => (&self.ttl_time, 0),
+            TTL_SUBPASS => (&self.ttl_subpass, 0),
+            TTL_SLEEP => (&self.ttl_sleep, 1),
             _ => unreachable!(),
         }
     }
     fn update(&self, name: &str, count: i32) -> Result<i32> {
         let (field, min) = self.field(name);
+        if name == TTL_SLEEP && count < min {
+            return Err(Error::bad_value(format!(
+                "Invalid value for parameter {name}: {count} is not greater than 0"
+            )));
+        }
         if count < min {
             return Err(Error::bad_value(format!(
                 "Invalid value for parameter {name}: {count} is not greater than or equal to {min}"
@@ -70,14 +119,23 @@ impl Limits {
         }
         Ok(field.swap(count, Ordering::Relaxed))
     }
+    fn switch(&self, name: &str) -> Option<&AtomicBool> {
+        match name {
+            NOOPS => Some(&self.noops),
+            TTL_BATCH => Some(&self.ttl_batch),
+            TTL_ENABLED => Some(&self.ttl_enabled),
+            _ => None,
+        }
+    }
+
     pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
-        if name == NOOPS {
+        if let Some(flag) = self.switch(name) {
             let enabled = match value {
                 "true" | "1" => true,
                 "false" | "0" => false,
                 _ => return Err(format!("{name} must be boolean")),
             };
-            self.noops.store(enabled, Ordering::Relaxed);
+            flag.store(enabled, Ordering::Relaxed);
             return Ok(true);
         }
         if name == DRIFT {
@@ -89,7 +147,10 @@ impl Limits {
             self.drift.store(seconds, Ordering::Relaxed);
             return Ok(true);
         }
-        if !matches!(name, LIFETIME | HISTORY | INTERVAL) {
+        if !matches!(
+            name,
+            LIFETIME | HISTORY | INTERVAL | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
+        ) {
             return Ok(false);
         }
         let count = value
@@ -122,7 +183,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 24] = [
     DISK,
     "authenticationMechanisms",
     "disableLogicalSessionCacheRefresh",
@@ -140,6 +201,12 @@ const NAMES: [&str; 18] = [
     "sslMode",
     "tlsMode",
     LIFETIME,
+    TTL_DOCS,
+    TTL_TIME,
+    TTL_BATCH,
+    TTL_ENABLED,
+    TTL_SLEEP,
+    TTL_SUBPASS,
     NOOPS,
 ];
 
@@ -148,6 +215,12 @@ fn runtime(name: &str) -> bool {
         name,
         DISK | HISTORY
             | LIFETIME
+            | TTL_DOCS
+            | TTL_TIME
+            | TTL_BATCH
+            | TTL_ENABLED
+            | TTL_SLEEP
+            | TTL_SUBPASS
             | NOOPS
             | "scramIterationCount"
             | "scramSHA256IterationCount"
@@ -181,6 +254,7 @@ pub(crate) fn help(name: &str) -> String {
 
 pub(crate) struct Parameters {
     pub limits: Arc<Limits>,
+    pub ttl: crate::storage::ttl::Metrics,
     pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
     pub sessions: Options,
@@ -200,6 +274,7 @@ impl Parameters {
         Self {
             tls: crate::tls::Listener::default(),
             limits: Arc::default(),
+            ttl: Default::default(),
             authentication: Default::default(),
             scripting: true,
             sessions,
@@ -260,8 +335,10 @@ impl Parameters {
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
                 DRIFT => Bson::Int64(self.limits.clock_drift()),
-                NOOPS => Bson::Boolean(self.limits.noops.load(Ordering::Relaxed)),
-                HISTORY | LIFETIME | INTERVAL => {
+                NOOPS | TTL_BATCH | TTL_ENABLED => {
+                    Bson::Boolean(self.limits.switch(name).unwrap().load(Ordering::Relaxed))
+                }
+                HISTORY | LIFETIME | INTERVAL | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -334,17 +411,17 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
-                HISTORY | LIFETIME => {
+                HISTORY | LIFETIME | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
                     let count = integer(key, value)?;
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}
                 }
-                DISK | NOOPS => {
+                DISK | NOOPS | TTL_BATCH | TTL_ENABLED => {
                     let enabled = crate::operation_command::truthy(value)?;
                     let flag = if key == DISK {
                         &self.allow_disk
                     } else {
-                        &self.limits.noops
+                        self.limits.switch(key).unwrap()
                     };
                     let previous = flag.swap(enabled, Ordering::Relaxed);
                     doc! {"was":previous,"ok":1.0}

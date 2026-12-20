@@ -5,10 +5,12 @@ use crate::index_bounds::{Bounds, Endpoint};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-pub(crate) const INTERVAL: Duration = Duration::from_secs(60);
+mod monitor;
+pub(crate) use monitor::{Metrics, Monitor};
+
 const BATCH_ENTRIES: usize = 32;
 const BATCH_BYTES: usize = 2 * 1024 * 1024;
-const INDEX_DOCUMENTS: usize = 50_000;
+const MAX_DEFERRED: usize = 1024;
 
 #[derive(Clone)]
 struct Target {
@@ -25,25 +27,43 @@ pub(crate) struct Pass {
     index_started: Instant,
     index_deleted: usize,
     started: Instant,
-    repeat: bool,
+    deferred: VecDeque<Target>,
+    policy: crate::parameters::TtlPolicy,
+    deleted: usize,
+    subpasses: usize,
 }
 
 impl Pass {
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_policy(crate::parameters::Limits::default().ttl_policy())
+    }
+
+    fn with_policy(policy: crate::parameters::TtlPolicy) -> Self {
         Self {
             after: vec![0],
             targets: VecDeque::new(),
             index_started: Instant::now(),
             index_deleted: 0,
             started: Instant::now(),
-            repeat: false,
+            deferred: VecDeque::new(),
+            policy,
+            deleted: 0,
+            subpasses: 1,
         }
     }
 
-    fn next_index(&mut self) {
-        self.targets.pop_front();
+    fn reset_index(&mut self) {
         self.index_started = Instant::now();
         self.index_deleted = 0;
+    }
+
+    fn should_yield(&self) -> bool {
+        self.policy.batch
+            && self.deferred.len() < MAX_DEFERRED
+            && ((self.policy.documents != 0 && self.index_deleted >= self.policy.documents)
+                || (!self.policy.time.is_zero()
+                    && self.index_started.elapsed() >= self.policy.time))
     }
 }
 
@@ -59,15 +79,21 @@ impl Store {
         if let Some(mut target) = pass.targets.front().cloned() {
             let (deleted, exhausted) =
                 self.transaction(worker, |tx| tx.expire_batch(&mut target, now))?;
-            *pass.targets.front_mut().unwrap() = target;
+            pass.deleted += deleted;
             pass.index_deleted += deleted;
-            if exhausted {
-                pass.next_index();
-            } else if pass.index_deleted >= INDEX_DOCUMENTS
-                || pass.index_started.elapsed() >= Duration::from_secs(1)
-            {
-                pass.repeat = true;
-                pass.next_index();
+            // A batch may reach its target just as the index runs out of
+            // expired rows. Recheck that index once to confirm exhaustion.
+            let revisit = pass.should_yield() && (!exhausted || deleted > 0);
+            if exhausted || revisit {
+                pass.targets.pop_front();
+                if revisit {
+                    // Preserve a bucket scan's continuation across sub-passes.
+                    // A long prefix of live buckets must not starve older data.
+                    pass.deferred.push_back(target);
+                }
+                pass.reset_index();
+            } else {
+                *pass.targets.front_mut().unwrap() = target;
             }
             return Ok(true);
         }
@@ -123,13 +149,16 @@ impl Store {
         if let Some((key, targets)) = next {
             pass.after = exclusive_after(&key);
             pass.targets = targets;
-            pass.index_started = Instant::now();
-            pass.index_deleted = 0;
+            pass.reset_index();
             return Ok(true);
         }
-        if pass.repeat && pass.started.elapsed() < INTERVAL {
-            pass.after = vec![0];
-            pass.repeat = false;
+        if !pass.deferred.is_empty() {
+            pass.targets = std::mem::take(&mut pass.deferred);
+            if pass.started.elapsed() >= pass.policy.subpass {
+                pass.started = Instant::now();
+                pass.subpasses += 1;
+            }
+            pass.reset_index();
             return Ok(true);
         }
         Ok(false)

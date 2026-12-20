@@ -312,6 +312,67 @@ def local_metadata(group):
     return checks
 
 
+def voter_expiration(group):
+    from datetime import datetime
+
+    primary = group.primary()
+    old = datetime(2000, 1, 1)
+    future = datetime(2099, 1, 1)
+    checks = []
+
+    def issue(i, db, command):
+        result = send(group.hosts[i], {**command, "$db": db})
+        assert result["ok"] and not result.get("writeErrors"), result
+        return result
+
+    def parameter(i, name, value):
+        return issue(i, "admin", {"setParameter": 1, name: value})["was"]
+
+    def prepare(i, db):
+        docs = [{"_id": 1, "at": old, "owner": i}, {"_id": 2, "at": future, "owner": i}]
+        issue(i, db, {"insert": "expiry", "documents": docs})
+        issue(i, db, {"createIndexes": "expiry", "indexes": [
+            {"name": "expire", "key": {"at": 1}, "expireAfterSeconds": 1}]})
+        return docs
+
+    def remaining(i):
+        result = issue(i, "local", {"find": "expiry", "sort": {"_id": 1}})
+        return result["cursor"]["firstBatch"]
+
+    with ExitStack() as stack:
+        private = []
+        for i in range(3):
+            for name, value in [("ttlMonitorEnabled", False), ("ttlMonitorSleepSecs", 1)]:
+                prior = parameter(i, name, value)
+                stack.callback(parameter, i, name, prior)
+            private.append(prepare(i, "local"))
+        shared = prepare(primary, "group")
+        group.visible("expiry", shared)
+        # Secondaries can expire their private rows while the primary is paused.
+        for i in range(3):
+            if i != primary:
+                parameter(i, "ttlMonitorEnabled", True)
+        for i in range(3):
+            if i != primary:
+                poll(lambda: remaining(i) == private[i][1:])
+        assert remaining(primary) == private[primary]
+        group.visible("expiry", shared)
+        parameter(primary, "ttlMonitorEnabled", True)
+        poll(lambda: remaining(primary) == private[primary][1:])
+        group.visible("expiry", shared[1:])
+        for i in range(3):
+            rows = remaining(i)
+            assert rows == private[i][1:]
+            checks.append(rows)
+            for namespace, expected in [("local.expiry", 0), ("group.expiry", 1)]:
+                deleted = issue(i, "local", {"count": "oplog.rs", "query": {"op": "d", "ns": namespace}})
+                assert deleted["n"] == expected, deleted
+                checks.append(deleted["n"])
+            issue(i, "local", {"drop": "expiry"})
+        issue(primary, "group", {"drop": "expiry"})
+    return checks
+
+
 def mixed_writes(group):
     primary = group.primary()
     address = group.hosts[primary]
@@ -578,6 +639,7 @@ def run(group, script):
         checks.append(node(group, script, leader, "start"))
         checks += member_local(group)
         checks += local_metadata(group)
+        checks += voter_expiration(group)
         checks += mixed_writes(group)
         checks += boundary(group, conn)
         checks += retry_writes.recovery(conn, primary, sid, False)

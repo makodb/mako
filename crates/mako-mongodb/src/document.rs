@@ -651,6 +651,10 @@ impl Engine {
         (&self.profiler, &self.store)
     }
 
+    pub(crate) fn ttl_metrics(&self) -> Document {
+        self.parameters.ttl.snapshot()
+    }
+
     pub(crate) fn cursor_metrics(&self) -> Result<Document> {
         let cursors = self
             .cursors
@@ -736,15 +740,13 @@ impl Engine {
             .member_local()
             .map(|s| s.attach_worker())
             .transpose()?;
-        let mut next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
-        let mut expiration = None;
+        let mut expiration = crate::storage::ttl::Monitor::new();
         let mut periodic = crate::replica::Periodic::default();
         while !shutdown.load(Ordering::Acquire) {
             self.cursors
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
                 .expire();
-            let mut expiring = false;
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
                 self.store.checkpoint_replica()?;
@@ -760,22 +762,13 @@ impl Engine {
             if let (Some(private), Some(worker)) = (self.store.member_local(), &mut local) {
                 reclaimed |= private.reclaim_batch(worker)?;
             }
-            if writable && Instant::now() >= next_expiration {
-                let pass = expiration.get_or_insert_with(crate::storage::ttl::Pass::new);
-                match self
-                    .store
-                    .ttl_batch(&mut worker, pass, bson::DateTime::now())
-                {
-                    Ok(true) => expiring = true,
-                    result => {
-                        if let Err(error) = result {
-                            eprintln!("MongoDB TTL expiration: {error}");
-                        }
-                        expiration = None;
-                        next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
-                    }
-                }
-            }
+            let expiring = expiration.tick(
+                &self.parameters,
+                &self.store,
+                &mut worker,
+                local.as_mut(),
+                writable,
+            );
             std::thread::sleep(Duration::from_millis(if reclaimed || expiring {
                 1
             } else {
