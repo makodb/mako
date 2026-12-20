@@ -15,6 +15,7 @@ def options(plans, only=None):
     totals = Counter()
     commands = {}
     known_tables = set()
+    reviewed = set()
     for command in sources.rows("commands"):
         name = command["command"]
         records = []
@@ -24,6 +25,11 @@ def options(plans, only=None):
                 role, path = fields.locate(name, table["line"], int(row), symbol)
                 label = table.get("types", {}).get(row)
                 item = {"line": int(row), "role": role, "path": path, "typeLabel": label}
+                key = (name, int(row), path, label)
+                if key in fields.REFINEMENTS:
+                    reviewed.add(key)
+                    label, rule = fields.REFINEMENTS[key]
+                    item.update(effectiveType=label, typeRule=rule)
                 totals[role] += 1
                 if role in ("argument", "option"):
                     samples = [v for doc in requests[name] for v in fields.values(doc, path)]
@@ -44,6 +50,8 @@ def options(plans, only=None):
                               "fields": records}
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:
         raise ValueError("reviewed table locations changed")
+    if reviewed != fields.REFINEMENTS.keys():
+        raise ValueError("reviewed field type locations changed")
     if only and not commands:
         raise ValueError(f"unknown command {only}")
     return dict(totals), commands

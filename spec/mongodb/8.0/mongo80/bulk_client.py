@@ -23,7 +23,8 @@ def translate(model, namespaces):
     require(name in ("updateOne", "updateMany", "replaceOne"), "unknown bulk method")
     change = "replacement" if name == "replaceOne" else "update"
     fields(args, ["namespace", "filter", change], ["upsert"])
-    require(type(args[change]) is dict and
+    is_pipeline = type(args[change]) is list and name != "replaceOne"
+    require(is_pipeline or type(args[change]) is dict and
             (name == "replaceOne") == (not any(k.startswith("$") for k in args[change])),
             "invalid update or replacement")
     op = {"update": index, "filter": args["filter"], "updateMods": args[change],
@@ -60,6 +61,8 @@ def execute(state, args):
     event = {"name": "bulkWrite", "database": "admin", "command": Contains(command)}
     expected = {"events": [event], "success": not counts["nErrors"]}
     rules = ["client.monitor", "client.bulk_models", "client.bulk_options", "client.bulk_counts"]
+    if any(type(op.get("updateMods")) is list for op in ops):
+        rules.append("client.bulk_pipeline")
     absent = []
     if len(outcomes) > counts["nErrors"]:
         result = {key + "Count": Long(counts["n" + key.title()])
@@ -102,6 +105,8 @@ def histories():
                             "replacement": {"v": 3}}},
             {"deleteOne": {"namespace": b, "filter": {"_id": 1}}},
             {"deleteMany": {"namespace": a, "filter": {"v": {"$gt": 2}}}},
+            {"updateOne": {"namespace": b, "filter": {"_id": 5}, "update": [{"$set": {"f": 1}}]}},
+            {"updateMany": {"namespace": b, "filter": {}, "update": [{"$addFields": {"g": 2}}]}},
         ]}
         if verbose is not None:
             args["verboseResults"] = verbose

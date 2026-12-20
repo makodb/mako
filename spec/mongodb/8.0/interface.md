@@ -143,6 +143,16 @@ bindings. For [rand](https://www.mongodb.com/docs/v8.0/reference/operator/aggreg
 check the type and bounds of one projected value. Repeated evaluation,
 distribution and statistical properties remain open.
 
+An [update pipeline](https://www.mongodb.com/docs/v8.0/reference/command/update/)
+is a sequence of document transformations using the six permitted stages.
+Each invocation starts from one matching row. Expressions see the latest
+stage input and command bindings. The selected examples preserve the
+integer identifier and exclude array filters. Compare the final image to
+the original exactly once when computing the modified count. Apply the same
+transformation to bulk operations and `findAndModify` with their respective
+result rules. The checker distinguishes an omitted option from a present
+option with an invalid value, even where omission and false are equivalent.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a

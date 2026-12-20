@@ -76,6 +76,11 @@ passed 126 histories and durable Mako passed 128. MongoDB 8.0.38 passed
 controlled recovery histories. The C source audit now checks 47 examples
 in 20 files. Four examples in selected files are open.
 
+Pipeline writes reuse the same expression and document transformation
+rules across update, findAndModify and bulkWrite. Public collection
+and client bulk APIs check array encoding. The source audit covers 51
+applicable examples across 23 selected files.
+
 ## 4. Sessions and deployments
 
 Open work includes read and write concerns, client retry and session rules,

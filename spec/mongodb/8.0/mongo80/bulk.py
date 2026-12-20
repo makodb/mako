@@ -33,7 +33,9 @@ def item(data, op, index, counts, rules):
         change = {"q": op["filter"], "u": op["updateMods"], "multi": op.get("multi", False),
                   "upsert": op.get("upsert", False)}
         require(not (change["upsert"] and change["multi"]), "only single upserts")
-        if not any(k.startswith("$") for k in op["updateMods"]):
+        if type(op["updateMods"]) is list:
+            rules.add("bulk.pipeline")
+        elif not any(k.startswith("$") for k in op["updateMods"]):
             rules.add("bulk.replace")
         reply = writes.update(data, {"update": "c", "updates": [change]}, set()).fields
         modified = reply["nModified"].value
@@ -158,6 +160,7 @@ def histories():
         {"update": 1, "filter": {"_id": 4}, "updateMods": {"$inc": {"v": 8}}, "upsert": True},
         {"delete": 0, "filter": {"_id": 2}, "multi": False},
         {"update": 1, "filter": {"_id": 6}, "updateMods": {"v": 9}, "upsert": True},
+        {"update": 1, "filter": {}, "updateMods": [{"$set": {"copy": "$v"}}], "multi": True},
     ], batch_size=2)
     yield m.finish()
 

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from .histories import seed
-from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, require
+from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, require
 from . import aggregation, query, writes
 
 
@@ -70,7 +70,7 @@ class Client:
                   reply=Contains(reply, ("insertedId",) if errors else ()),
                   success=not errors, **options)
 
-    def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False):
+    def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False, let=None):
         op = {"q": selector, "u": update}
         args = {"filter": selector, "update": update}
         rules = ["client.update"]
@@ -86,13 +86,18 @@ class Client:
         if replace:
             rules.append("client.replace")
         cmd = {"update": self.collection, "updates": [op]}
+        if type(update) is list:
+            rules.append("client.update_pipeline")
+        if let is not None:
+            cmd["let"] = let
+            args.setdefault("opts", {})["let"] = let
         result = writes.update(self.data, cmd, set()).fields
         inserted = result.get("upserted", [])
         reply = {"matchedCount": result["n"].value - len(inserted),
                  "modifiedCount": result["nModified"].value, "upsertedCount": len(inserted)}
         if inserted:
             reply["upsertedId"] = inserted[0].fields["_id"]
-        cmd["updates"] = [Contains(op)]
+        cmd["updates"] = [Contains({"multi": IfPresent(False), "upsert": IfPresent(False), **op})]
         api = "replace_one" if replace else "update_many" if many else "update_one"
         self.call(api, args, tuple(rules), [cmd],
                   reply=Contains(reply, () if inserted else ("upsertedId",)))
@@ -175,7 +180,7 @@ def example_call(c, name, args):
     elif name in ("updateOne", "updateMany", "replaceOne"):
         replacement = name == "replaceOne"
         c.update(selector, args["replacement" if replacement else "update"],
-                 many=name == "updateMany", replace=replacement, sort=args.get("sort"))
+                 many=name == "updateMany", replace=replacement, sort=args.get("sort"), let=args.get("let"))
     elif name in ("deleteOne", "deleteMany"):
         c.delete(selector, many=name == "deleteMany")
     elif name == "aggregate":
@@ -276,6 +281,15 @@ def histories():
     c.delete({"_id": 1})
     c.delete({"v": 4}, many=True)
     c.find({})
+    yield c.finish()
+
+    c = Client("pipeline")
+    c.insert(seed(), many=True)
+    c.update({"$expr": {"$eq": ["$_id", "$$key"]}}, [{"$set": {"seen": "$$label"}}],
+             let={"key": 1, "label": "selected"})
+    c.update({"$expr": {"$eq": ["$group", "$$g"]}}, [{"$set": {"v": "$$target"}}],
+             many=True, let={"g": 1, "target": 8})
+    c.find({}, sort={"_id": 1})
     yield c.finish()
 
     c = Client("batch")

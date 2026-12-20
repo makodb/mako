@@ -4,7 +4,9 @@ from copy import deepcopy
 from math import isfinite
 
 from .array_updates import ARRAY, compile_change
+from .expressions import bindings, truth, value
 from .query import fields, literal, order, predicate, project, simple
+from .reshape import transform
 from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, ok, require
 
 
@@ -129,14 +131,48 @@ def modifications(update, rules, selector, filters):
     return apply
 
 
-def choose(data, selector, spec, multi, rules):
-    match = predicate(selector, rules)
-    selected = [row for row in data.values() if match(row)]
+def choose(data, selector, spec, multi, rules, scope=None):
+    if type(selector) is dict and "$expr" in selector:
+        fields(selector, ["$expr"])
+        rules.add("write.expression")
+        selected = [row for row in data.values() if truth(value(selector["$expr"], row, rules, scope))]
+    else:
+        match = predicate(selector, rules)
+        selected = [row for row in data.values() if match(row)]
     if spec is not None:
         require(not multi, "sort cannot be used with multi")
         selected = order(selected, spec, rules)[:1]
     require(multi or len(selected) <= 1, "single update requires unique selection")
     return selected
+
+
+def pipeline(stages, rules, scope):
+    require(type(stages) is list and stages, "nonempty update pipeline")
+    allowed = {"$addFields", "$set", "$project", "$unset", "$replaceRoot", "$replaceWith"}
+    for stage in stages:
+        require(type(stage) is dict and len(stage) == 1 and next(iter(stage)) in allowed,
+                "unavailable update stage")
+    rules.add("write.pipeline")
+
+    def apply(row, inserting=False):
+        output = [row]
+        for stage in stages:
+            name, arg = next(iter(stage.items()))
+            output = transform(output, name, arg, rules, scope)
+            rules.add("stage." + name[1:].lower())
+        [doc] = output
+        validate(doc)
+        require(type(doc.get("_id")) is int and doc["_id"] == row["_id"], "preserve identifier")
+        return deepcopy(doc)
+
+    return apply
+
+
+def variables(request, rules):
+    if "let" not in request:
+        return {}
+    rules.add("write.variables")
+    return bindings(request["let"], None, rules, {})
 
 
 def replace(doc, rules):
@@ -157,21 +193,32 @@ def same_doc(left, right):
 
 
 def update(data, request, rules, reject=None):
-    fields(request, ["update", "updates"])
+    fields(request, ["update", "updates"], ["let"])
+    scope = variables(request, rules)
     operations = request["updates"]
     require(type(operations) is list and operations, "expected nonempty updates")
     rules.add("update.counts")
     n = modified = 0
     inserted = []
     for index, op in enumerate(operations):
-        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters"])
+        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters", "c"])
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
-        selected = choose(data, op["q"], op.get("sort"), multi, rules)
+        local = scope
+        if "c" in op:
+            require(type(op["u"]) is list and not scope, "per-update constants only")
+            require(type(op["c"]) is dict and all(type(v) is int for v in op["c"].values()),
+                    "int32 c constants")
+            local = bindings(op["c"], None, rules, {})
+            rules.add("write.variables")
+        selected = choose(data, op["q"], op.get("sort"), multi, rules, scope)
         if "sort" in op:
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
-        if type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"]):
+        if type(op["u"]) is list:
+            require("arrayFilters" not in op, "array filters on pipeline update")
+            apply = pipeline(op["u"], rules, local)
+        elif type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"]):
             require(not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:
@@ -226,7 +273,8 @@ def delete(data, request, rules):
 
 def find_and_modify(data, request, rules):
     fields(request, ["findAndModify"],
-           ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters"])
+           ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters", "let"])
+    scope = variables(request, rules)
     remove = request.get("remove", False)
     upsert = request.get("upsert", False)
     after = request.get("new", False)
@@ -234,7 +282,7 @@ def find_and_modify(data, request, rules):
     require(remove != ("update" in request) and not (remove and (after or upsert)),
             "choose one compatible modification")
     selector = request.get("query", {})
-    selected = choose(data, selector, request.get("sort"), False, rules)
+    selected = choose(data, selector, request.get("sort"), False, rules, scope)
     before = selected[0] if selected else None
     value = before
     status = {"n": Number(len(selected), True)}
@@ -244,7 +292,11 @@ def find_and_modify(data, request, rules):
             del data[before["_id"]]
     else:
         rules.update(("atomic.change", "atomic.value"))
-        apply = modifications(request["update"], rules, selector, request.get("arrayFilters"))
+        if type(request["update"]) is list:
+            require("arrayFilters" not in request, "array filters on pipeline update")
+            apply = pipeline(request["update"], rules, scope)
+        else:
+            apply = modifications(request["update"], rules, selector, request.get("arrayFilters"))
         status["updatedExisting"] = before is not None
         if upsert:
             fields(selector, ["_id"])

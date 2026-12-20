@@ -4,10 +4,26 @@ import contract
 from mongo80.accumulators import total
 from mongo80.aggregation import pipeline
 from mongo80.expressions import value
+from mongo80.model import Model
 from mongo80.terms import Bag, Kind, Long, Unsupported, Violation, check
 
 
 class AggregationTests(unittest.TestCase):
+    def test_update_domain_and_failed_compilation(self):
+        m = Model("writes", "c")
+        m.issue({"insert": "c", "documents": [{"_id": 1, "v": 4}]})
+        for op in ({"u": [{"$match": {}}]}, {"u": [{"$limit": 1}]},
+                   {"u": [{"$set": {"_id": 3}}]},
+                   {"u": [{"$unset": "x"}], "arrayFilters": []},
+                   {"u": {"$set": {"v": 0}}, "c": {"k": 1}}):
+            with self.assertRaises(Unsupported):
+                m.issue({"update": "c", "updates": [{"q": {}, **op}]})
+            self.assertEqual(m.state.data[1], {"_id": 1, "v": 4})
+            self.assertEqual(len(m.steps), 1)
+        m.issue({"update": "c", "updates": [
+            {"q": {}, "u": [{"$set": {"v": 0}}, {"$set": {"v": 4}}]}]})
+        check(m.steps[-1].expect, {"ok": 1, "n": 1, "nModified": 0}, {})
+
     def test_same_stage_reads_and_nested_scope(self):
         rows = [{"_id": 1, "v": 4}]
         stages = [{"$set": {"v": 3, "old": "$v", "n": "$$n"}},

@@ -84,6 +84,12 @@ class Number:
 
 
 @dataclass(frozen=True)
+class IfPresent:
+    """A document member may be absent. A supplied value must match."""
+    pattern: Any
+
+
+@dataclass(frozen=True)
 class Contains:
     """An open document with required fields and explicit forbidden fields."""
     fields: dict
@@ -140,6 +146,10 @@ def _match(pattern, value, env, path):
             if extra:
                 raise Violation(f"{path} unexpected keys {sorted(extra)}")
         for key, expected in fields.items():
+            if type(expected) is IfPresent:
+                if key not in value:
+                    continue
+                expected = expected.pattern
             if key not in value:
                 raise Violation(f"{path}.{key} missing")
             _match(expected, value[key], env, f"{path}.{key}")

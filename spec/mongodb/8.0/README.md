@@ -104,6 +104,13 @@ This includes required fields and counts repeated array members. The
 offline gate checks supported type labels on positive requests. A single
 occurrence cannot establish defaults, limits, invalid forms or effects.
 
+When a table abbreviates the allowed forms, the ledger preserves the
+label and attaches an effective type with a rule ID. For example, the
+[bulkWrite description](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
+permits an update pipeline despite a table label of document. The review
+is keyed to the original source line, field path and label. A change to
+any of those inputs invalidates the review.
+
 `coverage --details` includes the complete field ledger, links from
 operator pages to rules and occurrences of known C parser keys. Some
 pages lack field tables. Some operators have multiple roles. A cited page

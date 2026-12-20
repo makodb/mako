@@ -238,8 +238,40 @@ def array_writes():
     yield m.finish()
 
 
+def pipeline_writes():
+    m = Model("pipeline-writes", "pipeline_writes")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()})
+    m.issue({"update": c, "let": {"g": 1, "target": 20}, "updates": [
+        {"q": {"$expr": {"$eq": ["$group", "$$g"]}}, "multi": True,
+         "u": [{"$set": {"earlier": "$v", "v": "$$target"}}, {"$unset": "tag"},
+               {"$addFields": {"equal": {"$eq": ["$v", "$earlier"]}}}]},
+    ]})
+    read_all(m)
+    m.issue({"update": c, "updates": [
+        {"q": {"_id": 2}, "c": {"mark": 18}, "u": [{"$set": {"chosen": "$$mark"}}]},
+        {"q": {"_id": 3}, "c": {"mark": 21}, "u": [{"$set": {"chosen": "$$mark"}}]},
+    ]})
+    read_all(m)
+    for pipeline in (
+        [{"$project": {"v": 1, "marker": {"$literal": 1}}}],
+        [{"$replaceRoot": {"newRoot": {"_id": "$_id", "old": "$v"}}}],
+        [{"$replaceWith": {"_id": "$_id", "v": "$old"}}],
+        [{"$set": {"v": "$v"}}],
+    ):
+        m.issue({"update": c, "updates": [{"q": {"_id": 1}, "u": pipeline}]})
+        read_all(m)
+    for after in (False, True):
+        m.issue({"findAndModify": c, "let": {"id": 2, "mark": int(after)},
+                 "query": {"$expr": {"$eq": ["$_id", "$$id"]}}, "new": after,
+                 "update": [{"$set": {"mark": "$$mark"}}]})
+        read_all(m)
+    yield m.finish()
+
+
 def histories():
-    return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *array_writes(), *bounded()]
+    return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *array_writes(),
+            *pipeline_writes(), *bounded()]
 
 
 def storage_histories():

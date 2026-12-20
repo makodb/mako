@@ -7,6 +7,15 @@ from mongo80.fields import compatible, values
 
 
 class LedgerTests(unittest.TestCase):
+    def test_pipeline_type_review_is_specific_to_a_cited_row(self):
+        fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
+        [mods] = [f for f in fields if f["path"] == "ops[].updateMods"]
+        self.assertEqual(mods["typeLabel"], "document")
+        self.assertEqual(mods["typeRule"], "bulk.pipeline")
+        self.assertTrue(compatible(mods["effectiveType"], [{"$set": {"a": 1}}]))
+        for bad in (1, True, "a", [1], [{}], [{"foo": 1}]):
+            self.assertFalse(compatible(mods["effectiveType"], bad))
+
     def test_statement_paths(self):
         fields = contract.coverage(command="update")["update"]["fields"]
         paths = {f["path"]: f for f in fields}

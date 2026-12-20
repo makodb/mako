@@ -16,6 +16,10 @@
 {"suite": "aggregate-let", "testIndex": 1, "status": "other-version"}
 {"suite": "aggregate-let", "testIndex": 2, "status": "open"}
 {"suite": "aggregate-let", "testIndex": 3, "status": "other-version"}
+{"suite": "updateOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateOne-let", "testIndex": 1, "status": "other-version"}
+{"suite": "updateMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateMany-let", "testIndex": 1, "status": "other-version"}
 {"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}
@@ -65,3 +69,5 @@
 {"suite": "client-bulkWrite-update-options", "testIndex": 1, "status": "open"}
 {"suite": "client-bulkWrite-update-options", "testIndex": 2, "status": "open"}
 {"suite": "client-bulkWrite-update-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-update-pipeline", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-update-pipeline", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}

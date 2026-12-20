@@ -27,6 +27,12 @@ PARENTS = {
     ("update", 171): "updates[].",
 }
 
+# Unabridged descriptions can explicitly allow additional forms. Keep
+# the extracted label and line in the key so a change requires review.
+REFINEMENTS = {
+    ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
+}
+
 
 def locate(command, table, line, symbol):
     pair = (command, table)
@@ -84,7 +90,10 @@ def compatible(label, value):
         return type(value) in (int, Long, float)
     if label in ("positive integer", "non-negative integer"):
         return type(value) in (int, Long) and value >= (1 if label == "positive integer" else 0)
-    if label in ("array", "pipeline", "document array"):
+    if label == "pipeline":
+        return type(value) is list and all(type(stage) is dict and len(stage) == 1
+                                           and next(iter(stage)).startswith("$") for stage in value)
+    if label in ("array", "document array"):
         return type(value) is list
     if label and " or " in label:
         results = [compatible(part, value) for part in label.split(" or ")]

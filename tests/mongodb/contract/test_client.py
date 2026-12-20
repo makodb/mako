@@ -2,7 +2,7 @@ import unittest
 
 import contract
 import examples
-from mongo80.terms import Contains, ObjectId, Violation, check
+from mongo80.terms import Contains, IfPresent, ObjectId, Violation, check
 
 
 class ClientTests(unittest.TestCase):
@@ -21,6 +21,15 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             examples.implies({"x": {"$$exists": False}}, Contains({}), "result")
         examples.implies({"x": {"$$exists": False}}, Contains({}, ("x",)), "result")
+        optional = Contains({"multi": IfPresent(False)})
+        examples.implies({"multi": {"$$unsetOrMatches": False}}, optional, "update")
+        with self.assertRaises(ValueError):
+            examples.implies({"multi": {"$$unsetOrMatches": False}}, Contains({}), "update")
+        for item in ({}, {"multi": False}):
+            check(optional, item, {})
+        for bad in (True, 0, None):
+            with self.assertRaises(Violation):
+                check(optional, {"multi": bad}, {})
 
     def test_aggregate_absence_is_observable(self):
         _, default, disabled, enabled = self.steps("aggregate")

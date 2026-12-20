@@ -8,13 +8,13 @@ import json
 
 from mongo80.client import Client, example_call
 from mongo80.bulk_client import execute as execute_bulk
-from mongo80.terms import Bag, Contains, Kind, Long, Number, check
+from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
 SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse", "aggregate-let",
-          *(name + "-comment" for name in COMMENT))
-BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options")
+          "updateOne-let", "updateMany-let", *(name + "-comment" for name in COMMENT))
+BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline")
 
 
 def version(text):
@@ -52,8 +52,13 @@ def implies(published, modeled, path):
                 continue
             if type(value) is dict and "$$unsetOrMatches" in value:
                 if key not in modeled:
+                    if open_fields is not None and key not in open_fields:
+                        raise ValueError(f"{path}.{key} lacks an optional constraint")
                     continue
                 value = value["$$unsetOrMatches"]
+                if type(modeled[key]) is IfPresent:
+                    implies(value, modeled[key].pattern, path + "." + key)
+                    continue
             if key not in modeled:
                 raise ValueError(f"{path}.{key} absent from modeled obligations")
             implies(value, modeled[key], path + "." + key)

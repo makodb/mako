@@ -148,6 +148,11 @@ def _suites():
     sources.verify_inventory()
     isolated()
     rules = rulebook()
+    for (name, line, _, _), (_, key) in ledger.fields.REFINEMENTS.items():
+        if name not in rules[key]["commands"] or not any(
+                citation.startswith(f"manual/reference/command/{name}.txt#L{line}-")
+                for citation in rules[key]["evidence"]):
+            raise ValueError(f"uncited field type refinement {key}")
     catalog = catalog_histories()
     bulk = list(bulk_histories())
     aggregate = list(aggregate_histories())
