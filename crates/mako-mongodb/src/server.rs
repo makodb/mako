@@ -90,7 +90,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
             }
         }
     }
-    let mut workers: Vec<(TcpStream, JoinHandle<()>)> = Vec::new();
+    let mut workers: Vec<(Arc<TcpStream>, JoinHandle<()>)> = Vec::new();
     let result = (|| {
         while !shutdown.load(Ordering::Acquire) {
             workers.retain(|(_, worker)| !worker.is_finished());
@@ -104,7 +104,8 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
                     stream.set_nodelay(true)?;
                     stream.set_read_timeout(Some(config.io_timeout))?;
                     stream.set_write_timeout(Some(config.io_timeout))?;
-                    let control = stream.try_clone()?;
+                    let control = Arc::new(stream.try_clone()?);
+                    let monitor = Arc::clone(&control);
                     let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
                     let operation_connection = operations
                         .connect(connection_id, Some(peer.to_string()))
@@ -117,6 +118,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
                         .spawn(move || {
                             if let Err(error) = connection(
                                 stream,
+                                monitor,
                                 connection_id,
                                 &responses,
                                 engine,
@@ -167,6 +169,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
 
 fn connection(
     stream: TcpStream,
+    control: Arc<TcpStream>,
     connection_id: i64,
     responses: &AtomicI32,
     engine: Option<Arc<document::Engine>>,
@@ -187,57 +190,148 @@ fn connection(
         context.authentication.socket(peer, local);
         context.authentication.certificate(subject);
     }
-    while let Some((request, incoming)) = wire::read_metered(&mut stream)? {
+    while let Some((mut request, incoming)) = wire::read_metered(&mut stream)? {
         operations.metrics().incoming(incoming, request.compressor);
-        let _operation = operations
-            .begin(&request.command)
-            .map_err(io::Error::other)?;
-        let mut response = match (&request.command_error, &mut context) {
-            (Some(error), _) => error.response(),
-            (None, Some(context)) => context.execute_with_raw(
-                &request.command,
-                request.ordered_command.as_deref(),
-                request.has_document_sequences,
-                connection_id,
-            ),
-            (None, None) => command::execute_with_raw(
-                &request.command,
-                request.ordered_command.as_deref(),
-                request.has_document_sequences,
-                connection_id,
-            ),
-        };
-        if operations.stopping() {
-            return Ok(());
-        }
-        if response.get_f64("ok") == Ok(1.0)
-            && matches!(
-                request
-                    .command
-                    .keys()
-                    .next()
-                    .and_then(bson::FieldName::as_str),
-                Some("hello" | "isMaster" | "ismaster")
-            )
-        {
-            compression
-                .accept(&request.command, &mut response)
+        let exhaust = request.exhaust_allowed && !request.more_to_come;
+        let mut following = false;
+        // Each synthesized continuation has a new operation id and its own
+        // deadline, cursor pin and authorization check. Only the first came
+        // over the network. Never precompute or buffer a second batch.
+        loop {
+            let name = request
+                .command
+                .keys()
+                .next()
+                .and_then(bson::FieldName::as_str)
+                .unwrap_or("");
+            let handshake = matches!(name, "hello" | "isMaster" | "ismaster");
+            let monitor = exhaust || (handshake && request.command.contains_key("maxAwaitTimeMS"));
+            let _operation = operations
+                .begin_wire(
+                    &request.command,
+                    monitor.then(|| Arc::clone(&control)),
+                    following,
+                )
                 .map_err(io::Error::other)?;
-            if let Ok(metadata) = request.command.get_document("client") {
-                operations
-                    .remember_client(metadata)
-                    .map_err(io::Error::other)?;
+            let mut response = match (&request.command_error, &mut context) {
+                (Some(error), _) => error.response(),
+                (None, Some(context)) => context.execute_with_raw(
+                    &request.command,
+                    request.ordered_command.as_deref(),
+                    request.has_document_sequences,
+                    connection_id,
+                ),
+                (None, None) => command::execute_with_raw(
+                    &request.command,
+                    request.ordered_command.as_deref(),
+                    request.has_document_sequences,
+                    connection_id,
+                ),
+            };
+            if operations.stopping() {
+                return Ok(());
+            }
+            if handshake && response.get_f64("ok") == Ok(1.0) {
+                finish_handshake(
+                    &operations,
+                    &mut compression,
+                    name,
+                    &request.command,
+                    &mut response,
+                    exhaust,
+                )?;
+            }
+            operations.completed(&request.command, &response);
+            if request.more_to_come
+                && matches!(response.get_i32("code"), Ok(10107 | 13435 | 13436 | 189))
+            {
+                return Ok(());
+            }
+            let streaming = exhaust && response.get_f64("ok") == Ok(1.0);
+            let cursor = if streaming && name == "getMore" {
+                response
+                    .get_document("cursor")
+                    .ok()
+                    .and_then(|c| c.get_i64("id").ok())
+                    .filter(|id| *id != 0)
+            } else {
+                None
+            };
+            let more = streaming && handshake || cursor.is_some();
+            let response_id = responses.fetch_add(1, Ordering::Relaxed);
+            let sent = wire::write_metered(&mut stream, &request, response_id, &response, more)
+                .and_then(|out| std::io::Write::flush(&mut stream).map(|()| out));
+            if more && (!matches!(&sent, Ok((_, true))) || crate::operation::disconnected()) {
+                if let (Some(id), Some(ctx)) = (cursor, context.as_mut()) {
+                    ctx.discard_exhaust(id);
+                }
+                return Ok(());
+            }
+            let (outgoing, continuing) = sent?;
+            operations.metrics().outgoing(outgoing, request.compressor);
+            if !continuing {
+                break;
+            }
+            request.id = response_id;
+            following = true;
+            if handshake {
+                request.command.remove("speculativeAuthenticate");
+                request.command.remove("saslSupportedMechs");
+                request.command.remove("client");
+                let version = response
+                    .get_document("topologyVersion")
+                    .map_err(io::Error::other)?
+                    .clone();
+                request.command.insert("topologyVersion", version);
+                request.ordered_command = None;
+            } else if let Some(id) = cursor {
+                if request.command.get_i64("getMore") != Ok(id) {
+                    request.command.insert("getMore", id);
+                    request.ordered_command = None;
+                }
             }
         }
-        operations.completed(&request.command, &response);
-        let outgoing = wire::write_metered(
-            &mut stream,
-            &request,
-            responses.fetch_add(1, Ordering::Relaxed),
-            &response,
-        )?;
-        std::io::Write::flush(&mut stream)?;
-        operations.metrics().outgoing(outgoing, request.compressor);
+    }
+    Ok(())
+}
+
+fn finish_handshake(
+    operations: &crate::operation::Connection,
+    compression: &mut crate::compression::Negotiation,
+    name: &str,
+    command: &bson::Document,
+    response: &mut bson::Document,
+    exhaust: bool,
+) -> io::Result<()> {
+    if !response.contains_key("topologyVersion") {
+        if let Err(error) =
+            crate::replica::standalone_hello(operations.process(), command, name, response)
+        {
+            *response = error.response();
+            return Ok(());
+        }
+    }
+    if exhaust
+        && matches!(
+            command.get("maxAwaitTimeMS"),
+            None | Some(bson::Bson::Null | bson::Bson::Undefined)
+        )
+    {
+        *response = crate::error::Error::new(
+            51756,
+            "Location51756",
+            "An isMaster or hello request with exhaust must specify 'maxAwaitTimeMS'",
+        )
+        .response();
+        return Ok(());
+    }
+    compression
+        .accept(command, response)
+        .map_err(io::Error::other)?;
+    if let Ok(metadata) = command.get_document("client") {
+        operations
+            .remember_client(metadata)
+            .map_err(io::Error::other)?;
     }
     Ok(())
 }

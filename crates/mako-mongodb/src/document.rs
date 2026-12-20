@@ -663,7 +663,7 @@ impl Engine {
             + cursors.pinned.values().filter(|c| c.no_timeout).count() as i64;
         Ok(
             doc! {"moreThanOneBatch":cursors.continued,"timedOut":cursors.timed_out,"totalOpened":cursors.opened,
-            "open":{"multiTarget":0_i64,"noTimeout":no_timeout,"pinned":pinned,"queuedData":0_i64,"singleTarget":total,"total":total}},
+            "open":{"multiTarget":0_i64,"noTimeout":no_timeout,"pinned":pinned,"queuedData":0_i64,"singleTarget":0_i64,"total":total}},
         )
     }
 
@@ -3815,6 +3815,14 @@ impl Context {
         self.engine.store.read_transaction(&mut self.worker, |tx| {
             cursor.data_page(tx, batch_size, false)
         })
+    }
+
+    // Only called for a successful, authorized getMore when the server has
+    // promised the next batch on this connection and the stream breaks.
+    pub(crate) fn discard_exhaust(&mut self, id: i64) {
+        if let Ok(mut cursors) = self.engine.cursors.lock() {
+            cursors.active.remove(&id);
+        }
     }
 
     fn get_more(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {

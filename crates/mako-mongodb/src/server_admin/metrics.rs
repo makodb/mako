@@ -18,6 +18,9 @@ use std::{
 pub(crate) struct Clients {
     pub current: usize,
     pub active: usize,
+    pub exhaust_hello: i64,
+    pub exhaust_legacy: i64,
+    pub awaiting_topology: i64,
     pub readers: usize,
     pub writers: usize,
     pub pending: usize,
@@ -440,8 +443,8 @@ impl Metrics {
         "rejected":bounded(self.rejected.load(Ordering::Relaxed)),
         "active":bounded(clients.active as u64),"queuedForEstablishment":0_i64,
         "establishmentRateLimit":{"rejected":0_i64,"exempted":0_i64,"interruptedDueToClientDisconnect":0_i64},
-        "threaded":bounded(clients.current as u64),"exhaustIsMaster":0_i64,"exhaustHello":0_i64,
-        "awaitingTopologyChanges":0_i64,"loadBalanced":0_i64}
+        "threaded":bounded(clients.current as u64),"exhaustIsMaster":clients.exhaust_legacy,"exhaustHello":clients.exhaust_hello,
+        "awaitingTopologyChanges":clients.awaiting_topology,"loadBalanced":0_i64}
     }
     pub(crate) fn incoming(&self, bytes: FrameSize, algorithm: Option<Algorithm>) {
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());

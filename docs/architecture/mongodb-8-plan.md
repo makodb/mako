@@ -4367,6 +4367,42 @@ The earlier transaction release with digest prefix `246521748132282f`
 finished the full run at 09:12 UTC on 2026-12-20. It passed 2,295,648
 Python comparisons and 110 Node scenarios across 107 scripts.
 
+## Streaming driver monitoring and cursor batches
+
+The [OP_MSG protocol](https://specifications.readthedocs.io/en/latest/message/OP_MSG/)
+allows one request to initiate a sequence of responses. Each response
+links to the previous message ID, includes the requested checksum and
+keeps the request compressor. A getMore continuation obtains a new
+operation and cursor pin after the previous batch has been sent.
+The server stops on an error or cursor exhaustion. Socket disconnects
+release a tailable cursor during its awaitData wait. A secondary closes
+a connection after rejecting a write that prohibits a response.
+
+[Streaming monitors](https://specifications.readthedocs.io/en/latest/server-discovery-and-monitoring/server-monitoring/)
+use a process ID and topology counter. An unchanged version waits for a
+deadline or topology change. Tests follow stepdown through re-election,
+including servers that combine intermediate wakeups. Connection metrics
+track active streams after the first reply and count waiting monitors.
+
+Build `1f0423fd` passed 18 native replica tests, 35,243 live checks in
+65 suites and 1,908 further compression and idle connection checks.
+After extracting the handshake response path, build `fa2fb838` passed
+strict Clippy, 1,469 focused checks and 1,007 member comparisons.
+PyMongo exhaust cursors and raw frames exercise zlib, Snappy, Zstandard,
+CRC-32C, cancellation and connection reuse. More slow-reader, TLS,
+change stream and concurrent session cases remain open.
+The in-memory run replayed 239,466 checks in 185 traces in 6 minutes
+39 seconds with four workers.
+
+Tree `cc29258d9622683e1f2faa6a5c532c29669154f6` passed formatting, strict
+Clippy and 967 native tests. The same snapshot produced binary SHA-256
+`467e8fe9497f8475fb42582c34299ad7ebd5c5d753d8a113fe232ad1671a374e`.
+It passed 393,572 comparisons in 352 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The same binary passed 1,007 single-member comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -457,6 +457,7 @@ from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
 from tailable_runtime_cases import tailable_runtime
+from exhaust_cases import exhaust_cases
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
@@ -1919,6 +1920,7 @@ def main():
                     timeseries_index_builds_checks = timeseries_index_builds_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
+                    exhaust_checks = exhaust_cases(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
@@ -2162,6 +2164,7 @@ def main():
                               "python_timeseries_index_builds_cases": timeseries_index_builds_checks,
                               "python_text_or_results_cases": text_or_results_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
+                              "python_exhaust": exhaust_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,
                               "node_clustered_scenarios": 1,

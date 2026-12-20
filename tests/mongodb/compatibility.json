@@ -5521,7 +5521,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hello/",
       "gaps": [
         "further speculative authentication and mechanism negotiation edge cases",
-        "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Multiple members, exhaust streaming, split horizons, signed clocks and fuller error coverage are pending."
+        "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Awaitable and streaming monitors work on standalone and single-member servers. Multiple members, split horizons, signed clocks and fuller error coverage are pending."
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
@@ -5568,7 +5568,10 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/replica/election.rs",
-        "tests/mongodb/replica_election.py"
+        "tests/mongodb/replica_election.py",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "tests/mongodb/exhaust_cases.py"
       ]
     },
     "hostInfo": {
@@ -5958,7 +5961,11 @@
         "tests/mongodb/replica_changes.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/change_stream/split.rs",
-        "crates/mako-mongodb/src/aggregate_external.rs"
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "tests/mongodb/exhaust_cases.py"
       ]
     },
     "killOp": {
@@ -7439,7 +7446,8 @@
         "crates/mako-mongodb/src/startup.rs",
         "crates/mako-mongodb/src/storage/journal/scan.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
-        "tests/mongodb/replica.py"
+        "tests/mongodb/replica.py",
+        "tests/mongodb/exhaust_cases.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
@@ -7447,7 +7455,8 @@
         "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification.",
         "Single-member counts track transaction lifetimes and retryable writes. Prepared transaction execution remains open.",
         "The single-member transactions section includes the last nonempty commit and logical operation size. Storage metrics, per-engine overhead, prepared transactions and distributed accounting still need coverage.",
-        "Single-member oplog bounds and minimum retention are available. Truncation counts and timing reflect commit-time scans. Additional storage-engine metrics and concurrent reset behavior remain open."
+        "Single-member oplog bounds and minimum retention are available. Truncation counts and timing reflect commit-time scans. Additional storage-engine metrics and concurrent reset behavior remain open.",
+        "Active streaming hello and legacy handshakes expose connection counts. Per-frame operation counters, interrupted monitors and transition timing need more coverage."
       ]
     },
     "setAllowMigrations": {
@@ -8444,7 +8453,8 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
-        "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open."
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open.",
+        "Chained OP_MSG replies cover ordinary and tailable cursors, compressed and checksummed frames, disconnects and explicit kills. More slow-reader, concurrent session, TLS and change-stream workloads need comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8629,7 +8639,11 @@
         "crates/mako-mongodb/src/aggregate_external.rs",
         "crates/mako-mongodb/src/replica/oplog.rs",
         "crates/mako-mongodb/src/startup.rs",
-        "tests/mongodb/replica.py"
+        "tests/mongodb/replica.py",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "tests/mongodb/exhaust_cases.py"
       ]
     }
   },

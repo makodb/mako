@@ -59,7 +59,7 @@ impl Subscription<'_> {
         let poisoned = |_| Error::new(1, "InternalError", "capped notification lock poisoned");
         let mut epoch = self.signal.epoch.lock().map_err(poisoned)?;
         loop {
-            crate::session_cache::check_interrupt()?;
+            crate::operation::check_wait()?;
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(false);

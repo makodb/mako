@@ -215,6 +215,7 @@ from hint_diagnostic_edge_cases import (
 )
 from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
+from exhaust_cases import exhaust_cases
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
 from view_builtin_plan_cases import view_builtin_plans
@@ -511,6 +512,7 @@ SUITES = {suite.__name__: suite for suite in (
     hint_diagnostic_options,
     hint_diagnostic_catalog,
     tailable_runtime,
+    exhaust_cases,
     node_tailable,
     node_record_ids,
     node_clustered,

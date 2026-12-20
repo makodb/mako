@@ -30,6 +30,7 @@ struct Client {
 
 struct Active {
     id: u32,
+    exhaust: bool,
     started: Instant,
     command: Arc<Document>,
     source: OnceLock<String>,
@@ -51,6 +52,7 @@ struct Phase {
 
 pub(crate) struct Registry {
     host: String,
+    process: bson::oid::ObjectId,
     state: Mutex<State>,
     shutdown: Option<Arc<AtomicBool>>,
     pub(crate) logs: crate::server_admin::Logs,
@@ -78,6 +80,7 @@ impl Registry {
     fn configured(host: String, shutdown: Option<Arc<AtomicBool>>, limit: usize) -> Arc<Self> {
         Arc::new(Self {
             host,
+            process: bson::oid::ObjectId::new(),
             state: Mutex::new(State::default()),
             shutdown,
             logs: crate::server_admin::Logs::default(),
@@ -106,6 +109,18 @@ impl Registry {
                     .next()
                     .and_then(bson::FieldName::as_str)
                     .unwrap_or("");
+                if matches!(name, "hello" | "isMaster" | "ismaster")
+                    && active.command.contains_key("topologyVersion")
+                {
+                    clients.awaiting_topology += 1;
+                    if active.exhaust {
+                        if name == "hello" {
+                            clients.exhaust_hello += 1;
+                        } else {
+                            clients.exhaust_legacy += 1;
+                        }
+                    }
+                }
                 if crate::server_admin::writes(name) {
                     clients.writers += 1;
                 } else if crate::server_admin::reads(name) {
@@ -391,6 +406,19 @@ impl Connection {
     }
 
     pub fn begin(&self, command: &Document) -> Result<Scope> {
+        self.begin_wire(command, None, false)
+    }
+
+    pub(crate) fn process(&self) -> bson::oid::ObjectId {
+        self.registry.process
+    }
+
+    pub(crate) fn begin_wire(
+        &self,
+        command: &Document,
+        socket: Option<Arc<std::net::TcpStream>>,
+        exhaust: bool,
+    ) -> Result<Scope> {
         let command = Arc::new(diagnostic_command(command));
         let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
         if self.stopping() {
@@ -425,6 +453,7 @@ impl Connection {
         };
         let active = Arc::new(Active {
             id,
+            exhaust,
             started: Instant::now(),
             command,
             source: OnceLock::new(),
@@ -446,6 +475,7 @@ impl Connection {
             registry: Arc::clone(&self.registry),
             connection: self.id,
             active,
+            socket,
         };
         Ok(Scope {
             previous: CURRENT.with(|slot| slot.replace(Some(current))),
@@ -479,6 +509,7 @@ struct Current {
     registry: Arc<Registry>,
     connection: i64,
     active: Arc<Active>,
+    socket: Option<Arc<std::net::TcpStream>>,
 }
 thread_local! { static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) }; }
 
@@ -761,6 +792,36 @@ impl Drop for PhaseScope {
             }
         }
     }
+}
+
+/// Poll the control descriptor without consuming bytes or changing socket
+/// options shared with the TLS reader. Only wait loops use this check.
+pub(crate) fn check_wait() -> Result<()> {
+    crate::session_cache::check_interrupt()?;
+    if disconnected() {
+        return Err(Error::new(
+            279,
+            "ClientDisconnect",
+            "operation was interrupted because a client disconnected",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn disconnected() -> bool {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    CURRENT.with(|slot| {
+        let slot = slot.borrow();
+        let Some(socket) = slot.as_ref().and_then(|s| s.socket.as_deref()) else {
+            return false;
+        };
+        let flags = PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let flags = flags | PollFlags::RDHUP;
+        let mut fds = [PollFd::new(socket, flags)];
+        matches!(poll(&mut fds, Some(&Timespec::default())), Ok(1))
+            && fds[0].revents().intersects(flags)
+    })
 }
 
 pub(crate) fn checked_interrupt() -> Result<()> {

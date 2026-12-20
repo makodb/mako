@@ -35,6 +35,8 @@ pub struct Request {
     pub command: Document,
     pub reply: ReplyKind,
     pub more_to_come: bool,
+    /// OP_MSG exhaustAllowed permits chained getMore and hello responses.
+    pub exhaust_allowed: bool,
     /// Reply with CRC-32C when the client supplied a checksummed OP_MSG.
     pub checksum: bool,
     /// Compressed requests receive replies through the same compressor.
@@ -321,6 +323,7 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                 command,
                 reply: ReplyKind::Message,
                 more_to_come: flags & 2 != 0,
+                exhaust_allowed: flags & (1 << 16) != 0,
                 checksum: flags & 1 != 0,
                 compressor: None,
                 command_error,
@@ -386,6 +389,7 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                 command,
                 reply: ReplyKind::Legacy,
                 more_to_come: false,
+                exhaust_allowed: false,
                 checksum: false,
                 compressor: None,
                 command_error,
@@ -408,6 +412,7 @@ fn message_failure(id: i32, flags: u32, error: Error) -> Request {
         command: Document::new(),
         reply: ReplyKind::Message,
         more_to_come: flags & 2 != 0,
+        exhaust_allowed: false,
         checksum: flags & 1 != 0,
         compressor: None,
         command_error: Some(error),
@@ -422,6 +427,7 @@ fn legacy_failure(id: i32, opcode: &str) -> Request {
         command: Document::new(),
         reply: ReplyKind::LegacyFailure,
         more_to_come: false,
+        exhaust_allowed:false,
         checksum: false,
         compressor: None,
         command_error: Some(Error::new(5739101, "Location5739101", format!("{opcode} is no longer supported. The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal"))),
@@ -436,7 +442,7 @@ pub fn write_response(
     response_id: i32,
     body: &Document,
 ) -> io::Result<()> {
-    write_metered(writer, request, response_id, body).map(|_| ())
+    write_metered(writer, request, response_id, body, false).map(|_| ())
 }
 
 pub(crate) fn write_metered(
@@ -444,9 +450,10 @@ pub(crate) fn write_metered(
     request: &Request,
     response_id: i32,
     body: &Document,
-) -> io::Result<FrameSize> {
+    mut more: bool,
+) -> io::Result<(FrameSize, bool)> {
     if request.more_to_come {
-        return Ok(FrameSize::default());
+        return Ok((FrameSize::default(), false));
     }
     let legacy_error = if request.reply == ReplyKind::LegacyFailure {
         Some(bson::doc! {
@@ -467,6 +474,7 @@ pub(crate) fn write_metered(
     let checksum_bytes = if request.checksum { 4 } else { 0 };
     let mut length = 16 + extra + document.len() + checksum_bytes;
     if length > MAX_WIRE_BSON_BYTES {
+        more = false;
         let failure = Error::new(
             10334,
             "BSONObjectTooLarge",
@@ -494,7 +502,8 @@ pub(crate) fn write_metered(
         frame.extend_from_slice(&0i32.to_le_bytes());
         frame.extend_from_slice(&1i32.to_le_bytes());
     } else {
-        frame.extend_from_slice(&i32::from(request.checksum).to_le_bytes());
+        let flags = i32::from(request.checksum) | if more { 2 } else { 0 };
+        frame.extend_from_slice(&flags.to_le_bytes());
         frame.push(0);
     }
     frame.extend_from_slice(&document);
@@ -523,16 +532,22 @@ pub(crate) fn write_metered(
         envelope.push(algorithm as u8);
         envelope.extend_from_slice(&compressed);
         writer.write_all(&envelope)?;
-        Ok(FrameSize {
-            logical: frame.len(),
-            physical: envelope.len(),
-        })
+        Ok((
+            FrameSize {
+                logical: frame.len(),
+                physical: envelope.len(),
+            },
+            more,
+        ))
     } else {
         writer.write_all(&frame)?;
-        Ok(FrameSize {
-            logical: frame.len(),
-            physical: frame.len(),
-        })
+        Ok((
+            FrameSize {
+                logical: frame.len(),
+                physical: frame.len(),
+            },
+            more,
+        ))
     }
 }
 

@@ -760,6 +760,7 @@ dependencies = [
  "ring",
  "rquickjs",
  "rust-stemmers",
+ "rustix",
  "rustls",
  "s2rst",
  "sha2",

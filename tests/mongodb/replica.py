@@ -21,6 +21,7 @@ import replica_oplog
 import replica_changes
 import replica_concern
 import replica_election
+import exhaust_cases
 import retry_writes
 import transactions
 
@@ -280,6 +281,9 @@ def run(paths, binary, log, directory, node_script):
         results += replica_oplog.check(conn, address, reopened=True)
         results += replica_concern.check(conn, address, reopened=True)
         results += replica_concern.defaults(conn, address, reopened=True)
+        for handshake in ["hello", "isMaster"]:
+            results += exhaust_cases.monitor(address, handshake, replica=True)
+        results += exhaust_cases.election(address)
         results += replica_election.transitions(address, SET)
     return results, digest
 

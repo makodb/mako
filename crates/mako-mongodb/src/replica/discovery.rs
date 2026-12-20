@@ -7,61 +7,116 @@ fn date(ts: Timestamp) -> DateTime {
     DateTime::from_millis(i64::from(ts.time) * 1000)
 }
 
-fn awaitable(command: &Document, name: &str) -> Result<Option<(ObjectId, i64, Duration)>> {
-    let version = command.get("topologyVersion");
-    let wait = command.get("maxAwaitTimeMS");
-    let value = match (version, wait) {
-        (None, None) => return Ok(None),
-        (Some(value), _) => value,
-        _ => {
-            return Err(Error::new(
-                31368,
-                "Location31368",
-                "A request with 'maxAwaitTimeMS' must include a 'topologyVersion'",
-            ))
+fn awaitable(command: &Document) -> Result<Option<(ObjectId, i64, Duration)>> {
+    let mut version = None;
+    let mut wait = None;
+    for (field, v) in command {
+        if matches!(v, Bson::Null | Bson::Undefined) {
+            continue;
         }
-    };
-    let path = format!("{name}.topologyVersion");
-    let spec = value
-        .as_document()
-        .ok_or_else(|| wrong_type(&path, value, "object"))?;
-    for key in spec.keys() {
-        if key != "counter" && key != "processId" {
-            return Err(crate::ddl_request::unknown(&path, key));
+        match field.as_str() {
+            Some("topologyVersion") => {
+                let path = "hello.topologyVersion";
+                let doc = v
+                    .as_document()
+                    .ok_or_else(|| wrong_type(path, v, "object"))?;
+                let mut process = None;
+                let mut counter = None;
+                for (key, value) in doc {
+                    match (key.as_str(), value) {
+                        (Some("counter" | "processId"), Bson::Null | Bson::Undefined) => (),
+                        (Some("counter"), Bson::Int64(n)) => counter = Some(*n),
+                        (Some("processId"), Bson::ObjectId(id)) => process = Some(*id),
+                        (Some("counter"), _) => {
+                            return Err(wrong_type("hello.topologyVersion.counter", value, "long"))
+                        }
+                        (Some("processId"), _) => {
+                            return Err(wrong_type(
+                                "hello.topologyVersion.processId",
+                                value,
+                                "objectId",
+                            ))
+                        }
+                        _ => return Err(crate::ddl_request::unknown(path, key)),
+                    }
+                }
+                let counter = counter.ok_or_else(|| missing("hello.topologyVersion.counter"))?;
+                let process = process.ok_or_else(|| missing("hello.topologyVersion.processId"))?;
+                if counter < 0 {
+                    return Err(Error::new(
+                        31372,
+                        "Location31372",
+                        "topologyVersion must have a non-negative counter",
+                    ));
+                }
+                version = Some((process, counter));
+            }
+            Some("maxAwaitTimeMS") => {
+                let ms = crate::key::numeric_i64(v)?.ok_or_else(|| {
+                    crate::ddl_request::wrong_types(
+                        "hello.maxAwaitTimeMS",
+                        v,
+                        "long, int, decimal, double",
+                    )
+                })?;
+                let ms = u64::try_from(ms).map_err(|_| {
+                    Error::bad_value(format!(
+                        "BSON field 'maxAwaitTimeMS' value must be >= 0, actual value '{ms}'"
+                    ))
+                })?;
+                wait = Some(Duration::from_millis(ms.max(500)));
+            }
+            _ => (),
         }
     }
-    let process = match spec.get("processId") {
-        Some(Bson::ObjectId(id)) => *id,
-        Some(v) => return Err(wrong_type(&format!("{path}.processId"), v, "objectId")),
-        None => return Err(missing(&format!("{path}.processId"))),
-    };
-    let counter = match spec.get("counter") {
-        Some(Bson::Int64(n)) => *n,
-        Some(v) => return Err(wrong_type(&format!("{path}.counter"), v, "long")),
-        None => return Err(missing(&format!("{path}.counter"))),
-    };
-    if counter < 0 {
-        return Err(Error::new(
-            31372,
-            "Location31372",
-            "topologyVersion must have a non-negative counter",
-        ));
-    }
-    let Some(wait) = wait else {
-        return Err(Error::new(
+    match (version, wait) {
+        (None, None) => Ok(None),
+        (Some((p, n)), Some(d)) => Ok(Some((p, n, d))),
+        (Some(_), None) => Err(Error::new(
             31368,
             "Location31368",
             "A request with a 'topologyVersion' must include 'maxAwaitTimeMS'",
-        ));
-    };
-    let ms = crate::key::numeric_i64(wait)?
-        .ok_or_else(|| wrong_type(&format!("{name}.maxAwaitTimeMS"), wait, "long"))?;
-    let ms = u64::try_from(ms).map_err(|_| {
-        Error::bad_value(format!(
-            "BSON field 'maxAwaitTimeMS' value must be >= 0, actual value '{ms}'"
-        ))
-    })?;
-    Ok(Some((process, counter, Duration::from_millis(ms))))
+        )),
+        _ => Err(Error::new(
+            31368,
+            "Location31368",
+            "A request with 'maxAwaitTimeMS' must include a 'topologyVersion'",
+        )),
+    }
+}
+
+/// Standalone servers advertise a stable version for their listener lifetime.
+/// Monitoring clients can wait for it just as they do on a member.
+pub(crate) fn standalone(
+    process: ObjectId,
+    command: &Document,
+    name: &str,
+    reply: &mut Document,
+) -> Result<()> {
+    if let Some((requested, counter, wait)) = awaitable(command)? {
+        if requested == process {
+            if counter > 0 {
+                return Err(Error::new(51764,"Location51764",format!("Received a topology version with counter: {counter} which is greater than the server topology version counter: 0")));
+            }
+            let start = Instant::now();
+            while let Some(left) = wait.checked_sub(start.elapsed()) {
+                crate::operation::check_wait()?;
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
+        }
+    }
+    if !command.contains_key("helloOk") {
+        reply.remove("helloOk");
+    }
+    if name != "hello" {
+        reply.remove("isWritablePrimary");
+    }
+    reply.insert(
+        "topologyVersion",
+        doc! {"processId":process,"counter":0_i64},
+    );
+    reply.insert("localTime", DateTime::now());
+    Ok(())
 }
 
 impl Node {
@@ -71,7 +126,7 @@ impl Node {
 
     pub(crate) fn hello(&self, command: &Document, name: &str, reply: &mut Document) -> Result<()> {
         let mut state = self.lock()?;
-        if let Some((process, counter, wait)) = awaitable(command, name)? {
+        if let Some((process, counter, wait)) = awaitable(command)? {
             if self.process == process {
                 if counter > state.counter {
                     return Err(Error::new(31382,"Location31382",format!(
@@ -79,10 +134,10 @@ impl Node {
                 }
                 let start = Instant::now();
                 while counter == state.counter && start.elapsed() < wait {
-                    crate::session_cache::check_interrupt()?;
+                    crate::operation::check_wait()?;
                     let timeout = wait
                         .saturating_sub(start.elapsed())
-                        .min(Duration::from_millis(200));
+                        .min(Duration::from_millis(50));
                     state = self
                         .changed
                         .wait_timeout(state, timeout)
@@ -97,6 +152,7 @@ impl Node {
             reply.remove("helloOk");
         }
         reply.insert("topologyVersion", self.version(&state));
+        reply.insert("localTime", DateTime::now());
         let field = if name == "hello" {
             "isWritablePrimary"
         } else {

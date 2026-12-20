@@ -18,6 +18,7 @@ mod concern;
 mod config;
 mod defaults;
 mod discovery;
+pub(crate) use discovery::standalone as standalone_hello;
 mod election;
 use election::Role;
 pub(crate) mod metrics;
