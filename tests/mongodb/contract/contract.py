@@ -23,7 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
-from mongo80 import settings, statistics, usage
+from mongo80 import settings, statistics, tail, tail_client, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -272,6 +272,8 @@ def _suites():
             raise ValueError(f"uncited field type refinement {key}")
     catalog = catalog_histories()
     capped_wire = list(capped.histories())
+    tail_wire = list(tail.histories())
+    capped_wire.extend(tail_wire)
     capped_reopen = capped.recovery()
     catalog.extend(capped_wire)
     bulk = list(bulk_histories())
@@ -320,6 +322,8 @@ def _suites():
     meta_clients = list(stable_client.ordinary(metadata.clients()))
     diag_clients = [*stable_client.ordinary(diagnostics.clients()), *plan_clients, *meta_clients]
     clients.extend(diag_clients)
+    tail_clients = list(stable_client.ordinary(tail_client.histories()))
+    clients.extend(tail_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -332,7 +336,8 @@ def _suites():
             "diagnostics": diagnostic + diag_clients,
             "explain": explained + plan_clients,
             "metadata": meta + meta_clients,
-            "capped": capped_wire + [capped_reopen],
+            "capped": capped_wire + tail_clients + [capped_reopen],
+            "tail": tail_wire + tail_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

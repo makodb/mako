@@ -107,6 +107,12 @@ remains mandatory. Memory Mako passed 74 steps and durable Mako passed
 85 steps. Both returned 3 pending review. No implementation change
 was made from the independent failure.
 
+Spec `611aa2af5047d7aa` adds raw and C tailable cursor iteration.
+All 177 offline checks and source verification passed. The memory,
+durable and independent 8.0.38 runs each passed six tail histories
+with 118 steps, including three C cursor lifecycles. The contract
+has 406 mandatory rules, 45 partial C calls and 128 witnessed option paths.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

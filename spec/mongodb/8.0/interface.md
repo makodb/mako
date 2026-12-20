@@ -590,6 +590,27 @@ name with room for every document. Subsequent writes are independent.
 [Conversion](https://www.mongodb.com/docs/v8.0/reference/command/convertToCapped/)
 retains the namespace and recreates only the primary index.
 
+### Tailable cursors
+
+The [wire histories](mongo80/tail.py) follow a nonempty capped sequence
+with an initial match. Keep a scan position after the last examined
+record, including records that did not match. Return at most the batch
+bound. Subsequent inserts extend the sequence. An empty batch preserves
+the live handle, including after an [awaitData timeout](https://www.mongodb.com/docs/v8.0/reference/command/getMore/).
+After explicit close, further reads must fail. A tailable find on an
+ordinary collection fails. The examples exclude rollover at the cursor,
+multiple writers, a completely empty initial scan and timing guarantees.
+
+The [C histories](mongo80/tail_client.py) use public cursor calls and the
+[published liveness example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-cursor.c#L1618-L1655).
+Allocation is local. The first next sends find. Observe the ID before
+and after execution. On an empty continuation next returns false, there
+is no current document or error, and more remains true. After a new
+insert the same cursor returns that record. A setter changes the maximum
+wait only before iteration. Require maxTimeMS on waiting continuations
+with a positive configured wait and omit it on polling continuations.
+Destroying the cursor releases its original handle.
+
 ## Catalog and constraints
 
 Each [catalog history](mongo80/catalog_cases.py) owns one private database.

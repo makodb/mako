@@ -362,6 +362,7 @@ int main(int argc, char **argv) {
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     mongoc_client_session_t *session = NULL;
     mongoc_change_stream_t *stream = NULL;
+    mongoc_cursor_t *cursor = NULL;
     bool eof;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
@@ -372,7 +373,8 @@ int main(int argc, char **argv) {
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
-        if (!invoke_stream(client, &stream, req, &result)) {
+        if (!invoke_stream(client, &stream, req, &result) &&
+            !invoke_cursor(client, &cursor, req, &result)) {
             invoke(client, &session, req, &result);
         }
         monitor.events = NULL;
@@ -389,6 +391,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    mongoc_cursor_destroy(cursor);
     mongoc_change_stream_destroy(stream);
     mongoc_client_session_destroy(session);
     mongoc_client_destroy(client);
