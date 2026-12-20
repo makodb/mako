@@ -639,6 +639,21 @@ of allocated sizes within the same reply. For dbStats require the free
 space fields only when requested. Allocation and compression are local
 to the storage engine.
 
+The [range model](mongo80/range_size.py) selects documents strictly
+between two keys. No document equals a boundary. Use actual encoded bytes
+for an exact request, or collection-wide average bytes times the match
+count for an estimate. The [dataSize manual](https://www.mongodb.com/docs/v8.0/reference/command/dataSize/)
+leaves the output label unspecified. Bind the one top-level field with
+the correct initial byte count and require it to carry all subsequent
+precomputed counts. Missing indexes reject the range.
+
+The [database checksum model](mongo80/database_hash.py) works within
+one immutable catalog. Match each collection to its listCollections
+UUID and preserve each checksum for unchanged input. The [dbHash
+examples](https://www.mongodb.com/docs/v8.0/reference/command/dbHash/)
+constrain selection by name and the empty-input value. This profile
+does not compute the checksum algorithm or use another database's digest.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

@@ -287,6 +287,11 @@ libbson inside the same pinned C archive. All 140 offline checks passed.
 Each target passed eight diagnostic histories with 31 steps. There are
 333 mandatory rules, 40 partial commands and 98 witnessed options.
 
+Spec `6d3c8c8ed7b75622` adds dataSize range measurements and dbHash
+selection. All 142 offline checks passed. Each target passed ten
+diagnostic histories with 54 steps. There are 340 mandatory rules,
+42 partial commands and 104 witnessed options.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

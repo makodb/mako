@@ -71,6 +71,7 @@ class Kind(Enum):
     UUID = "16-byte BSON UUID"
     UUID4 = "BSON UUID version 4"
     DOCUMENT = "document"
+    CHECKSUM = "32 hexadecimal digits"
     UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
@@ -103,6 +104,8 @@ class Kind(Enum):
                     and (value.data[8] & 0xc0) == 0x80)
         if self is Kind.DOCUMENT:
             return type(value) is dict
+        if self is Kind.CHECKSUM:
+            return type(value) is str and len(value) == 32 and all(c in "0123456789abcdefABCDEF" for c in value)
         if self is Kind.LIVE_CURSOR:
             return type(value) is Long and value != 0
         if self is Kind.COUNTER:
@@ -195,6 +198,13 @@ class Total:
 class CommandList:
     """The manual specifies membership without fixing a result field name."""
     required: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ByteCount:
+    """Require a consistent top-level byte count across dataSize replies."""
+    field: Bind | Ref
+    count: int
 
 
 @dataclass(frozen=True)
@@ -312,6 +322,17 @@ def _match(pattern, value, env, path):
         if (Kind.NONNEGATIVE.accepts(patch) and type(value) is str and value.startswith(prefix)
                 and (len(value) == len(prefix) or not value[len(prefix)].isdigit())):
             return
+    elif type(pattern) is ByteCount:
+        _match(ok(), value, env, path)
+        if type(pattern.field) is Bind:
+            keys = [k for k, v in value.items() if k != "ok" and type(v) in (int, Long, float)
+                    and v == pattern.count]
+            if len(keys) != 1:
+                raise Violation(f"{path} expected one field reporting {pattern.count} bytes")
+            _match(pattern.field, keys[0], env, path)
+        key = resolve(Ref(pattern.field.name), env)
+        _match(Number(pattern.count), value.get(key), env, f"{path}.{key}")
+        return
     elif type(pattern) is CommandList:
         _match(ok(), value, env, path)
         for listing in value.values():
@@ -377,7 +398,7 @@ class SourceReview:
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains | OneOf | CommandList | None
+    expect: Contains | OneOf | CommandList | ByteCount | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False

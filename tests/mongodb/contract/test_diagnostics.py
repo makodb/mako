@@ -2,11 +2,56 @@ import unittest
 
 import contract
 from mongo80.diagnostics import diagnostic
+from mongo80.database_hash import DatabaseHash
+from mongo80.range_size import RangeSize
 from mongo80.statistics import database, measurements, octets, populate, sample
 from mongo80.terms import Bind, Elements, Kind, Long, Unsupported, Violation, check
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_data_size_field_must_report_exact_and_estimated_quantities(self):
+        m = RangeSize()
+        m.measure()
+        env = {}
+        reply = m.model.steps[-1].expect
+        for bad in ({"ok": 1, "measure": 3}, {"ok": 1, "x": 384, "y": 384}, {"ok": 0, "measure": 384}):
+            with self.assertRaises(Violation):
+                check(reply, bad, env)
+        check(reply, {"ok": 1, "measure": Long(384)}, env)
+        m.measure("v", 5, 25)
+        with self.assertRaises(Violation):
+            check(m.model.steps[-1].expect, {"ok": 1, "measure": 192}, env)
+        m.model.issue({"createIndexes": "items", "indexes": [{"name": "by_value", "key": {"v": 1}}]})
+        m.measure("v", 5, 25)
+        exact = m.model.steps[-1].expect
+        m.measure("v", 5, 25, True)
+        estimate = m.model.steps[-1].expect
+        check(exact, {"ok": 1, "measure": 192}, env)
+        check(estimate, {"ok": 1, "measure": 256}, env)
+        for bad in ({"ok": 1, "measure": 192}, {"ok": 1, "other": 256}):
+            with self.assertRaises(Violation):
+                check(estimate, bad, env)
+        with self.assertRaises(Unsupported):
+            m.measure("v", 10, 30)
+
+    def test_hash_selection_and_repeatability(self):
+        m = DatabaseHash()
+        m.measure()
+        first = m.steps[-1].expect.fields
+        m.measure(["base", "missing"])
+        selected = m.steps[-1].expect.fields
+        self.assertEqual(set(selected["uuids"]), {"base"})
+        self.assertEqual(selected["uuids"]["base"], m.identities["base"])
+        env = {}
+        check(first["collections"]["base"], "b" * 32, env)
+        with self.assertRaises(Violation):
+            check(selected["collections"], {"base": "a" * 32}, env)
+        m.measure(["catalog_hash.base"])
+        omitted = m.steps[-1].expect.fields
+        self.assertEqual(omitted["collections"], {})
+        with self.assertRaises(Violation):
+            check(omitted["md5"], "0" * 32, {})
+
     def test_flat_bson_size_counts_bytes_and_checks_scale(self):
         self.assertEqual(octets({}), 5)
         self.assertEqual(octets({"_id": 1}), 14)
