@@ -1,0 +1,185 @@
+"""Sequential interleaving of transactions on a single writable member."""
+
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
+
+from .histories import seed
+from .model import Model
+from .sessions import Sessions
+from .terms import Long, Number, Step, ok, require
+
+
+@dataclass
+class Pending:
+    number: Long
+    level: str | None
+    snapshot: dict | None = None
+    version: int = 0
+    written: set = field(default_factory=set)
+
+    def fields(self, session):
+        return {"lsid": {"id": session}, "txnNumber": self.number, "autocommit": False}
+
+
+class Transactions:
+    """One private snapshot per open transaction, acquired on its first statement."""
+
+    def __init__(self, name):
+        self.sessions = Sessions("txn_" + name)
+        self.name = "transactions-" + name
+        self.steps = self.sessions.model.steps
+        self.committed = {}
+        self.version = 0
+        self.numbers = {}
+        self.pending = {}
+        self.handles = 0
+
+    def session(self):
+        return self.sessions.start()
+
+    def begin(self, session, level=None):
+        require(session in self.sessions.active and session not in self.pending, "session already busy")
+        require(level in (None, "local", "majority", "snapshot"), "unsupported transaction read level")
+        self.numbers[session] = self.numbers.get(session, 0) + 1
+        self.pending[session] = Pending(Long(self.numbers[session]), level)
+
+    def issue(self, request, session=None):
+        cmd = next(iter(request))
+        write = cmd in ("insert", "update", "delete", "findAndModify")
+        require(write or cmd in ("find", "getMore", "aggregate"), "transaction CRUD only")
+        name = request["collection"] if cmd == "getMore" else request[cmd]
+        require(not {"writeConcern", "readConcern"}.intersection(request),
+                "concerns belong to the transaction")
+        tx = self.pending.get(session)
+        require(session is None or tx, "transaction not started")
+        source = self.committed
+        if tx:
+            if tx.snapshot is not None:
+                source = tx.snapshot
+            else:
+                require(cmd != "getMore" and not any(s.live for s in source.values()),
+                        "do not import an outside cursor into a transaction")
+            require(name in source, "use an existing collection")
+            require(not write or tx.snapshot is None or tx.version == self.version,
+                    "write on stale snapshot needs conflict semantics")
+        if write:
+            require(all(not t.written for t in self.pending.values() if t is not tx),
+                    "one writer at a time in this domain")
+        model = Model(self.name, name)
+        if name in source:
+            model.state = deepcopy(source[name])
+        model.state.handles = self.handles
+        handle = model.issue(request)
+        step = model.steps[0]
+        require(step.expect.fields["ok"] == Number(1) and "writeErrors" not in step.expect.fields,
+                "statement error requires an abort rule")
+        self.handles = model.state.handles
+        rules = list(step.rules)
+        if tx:
+            params = tx.fields(session)
+            if tx.snapshot is None:
+                tx.snapshot = deepcopy(self.committed)
+                tx.version = self.version
+                params["startTransaction"] = True
+                rules.append("txn.start")
+                if tx.level:
+                    params["readConcern"] = {"level": tx.level}
+                    rules.append("txn.read_level")
+            else:
+                rules.append("txn.continue")
+            if write:
+                tx.written.add(name)
+            else:
+                rules.append("txn.private")
+            tx.snapshot[name] = model.state
+            step = replace(step, request={**step.request, **params})
+        else:
+            self.committed[name] = model.state
+            if write:
+                self.version += 1
+            else:
+                rules.append("txn.outside")
+        self.steps.append(replace(step, rules=tuple(rules)))
+        return handle
+
+    def end(self, session, commit):
+        tx = self.pending.get(session)
+        require(tx and tx.snapshot is not None and type(commit) is bool, "no active server transaction")
+        require(not any(s.live for s in tx.snapshot.values()), "drain transaction cursors first")
+        if commit:
+            command, rule = "commitTransaction", "txn.commit"
+            if tx.written:
+                require(tx.version == self.version, "stale writer")
+                self.committed.update({name: tx.snapshot[name] for name in tx.written})
+                self.version += 1
+        else:
+            command, rule = "abortTransaction", "txn.abort"
+        request = {command: 1, **tx.fields(session), "writeConcern": {"w": "majority"}, "$db": "admin"}
+        self.steps.append(Step(("wire.frame", "wire.body", rule, "txn.write_level"), request, ok()))
+        del self.pending[session]
+
+    def finish(self):
+        require(not self.pending and not any(s.live for s in self.committed.values()), "unfinished work")
+        self.sessions.manage("endSessions", *self.numbers)
+        return replace(self.sessions.finish(), name=self.name)
+
+
+def read(c):
+    return {"find": c, "sort": {"_id": 1}}
+
+
+def histories():
+    for commit in (True, False):
+        m = Transactions("commit" if commit else "abort")
+        left, right = m.name + "_a", m.name + "_b"
+        m.issue({"insert": left, "documents": seed()})
+        m.issue({"insert": right, "documents": [{"_id": 1}, {"_id": 2}]})
+        s = m.session()
+        m.begin(s, "snapshot")
+        m.issue({"update": left, "updates": [{"q": {"_id": 1}, "u": {"$inc": {"v": 15}}}]}, s)
+        m.issue({"delete": left, "deletes": [{"q": {"_id": 2}, "limit": 1}]}, s)
+        m.issue({"insert": right, "documents": [{"_id": 3}]}, s)
+        m.issue({"findAndModify": right, "query": {"_id": 3},
+                 "update": {"$set": {"changed": True}}, "new": True}, s)
+        for name in (left, right):
+            m.issue(read(name), s)
+            m.issue(read(name))
+        m.end(s, commit)
+        for name in (left, right):
+            m.issue(read(name))
+        m.begin(s, "local")
+        m.issue({"insert": left, "documents": [{"_id": 9}]}, s)
+        m.end(s, not commit)
+        m.issue(read(left))
+        yield m.finish()
+
+    m = Transactions("isolation")
+    c = m.name
+    m.issue({"insert": c, "documents": [{"_id": 1}]})
+    a, b = m.session(), m.session()
+    m.begin(a)
+    m.begin(b)
+    m.issue({"insert": c, "documents": [{"_id": 2}]}, a)
+    m.issue(read(c), a)
+    m.issue(read(c), b)
+    m.issue(read(c))
+    m.end(a, True)
+    m.issue(read(c), b)
+    m.issue(read(c))
+    m.end(b, True)
+    m.issue(read(c))
+    yield m.finish()
+
+    m = Transactions("cursor")
+    c = m.name
+    m.issue({"insert": c, "documents": seed()})
+    s = m.session()
+    for cmd, level in (({**read(c), "batchSize": 2}, "majority"),
+                       ({"aggregate": c, "pipeline": [{"$sort": {"_id": -1}}],
+                         "cursor": {"batchSize": 2}}, "snapshot")):
+        m.begin(s, level)
+        handle = m.issue(cmd, s)
+        while handle:
+            handle = m.issue({"getMore": handle, "collection": c, "batchSize": 2}, s)
+        m.end(s, True)
+    yield m.finish()

@@ -137,9 +137,13 @@ histories. The 83 offline tests include UUID version and variant checks.
 The inventory now has partial witnesses for 32 commands and 17 C calls,
 leaving 126 non-removed command pages with no raw witness.
 
+Four transaction histories cover commit and rollback across two collections,
+interleaved snapshots, sequential transactions and cursor batches. Each
+target passed 64 steps including setup. All 87 offline tests passed.
+
 Open work includes replicated concerns, client retries, causal and snapshot
-reads, session ownership with authentication,
-transaction and change-stream state, security and replica or router profiles.
+reads, session ownership with authentication, transaction failures, change
+streams, security and deployments with multiple members or a router.
 
 ## 5. Release audit
 

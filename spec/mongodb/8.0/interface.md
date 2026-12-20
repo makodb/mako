@@ -81,6 +81,26 @@ across operations. Retryable writes are disabled for these histories.
 Enabling both snapshot and causal consistency or issuing an unacknowledged
 write in an explicit session fails before an application command is sent.
 
+## Transaction visibility
+
+The [transaction transition](mongo80/transactions.py) maintains committed
+collections and at most one pending transaction per session. Allocate
+an increasing int64 transaction number for each start. Take the private
+snapshot at the first statement. Only this request includes
+`startTransaction` and any transaction-level read concern. The session,
+number and `autocommit: false` remain fixed for every statement and
+cursor batch. Use a majority write concern on the terminal request.
+
+Each statement reads its private collection and updates the private
+state. [Commit](https://www.mongodb.com/docs/v8.0/reference/command/commitTransaction/)
+publishes every written collection together. [Abort](https://www.mongodb.com/docs/v8.0/reference/command/abortTransaction/)
+discards all changes. Outside reads use committed state. An overlapping
+read-only transaction retains its earlier snapshot, as exercised by the
+[C driver isolation examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/legacy/isolation.json#L122-L213).
+Ending an older read-only transaction cannot undo a newer commit.
+Restrict these histories to existing ordinary collections, drained
+cursors, one writer at a time and successful statements.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
