@@ -152,7 +152,7 @@ static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
-static bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
+bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     bson_t array = BSON_INITIALIZER;
     const bson_t *row;
     uint32_t count = 0;
@@ -291,7 +291,9 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     subdoc(req, "update", &update);
     bson_error_t error = {0};
     bool ok;
-    if (!strcmp(api, "mongoc_collection_find_with_opts")) {
+    if (invoke_catalog(client, coll, req, &opts, output, &error, &ok)) {
+        /* The catalog helper has already recorded its result. */
+    } else if (!strcmp(api, "mongoc_collection_find_with_opts")) {
         ok = drain(mongoc_collection_find_with_opts(coll, &filter, &opts, NULL), output, &error);
     } else if (!strcmp(api, "mongoc_collection_aggregate")) {
         bson_t pipeline;

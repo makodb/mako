@@ -770,6 +770,18 @@ data-bearing voter, cover `votingMembers`, `majority`, one and zero as
 commit quorum. Multi-node progress and voting failures are open. The
 authorization flags are tested only with access control disabled.
 
+The [C catalog model](mongo80/catalog_client.py) distinguishes three
+result types. The enumeration helpers expose cursors over the returned
+documents. An [absent collection](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_find_indexes_with_opts.rst#L41)
+produces an empty index cursor. The name helpers request `nameOnly`
+and return string vectors, including an empty vector on no match.
+[Collection existence](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_database_has_collection.rst#L30-L35)
+returns a boolean and clears the caller's previous error on success.
+Database listings use `admin`. Check the canonical index name helper
+locally with ordered int32 and int64 directions. A batch creation call
+uses supplied names or derives them from the keys and reports one
+command. Observe catalog membership after each drop.
+
 For scalar unique keys, compute the new key before publishing a write.
 Exclude the same document from the collision test. A sparse index skips
 missing fields. An explicit null is indexed. Visibility affects planning

@@ -219,6 +219,13 @@ Mako passed eight histories and 71 steps with a restart. The independent
 8.0.38 check passed eight histories and 71 steps. The ledger records
 185 witnessed option paths.
 
+Spec `fcc1cd51ceaafe4a` covers ten additional C functions for database,
+collection and index enumeration, presence, key naming, creation and
+removal. The index documents must omit the old `ns` field. The cursor
+still names the namespace. Memory passed ten histories and 83 steps.
+Durable Mako passed eleven and 97. The independent MongoDB 8.0.38
+check passed eleven and 97.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
@@ -542,6 +549,25 @@ omits seven recovery histories. The three separate source questions
 `api.required`, `diagnostic.host_scope` and `metadata.sparse` remain
 open. The mandatory capped collection exemption is preserved. These
 results leave the release gate open.
+
+### Full checkpoint at `fcc1cd51ceaafe4a`
+
+The [matrix](coverage.md) recorded 508 mandatory rules, 52 partially
+covered commands, 61 partial C entry points, 185 witnessed option paths
+and 81 operator pages with citations. All 226 offline tests passed and
+the inventory reproduced from 664 pinned documents and libmongoc 2.6.1.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 384/384 | 3,288/3,288 | 16.5 s | source review |
+| Mako durable | 392/392 | 3,360/3,360 | 17.2 s | source review |
+| MongoDB 8.0.38 source check | 391/392 | 3,359/3,360 | 43.2 s | failed `capped.exempt` |
+
+The memory profile omits eight recovery histories. Durations exclude
+compilation, downloads and offline checks. The four separate reviews
+`api.required`, `diagnostic.host_scope`, `metadata.sparse` and
+`merge.inert_accept` remain open. The mandatory capped exemption is
+still required even during review.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

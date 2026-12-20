@@ -236,14 +236,14 @@ class Catalog:
                 if "text" in index["key"].values():
                     # The internal key encoding of text indexes is outside this contract.
                     rules.add("catalog.text_list")
-                    rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}))
+                    rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}, ("ns",)))
                 else:
                     spec = deepcopy(index)
                     mode = spec.pop("collation", self.default_collation)
                     if mode and mode["locale"] != "simple":
                         spec["collation"] = Contains(mode)
                         rules.add("collation.metadata")
-                    rows.append(Contains(spec, () if index.get("hidden") else ("hidden",)))
+                    rows.append(Contains(spec, ("ns",) if index.get("hidden") else ("ns", "hidden")))
             rules.add("catalog.indexes")
             return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
         if name == "dropIndexes":
