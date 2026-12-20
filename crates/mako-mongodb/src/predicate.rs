@@ -184,15 +184,15 @@ impl Bits {
             (false, true) => "$bitsAnySet",
             (false, false) => "$bitsAnyClear",
         };
-        let positions: Vec<i64> = match &self.mask {
-            BitMask::Positions(values) => values.iter().map(|value| i64::from(*value)).collect(),
+        let positions: Vec<i32> = match &self.mask {
+            BitMask::Positions(values) => values.iter().map(|value| *value as i32).collect(),
             BitMask::Bytes(bytes) => bytes
                 .iter()
                 .enumerate()
                 .flat_map(|(index, byte)| {
                     (0..8)
                         .filter(move |bit| byte & (1 << bit) != 0)
-                        .map(move |bit| index as i64 * 8 + bit)
+                        .map(move |bit| index as i32 * 8 + bit)
                 })
                 .collect(),
         };

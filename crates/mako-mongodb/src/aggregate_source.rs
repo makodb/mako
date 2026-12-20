@@ -8,7 +8,7 @@ pub(super) enum LookupScan {
     Clustered(Box<crate::clustered::scan::Range>),
 }
 
-const SOURCE_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 enum CacheState {
@@ -124,7 +124,7 @@ impl SourceBatch {
 
     /// Return the source byte-budget charge. An empty-document source retains
     /// only a count, regardless of the number of documents represented.
-    fn push(&mut self, value: Value, materialized: bool) -> Result<usize> {
+    pub(super) fn push(&mut self, value: Value, materialized: bool) -> Result<usize> {
         match self {
             Self::Rows(rows) => {
                 let bytes = if materialized {

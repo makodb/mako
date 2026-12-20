@@ -209,4 +209,8 @@ impl Executor {
     pub(crate) fn sorted_winner_stats(&self, clustered: bool) -> Stats {
         self.candidates[0].sort_input(clustered)
     }
+
+    pub(crate) fn buffered_results(&self) -> u64 {
+        self.candidates[0].results.len() as u64
+    }
 }

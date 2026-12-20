@@ -182,6 +182,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with loo
 
 # Exchange GridFS streams and check legacy checksums and command discovery.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare gridfs_cases filemd5_cases node_discovery
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare node_all
 
 # At a checkpoint: native tests, formatting, Clippy, and build.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh native

@@ -4,11 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 
-from live_comparisons import compare, worker_count
+from live_comparisons import compare, node_driver, shared_node_drivers, worker_count
 from integration import (PARTITIONS, independent_suites, aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
                          coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
                          collection_stats_lifecycle, collection_stats_phases, database_stats,
@@ -174,6 +171,14 @@ from explain_lookup_cases import explain_lookup_cases
 from explain_expression_indexes_cases import explain_expression_indexes_cases
 from explain_native_lookup_cases import explain_native_lookup_cases
 from lookup_join_results_cases import lookup_join_results_cases
+from explain_bucket_stages_cases import explain_bucket_stages_cases
+from explain_redact_filters_cases import explain_redact_filters_cases
+from explain_densify_cases import explain_densify_cases
+from explain_index_predicates_cases import explain_index_predicates_cases
+from explain_windows_cases import explain_windows_cases
+from explain_fill_cases import explain_fill_cases
+from window_demand_cases import window_demand_cases
+from explain_cursor_batches_cases import explain_cursor_batches_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -220,13 +225,8 @@ from session_kill_cases import session_kill_commands, session_kill_cursors
 from session_listing_cases import session_listing_cases
 
 
-def node_driver(addresses, filename):
-    paths = json.loads((Path(os.environ["CARGO_TARGET_DIR"]) / "mongo-tools/paths.json").read_text())
-    with tempfile.TemporaryDirectory(dir=paths["node_project"]) as directory:
-        script = Path(directory) / filename
-        shutil.copyfile(Path(__file__).with_name(script.name), script)
-        subprocess.run([paths["node"], str(script), json.dumps(addresses)], check=True, timeout=90)
-    return 1
+def node_all(addresses, client):
+    return len(shared_node_drivers(addresses))
 
 
 def node_discovery(addresses, client):
@@ -431,6 +431,14 @@ SUITES = {suite.__name__: suite for suite in (
     explain_expression_indexes_cases,
     explain_native_lookup_cases,
     lookup_join_results_cases,
+    explain_bucket_stages_cases,
+    explain_redact_filters_cases,
+    explain_densify_cases,
+    explain_index_predicates_cases,
+    explain_windows_cases,
+    explain_fill_cases,
+    window_demand_cases,
+    explain_cursor_batches_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,
@@ -468,7 +476,7 @@ SUITES = {suite.__name__: suite for suite in (
     write_acknowledgment, write_controls, timestamp_write_cases, pipeline_update_cases,
     collection_validator_writes, index_unique_writes, index_partial_writes,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
-    list_commands_wire, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
+    list_commands_wire, node_all, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
     node_javascript,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,

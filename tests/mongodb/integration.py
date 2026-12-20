@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import selectors
-import shutil
 import socket
 import subprocess
 import tempfile
@@ -17,7 +16,7 @@ from bson import BSON, Binary, Code, DBRef, Decimal128, Int64, ObjectId, Regex, 
 from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
-from live_comparisons import compare, run_cases, worker_count
+from live_comparisons import compare, run_cases, shared_node_drivers, worker_count
 from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from explain_cases import explain_envelopes, explain_find, explain_wire
@@ -420,6 +419,14 @@ from explain_lookup_cases import explain_lookup_cases
 from explain_expression_indexes_cases import explain_expression_indexes_cases
 from explain_native_lookup_cases import explain_native_lookup_cases
 from lookup_join_results_cases import lookup_join_results_cases
+from explain_bucket_stages_cases import explain_bucket_stages_cases
+from explain_redact_filters_cases import explain_redact_filters_cases
+from explain_densify_cases import explain_densify_cases
+from explain_index_predicates_cases import explain_index_predicates_cases
+from explain_windows_cases import explain_windows_cases
+from explain_fill_cases import explain_fill_cases
+from window_demand_cases import window_demand_cases
+from explain_cursor_batches_cases import explain_cursor_batches_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1623,7 +1630,6 @@ def family_totals(counts):
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("integration tests require a container")
-    source = Path(__file__).resolve().parent
     target = Path(os.environ["CARGO_TARGET_DIR"])
     paths = json.loads((target / "mongo-tools/paths.json").read_text())
     results = target / "mongodb-results"
@@ -1845,6 +1851,14 @@ def main():
                     explain_expression_indexes_checks = explain_expression_indexes_cases(addresses, client)
                     explain_native_lookup_checks = explain_native_lookup_cases(addresses, client)
                     lookup_join_results_checks = lookup_join_results_cases(addresses, client)
+                    explain_bucket_stages_checks = explain_bucket_stages_cases(addresses, client)
+                    explain_redact_filters_checks = explain_redact_filters_cases(addresses, client)
+                    explain_densify_checks = explain_densify_cases(addresses, client)
+                    explain_index_predicates_checks = explain_index_predicates_cases(addresses, client)
+                    explain_windows_checks = explain_windows_cases(addresses, client)
+                    explain_fill_checks = explain_fill_cases(addresses, client)
+                    window_demand_checks = window_demand_cases(addresses, client)
+                    explain_cursor_batches_checks = explain_cursor_batches_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -1888,12 +1902,9 @@ def main():
                     totals = family_totals(counts)
                     totals["python_pipeline_update_cases"] += cold_clock
                     totals["python_index_hashed_cases"] += index_hashed_restart_count
-                    node_project = Path(paths["node_project"])
-                    drivers = sorted(path.name for path in source.glob("*driver.mjs"))
-                    for driver in drivers:
-                        shutil.copy2(source / driver, node_project / driver)
-                        subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
+                    drivers = shared_node_drivers(addresses)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
+                              "shared_node_drivers": drivers,
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
                               "python_boundary_scenarios": boundary_checks,
                               "python_numeric_identifiers": numeric_identifiers,
@@ -2055,6 +2066,14 @@ def main():
                               "python_explain_expression_indexes_cases": explain_expression_indexes_checks,
                               "python_explain_native_lookup_cases": explain_native_lookup_checks,
                               "python_lookup_join_results_cases": lookup_join_results_checks,
+                              "python_explain_bucket_stages_cases": explain_bucket_stages_checks,
+                              "python_explain_redact_filters_cases": explain_redact_filters_checks,
+                              "python_explain_densify_cases": explain_densify_checks,
+                              "python_explain_index_predicates_cases": explain_index_predicates_checks,
+                              "python_explain_windows_cases": explain_windows_checks,
+                              "python_explain_fill_cases": explain_fill_checks,
+                              "python_window_demand_cases": window_demand_checks,
+                              "python_explain_cursor_batches_cases": explain_cursor_batches_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

@@ -10,7 +10,7 @@ use crate::{
     expression::{compare_values, Context, Dependencies, Expression},
     expression_value::Value,
 };
-use bson::{doc, Bson};
+use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
 
 #[path = "aggregate_bucket_series.rs"]
@@ -22,6 +22,7 @@ pub(in crate::aggregate) struct BucketAuto {
     buckets: u64,
     specs: Vec<Spec>,
     series: Option<Series>,
+    granularity: Option<String>,
     sorted: Sorting,
     restore_order: bool,
     seen: u64,
@@ -96,13 +97,17 @@ impl BucketAuto {
             )
         })?;
         let (mut key, mut buckets, mut series) = (None, None, None);
+        let mut granularity = None;
         let mut specs = Vec::new();
         let mut restore_order = false;
         for (name, value) in fields {
             match name.as_str() {
                 Some("groupBy") => key = Some(group_by(value, context)?),
                 Some("buckets") => buckets = Some(count(value)?),
-                Some("granularity") => series = Some(Series::parse(value)?),
+                Some("granularity") => {
+                    series = Some(Series::parse(value)?);
+                    granularity = value.as_str().map(str::to_owned);
+                }
                 Some("output") => {
                     let output=value.as_document().ok_or_else(||Error::new(
                         40244,"Location40244",
@@ -157,6 +162,7 @@ impl BucketAuto {
             buckets,
             specs,
             series,
+            granularity,
             sorted,
             restore_order,
             seen: 0,
@@ -165,6 +171,23 @@ impl BucketAuto {
             pending: None,
             lower: None,
         })
+    }
+
+    pub fn describe(&self) -> Result<Document> {
+        let key = self
+            .key
+            .serialize_for_plan()?
+            .materialize(crate::expression::MAX_RESULT_BYTES)?;
+        let mut spec = doc! {"groupBy":key,"buckets":self.buckets as i32};
+        if let Some(name) = &self.granularity {
+            spec.insert("granularity", name);
+        }
+        let mut output = Document::new();
+        for item in &self.specs {
+            output.insert(&item.name, item.explain()?);
+        }
+        spec.insert("output", output);
+        Ok(doc! {"$bucketAuto":spec})
     }
 
     pub fn optimize(&mut self) -> Result<()> {

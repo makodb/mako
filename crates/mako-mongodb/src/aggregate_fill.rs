@@ -94,9 +94,16 @@ impl<'a> Options<'a> {
                 return Ok(None);
             }
             let mut compound = Document::new();
-            for (index, path) in fields.iter().enumerate() {
-                field_path(path)?;
-                compound.insert(format!("k{index}"), format!("${path}"));
+            for path in fields {
+                let parts = field_path(path)?;
+                let mut parent = &mut compound;
+                for part in &parts[..parts.len() - 1] {
+                    if !parent.get(part).is_some_and(|v| v.as_document().is_some()) {
+                        parent.insert(part, Document::new());
+                    }
+                    parent = parent.get_document_mut(part).unwrap();
+                }
+                parent.insert(parts.last().unwrap(), format!("${path}"));
             }
             return Ok(Some(Expression::parse(&Bson::Document(compound), context)?));
         }
@@ -174,7 +181,7 @@ pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Resu
     let partition = options.partition(context, !columns.is_empty())?;
     let mut stages = Vec::new();
     if !columns.is_empty() {
-        stages.push(window::build(partition, options.sort, columns, allow_disk)?);
+        stages.extend(window::build(partition, options.sort, columns, allow_disk)?);
     }
     if !assignments.is_empty() {
         let transform =

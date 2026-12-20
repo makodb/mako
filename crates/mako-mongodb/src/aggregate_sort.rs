@@ -225,6 +225,10 @@ impl Sorting {
         self.signature == other.signature
     }
 
+    pub(super) fn provides_order(&self, other: &Self) -> bool {
+        !self.has_metadata && !other.has_metadata && self.signature.starts_with(&other.signature)
+    }
+
     pub fn key(&self, row: &Value) -> Result<Vec<Value>> {
         let mut keys = self.key_from_row(row, false)?;
         if self.has_metadata {

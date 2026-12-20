@@ -41,6 +41,18 @@ impl Query {
         expression(&self.root.clone().normalize())
     }
 
+    /// Residual pipeline stages keep the input order of comparisons.
+    /// A comparison derived from $expr is shown before that expression.
+    pub(crate) fn explain_pipeline_match(&self) -> Result<Document> {
+        let mut doc = expression(&self.root)?;
+        if matches!(self.root, Expression::Computed(_)) {
+            if let Ok(terms) = doc.get_array_mut("$and") {
+                terms.reverse();
+            }
+        }
+        Ok(doc)
+    }
+
     pub fn explain_secondary_parsed(&self) -> Result<Document> {
         let mut root = self.root.clone().normalize();
         order_secondary_explain(&mut root, None);
@@ -418,6 +430,11 @@ fn order_secondary_explain(root: &mut Expression, indexed: Option<&[bson::FieldN
                 indexed,
             ),
             _ => Ordering::Equal,
+        }
+    }
+    if let Expression::Field(_, Condition::ElemValue(child)) = root {
+        if let Condition::And(terms) = child.as_mut() {
+            terms.sort_by_key(Condition::position_order);
         }
     }
     if let Expression::And(children) | Expression::Or(children) | Expression::Nor(children) = root {

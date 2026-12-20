@@ -10,7 +10,7 @@ use crate::{
     expression::{field_path, time_unit, Expression},
     key::numeric_integer,
 };
-use bson::{Bson, Document, FieldName};
+use bson::{doc, Bson, Document, FieldName};
 use std::cmp::Ordering;
 
 struct Range<'a> {
@@ -54,7 +54,7 @@ impl<'a> Range<'a> {
         })
     }
 
-    fn validate(self) -> Result<(Bounds, Step)> {
+    fn validate(&self) -> Result<(Bounds, Step)> {
         if compare(self.step, &Bson::Int32(0))? != Ordering::Greater {
             return Err(Error::new(
                 5733401,
@@ -257,7 +257,19 @@ pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<[Stage; 2]> {
     }
     sort.insert(FieldName::from(field), 1);
     let sort = Sorting::parse(&Bson::Document(sort), allow_disk)?;
+    // Date arithmetic uses an integer amount while explain preserves
+    // the BSON type of the requested step and the partition path order.
+    let mut description = doc! {"step":range.step.clone(),"bounds":range.bounds.clone()};
+    if let Some(unit) = range.unit {
+        description.insert("unit", Bson::from_string_bytes(unit.to_vec()));
+    }
+    let names = fields
+        .iter()
+        .map(|name| Bson::from_string_bytes(name.to_vec()))
+        .collect::<Vec<_>>();
+    let spec = doc! {"field":Bson::from_string_bytes(field.to_vec()),"partitionByFields":names,"range":description};
     let stage = Densify::new(
+        spec,
         path,
         (!fields.is_empty()).then_some(partition),
         bounds,

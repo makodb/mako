@@ -290,7 +290,36 @@ fn collect_condition(
                 collect_condition(child, values, hashed)?;
             }
         }
-        Condition::Not(child) => collect_condition(child, values, hashed)?,
+        Condition::Not(child) | Condition::ElemValue(child) => {
+            collect_condition(child, values, hashed)?
+        }
+        Condition::Types(types) if !hashed => {
+            // Ordered type prefixes expand to first or last complete BSON
+            // keys. The upper edge can be the next type's exclusive minimum.
+            for &(code, rank) in super::bounds::TYPE_RANKS {
+                if !types.matches_code(code) {
+                    continue;
+                }
+                for (offset, lower) in [(2, true), (3, false)] {
+                    if let Some((v, _)) =
+                        crate::secondary_type_bounds::type_edge((rank + offset) as u8, lower)
+                    {
+                        values.entry(crate::ordered_key::encode(&v)?).or_insert(v);
+                    }
+                }
+            }
+        }
+        Condition::Regex(regex) if !hashed => {
+            let literal = Bson::RegularExpression(regex.bson());
+            values
+                .entry(crate::ordered_key::encode(&literal)?)
+                .or_insert(literal);
+            for bytes in regex.index_strings() {
+                values
+                    .entry(crate::ordered_key::string_boundary(&bytes))
+                    .or_insert_with(|| Bson::from_string_bytes(bytes));
+            }
+        }
         Condition::Compare(_, value) if hashed => {
             let value = crate::expression::hashed_index_key(value)?;
             values

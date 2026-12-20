@@ -364,11 +364,18 @@ impl Cursor {
         if !self.plan_eof
             && self.trial.is_none()
             && self.merge.is_none()
-            && self.sort.is_some()
             && crate::aggregate::FindScan::supports(&request.command, &self.projection)
         {
             let index = self.index.as_ref().expect("resolved explain index");
-            if index.wildcard.is_none() && !index.spec.contains_key("partialFilterExpression") {
+            if index.wildcard.is_none()
+                && !index.spec.contains_key("partialFilterExpression")
+                && (self.sort.is_some()
+                    || (!self.reverse
+                        && self
+                            .query
+                            .secondary_key_check(&self.bounds, index)?
+                            .is_some()))
+            {
                 return crate::aggregate::FindScan {
                     query: &self.query,
                     projection: &self.projection,

@@ -9,6 +9,20 @@ use std::collections::{HashMap, HashSet};
 type Memo = HashMap<(usize, usize), Option<Value>>;
 
 impl Projection {
+    /// A generated assignment holds an already parsed expression. Parsing
+    /// its serialized form as projection syntax would split object fields.
+    pub(crate) fn assignment(name: &str, expression: Expression) -> Result<Self> {
+        let mut root = Node::default();
+        root.insert(&[name.into()], Action::Computed(expression))?;
+        Ok(Self {
+            root,
+            include: false,
+            set_alias: false,
+            positional: None,
+            metadata: Default::default(),
+        })
+    }
+
     /// Internal dependency projections already have normalized, nonoverlapping
     /// paths and must not add an implicit identifier dependency.
     pub fn from_dependencies(dependencies: Dependencies) -> Result<Self> {
@@ -20,6 +34,7 @@ impl Projection {
         Ok(Self {
             root,
             include: true,
+            set_alias: false,
             positional: None,
             metadata: Default::default(),
         })
@@ -33,7 +48,13 @@ impl Projection {
     /// stages. A dotted assignment still depends on its parent structure.
     pub(crate) fn assigned_fields(&self) -> impl Iterator<Item = &bson::FieldName> {
         self.root.children.iter().filter_map(|(name, node)| {
-            matches!(&node.action, Some(Action::Computed(_))).then_some(name)
+            match &node.action {
+                // An object assignment modifies the nested fields. Its
+                // parent may still be requested by a later path dependency.
+                Some(Action::Computed(Expression::Object { .. })) => None,
+                Some(Action::Computed(_)) => Some(name),
+                _ => None,
+            }
         })
     }
 
@@ -146,6 +167,7 @@ impl Projection {
         }
         Ok(Self {
             root: parser.root,
+            set_alias: false,
             include,
             positional: None,
             metadata: Default::default(),
@@ -177,6 +199,7 @@ impl Projection {
         Ok(Self {
             root,
             include: false,
+            set_alias: false,
             positional: None,
             metadata: Default::default(),
         })

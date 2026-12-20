@@ -271,6 +271,12 @@ impl MovingRanked {
         self.bytes = 0;
     }
 
+    pub fn discard_prefix(&mut self, count: usize) {
+        for entry in &mut self.entries {
+            entry.sequence -= count as u64;
+        }
+    }
+
     pub fn advance(
         &mut self,
         spec: &super::Spec,

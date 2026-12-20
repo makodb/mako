@@ -105,10 +105,11 @@ impl Transform {
                         )
                     }
                 })?;
-                Self::Project(
+                let mut projection =
                     Projection::parse_pipeline(document, name != "$project", context)
-                        .map_err(|error| error.with_projection_context(name))?,
-                )
+                        .map_err(|error| error.with_projection_context(name))?;
+                projection.set_alias = name == "$set";
+                Self::Project(projection)
             }
             "$unset" => {
                 let paths = match operand {

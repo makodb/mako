@@ -124,7 +124,11 @@
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
         "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites.",
         "Classic lookup explain measures selected foreign access, count scans, caching, bindings, coalesced unwind and absorbed matches. Nested statistics, partial index selection, complex cache lifetimes and exact work counters remain open.",
-        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy."
+        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy.",
+        "Explain covers selected redaction filters, sampling, bucket and densify rewrites. Nested reassociation, spill behavior, cancellation, larger samples and order guarantees for multi-partition ranges need additional coverage.",
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
+        "Explain shares the cursor batch policy for selected classic, native, distinct and competing paths. Remaining work includes metadata byte accounting, plan cache feedback, nested and sharded sources, compound native joins with trial winners, spill and interruption timing.",
+        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -851,7 +855,37 @@
         "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
         "tests/mongodb/explain_native_lookup_cases.py",
         "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
-        "tests/mongodb/lookup_join_results_cases.py"
+        "tests/mongodb/lookup_join_results_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "crates/mako-mongodb/src/query_redaction.rs",
+        "crates/mako-mongodb/src/predicate.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_redact_filters.hex",
+        "tests/mongodb/explain_redact_filters_cases.py",
+        "crates/mako-mongodb/src/aggregate_densify.rs",
+        "crates/mako-mongodb/src/aggregate_densify_spec.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_densify.hex",
+        "tests/mongodb/explain_densify_cases.py",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_explain.rs",
+        "crates/mako-mongodb/src/aggregate_window_average.rs",
+        "crates/mako-mongodb/src/aggregate_window_shift.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_windows.hex",
+        "tests/mongodb/explain_windows_cases.py",
+        "crates/mako-mongodb/src/aggregate_fill.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_fill.hex",
+        "tests/mongodb/explain_fill_cases.py",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1707,7 +1741,8 @@
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
         "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
-        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison."
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1944,7 +1979,11 @@
         "crates/mako-mongodb/src/query_secondary_assignments.rs",
         "crates/mako-mongodb/src/query_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
-        "tests/mongodb/explain_expression_indexes_cases.py"
+        "tests/mongodb/explain_expression_indexes_cases.py",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py"
       ]
     },
     "create": {
@@ -3535,7 +3574,39 @@
         "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
         "tests/mongodb/explain_native_lookup_cases.py",
         "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
-        "tests/mongodb/lookup_join_results_cases.py"
+        "tests/mongodb/lookup_join_results_cases.py",
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
+        "crates/mako-mongodb/src/expression_redact.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "crates/mako-mongodb/src/query_redaction.rs",
+        "crates/mako-mongodb/src/predicate.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_redact_filters.hex",
+        "tests/mongodb/explain_redact_filters_cases.py",
+        "crates/mako-mongodb/src/aggregate_densify.rs",
+        "crates/mako-mongodb/src/aggregate_densify_spec.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_densify.hex",
+        "tests/mongodb/explain_densify_cases.py",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_explain.rs",
+        "crates/mako-mongodb/src/aggregate_window_average.rs",
+        "crates/mako-mongodb/src/aggregate_window_shift.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_windows.hex",
+        "tests/mongodb/explain_windows_cases.py",
+        "crates/mako-mongodb/src/aggregate_fill.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_fill.hex",
+        "tests/mongodb/explain_fill_cases.py",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -3567,7 +3638,11 @@
         "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites.",
         "Classic lookup explain measures selected foreign access, count scans, caching, bindings, coalesced unwind and absorbed matches. Nested statistics, partial index selection, complex cache lifetimes and exact work counters remain open.",
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
-        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy."
+        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy.",
+        "Explain covers selected redaction filters, sampling, bucket and densify rewrites. Nested reassociation, spill behavior, cancellation, larger samples and order guarantees for multi-partition ranges need additional coverage.",
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
+        "Explain shares the cursor batch policy for selected classic, native, distinct and competing paths. Remaining work includes metadata byte accounting, plan cache feedback, nested and sharded sources, compound native joins with trial winners, spill and interruption timing.",
+        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills."
       ]
     },
     "filemd5": {
@@ -3635,7 +3710,8 @@
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
         "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
-        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison."
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4265,7 +4341,10 @@
         "crates/mako-mongodb/src/expression.rs",
         "crates/mako-mongodb/src/query_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
-        "tests/mongodb/explain_expression_indexes_cases.py"
+        "tests/mongodb/explain_expression_indexes_cases.py",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py"
       ]
     },
     "findAndModify": {
@@ -7467,7 +7546,18 @@
       ],
       "evidence": [
         "tests/mongodb/predicate_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_redaction.rs",
+        "crates/mako-mongodb/src/predicate.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_redact_filters.hex",
+        "tests/mongodb/explain_redact_filters_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$bitsAnyClear": {
@@ -7500,7 +7590,18 @@
         "complete BSON and parser error audit"
       ],
       "evidence": [
-        "tests/mongodb/query_cases.py"
+        "tests/mongodb/query_cases.py",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$eq": {
@@ -7732,7 +7833,18 @@
       ],
       "evidence": [
         "tests/mongodb/predicate_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$ne": {
@@ -7870,7 +7982,17 @@
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/regex.rs",
         "tests/mongodb/raw_bson_string_cases.py",
-        "tests/mongodb/raw_regex_observations.jsonl"
+        "tests/mongodb/raw_regex_observations.jsonl",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$options": {
@@ -7930,7 +8052,18 @@
       ],
       "evidence": [
         "tests/mongodb/predicate_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$where": {
@@ -11767,7 +11900,15 @@
         "tests/mongodb/lookup_trial_cursor_cases.py",
         "tests/mongodb/lookup_trial_stream_cases.py",
         "tests/mongodb/bucket_provenance.json",
-        "crates/mako-mongodb/src/aggregate_bucket.rs"
+        "crates/mako-mongodb/src/aggregate_bucket.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_redact.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ],
       "gaps": [
         "Full raw-BSON, validation/error-order, accumulator and expression auditing remains incomplete.",
@@ -11786,7 +11927,13 @@
         "crates/mako-mongodb/tests/fixtures/bucket_auto.hex",
         "tests/mongodb/bucket_auto_cases.py",
         "tests/mongodb/smoke.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_redact.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ],
       "gaps": [
         "Rounding uses double precision to select preferred numbers. Extreme exponents, nonfinite values, mixed numeric types and exact Decimal128 boundaries need further work.",
@@ -11953,7 +12100,12 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/densify.hex",
         "tests/mongodb/densify_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_densify.hex",
+        "tests/mongodb/explain_densify_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ],
       "gaps": [
         "Partition memory accounting is approximate. Runtime changes to server limits, sort spill boundaries and cancellation under load need coverage.",
@@ -12085,11 +12237,28 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/fill.hex",
         "tests/mongodb/fill_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_window_explain.rs",
+        "crates/mako-mongodb/src/aggregate_window_average.rs",
+        "crates/mako-mongodb/src/aggregate_window_shift.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_windows.hex",
+        "tests/mongodb/explain_windows_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/explain_fill.hex",
+        "tests/mongodb/explain_fill_cases.py"
       ],
       "gaps": [
         "Sorting can spill. Rows waiting for a linear interpolation endpoint are limited to a 100 MiB in-memory buffer.",
-        "Tie ordering across sort runs, nonfinite and extreme numeric values, array paths, conflicting outputs, nested variable binding, raw BSON, distributed execution and exact error timing still need broader coverage."
+        "Tie ordering across sort runs, nonfinite and extreme numeric values, array paths, conflicting outputs, nested variable binding, raw BSON, distributed execution and exact error timing still need broader coverage.",
+        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills."
       ]
     },
     "$geoNear": {
@@ -12267,7 +12436,9 @@
         "crates/mako-mongodb/src/explain.rs",
         "crates/mako-mongodb/src/identifier_index.rs",
         "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
-        "tests/mongodb/explain_native_lookup_cases.py"
+        "tests/mongodb/explain_native_lookup_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py"
       ]
     },
     "$indexStats": {
@@ -12336,7 +12507,16 @@
         "crates/mako-mongodb/src/aggregate_explain_trial.rs",
         "tests/mongodb/group_distinct_cases.py",
         "tests/mongodb/explain_group_distinct_cases.py",
-        "crates/mako-mongodb/src/explain/read_merge.rs"
+        "crates/mako-mongodb/src/explain/read_merge.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py"
       ]
     },
     "$listCatalog": {
@@ -12574,7 +12754,11 @@
         "tests/mongodb/explain_native_lookup_cases.py",
         "tests/mongodb/explain_groups_cases.py",
         "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
-        "tests/mongodb/lookup_join_results_cases.py"
+        "tests/mongodb/lookup_join_results_cases.py",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py"
       ],
       "gaps": [
         "Basic lookup has retained foreign snapshots, selected ordered/identifier scans and ordinary scans with foreign collection/index dependencies. Snapshot matching uses the ordinary matcher; hash-table execution, shared local-key matching, spilling and the physical storage threshold remain incomplete. Broader multikey/index-order/deadline audits, multiple-join extraction and outer selected-index retention after scan EOF remain open.",
@@ -12632,7 +12816,23 @@
         "crates/mako-mongodb/src/projection.rs",
         "crates/mako-mongodb/src/explain/read.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
-        "tests/mongodb/explain_point_projections_cases.py"
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_redaction.rs",
+        "crates/mako-mongodb/src/predicate.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_redact_filters.hex",
+        "tests/mongodb/explain_redact_filters_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/regex.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
+        "tests/mongodb/explain_index_predicates_cases.py"
       ]
     },
     "$merge": {
@@ -12858,12 +13058,27 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/redact.hex",
         "tests/mongodb/redact_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_redaction.rs",
+        "crates/mako-mongodb/src/predicate.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_redact_filters.hex",
+        "tests/mongodb/explain_redact_filters_cases.py"
       ],
       "gaps": [
         "Safe predicate movement across redaction, index selection, and explain.",
         "Remaining expressions, nonbinary collation, raw BSON and validation precedence.",
-        "Resource accounting for large computed inputs, cancellation and distributed execution."
+        "Resource accounting for large computed inputs, cancellation and distributed execution.",
+        "Verify additional expression and array match combinations, repeated and nested redaction, canonical predicate order and interactions with indexes."
       ]
     },
     "$replaceRoot": {
@@ -12960,7 +13175,13 @@
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
         "crates/mako-mongodb/src/aggregate_explain_stages.rs",
         "tests/mongodb/explain_documents_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_documents.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_documents.hex",
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_redact.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_bucket_stages.hex",
+        "tests/mongodb/explain_bucket_stages_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ],
       "gaps": [
         "First-stage random cursor optimization, complete randVal propagation, optimizer rewrites and explain.",
@@ -13085,7 +13306,19 @@
         "tests/mongodb/window_covariance_cases.py",
         "tests/mongodb/window_calculus_cases.py",
         "tests/mongodb/window_ranked_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_window_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_windows.hex",
+        "tests/mongodb/explain_windows_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ],
       "gaps": [
         "Ranked windows need broader coverage of metadata and nested arrays, initializer errors and exact tie order across spilled runs. Moving ranked selection can require linear work per output.",
@@ -13093,7 +13326,8 @@
         "Covariance and sliding sums and averages need broader coverage of extreme cancellation, decimal exponents, noncanonical numbers and transitions between finite and nonfinite pairs.",
         "Set iteration order is unspecified. Moving quantile ties, NaN removal, large cumulative percentiles and memory accounting need broader coverage.",
         "Range frames buffer each partition. Mixed-error timing, extreme date arithmetic, nonfinite offsets, sort metadata and nested sort paths need broader comparisons.",
-        "Partitions awaiting results have a 100 MiB buffer. Wide sliding windows can require quadratic work. Disk spilling for the window buffer, exact removable numeric state, tie ordering, nested variables, metadata, raw BSON and distributed execution need coverage."
+        "Partitions awaiting results have a 100 MiB buffer. Wide sliding windows can require quadratic work. Disk spilling for the window buffer, exact removable numeric state, tie ordering, nested variables, metadata, raw BSON and distributed execution need coverage.",
+        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills."
       ]
     },
     "$shardedDataDistribution": {
@@ -13147,7 +13381,16 @@
         "crates/mako-mongodb/src/aggregate_explain_trial.rs",
         "tests/mongodb/group_distinct_cases.py",
         "tests/mongodb/explain_group_distinct_cases.py",
-        "crates/mako-mongodb/src/explain/read_merge.rs"
+        "crates/mako-mongodb/src/explain/read_merge.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py"
       ]
     },
     "$sort": {
@@ -13198,7 +13441,17 @@
         "crates/mako-mongodb/src/projection.rs",
         "crates/mako-mongodb/src/explain/read.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
-        "tests/mongodb/explain_point_projections_cases.py"
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregate_densify.rs",
+        "crates/mako-mongodb/src/aggregate_densify_spec.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_densify.hex",
+        "tests/mongodb/explain_densify_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_cursor_batches.hex",
+        "tests/mongodb/explain_cursor_batches_cases.py"
       ]
     },
     "$sortByCount": {
@@ -13505,7 +13758,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$bottom": {
@@ -13530,7 +13791,14 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$bottomN": {
@@ -13555,7 +13823,14 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$count": {
@@ -13581,7 +13856,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$first": {
@@ -13623,7 +13906,14 @@
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "crates/mako-mongodb/src/aggregate_explain_slots.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_distinct.hex",
-        "tests/mongodb/explain_group_distinct_cases.py"
+        "tests/mongodb/explain_group_distinct_cases.py",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$firstN": {
@@ -13647,7 +13937,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$last": {
@@ -13689,7 +13987,14 @@
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "crates/mako-mongodb/src/aggregate_explain_slots.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_distinct.hex",
-        "tests/mongodb/explain_group_distinct_cases.py"
+        "tests/mongodb/explain_group_distinct_cases.py",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$lastN": {
@@ -13713,7 +14018,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$max": {
@@ -13739,7 +14052,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$maxN": {
@@ -13841,7 +14162,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$minN": {
@@ -13992,7 +14321,15 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$top": {
@@ -14017,7 +14354,14 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     },
     "$topN": {
@@ -14042,7 +14386,14 @@
         "crates/mako-mongodb/src/aggregate_accumulator_explain.rs",
         "crates/mako-mongodb/src/aggregate_group_explain.rs",
         "tests/mongodb/explain_group_stages_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_group_stages.hex",
+        "crates/mako-mongodb/src/aggregate_window.rs",
+        "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/window_demand.hex",
+        "tests/mongodb/window_demand_cases.py"
       ]
     }
   }

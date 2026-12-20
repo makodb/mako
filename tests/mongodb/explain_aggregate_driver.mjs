@@ -205,6 +205,54 @@ for (const address of JSON.parse(process.argv[2])) {
                     assert.equal(inner.inputStage.collectionScans, 2);
                 }
             }
+            const odd = {k: {$mod: [2, 1]}};
+            const oddKeys = await rows.find(odd, {projection: {_id: 0, k: 1}})
+                .explain('executionStats');
+            assert.equal(oddKeys.executionStats.totalDocsExamined, 0);
+            assert.equal(oddKeys.executionStats.totalKeysExamined, 24);
+            assert.equal(oddKeys.executionStats.nReturned, 12);
+            assert.deepEqual(oddKeys.queryPlanner.winningPlan.inputStage.filter, odd);
+            const redact = {$redact: {$cond: [{$eq: ['$k', 1]}, '$$PRUNE', '$$KEEP']}};
+            const safe = await rows.aggregate([redact, {$match: odd}]).explain('executionStats');
+            assert.equal(safe.stages[0].$cursor.executionStats.nReturned, 12);
+            assert.equal(safe.stages.at(-1).nReturned, 6);
+            const buckets = [redact, {$match: odd}, {$bucketAuto: {groupBy: '$_id', buckets: 2}}];
+            const bucketPlan = await rows.aggregate(buckets).explain('executionStats');
+            assert.equal(bucketPlan.stages.at(-1).$bucketAuto.buckets, 2);
+            assert.equal(bucketPlan.stages.at(-1).nReturned, 2);
+            const counts = await rows.aggregate(buckets, {batchSize: 1}).toArray();
+            assert.deepEqual(counts.map(item => item.count), [3, 3]);
+            const dense = [{$match: {_id: {$in: [1, 4]}}}, {$project: {_id: 0, t: '$_id'}},
+                {$densify: {field: 't', range: {step: 1, bounds: 'full'}}}];
+            const densePlan = await rows.aggregate(dense).explain('executionStats');
+            assert.equal(densePlan.stages.at(-1).$_internalDensify.field, 't');
+            assert.equal(densePlan.stages.at(-1).nReturned, 4);
+            assert.deepEqual(await rows.aggregate(dense, {batchSize: 1}).toArray(),
+                [1, 2, 3, 4].map(t => ({t})));
+            const window = {$setWindowFields: {
+                partitionBy: '$k', sortBy: {_id: 1},
+                output: {seq: {$documentNumber: {}}, sum: {$sum: '$_id', window: {documents: [-1, 'current']}}},
+            }};
+            const positions = await rows.aggregate([window, {$limit: 8}], {batchSize: 1}).toArray();
+            assert.deepEqual(positions.map(item => item.seq), [1, 2, 3, 4, 5, 6, 1, 2]);
+            assert.deepEqual(positions.map(item => item.sum), [0, 1, 3, 5, 7, 9, 6, 13]);
+            const ranked = await rows.aggregate([window, {$limit: 8}]).explain('executionStats');
+            const frame = ranked.stages[1];
+            assert.equal(ranked.stages[0].nReturned, 9);
+            assert.equal(frame.nReturned, 8);
+            assert.equal(frame.$_internalSetWindowFields.partitionBy, '$k');
+            assert.equal(frame.usedDisk, false);
+            assert.deepEqual(Object.keys(frame.maxFunctionMemoryUsageBytes).sort(), ['seq', 'sum']);
+            assert.ok(frame.maxTotalMemoryUsageBytes > 0);
+            const carry = {$fill: {sortBy: {_id: 1}, partitionByFields: ['k'],
+                output: {y: {method: 'locf'}}}};
+            if (strict) {
+                await assert.rejects(rows.aggregate([carry]).toArray(), {code: 323});
+            } else {
+                const firstOnly = {$set: {y: {$cond: [{$eq: [{$mod: ['$_id', 6]}, 0]}, '$_id', null]}}};
+                const filled = await rows.aggregate([firstOnly, carry], {batchSize: 2}).toArray();
+                assert.deepEqual(filled.map(item => item.y), filled.map(item => 6 * item.k));
+            }
             const exactly = await rows.aggregate([equals('events'), {$limit: 7},
                 {$project: {ids: '$hits._id'}}], {batchSize: 2}).toArray();
             assert.deepEqual(exactly.map(row => row.ids), Array.from({length: 7}, (_, i) =>

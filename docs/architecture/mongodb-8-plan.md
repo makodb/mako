@@ -3245,6 +3245,114 @@ It passed 231,568 comparisons in 199 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Redaction, bucketing, gap filling and key filters
+
+A match after [redaction](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/redact/) can supply a
+second predicate before the redaction. The original match stays in place.
+For example, an equality against a scalar can narrow the initial scan.
+A missing field can become a match after pruning, so null and negative
+tests cannot generally move. The rewrite checks nested logical clauses
+and element predicates, including numeric paths. It retains the three
+redaction variables in the plan and preserves constant expressions.
+
+The [automatic bucket](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/) stage reports its grouping
+expression, output and optional granularity. The [fixed bucket](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/)
+rewrite uses ordinary group and sort stages. A [zero-size sample](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/)
+does not demand a first batch. [Densification](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/)
+retains the typed step, bounds, partition paths and date unit. An output
+sort is redundant only if the earlier sort supplies its key prefix and
+no deferred partition can change the order.
+
+A scalar ordered index can apply a [type](https://www.mongodb.com/docs/v8.0/reference/operator/query/type/),
+[modulo](https://www.mongodb.com/docs/v8.0/reference/operator/query/mod/) or [regex](https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/)
+check to candidate keys before counting, skipping or fetching records.
+The explain executor now keeps examined keys, keys passing the predicate,
+and fetched records separate. It uses the same typed endpoints for
+compound seeks and displayed bounds. A tight anchored literal can
+dispense with a regex recheck. Multikey paths may need a document
+recheck instead. Because different numeric subtypes can share an
+ordered Mako key, reconstructing the typed value can still read a stored
+row even when the [logical plan](https://www.mongodb.com/docs/v8.0/reference/explain-results/) is covered.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_bucket_stages | 3,072 | `9fa0b85791508fc9e950a5abc21bea79df2e86f9573926a42fe323958adcfce1` |
+| explain_redact_filters | 1,284 | `31aa829a1654773994785312e21a76504c97e6e0674bdc197165a72991455893` |
+| explain_densify | 2,304 | `304fefa02831bc252477ede0ad54500dc0f71292977a51b52dfabaa3d412b511` |
+| explain_index_predicates | 1,600 | `e8061a8e8b2ecbe810265a9dcc603e7c50b1fe3d5c08df063db4ac2da90f5fa8` |
+
+MongoDB 8.0.38 emitted some disjunction branches in different orders
+between captures. The redaction tests still check those query results
+and errors. Remaining coverage includes compound Boolean expressions,
+sibling multikey fields, nonbinary collations, candidate trials, large
+regexes, spill behavior and cancellation. Binary SHA-256
+`ed6129606654e4a45f9e1f0621cbd7690e25a3cd70f59c9e5cf220024be3a5ec`
+passed 51,990 live checks in 22 suites. The in-memory run passed
+195,625 cases in 154 traces and 331 groups in 247.12 seconds.
+
+## Window demand, sorting and cursor batches
+
+[Window functions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/) and
+[fill operations](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/) now use the aggregation
+sort path. The partition fields precede the requested sort keys.
+This lets a matching index supply the order and makes a blocking sort
+eligible to spill. Expressions used as partition keys are computed in a
+temporary field and removed after the window. Explain preserves the
+projection aliases and describes the generated stages.
+
+The executor reads ahead until all outputs for a row are ready. A
+bounded document frame can return early. A range ending at zero must
+include ties, and reaching a new partition can complete the previous
+one. An unbounded following frame can require the entire partition.
+The next row stays buffered until the consumer requests it. This lets
+a limit or a full cursor batch return before an error in later input.
+Bounded document frames release expired history and rebase the positions
+in ranked accumulators. Range history remains subject to the memory
+limit. The tests check memory counter types, stage names, spill flags,
+returned counts and cursor boundaries. The byte estimates for function
+state and total memory depend on the executor.
+
+A residual pipeline can read a single row from a larger query batch.
+Explain now measures the scan that supplies those batches, including an
+initial 32 rows, doubling subsequent batches and a 4 MiB byte target.
+Candidate trials can already have buffered rows. Distinct scans,
+native joins and group results observe the downstream stop condition.
+The outer cursor resumes its own batch size after a native join. Group
+output needs actual fields even when its input is a count-only stream.
+Four older group and unwind cases caught that distinction in replay.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_windows | 4,176 | `0cc76d0ceefdb74d6487543e4d296c56064d3af128b1e7783da49026bb7eb105` |
+| explain_fill | 1,812 | `ff5698c31e67b2103f07037de47b743720781e26f561b3980033b641a1be51da` |
+| window_demand | 1,616 | `23b8d8a6baff317a7724d2e52215e12c80a6adc66beee396f6f8b62c8aba4ea5` |
+| explain_cursor_batches | 3,000 | `9d360391be210797b4410edc1a444fe91c3c51db30baf7362ab3594b067e1c76` |
+
+The in-memory adapter passed 206,229 checks in 158 traces and 352
+groups in 279.59 seconds. The incremental binary with SHA-256
+`4d5e9deae50ef246ed1ae4d6e4bc18780120f222ec3b6200276e91b972ee0653`
+passed 46,203 live checks in 29 suites. The four traces also passed
+after simplifying the pending-row check for Clippy. Remaining work
+includes very large or nonfinite bounds, partition field collisions,
+spilled window state, mixed-frame error timing, metadata sizes,
+combined native joins and trial winners, and sharded sources.
+
+The first parallel run on tree `6186bfe92efe73d7231a8be46e99a099c3bac442`
+completed the Python comparisons, then passed two addresses to a Node
+authorization client that expects one authenticated endpoint. The
+shared client list now excludes the two clients run by the dedicated
+authorization and TLS suites. The integration report records the
+filenames. Running `compare node_all` independently exercised all 106
+shared scripts against the same incremental binary in 120.62 seconds.
+
+Tree `60d4c592afb2e5741849df7d17524b7db927363a` passed formatting, strict
+Clippy and 874 native tests. The same snapshot produced binary SHA-256
+`baf553bcfd7699d89497dc4ee43aa387d99b7cfc724826ba827443fb008fa7b8`.
+It passed 255,925 comparisons in 219 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

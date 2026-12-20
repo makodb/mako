@@ -48,6 +48,12 @@ impl Redact {
         self.expression.uses_random()
     }
 
+    pub(crate) fn describe(&self) -> Result<Bson> {
+        self.expression
+            .serialize_for_plan()?
+            .materialize(super::MAX_RESULT_BYTES)
+    }
+
     pub(crate) fn apply(&self, root: &Value) -> Result<Option<Value>> {
         let constants = HashSet::new();
         let mut frame = Frame {

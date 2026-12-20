@@ -404,6 +404,13 @@ impl Expression {
 
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
+            // Redaction actions are scoped system variables. Retain their
+            // names through optimization, including in a folded $cond.
+            Self::BoundVariable(value, path)
+                if matches!(path.name.as_str(), Some("KEEP" | "PRUNE" | "DESCEND")) =>
+            {
+                Self::BoundVariable(value, path)
+            }
             Self::BoundVariable(value, _) => value.map(Self::Constant).unwrap_or(Self::Remove),
             Self::Let(function) => function.optimize(classic)?,
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),

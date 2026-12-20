@@ -20,7 +20,9 @@ impl SourcePlan {
         let mut sort = None;
         for stage in stages.iter() {
             match stage {
-                Stage::Match(_) if initial_match => (),
+                // Reorder combines adjacent source predicates. A second
+                // match inserted by redaction belongs to the pipeline.
+                Stage::Match(_) if end == 0 => (),
                 Stage::Sort(_) if initial_match => {
                     sort = Some(end);
                     initial_match = false;
@@ -161,6 +163,9 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
             }
             if let Stage::GraphLookup(graph) = stage {
                 assigned.insert(graph.output_path()[0].clone());
+            }
+            if let Stage::Window(window) = stage {
+                assigned.extend(window.assignments().cloned());
             }
             if let Stage::Lookup(join) = stage {
                 assigned.insert(join.output_path()[0].clone());

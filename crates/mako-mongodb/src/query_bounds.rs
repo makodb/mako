@@ -434,32 +434,34 @@ pub(super) fn secondary_index_condition(
         .transpose()
 }
 
+pub(super) const TYPE_RANKS: &[(u8, i32)] = &[
+    (255, -1),
+    (1, 10),
+    (2, 15),
+    (3, 20),
+    (5, 30),
+    (6, 0),
+    (7, 35),
+    (8, 40),
+    (9, 45),
+    (10, 5),
+    (11, 50),
+    (12, 55),
+    (13, 60),
+    (14, 15),
+    (15, 65),
+    (16, 10),
+    (17, 47),
+    (18, 10),
+    (19, 10),
+    (127, 127),
+];
+
 fn secondary_condition_inner(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
     match single(value) {
         Condition::Types(types) if !types.matches_code(4) => {
             let mut bounds = Bounds::empty();
-            for (code, rank) in [
-                (255, -1),
-                (1, 10),
-                (2, 15),
-                (3, 20),
-                (5, 30),
-                (6, 0),
-                (7, 35),
-                (8, 40),
-                (9, 45),
-                (10, 5),
-                (11, 50),
-                (12, 55),
-                (13, 60),
-                (14, 15),
-                (15, 65),
-                (16, 10),
-                (17, 47),
-                (18, 10),
-                (19, 10),
-                (127, 127),
-            ] {
+            for &(code, rank) in TYPE_RANKS {
                 if types.matches_code(code) {
                     let next = match code {
                         255 => Bounds::point(encode(&Bson::MinKey)?),
@@ -616,6 +618,55 @@ enum FilterKind {
 
 pub(super) fn count_condition_exact(value: &Condition) -> bool {
     condition_filter(value) == FilterKind::Exact
+}
+
+impl Query {
+    /// An ordered scan can check a single inexact scalar predicate on its
+    /// key. An empty check denotes tight regex bounds, including on arrays.
+    /// Other multikey predicates need a FETCH to recheck the whole record.
+    pub(crate) fn secondary_key_check(
+        &self,
+        plan: &crate::secondary_bounds::Plan,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<Option<bson::Document>> {
+        if index.wildcard.is_some()
+            || index.spec.contains_key("collation")
+            || !crate::collation::matches_index(&index.spec)
+        {
+            return Ok(None);
+        }
+        let mut node = &self.root;
+        while let Expression::And(children) = node {
+            let [only] = children.as_slice() else {
+                return Ok(None);
+            };
+            node = only;
+        }
+        let Expression::Field(path, condition) = node else {
+            return Ok(None);
+        };
+        let condition = single(condition);
+        if condition_filter(condition) != FilterKind::Key {
+            return Ok(None);
+        }
+        let name = path.join_names(".");
+        let Some(field) = plan.components.iter().find(|c| !c.hashed && c.name == name) else {
+            return Ok(None);
+        };
+        let Some(bounds) = secondary_condition(condition, index.dedup())? else {
+            return Ok(None);
+        };
+        if bounds.intersect(&field.logical) != field.logical {
+            return Ok(None);
+        }
+        if matches!(condition, Condition::Regex(regex) if regex.exact_prefix()) {
+            return Ok(Some(bson::Document::new()));
+        }
+        if index.dedup() {
+            return Ok(None);
+        }
+        self.explain_filter().map(Some)
+    }
 }
 
 fn condition_filter(value: &Condition) -> FilterKind {
@@ -983,10 +1034,7 @@ fn condition(value: &Condition) -> Result<Option<Bounds>> {
         Condition::Types(types) => {
             if types.matches_code(4) { return Ok(Some(Bounds::all())); }
             let mut bounds = Bounds::empty();
-            for (code, rank) in [(255, -1), (1, 10), (2, 15), (3, 20), (5, 30),
-                (6, 0), (7, 35), (8, 40), (9, 45), (10, 5), (11, 50), (12, 55),
-                (13, 60), (14, 15), (15, 65), (16, 10), (17, 47), (18, 10),
-                (19, 10), (127, 127)] {
+            for &(code, rank) in TYPE_RANKS {
                 if types.matches_code(code) { bounds = bounds.union(type_bounds(rank)); }
             }
             bounds

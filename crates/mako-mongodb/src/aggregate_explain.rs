@@ -106,13 +106,15 @@ impl Pipeline {
         let (db, name) = ns;
         let exists = tx.collection_scan_identity(db, name)?.is_some();
         if self.source_prefix.as_ref().is_some_and(|p| p.native_nested) {
-            // A regular cursor buffers the joined prefix separately.
-            // Explain owns the complete plan and can stream its rows
-            // directly to the remaining stages.
+            // The join pulls one input at a time. Its parent buffers
+            // complete output batches for the remaining pipeline stages.
             let mut prefix = *self.source_prefix.take().unwrap();
             prefix.stages.append(&mut self.stages);
             prefix.native_nested = false;
             prefix.native_query = false;
+            prefix.source_batch_count = self.source_batch_count;
+            prefix.source_batch = self.source_batch;
+            prefix.source_materialized = self.source_materialized;
             self = prefix;
         }
         if self.search.is_some() || self.source_prefix.is_some() {
@@ -210,18 +212,17 @@ impl Pipeline {
             if self.source_done {
                 stats.stopped = true;
             } else {
+                let mut bytes = 0;
                 plan.run(
                     tx,
                     ns,
                     &mut stats,
                     Some(&mut |tx, document| {
-                        if self.needs_input() {
-                            let value = group.distinct_row(Value::from_document(document)?)?;
-                            self.feed_explain(Some(value), Some((tx, ns.0)))?;
-                        }
-                        Ok(())
+                        let value = group.distinct_row(Value::from_document(document)?)?;
+                        self.cursor_row(&mut bytes, Some(value), Some((tx, ns.0)))
                     }),
                 )?;
+                self.flush_cursor(Some((tx, ns.0)))?;
             }
             self.feed_explain(None, Some((tx, ns.0)))?;
             stats.ms = start.elapsed().as_millis() as u64;
@@ -595,7 +596,7 @@ impl Plan {
     ) -> Document {
         if request.verbosity != Verbosity::QueryPlanner {
             let mut metrics = Metrics::default();
-            let failure = self.run(tx, ns, &mut metrics, false, |_, _| Ok(())).err();
+            let failure = self.run(tx, ns, &mut metrics, false, |_, _| Ok(true)).err();
             if failure.is_some() {
                 metrics.failed = true;
                 metrics.read.stopped = true;
@@ -616,7 +617,7 @@ impl Plan {
         ns: (&str, &str),
         metrics: &mut Metrics,
         nested: bool,
-        mut output: impl FnMut(Option<&mut DocumentTransaction<'_>>, Option<Value>) -> Result<()>,
+        mut output: impl FnMut(Option<&mut DocumentTransaction<'_>>, Option<Value>) -> Result<bool>,
     ) -> Result<()> {
         if self.limit == Some(0) && !matches!(self.access, Access::Empty) {
             metrics.read.stopped = true;
@@ -635,7 +636,7 @@ impl Plan {
                     skip -= 1;
                     return Ok(true);
                 }
-                output(
+                let more = output(
                     storage,
                     if before {
                         row
@@ -644,7 +645,10 @@ impl Plan {
                     },
                 )?;
                 metrics.returned += 1;
-                Ok(self.limit != Some(metrics.returned))
+                if !more {
+                    metrics.trial_eof = Some(false);
+                }
+                Ok(more && self.limit != Some(metrics.returned))
             };
         self.source.visit_from(
             tx,

@@ -28,15 +28,21 @@ impl Winner {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         metrics: &mut Metrics,
-        mut output: impl FnMut(&mut DocumentTransaction<'_>, Value) -> Result<()>,
+        mut output: impl FnMut(&mut DocumentTransaction<'_>, Value) -> Result<bool>,
     ) -> Result<()> {
         let start = Instant::now();
         let trace = Execution::new();
         let Runs { indexes, executor } = &mut self.runs;
         let result = (|| {
             while let Some(row) = executor.next_across(tx, indexes)? {
-                output(tx, row)?;
+                let more = output(tx, row)?;
                 metrics.returned += 1;
+                if !more {
+                    // The trial has already produced its buffered results,
+                    // even if a downstream limit now closes the cursor.
+                    metrics.returned += executor.buffered_results();
+                    break;
+                }
             }
             Ok(())
         })();
@@ -347,12 +353,13 @@ impl Pipeline {
             // An empty consumer can leave the cursor unopened. Once it
             // requests a batch, count reads even past a downstream limit.
             if !residual || !self.source_done {
+                let mut bytes = 0;
                 failure = winner
                     .drain(tx, &mut final_run, |tx, row| {
-                        if residual && self.needs_input() {
-                            self.feed_explain(Some(row), Some((tx, ns.0)))?;
+                        if residual {
+                            return self.cursor_row(&mut bytes, Some(row), Some((tx, ns.0)));
                         }
-                        Ok(())
+                        Ok(true)
                     })
                     .err();
             }
@@ -371,6 +378,7 @@ impl Pipeline {
                 if let Some(error) = failure {
                     return Err(error);
                 }
+                self.flush_cursor(Some((tx, ns.0)))?;
                 self.feed_explain(None, Some((tx, ns.0)))?;
             }
             self.finish_descriptions(&mut descriptions, request, Some((tx, ns.0)))?;

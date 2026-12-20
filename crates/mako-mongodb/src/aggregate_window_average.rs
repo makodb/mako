@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 pub(super) struct Average {
     pub(super) input: Expression,
     pub(super) state: MovingAverage,
+    pub(super) smoothing: Bson,
 }
 
 const SHAPE: &str = concat!(
@@ -91,16 +92,21 @@ impl Average {
             return Err(invalid("$expMovingAvg requires an explicit 'sortBy'"));
         }
         let input = Expression::parse(input, context)?;
-        let state = if let Some(n) = options.get("N") {
-            MovingAverage::from_period(period(n)?)
+        let (state, smoothing) = if let Some(n) = options.get("N") {
+            let n = period(n)?;
+            (MovingAverage::from_period(n), Bson::Int64(n))
         } else if let Some(a) = options.get("alpha") {
-            alpha(a)?
+            (alpha(a)?, Bson::Decimal128(cast_decimal(a)))
         } else {
             return Err(invalid(format!(
                 "Got unrecognized field in $expMovingAvg{SHAPE}"
             )));
         };
-        Ok(Self { input, state })
+        Ok(Self {
+            input,
+            state,
+            smoothing,
+        })
     }
 
     pub(super) fn push(&mut self, row: &Value) -> Result<Value> {

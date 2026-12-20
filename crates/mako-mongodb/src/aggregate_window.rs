@@ -7,9 +7,11 @@ use crate::{
     error::{Error, Result},
     expression::{compare_values, field_path, Context, Dependencies, Expression},
     expression_value::Value,
+    pipeline_stage::Transform,
+    projection::Projection,
     session_cache::check_interrupt,
 };
-use bson::{Bson, Document, FieldName};
+use bson::{Bson, Document, FieldName, FieldPath};
 use std::{cmp::Ordering, collections::VecDeque};
 
 #[path = "aggregate_window_shift.rs"]
@@ -17,6 +19,9 @@ mod shift;
 
 #[path = "aggregate_window_average.rs"]
 mod average;
+
+#[path = "aggregate_window_explain.rs"]
+mod explain;
 
 pub(super) struct Column {
     path: Vec<FieldName>,
@@ -41,14 +46,15 @@ pub(super) struct Window {
     ranks: Option<Ranks>,
     partition: Option<Expression>,
     keys: Option<Sorting>,
-    sorted: Option<Sorting>,
+    buffered: Option<Value>,
+    closed: bool,
     columns: Vec<Column>,
     position: Option<Expression>,
     active: Option<Value>,
     previous: Option<Bson>,
     pending: VecDeque<Pending>,
     bytes: usize,
-    draining: bool,
+    metrics: Option<Box<explain::Metrics>>,
 }
 
 #[derive(Clone, Copy)]
@@ -227,7 +233,7 @@ impl Column {
     }
 }
 
-pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Stage> {
+pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Vec<Stage>> {
     let spec = operand.as_document().ok_or_else(|| {
         Error::new(
             9,
@@ -272,7 +278,7 @@ pub(super) fn build(
     sort: Option<&Document>,
     columns: Vec<Column>,
     allow_disk: bool,
-) -> Result<Stage> {
+) -> Result<Vec<Stage>> {
     let ranks = columns
         .iter()
         .any(|c| matches!(c.input, Function::Rank(_)))
@@ -283,23 +289,48 @@ pub(super) fn build(
         return Err(Error::new(605001,"Location605001","$linearFill must be specified with a top level sortBy expression with exactly one element"));
     }
     let keys = by.map(Sorting::accumulator_pattern).transpose()?;
-    // Sort on evaluated keys. Private names describe the sort directions
-    // only and never become fields on a user document.
+    // Share ordinary sort planning, including a matching index, disk spill,
+    // and sort elimination. A computed partition expression is evaluated once
+    // per row and its temporary field is removed after the window.
+    const TEMP: &str = "__internal_setWindowFields_partition_key";
+    let mut stages = Vec::new();
     let mut pattern = Document::new();
-    if partition.is_some() {
-        pattern.insert("partition", 1);
-    }
+    let mut computed = false;
+    let partition = match partition.map(Expression::optimize).transpose()? {
+        None | Some(Expression::Constant(_)) => None,
+        Some(Expression::Field(path)) => {
+            if path.parts.is_empty() {
+                return Err(Error::new(
+                    16409,
+                    "Location16409",
+                    "FieldPath::tail() called on single element path",
+                ));
+            }
+            pattern.insert(path.parts.join_names("."), 1);
+            Some(Expression::Field(path))
+        }
+        Some(expression) => {
+            computed = true;
+            let projection = Projection::assignment(TEMP, expression)?;
+            stages.push(Stage::Transform(Box::new(Transform::Project(projection))));
+            pattern.insert(TEMP, 1);
+            Some(Expression::field(vec![TEMP.into()]))
+        }
+    };
     if let Some(keys) = &keys {
         keys.validate()?;
-        for (i, asc) in keys.directions().enumerate() {
-            pattern.insert(format!("k{i}"), if asc { 1 } else { -1 });
+        for (path, value) in keys.diagnostic_pattern() {
+            if !pattern.contains_key(&path) {
+                pattern.insert(path, value);
+            }
         }
     }
-    let sorted = if pattern.is_empty() {
-        None
-    } else {
-        Some(Sorting::parse(&Bson::Document(pattern), allow_disk)?)
-    };
+    if !pattern.is_empty() {
+        stages.push(Stage::Sort(Box::new(Sorting::parse(
+            &Bson::Document(pattern),
+            allow_disk,
+        )?)));
+    }
     let position = if linear {
         let name = by.unwrap().keys().next().unwrap();
         Some(Expression::field(field_path(name)?))
@@ -314,7 +345,7 @@ pub(super) fn build(
         })
         .max()
         .unwrap_or(0);
-    Ok(Stage::Window(Box::new(Window {
+    stages.push(Stage::Window(Box::new(Window {
         range_columns: columns
             .iter()
             .enumerate()
@@ -329,15 +360,21 @@ pub(super) fn build(
         ranks,
         partition,
         keys,
-        sorted,
+        buffered: None,
+        closed: false,
         columns,
         position,
         active: None,
         previous: None,
         pending: VecDeque::new(),
         bytes: 0,
-        draining: false,
-    })))
+        metrics: None,
+    })));
+    if computed {
+        let drop = Projection::parse_unset(&[TEMP])?;
+        stages.push(Stage::Transform(Box::new(Transform::Project(drop))));
+    }
+    Ok(stages)
 }
 pub(super) fn kind(value: &Value) -> &'static str {
     if let Some(scalar) = value.scalar() {
@@ -404,12 +441,15 @@ impl Column {
 
 impl Window {
     pub fn dependencies(&mut self, deps: &mut Dependencies) {
-        deps.whole = true;
+        // The pipeline's dependency pass retains the whole row unless
+        // a later projection, group or count limits what escapes.
         if let Some(partition) = &mut self.partition {
             partition.dependencies(deps);
         }
         for column in &mut self.columns {
-            if let Some(expr) = column.expression() {
+            if let Function::Accumulator(frame) = &mut column.input {
+                frame.dependencies(deps);
+            } else if let Some(expr) = column.expression() {
                 expr.dependencies(deps);
             }
         }
@@ -419,9 +459,6 @@ impl Window {
     }
 
     pub fn optimize(&mut self) -> Result<()> {
-        if let Some(partition) = self.partition.take() {
-            self.partition = Some(partition.optimize()?);
-        }
         for column in &mut self.columns {
             if let Some(expr) = column.expression() {
                 *expr = std::mem::replace(expr, Expression::Remove).optimize()?;
@@ -430,12 +467,33 @@ impl Window {
         Ok(())
     }
 
+    pub(super) fn assignments(&self) -> impl Iterator<Item = &FieldName> {
+        self.columns
+            .iter()
+            .filter(|c| c.path.len() == 1)
+            .map(|c| &c.path[0])
+    }
+
+    pub(super) fn preserves(&self, sort: &Sorting) -> bool {
+        sort.paths().all(|key| {
+            self.columns
+                .iter()
+                .all(|c| !key.starts_with(&c.path) && !c.path.starts_with(key))
+        })
+    }
+
     pub fn push(&mut self, row: Value) -> Result<Option<Value>> {
-        let Some(sort) = &mut self.sorted else {
-            self.accept(row, Bson::Null)?;
-            return Ok(self.pop_ready());
-        };
-        let mut key = Vec::new();
+        check_interrupt()?;
+        // Advancing the input cursor can read a row without evaluating its
+        // functions. Defer that work until the consumer asks for the row.
+        if !self.closed
+            && self.pending.len() == 1
+            && self.pending[0].waits == 0
+            && self.frames_ready(1)?
+        {
+            self.buffered = Some(row);
+            return self.next();
+        }
         if let Some(partition) = &self.partition {
             let value = partition.evaluate(&row, None)?.unwrap_or_else(Value::null);
             if kind(&value) == "array" {
@@ -445,30 +503,74 @@ impl Window {
                     "An expression used to partition cannot evaluate to value of type array",
                 ));
             }
-            key.push(value);
+            if let Some(active) = &self.active {
+                if compare_values(active, &value)? != Ordering::Equal {
+                    self.end_partition()?;
+                    // Drain completed frames before evaluating the next row.
+                    // Its expressions may fail on a later getMore.
+                    if !self.pending.is_empty() || self.pending_error.is_some() {
+                        self.buffered = Some(row);
+                        return self.next();
+                    }
+                }
+            }
+            self.active = Some(value);
         }
-        if let Some(by) = &self.keys {
-            key.extend(by.key(&row)?);
+        self.closed = false;
+        if let Some(ranks) = &mut self.ranks {
+            let keys = self.keys.as_ref().expect("rank sort").key(&row)?;
+            ranks.advance(&keys[0])?;
         }
-        sort.push_keyed(row, key)?;
-        Ok(None)
+        let position = if let Some(expression) = &self.position {
+            // Key extraction can turn an array into its minimum or maximum.
+            // Interpolation checks the original field, including missing.
+            let x = expression
+                .evaluate(&row, None)?
+                .unwrap_or_else(Value::missing);
+            let Some(scalar) = x
+                .scalar()
+                .filter(|v| numeric(v) || matches!(v, Bson::DateTime(_)))
+            else {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "Value of the sortBy field must be numeric or a date, but found {}",
+                        kind(&x)
+                    ),
+                ));
+            };
+            if let Some(previous) = &self.previous {
+                if crate::compare::compare(previous, scalar)? == Ordering::Equal {
+                    return Err(Error::new(
+                        6050106,
+                        "Location6050106",
+                        "There can be no repeated values in the sort field in the same partition",
+                    ));
+                }
+                if matches!(previous, Bson::DateTime(_)) != matches!(scalar, Bson::DateTime(_)) {
+                    return Err(Error::new(
+                        14,
+                        "TypeMismatch",
+                        format!("Conflicting sort value types, previously received type {}, but found {}",bson_type_name(previous),bson_type_name(scalar)),
+                    ));
+                }
+            }
+            self.previous = Some(scalar.clone());
+            scalar.clone()
+        } else {
+            Bson::Null
+        };
+        self.accept(row, position)?;
+        self.next()
     }
 
     pub fn finish(&mut self) -> Result<()> {
-        if let Some(sort) = &mut self.sorted {
-            sort.finish()?;
-            self.draining = true;
-        } else {
-            self.end_partition()?;
-        }
-        Ok(())
+        self.end_partition()
     }
 
     pub fn clear(&mut self) {
-        if let Some(sort) = &mut self.sorted {
-            sort.clear();
-        }
-        self.draining = false;
+        self.buffered = None;
         self.pending.clear();
         self.range_keys = Vec::new();
         self.pending_error = None;
@@ -482,6 +584,7 @@ impl Window {
     }
 
     fn end_partition(&mut self) -> Result<()> {
+        self.closed = true;
         self.history.clear();
         // An open gap at the end of a partition retains the null placeholders.
         for waiting in &mut self.pending {
@@ -520,102 +623,80 @@ impl Window {
         if let Some((index, error)) = failure {
             self.pending.truncate(index);
             self.pending_error = Some(error);
-            self.draining = false;
         }
         self.range_keys = Vec::new();
         self.previous = None;
         self.active = None;
+        self.track_memory();
         if let Some(ranks) = &mut self.ranks {
             *ranks = Ranks::default();
         }
         Ok(())
     }
 
-    fn pop_ready(&mut self) -> Option<Value> {
-        if self.pending.front()?.waits != 0 {
-            return None;
+    fn retained_bytes(&self) -> usize {
+        let keys = std::mem::size_of_val(self.range_keys.as_slice());
+        let buffer = self
+            .bytes
+            .saturating_add(keys)
+            .saturating_add(self.history.bytes);
+        self.columns
+            .iter()
+            .fold(buffer, |total, column| match &column.input {
+                Function::Accumulator(frame) => total.saturating_add(frame.retained()),
+                _ => total,
+            })
+    }
+
+    fn frames_ready(&self, pending: usize) -> Result<bool> {
+        for column in &self.columns {
+            if let Function::Accumulator(frame) = &column.input {
+                if !frame.ready(pending, &self.range_keys)? {
+                    return Ok(false);
+                }
+            }
         }
-        let waiting = self.pending.pop_front().unwrap();
-        self.bytes -= waiting.bytes;
-        Some(waiting.row)
+        Ok(true)
     }
 
     pub fn next(&mut self) -> Result<Option<Value>> {
-        loop {
-            check_interrupt()?;
-            if let Some(row) = self.pop_ready() {
-                return Ok(Some(row));
-            }
+        if self.pending.front().is_none_or(|row| row.waits != 0) {
             if let Some(error) = self.pending_error.take() {
                 return Err(error);
             }
-            if !self.draining {
+            if let Some(row) = self.buffered.take() {
+                return self.push(row);
+            }
+            return Ok(None);
+        }
+        let pending = self.pending.len();
+        if !self.closed {
+            // The reference advances its partition iterator before
+            // returning a row. Do not evaluate a partial frame while
+            // another column still requires more input.
+            if (pending < 2 && self.buffered.is_none()) || !self.frames_ready(pending)? {
                 return Ok(None);
             }
-            let Some((key, row)) = self.sorted.as_mut().unwrap().next_keyed()? else {
-                self.end_partition()?;
-                self.draining = false;
-                continue;
-            };
-            if self.partition.is_some() {
-                if let Some(active) = &self.active {
-                    if compare_values(active, &key[0])? != Ordering::Equal {
-                        self.end_partition()?;
-                        if self.pending_error.is_some() {
-                            continue;
-                        }
+            let first = self.pending.front_mut().unwrap();
+            for column in &mut self.columns {
+                if let Function::Accumulator(frame) = &mut column.input {
+                    if frame.delayed() {
+                        let result = frame.evaluate(pending, &self.range_keys)?;
+                        let output = lookup::write(&first.row, &column.path, result);
+                        first.row = output.with_metadata(&first.row);
                     }
                 }
-                self.active = Some(key[0].clone());
             }
-            if let Some(ranks) = &mut self.ranks {
-                ranks.advance(key.last().expect("validated rank sort"))?;
-            }
-            let position = if let Some(expression) = &self.position {
-                // Key extraction can turn an array into its minimum or maximum.
-                // Interpolation checks the original field, including missing.
-                let x = expression
-                    .evaluate(&row, None)?
-                    .unwrap_or_else(Value::missing);
-                let Some(scalar) = x
-                    .scalar()
-                    .filter(|v| numeric(v) || matches!(v, Bson::DateTime(_)))
-                else {
-                    return Err(Error::new(
-                        14,
-                        "TypeMismatch",
-                        format!(
-                            "Value of the sortBy field must be numeric or a date, but found {}",
-                            kind(&x)
-                        ),
-                    ));
-                };
-                if let Some(previous) = &self.previous {
-                    if crate::compare::compare(previous, scalar)? == Ordering::Equal {
-                        return Err(Error::new(6050106,"Location6050106","There can be no repeated values in the sort field in the same partition"));
-                    }
-                    if matches!(previous, Bson::DateTime(_)) != matches!(scalar, Bson::DateTime(_))
-                    {
-                        return Err(Error::new(
-                            14,
-                            "TypeMismatch",
-                            format!("Conflicting sort value types, previously received type {}, but found {}",bson_type_name(previous),bson_type_name(scalar)),
-                        ));
-                    }
-                }
-                self.previous = Some(scalar.clone());
-                scalar.clone()
-            } else {
-                Bson::Null
-            };
-            self.accept(row, position)?;
+            self.track_memory();
         }
+        let waiting = self.pending.pop_front().unwrap();
+        self.bytes -= waiting.bytes;
+        Ok(Some(waiting.row))
     }
 
     fn accept(&mut self, row: Value, position: Bson) -> Result<()> {
         let mut output = row.clone();
         let mut waits = 0;
-        let mut input_bytes = 0usize;
         // All range outputs use the same sort key. Validate before mutating
         // any accumulator so a bad key can end the preceding valid prefix.
         if !self.range_columns.is_empty() {
@@ -633,13 +714,11 @@ impl Window {
                         // Batches filled by earlier rows must be delivered
                         // before a later getMore reports the bad sort value.
                         self.pending_error.get_or_insert(error);
-                        self.draining = false;
                         return Ok(());
                     }
                 }
             }
             self.range_keys.push(key);
-            input_bytes = std::mem::size_of::<Bson>();
         }
         for column in &mut self.columns {
             let value = match &mut column.input {
@@ -663,9 +742,8 @@ impl Window {
                     continue;
                 }
                 Function::Accumulator(frame) => {
-                    let (value, bytes) = frame.push(&row)?;
-                    input_bytes = input_bytes.saturating_add(bytes);
-                    if value.is_none() {
+                    let value = frame.push(&row)?;
+                    if value.is_none() && !frame.delayed() {
                         waits += 1;
                     }
                     output =
@@ -700,11 +778,11 @@ impl Window {
         }
         let bytes = output
             .memory()
-            .saturating_add(input_bytes)
             .saturating_add(std::mem::size_of::<Pending>());
         self.bytes = self.bytes.saturating_add(bytes);
         self.history.push(row.clone());
-        check_buffer(self.bytes.saturating_add(self.history.bytes))?;
+        self.track_memory();
+        check_buffer(self.retained_bytes())?;
         self.pending.push_back(Pending {
             row: output.with_metadata(&row),
             position,
@@ -739,10 +817,10 @@ mod tests {
             "output": {"a": {"method":"linear"}, "b": {"method":"linear"}, "c":{"method":"locf"}}
         });
         let mut stages = super::super::fill::parse(&spec, &Context::default(), true).unwrap();
-        let Stage::Window(stage) = &mut stages[0] else {
+        let [Stage::Sort(sort), Stage::Window(stage)] = stages.as_mut_slice() else {
             unreachable!()
         };
-        stage.sorted.as_mut().unwrap().use_shared_spill(256);
+        sort.use_shared_spill(256);
         for time in (0..6).rev() {
             for group in [1, 0] {
                 let mut row = doc! {"group":group,"time":time};
@@ -753,16 +831,24 @@ mod tests {
                     row.insert("b", time * 2);
                     row.insert("c", group);
                 }
-                assert!(stage
-                    .push(Value::from_document(row).unwrap())
-                    .unwrap()
-                    .is_none());
+                sort.push(Value::from_document(row).unwrap()).unwrap();
+            }
+        }
+        sort.finish().unwrap();
+        let mut rows = VecDeque::new();
+        while let Some(input) = sort.next().unwrap() {
+            rows.extend(stage.push(input).unwrap());
+            while let Some(output) = stage.next().unwrap() {
+                rows.push_back(output);
             }
         }
         stage.finish().unwrap();
+        while let Some(output) = stage.next().unwrap() {
+            rows.push_back(output);
+        }
         for group in 0..2 {
             for time in 0..6 {
-                let row = stage.next().unwrap().unwrap().materialize(2048).unwrap();
+                let row = rows.pop_front().unwrap().materialize(2048).unwrap();
                 let row = row.as_document().unwrap();
                 assert_eq!(
                     (row.get_i32("group"), row.get_i32("time")),
@@ -789,7 +875,7 @@ mod tests {
                 assert_eq!(row.get("c"), Some(&c));
             }
         }
-        assert!(stage.next().unwrap().is_none());
+        assert!(rows.is_empty());
         assert_eq!(stage.bytes, 0);
     }
 }

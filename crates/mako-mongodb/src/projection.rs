@@ -30,6 +30,7 @@ pub(crate) struct Projection {
     root: Node,
     metadata: find::Metadata,
     include: bool,
+    pub(crate) set_alias: bool,
     positional: Option<Vec<bson::FieldName>>,
 }
 
@@ -161,6 +162,7 @@ impl Projection {
         Ok(Self {
             root: parser.root,
             metadata: Default::default(),
+            set_alias: false,
             include,
             positional: parser.positional,
         })

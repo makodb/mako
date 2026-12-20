@@ -152,6 +152,14 @@ const EXPLAIN_LOOKUP: &str = "explain_lookup.hex";
 const EXPLAIN_EXPRESSION_INDEXES: &str = "explain_expression_indexes.hex";
 const EXPLAIN_NATIVE_LOOKUP: &str = "explain_native_lookup.hex";
 const LOOKUP_JOIN_RESULTS: &str = "lookup_join_results.hex";
+const EXPLAIN_BUCKET_STAGES: &str = "explain_bucket_stages.hex";
+const EXPLAIN_REDACT_FILTERS: &str = "explain_redact_filters.hex";
+const EXPLAIN_DENSIFY: &str = "explain_densify.hex";
+const EXPLAIN_INDEX_PREDICATES: &str = "explain_index_predicates.hex";
+const EXPLAIN_WINDOWS: &str = "explain_windows.hex";
+const EXPLAIN_FILL: &str = "explain_fill.hex";
+const WINDOW_DEMAND: &str = "window_demand.hex";
+const EXPLAIN_CURSOR_BATCHES: &str = "explain_cursor_batches.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -522,6 +530,22 @@ fn normalize_explain_stage(stage: &mut Document) {
         *cursor = explain_result(cursor);
     }
     stage.remove("executionTimeMillisEstimate");
+    if stage.contains_key("$_internalSetWindowFields") && stage.contains_key("nReturned") {
+        let output = stage
+            .get_document("$_internalSetWindowFields")
+            .unwrap()
+            .get_document("output")
+            .unwrap();
+        let usage = stage.get_document("maxFunctionMemoryUsageBytes").unwrap();
+        let total = stage.get_i64("maxTotalMemoryUsageBytes").unwrap();
+        assert!(total >= 0 && usage.len() == output.len());
+        for name in output.keys() {
+            assert!((0..=total).contains(&usage.get_i64(name).unwrap()));
+        }
+        assert!(stage.get_bool("usedDisk").is_ok());
+        stage.remove("maxFunctionMemoryUsageBytes");
+        stage.remove("maxTotalMemoryUsageBytes");
+    }
     if stage.contains_key("$sort") && stage.contains_key("nReturned") {
         stage.remove("totalDataSizeSortedBytesEstimate");
         stage.remove("spilledDataStorageSize");
@@ -1094,6 +1118,134 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_cursor_batches_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_CURSOR_BATCHES, 3000));
+}
+
+#[test]
+fn explain_cursor_batches_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_CURSOR_BATCHES,
+            3000,
+        );
+    });
+}
+
+#[test]
+fn window_demand_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), WINDOW_DEMAND, 1616));
+}
+
+#[test]
+fn window_demand_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), WINDOW_DEMAND, 1616);
+    });
+}
+
+#[test]
+fn explain_fill_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FILL, 1812));
+}
+
+#[test]
+fn explain_fill_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_FILL, 1812);
+    });
+}
+
+#[test]
+fn explain_windows_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_WINDOWS, 4176));
+}
+
+#[test]
+fn explain_windows_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_WINDOWS,
+            4176,
+        );
+    });
+}
+
+#[test]
+fn explain_index_predicates_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_INDEX_PREDICATES, 1600));
+}
+
+#[test]
+fn explain_index_predicates_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_INDEX_PREDICATES,
+            1600,
+        );
+    });
+}
+
+#[test]
+fn explain_densify_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_DENSIFY, 2304));
+}
+
+#[test]
+fn explain_densify_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_DENSIFY,
+            2304,
+        );
+    });
+}
+
+#[test]
+fn explain_redact_filters_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_REDACT_FILTERS, 1284));
+}
+
+#[test]
+fn explain_redact_filters_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_REDACT_FILTERS,
+            1284,
+        );
+    });
+}
+
+#[test]
+fn explain_bucket_stages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_BUCKET_STAGES, 3072));
+}
+
+#[test]
+fn explain_bucket_stages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_BUCKET_STAGES,
+            3072,
+        );
     });
 }
 

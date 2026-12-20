@@ -177,7 +177,7 @@ impl Cursor {
     }
 }
 
-type Output<'a> = dyn FnMut(&mut DocumentTransaction<'_>, bson::Document) -> Result<()> + 'a;
+type Output<'a> = dyn FnMut(&mut DocumentTransaction<'_>, bson::Document) -> Result<bool> + 'a;
 
 pub(crate) struct Distinct {
     pub transform: Option<bson::Document>,
@@ -244,14 +244,17 @@ impl Distinct {
                     continue;
                 };
                 if let Some(send) = &mut output {
-                    send(tx, document)?;
+                    stats.stopped = !send(tx, document)?;
                 }
                 stats.docs += u64::from(self.fetch);
             }
             stats.matched += 1;
+            if stats.stopped {
+                break;
+            }
         }
         stats.keys = self.scan.keys();
-        stats.works = stats.keys + 1;
+        stats.works = stats.keys + u64::from(!stats.stopped);
         Ok(())
     }
 }

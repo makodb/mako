@@ -9,7 +9,7 @@ use crate::{
     expression_value::Value,
     session_cache::check_interrupt,
 };
-use bson::{Bson, DateTime, FieldName};
+use bson::{doc, Bson, DateTime, Document, FieldName};
 use mako_mongodb_calendar::{TimeZone, Unit};
 use std::{cmp::Ordering, collections::HashMap};
 
@@ -96,6 +96,7 @@ struct Pending {
 }
 
 pub(super) struct Densify {
+    specification: Document,
     path: Vec<FieldName>,
     partition: Option<Expression>,
     bounds: Bounds,
@@ -117,12 +118,14 @@ pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<[Stage; 2]> {
 
 impl Densify {
     fn new(
+        specification: Document,
         path: Vec<FieldName>,
         partition: Option<Expression>,
         bounds: Bounds,
         step: Step,
     ) -> Self {
         Self {
+            specification,
             path,
             partition,
             bounds,
@@ -137,6 +140,14 @@ impl Densify {
             bytes: 0,
             generated: 0,
         }
+    }
+
+    pub fn describe(&self) -> Document {
+        doc! {"$_internalDensify":self.specification.clone()}
+    }
+
+    pub fn preserves_order(&self) -> bool {
+        self.partition.is_none() || !matches!(self.bounds, Bounds::Full)
     }
 
     pub fn dependencies(&mut self, deps: &mut Dependencies) {

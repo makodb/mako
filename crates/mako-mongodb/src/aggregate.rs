@@ -288,6 +288,27 @@ fn reorder(
                 }
             }
         }
+        // Densification can drain several partitions at the end. A window
+        // can overwrite a sort key. Otherwise retain a compatible ordering.
+        if index > 0 {
+            if let [Stage::Sort(input), stage, Stage::Sort(output)] = &stages[index - 1..=index + 1]
+            {
+                let preserves = match stage {
+                    Stage::Densify(stage) => stage.preserves_order(),
+                    Stage::Window(window) => window.preserves(output),
+                    _ => false,
+                };
+                if preserves && input.provides_order(output) {
+                    if let Some(limit) = output.top {
+                        stages[index + 1] = Stage::Limit(limit);
+                    } else {
+                        stages.remove(index + 1);
+                        correlated.remove(index + 1);
+                    }
+                    continue;
+                }
+            }
+        }
         if let (Stage::Lookup(lookup), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
             if !lookup.unwinding() && sort.paths().all(|path| lookup.preserves_path(path)) {
                 stages.swap(index, index + 1);
@@ -469,6 +490,17 @@ fn reorder(
         }
         index += 1;
     }
+    // Install one safe prefilter at the end of each optimization pass.
+    // The next pass may move or merge it into a source query. Leaving
+    // the original predicate after $redact is essential for correctness.
+    for index in (0..stages.len().saturating_sub(1)).rev() {
+        if let (Stage::Redact(_), Stage::Match(query)) = (&stages[index], &stages[index + 1]) {
+            if let Some(before) = query.before_redaction() {
+                stages.insert(index, Stage::Match(before));
+                correlated.insert(index, false);
+            }
+        }
+    }
 }
 
 impl Batch {
@@ -598,8 +630,13 @@ impl Pipeline {
                 parsed_classic = true;
                 continue;
             }
-            if name == "$fill" {
-                for stage in fill::parse(operand, context, allow_disk)? {
+            if name == "$fill" || name == "$setWindowFields" {
+                let expanded = if name == "$fill" {
+                    fill::parse(operand, context, allow_disk)?
+                } else {
+                    window::parse(operand, context, allow_disk)?
+                };
+                for stage in expanded {
                     stages.push(stage);
                     after_stage(index);
                 }
@@ -630,10 +667,6 @@ impl Pipeline {
                     context = geo_context.get_or_init(|| context.clone().with_proximity(true));
                     parsed_classic = true;
                     Stage::GeoNear(Box::new(source))
-                }
-                Some("$setWindowFields") => {
-                    parsed_classic = true;
-                    window::parse(operand, context, allow_disk)?
                 }
                 Some("$sample") => {
                     parsed_classic = true;

@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 enum Edge {
     Unbounded,
     Current,
-    Offset(Bson),
+    Offset(Bson, Option<i64>),
 }
 
 impl Edge {
@@ -41,33 +41,33 @@ impl Edge {
         if dated {
             let n = numeric_integer(scalar)?
                 .ok_or_else(|| invalid("With 'unit', range-based bounds must be an integer"))?;
-            return Ok(Self::Offset(Bson::Int64(n)));
+            return Ok(Self::Offset(scalar.clone(), Some(n)));
         }
         if !numeric(scalar) {
             return Err(invalid("Range-based bounds expression must be a number"));
         }
-        Ok(Self::Offset(scalar.clone()))
+        Ok(Self::Offset(scalar.clone(), None))
     }
 
     fn offset(&self) -> Option<&Bson> {
         match self {
             Self::Current => Some(&Bson::Int32(0)),
             Self::Unbounded => None,
-            Self::Offset(value) => Some(value),
+            Self::Offset(value, _) => Some(value),
         }
     }
 
     fn index(&self, keys: &[Bson], row: usize, unit: Option<Unit>, upper: bool) -> Result<usize> {
-        let offset = match self {
+        let (offset, amount) = match self {
             Self::Unbounded => return Ok(if upper { keys.len() } else { 0 }),
             // A current edge stops at this row. An offset of zero compares
             // the sort values and can include adjacent rows with equal keys.
             Self::Current => return Ok(row + usize::from(upper)),
-            Self::Offset(value) => value,
+            Self::Offset(value, amount) => (value, amount),
         };
         let target = if let Some(unit) = unit {
             let date = keys[row].as_datetime().expect("validated time key");
-            let amount = offset.as_i64().expect("validated time interval");
+            let amount = amount.expect("validated time interval");
             let millis = add_millis(date.timestamp_millis(), unit, amount, &TimeZone::utc())?;
             Bson::DateTime(DateTime::from_millis(millis))
         } else {
@@ -100,6 +100,16 @@ pub(super) struct Range {
 }
 
 impl Range {
+    pub(super) fn describe(&self) -> Vec<Bson> {
+        [&self.lower, &self.upper]
+            .map(|edge| match edge {
+                Edge::Unbounded => Bson::from("unbounded"),
+                Edge::Current => Bson::from("current"),
+                Edge::Offset(value, _) => value.clone(),
+            })
+            .into()
+    }
+
     pub(super) fn parse(
         window: &Document,
         sort: Option<&Document>,
@@ -211,6 +221,16 @@ impl Range {
 
     pub(super) fn prefix(&self) -> bool {
         matches!(self.lower, Edge::Unbounded)
+    }
+
+    pub(super) fn ready(&self, keys: &[Bson], row: usize) -> Result<bool> {
+        // Zero includes ties, while "current" selects exactly this row.
+        // A finite value edge needs the first key beyond that edge.
+        match self.upper {
+            Edge::Current => Ok(true),
+            Edge::Unbounded => Ok(false),
+            Edge::Offset(..) => Ok(self.upper.index(keys, row, self.unit, true)? < keys.len()),
+        }
     }
 
     pub(super) fn span(&self, keys: &[Bson], row: usize) -> Result<(usize, usize)> {

@@ -51,7 +51,7 @@ impl Node {
         })
     }
 
-    fn finish(&mut self, mut output: impl FnMut(Value) -> Result<()>) -> Result<()> {
+    fn finish(&mut self, mut output: impl FnMut(Value) -> Result<bool>) -> Result<()> {
         match &mut self.op {
             Operator::Lookup(_) => (),
             Operator::Count(field) => {
@@ -66,8 +66,11 @@ impl Node {
             Operator::Aggregate(group) => {
                 group.finish()?;
                 while let Some(value) = group.next()? {
-                    output(value)?;
+                    let more = output(value)?;
                     self.returned += 1;
+                    if !more {
+                        break;
+                    }
                 }
             }
         }
@@ -166,6 +169,10 @@ impl Pipeline {
         let residual = request.nested || projected.is_some() || !tail.is_empty();
         if residual {
             plan.source.cursor_access(tx, ns)?;
+            // Even a group that consumes only a row count produces real
+            // values. Preserve those fields in the post-group cursor.
+            self.source_batch = source::SourceBatch::new(false);
+            self.source_materialized = true;
         }
         let mut metrics = Metrics::default();
         let mut failure = None;
@@ -232,14 +239,15 @@ impl Pipeline {
         mut storage: Option<&mut DocumentTransaction<'_>>,
         db: &str,
         mut row: Option<Value>,
-        residual: bool,
-    ) -> Result<()> {
+        batch: Option<&mut usize>,
+    ) -> Result<bool> {
         for node in nodes {
             node.input += 1;
             match &mut node.op {
-                Operator::Count(_) => return Ok(()),
+                Operator::Count(_) => return Ok(true),
                 Operator::Aggregate(group) => {
-                    return group.push(row.unwrap_or_else(|| Value::object(Vec::new())))
+                    group.push(row.unwrap_or_else(|| Value::object(Vec::new())))?;
+                    return Ok(true);
                 }
                 Operator::Lookup(join) => {
                     let input = row.take().unwrap_or_else(|| Value::object(Vec::new()));
@@ -248,16 +256,16 @@ impl Pipeline {
                         .expect("lookup needs the read transaction");
                     row = join.measured(|join| join.apply(input, tx, db))?;
                     if row.is_none() {
-                        return Ok(());
+                        return Ok(true);
                     }
                     node.returned += 1;
                 }
             }
         }
-        if residual && self.needs_input() {
-            self.feed_explain(row, storage.map(|tx| (tx, db)))?;
+        if let Some(bytes) = batch {
+            return self.cursor_row(bytes, row, storage.map(|tx| (tx, db)));
         }
-        Ok(())
+        Ok(true)
     }
 
     fn run_native(
@@ -276,9 +284,16 @@ impl Pipeline {
                 nested = true;
             }
         }
-        if let Some(winner) = winner {
+        let mut batch = residual.then_some(0usize);
+        // A native join starts a fresh index seek after classic selection.
+        // A blocking group consumes all trial rows. Intersection cursors
+        // retain their two coordinated scans in the winning executor.
+        let reuse = !residual
+            || plan.source.intersection_scan()
+            || nodes.iter().any(|n| !matches!(n.op, Operator::Lookup(_)));
+        if let Some(winner) = winner.filter(|_| reuse) {
             winner.drain(tx, metrics, |tx, row| {
-                self.deliver_native(nodes, Some(tx), ns.0, Some(row), residual)
+                self.deliver_native(nodes, Some(tx), ns.0, Some(row), batch.as_mut())
             })?;
         } else {
             plan.source.prepare_point_seeks();
@@ -288,11 +303,11 @@ impl Pipeline {
                 plan.limit = Some(plan.skip);
                 plan.skip = 0;
                 plan.skip_keys = 0;
-                plan.run(tx, ns, metrics, false, |_, _| Ok(()))?;
+                plan.run(tx, ns, metrics, false, |_, _| Ok(true))?;
                 metrics.returned = 0;
             } else {
                 plan.run(tx, ns, metrics, nested, |tx, row| {
-                    self.deliver_native(nodes, tx, ns.0, row, residual)
+                    self.deliver_native(nodes, tx, ns.0, row, batch.as_mut())
                 })?;
             }
         }
@@ -307,10 +322,12 @@ impl Pipeline {
         }
         for index in 0..nodes.len() {
             let (before, after) = nodes.split_at_mut(index + 1);
-            before[index]
-                .finish(|row| self.deliver_native(after, Some(tx), ns.0, Some(row), residual))?;
+            before[index].finish(|row| {
+                self.deliver_native(after, Some(tx), ns.0, Some(row), batch.as_mut())
+            })?;
         }
         if residual {
+            self.flush_cursor(Some((tx, ns.0)))?;
             self.feed_explain(None, Some((tx, ns.0)))?;
         }
         Ok(())

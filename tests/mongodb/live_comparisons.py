@@ -4,11 +4,34 @@ import json
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import traceback
+
+
+def node_driver(addresses, filename):
+    paths = json.loads((Path(os.environ["CARGO_TARGET_DIR"]) / "mongo-tools/paths.json").read_text())
+    with tempfile.TemporaryDirectory(dir=paths["node_project"]) as directory:
+        script = Path(directory) / filename
+        shutil.copyfile(Path(__file__).with_name(script.name), script)
+        subprocess.run([paths["node"], str(script), json.dumps(addresses)], check=True, timeout=90)
+    return 1
+
+
+def shared_node_drivers(addresses):
+    # The security suites run their own Node clients with an authenticated
+    # fixture or a certificate and subject. The shared clients take a JSON
+    # address pair and can run against an ordinary standalone server.
+    separate = {"authorization_driver.mjs", "tls_driver.mjs"}
+    drivers = sorted(path.name for path in Path(__file__).parent.glob("*driver.mjs")
+                     if path.name not in separate)
+    for driver in drivers:
+        print(f"Starting Node client {driver}", flush=True)
+        node_driver(addresses, driver)
+    return drivers
 
 
 def worker_count(variable):

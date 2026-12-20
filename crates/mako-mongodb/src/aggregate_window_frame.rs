@@ -8,7 +8,7 @@ use crate::{
     expression_value::Value,
     session_cache::check_interrupt,
 };
-use bson::{Bson, Document, FieldName};
+use bson::{doc, Bson, Document, FieldName};
 
 #[path = "aggregate_window_calculus.rs"]
 mod calculus;
@@ -295,6 +295,11 @@ pub(in crate::aggregate) struct Frame {
     method: Method,
     bounds: Bounds,
     inputs: Vec<Option<Value>>,
+    retained: usize,
+    previous: (usize, usize),
+    operator: FieldName,
+    unit: Option<Bson>,
+    window: Document,
 }
 
 impl Frame {
@@ -347,16 +352,98 @@ impl Frame {
                 (Method::parse(key, operand, &bounds, context)?, bounds)
             }
         };
+        // Running and current-row executors share implementations for
+        // numeric zero and "current". Retain the requested edge spelling.
+        let requested = spec.get_document("window").ok();
+        let window = if let Bounds::Range(range) = &bounds {
+            let mut window = doc! {"range":range.describe()};
+            if let Some(unit) = requested.and_then(|w| w.get("unit")) {
+                window.insert("unit", unit.clone());
+            }
+            window
+        } else if let Some(edges) = requested.and_then(|w| w.get_array("documents").ok()) {
+            let mut pair = Vec::new();
+            for edge in edges {
+                pair.push(if edge.as_str().is_some() {
+                    edge.clone()
+                } else {
+                    Bson::Int32(offset(edge)?.expect("numeric document edge") as i32)
+                });
+            }
+            doc! {"documents":pair}
+        } else {
+            doc! {"documents":["unbounded","unbounded"]}
+        };
         Ok(Self {
             initialized: false,
             method,
             bounds,
             inputs: Vec::new(),
+            retained: 0,
+            previous: (0, 0),
+            operator: key.clone(),
+            unit: operand.as_document().and_then(|o| o.get("unit")).cloned(),
+            window,
         })
+    }
+
+    pub fn describe(&mut self) -> Result<Document> {
+        let serialize = |expr: &Expression| {
+            expr.serialize_for_plan()?
+                .materialize(crate::expression::MAX_RESULT_BYTES)
+        };
+        let mut fields = match &mut self.method {
+            Method::Group(group) => group.spec.explain()?,
+            Method::Calculus(calc) => {
+                let mut spec = doc! {"input":serialize(calc.expression())?};
+                if let Some(unit) = &self.unit {
+                    spec.insert("unit", unit.clone());
+                }
+                doc! {self.operator.clone():spec}
+            }
+            Method::Sliding { input, values } => {
+                let mut input = serialize(input)?;
+                if let Sliding::Ordered(ordered::Ordered::Quantiles {
+                    probabilities,
+                    median,
+                    ..
+                }) = values.as_ref()
+                {
+                    let mut spec = doc! {"input":input};
+                    if !median {
+                        spec.insert("p", probabilities.clone());
+                    }
+                    spec.insert("method", "approximate");
+                    input = Bson::Document(spec);
+                }
+                doc! {self.operator.clone():input}
+            }
+        };
+        fields.insert("window", self.window.clone());
+        Ok(fields)
+    }
+
+    pub fn state_bytes(&self) -> usize {
+        let state = match &self.method {
+            Method::Group(group) => std::mem::size_of_val(group.as_ref())
+                .saturating_add(group.state.as_ref().map_or(0, State::memory)),
+            Method::Calculus(calc) => std::mem::size_of_val(calc.as_ref()),
+            Method::Sliding { values, .. } => std::mem::size_of_val(values.as_ref()),
+        };
+        std::mem::size_of_val(self).saturating_add(state)
     }
 
     pub fn expression(&mut self) -> &mut Expression {
         self.method.expression()
+    }
+
+    pub fn dependencies(&mut self, dependencies: &mut crate::expression::Dependencies) {
+        self.expression().dependencies(dependencies);
+        if let Method::Group(group) = &self.method {
+            if let Some(sort) = &group.spec.sort {
+                sort.dependencies(dependencies);
+            }
+        }
     }
 
     // The window executor evaluates n against an empty document, once, even
@@ -395,7 +482,15 @@ impl Frame {
         range.read_key(row)
     }
 
-    pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
+    pub fn retained(&self) -> usize {
+        self.retained
+    }
+
+    pub fn delayed(&self) -> bool {
+        matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_))
+    }
+
+    pub fn push(&mut self, row: &Value) -> Result<Option<Value>> {
         self.initialize()?;
         if matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_)) {
             // A derivative evaluates only the endpoints. Integration visits
@@ -408,10 +503,76 @@ impl Frame {
             let bytes = std::mem::size_of::<Option<Value>>()
                 .saturating_add(self.method.entry_size())
                 .saturating_add(input.as_ref().map_or(0, Value::memory));
+            self.retained = self.retained.saturating_add(bytes);
             self.inputs.push(input);
-            return Ok((None, bytes));
+            return Ok(None);
         }
-        Ok((self.method.push(row, &self.bounds)?, 0))
+        self.method.push(row, &self.bounds)
+    }
+
+    /// The next output row is the first one still pending, even when
+    /// another function has delayed it beyond this frame's upper bound.
+    pub fn ready(&self, pending: usize, keys: &[Bson]) -> Result<bool> {
+        match &self.bounds {
+            Bounds::Slice(_, hi) => Ok(hi.is_some_and(|n| n < pending as i64)),
+            Bounds::Range(range) => range.ready(keys, keys.len() - pending),
+            _ => Ok(true),
+        }
+    }
+
+    pub fn evaluate(&mut self, pending: usize, keys: &[Bson]) -> Result<Value> {
+        let len = self.inputs.len();
+        let row = len - pending;
+        let clamp = |offset: i64, inclusive: bool| {
+            (row as i64)
+                .saturating_add(offset)
+                .saturating_add(i64::from(inclusive))
+                .clamp(0, len as i64) as usize
+        };
+        let (start, end, prefix) = match &self.bounds {
+            Bounds::Slice(lo, hi) => (
+                lo.map_or(0, |x| clamp(x, false)),
+                hi.map_or(len, |x| clamp(x, true)),
+                lo.is_none(),
+            ),
+            Bounds::Range(range) => {
+                let (start, end) = range.span(keys, row)?;
+                (start, end, range.prefix())
+            }
+            _ => unreachable!(),
+        };
+        let value = self
+            .method
+            .span(&self.inputs, (start, end), &mut self.previous, prefix)?;
+        // Document bounds advance monotonically. Release expired inputs in
+        // chunks to amortize moves of the remaining suffix. Calendar bounds
+        // can move backwards, so those retain the partition's history.
+        if matches!(self.bounds, Bounds::Slice(..)) {
+            let expired = if prefix && !matches!(self.method, Method::Calculus(_)) {
+                end
+            } else {
+                start
+            }
+            .min(row + 1);
+            if expired >= 128 && expired >= len / 2 {
+                self.discard_prefix(expired);
+            }
+        }
+        Ok(value)
+    }
+
+    fn discard_prefix(&mut self, count: usize) {
+        let entry = std::mem::size_of::<Option<Value>>() + self.method.entry_size();
+        for value in self.inputs.drain(..count) {
+            self.retained -= entry + value.as_ref().map_or(0, Value::memory);
+        }
+        self.previous.0 = self.previous.0.saturating_sub(count);
+        self.previous.1 -= count;
+        if let Method::Group(group) = &mut self.method {
+            if let Some(ranked) = &mut group.ranked {
+                ranked.discard_prefix(count);
+            }
+        }
     }
 
     pub fn finish(
@@ -435,40 +596,18 @@ impl Frame {
                 }
             }
             Bounds::Slice(..) | Bounds::Range(_) => {
-                let inputs = std::mem::take(&mut self.inputs);
-                debug_assert_eq!(inputs.len(), len);
-                let mut previous = (0, 0);
                 for i in 0..len {
                     check_interrupt()?;
-                    let clamp = |offset: i64, inclusive: bool| {
-                        (i as i64)
-                            .saturating_add(offset)
-                            .saturating_add(i64::from(inclusive))
-                            .clamp(0, len as i64) as usize
+                    let result = match self.evaluate(len - i, keys) {
+                        Ok(result) => result,
+                        Err(error) => return Ok(Some((i, error))),
                     };
-                    let (start, end, from_start) = match &self.bounds {
-                        Bounds::Slice(lo, hi) => (
-                            lo.map_or(0, |x| clamp(x, false)),
-                            hi.map_or(len, |x| clamp(x, true)),
-                            lo.is_none(),
-                        ),
-                        Bounds::Range(range) => {
-                            let (start, end) = range.span(keys, i)?;
-                            (start, end, range.prefix())
-                        }
-                        _ => unreachable!(),
-                    };
-                    let result =
-                        match self
-                            .method
-                            .span(&inputs, (start, end), &mut previous, from_start)
-                        {
-                            Ok(result) => result,
-                            Err(error) => return Ok(Some((i, error))),
-                        };
                     let bytes = result.memory();
                     emit(i, result, bytes)?;
                 }
+                self.inputs = Vec::new();
+                self.retained = 0;
+                self.previous = (0, 0);
             }
             _ => {}
         }

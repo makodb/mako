@@ -97,6 +97,7 @@ impl Pipeline {
                     "spilledDataStorageSize":sort.spilled_bytes});
                 }
                 Stage::Group(group) => group.describe_stats(desc),
+                Stage::Window(window) => window.describe_stats(desc),
                 Stage::Lookup(lookup) => lookup.describe_stats(desc),
                 Stage::Count { field, count } => {
                     *desc =
@@ -205,18 +206,13 @@ impl Pipeline {
             // A zero-sized sample never asks for the first cursor batch.
             if self.source_done {
                 m.read.stopped = !matches!(plan.access, Access::Empty);
+                m.trial_eof = Some(false);
             } else {
+                let mut bytes = 0;
                 plan.run(tx, ns, &mut m, self.reads_foreign(), |storage, value| {
-                    if self.needs_input() {
-                        // Count-only scans supply an empty document for
-                        // each match. None is reserved for end of input.
-                        self.feed_explain(
-                            Some(value.unwrap_or_else(|| Value::object(Vec::new()))),
-                            storage.map(|tx| (tx, ns.0)),
-                        )?;
-                    }
-                    Ok(())
+                    self.cursor_row(&mut bytes, value, storage.map(|tx| (tx, ns.0)))
                 })?;
+                self.flush_cursor(Some((tx, ns.0)))?;
             }
             self.feed_explain(None, Some((tx, ns.0)))?;
             if request.verbosity != Verbosity::QueryPlanner {
@@ -237,6 +233,41 @@ impl Pipeline {
             Stage::Facet(facet) => facet.reads_foreign(),
             _ => false,
         })
+    }
+
+    /// The query executor fills one batch before any of its consumers
+    /// run. A consumer can stop partway through that batch, leaving the
+    /// query's nReturned greater than the cursor stage's own count.
+    pub(super) fn cursor_row(
+        &mut self,
+        bytes: &mut usize,
+        value: Option<Value>,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<bool> {
+        let row = value.unwrap_or_else(|| Value::object(Vec::new()));
+        *bytes = bytes.saturating_add(self.source_batch.push(row, self.source_materialized)?);
+        if self.source_batch_count != 0 && self.source_batch.len() >= self.source_batch_count {
+            self.source_batch_count = self.source_batch_count.checked_mul(2).unwrap_or(0);
+        } else if *bytes <= source::SOURCE_BYTES {
+            return Ok(true);
+        }
+        *bytes = 0;
+        self.flush_cursor(storage)?;
+        Ok(self.needs_input())
+    }
+
+    pub(super) fn flush_cursor(
+        &mut self,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<()> {
+        while self.needs_input() {
+            let Some(row) = self.source_batch.pop_front() else {
+                break;
+            };
+            self.feed_explain(Some(row), storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?;
+        }
+        self.source_batch.clear();
+        Ok(())
     }
 
     pub(super) fn feed_explain(
@@ -276,12 +307,6 @@ impl Pipeline {
         request: &Request,
         pipeline: &[Bson],
     ) -> Result<Vec<Document>> {
-        // $set and $addFields retain the requested alias after movement
-        // past matches and limits. Adjacent transforms keep their order.
-        let mut additions = pipeline
-            .iter()
-            .filter_map(|v| v.as_document()?.keys().next()?.as_str())
-            .filter(|key| matches!(*key, "$set" | "$addFields"));
         let mut facets = pipeline
             .iter()
             .filter_map(|s| s.as_document()?.get_document("$facet").ok());
@@ -301,10 +326,14 @@ impl Pipeline {
             }
             Stage::Count{..} => Document::new(), // expanded in finish_descriptions
             Stage::Group(group) => group.describe(request.verbosity != Verbosity::QueryPlanner)?,
-            Stage::Match(q)=>doc!{"$match":q.explain_document()?},
+            Stage::BucketAuto(bucket)=>bucket.describe()?,
+            Stage::Window(window)=>window.describe(request.verbosity != Verbosity::QueryPlanner)?,
+            Stage::Densify(densify)=>densify.describe(),
+            Stage::Redact(redact)=>doc!{"$redact":redact.describe()?},
+            Stage::Match(q)=>doc!{"$match":q.explain_pipeline_match()?},
             Stage::Transform(t)=>match t.as_ref(){
                 Transform::Project(p)=>{
-                    let name=if p.pipeline_project() {"$project"}else{additions.next().unwrap_or("$addFields")};
+                    let name=if p.pipeline_project() {"$project"}else if p.set_alias{"$set"}else{"$addFields"};
                     let mut stage=Document::new();
                     stage.insert(name,p.explain_pipeline()?);
                     stage
@@ -322,7 +351,7 @@ impl Pipeline {
                 if let Some(top)=sort.top {spec.insert("limit",top as i64);}
                 doc!{"$sort":spec}
             }
-            _=>return Err(Error::unsupported("explain for this aggregation stage is not implemented")),
+            Stage::LookupCache|Stage::GeoNear(_)=>return Err(Error::unsupported("explain for this aggregation source is not implemented")),
         })).collect()
     }
 }

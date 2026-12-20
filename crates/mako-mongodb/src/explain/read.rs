@@ -325,24 +325,30 @@ impl Source {
         plan: secondary_bounds::Plan,
     ) -> Result<Self> {
         let counting = count;
-        let fetch = !count || !query.count_secondary_exact(&plan, &index)?;
-        let count = !fetch && plan.step_single();
-        let filter = if fetch && !query.distinct_secondary_exact(&plan, &index)? {
-            let mut residual = query.clone();
-            residual.normalize();
-            let mut residual = residual.secondary_residual(&plan)?;
-            residual.simplify_explain_residual();
-            residual.order_secondary_explain_filter(None);
-            residual.explain_index_filter(&plan, counting)?
-        } else {
-            Document::new()
-        };
+        let check = query.secondary_key_check(&plan, &index)?;
+        let fetch = !count || (check.is_none() && !query.count_secondary_exact(&plan, &index)?);
+        let count = !fetch && check.is_none() && plan.step_single();
+        let filter =
+            if fetch && check.is_none() && !query.distinct_secondary_exact(&plan, &index)? {
+                let mut residual = query.clone();
+                residual.normalize();
+                let mut residual = residual.secondary_residual(&plan)?;
+                residual.simplify_explain_residual();
+                residual.order_secondary_explain_filter(None);
+                residual.explain_index_filter(&plan, counting)?
+            } else {
+                Document::new()
+            };
         let index_bounds = if count {
             query.explain_count_bounds(&plan.scan, Some(&plan))?
         } else {
             query.explain_secondary_bounds(&plan, false)?
         };
-        let metadata = index_fields(&index.spec, Some(&index), count, index_bounds)?;
+        let mut metadata = index_fields(&index.spec, Some(&index), count, index_bounds)?;
+        if let Some(check) = check.filter(|filter| !filter.is_empty()) {
+            metadata.insert("filter", check);
+        }
+        let materialize_key = !fetch && metadata.contains_key("filter");
         Ok(Self {
             path: Path::Index(Box::new(Indexed {
                 metadata,
@@ -352,7 +358,7 @@ impl Source {
                 point_seeks: None,
                 merge: None,
                 fetch,
-                materialize_key: false,
+                materialize_key,
                 count,
             })),
             filter,
@@ -465,8 +471,9 @@ impl Source {
                 Some((key, bounds)) => query.count_secondary_exact(bounds, key)?,
                 None => query.count_identifier_exact() || query.match_all(),
             };
-            if exact && self.filter.is_empty() {
+            if self.filter.is_empty() && (exact || index.metadata.contains_key("filter")) {
                 index.fetch = false;
+                index.materialize_key = index.metadata.contains_key("filter");
             }
         }
         Ok(())
@@ -474,6 +481,10 @@ impl Source {
 
     pub fn record_scan(&self) -> bool {
         matches!(self.path, Path::Documents { .. })
+    }
+
+    pub(crate) fn intersection_scan(&self) -> bool {
+        matches!(self.path, Path::Intersection(_))
     }
 
     /// An inclusion projection over ordinary scalar keys can run on the
@@ -499,7 +510,7 @@ impl Source {
             return false;
         }
         index.fetch = false;
-        index.materialize_key = materialize;
+        index.materialize_key = materialize || index.metadata.contains_key("filter");
         true
     }
 
@@ -576,6 +587,8 @@ impl Source {
     ) -> Result<()> {
         debug_assert!(skip_keys == 0 || self.can_skip_keys());
         let covered = matches!(&self.path,Path::Index(index) if index.materialize_key);
+        let key_filter =
+            matches!(&self.path,Path::Index(index) if index.metadata.contains_key("filter"));
         let start = Instant::now();
         let (db, name) = ns;
         let mut matched = |storage: Option<&mut DocumentTransaction<'_>>,
@@ -583,6 +596,17 @@ impl Source {
                            row: Option<Document>|
          -> Result<bool> {
             if let Some(doc) = row.as_ref() {
+                if key_filter {
+                    // Rehydrate the BSON key before accounting for SKIP or
+                    // FETCH. Numeric subtypes share one physical sort key.
+                    if !query.matches(doc)? {
+                        s.visited -= 1;
+                        return Ok(true);
+                    }
+                    if s.visited <= skip_keys {
+                        return Ok(true);
+                    }
+                }
                 s.docs += u64::from(!covered);
                 if !self.filter.is_empty() && !query.matches(doc)? {
                     return Ok(true);
@@ -681,7 +705,7 @@ impl Source {
                             after = Some(key);
                             stats.keys += 1;
                             stats.visited += 1;
-                            if stats.visited <= skip_keys {
+                            if !key_filter && stats.visited <= skip_keys {
                                 continue;
                             }
                             let row = if fetch {
@@ -705,7 +729,7 @@ impl Source {
                             Step::NeedTime => continue,
                             Step::Advanced((key, record)) => {
                                 stats.visited += 1;
-                                if stats.visited <= skip_keys {
+                                if !key_filter && stats.visited <= skip_keys {
                                     continue;
                                 }
                                 let row = if fetch {
@@ -782,7 +806,7 @@ pub(crate) fn index_stage(
 
     let mut scan = stage(
         if count { "COUNT_SCAN" } else { "IXSCAN" },
-        &Document::new(),
+        fields.get_document("filter").unwrap_or(&Document::new()),
         stats,
         s.works,
         s.visited,

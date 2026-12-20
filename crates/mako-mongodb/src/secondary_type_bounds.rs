@@ -21,6 +21,14 @@ fn endpoint(endpoint: Endpoint, lower: bool) -> Result<Endpoint> {
     if endpoint.key.len() != 1 {
         return Ok(endpoint);
     }
+    let Some((value, inclusive)) = type_edge(endpoint.key[0], lower) else {
+        return Ok(endpoint);
+    };
+    Ok(Endpoint::new(encode(&value)?, inclusive))
+}
+
+/// Share the exact BSON boundaries between compound seeks and explain.
+pub(crate) fn type_edge(tag: u8, lower: bool) -> Option<(Bson, bool)> {
     let empty_binary = || {
         Bson::Binary(bson::Binary {
             subtype: bson::spec::BinarySubtype::Generic,
@@ -42,7 +50,7 @@ fn endpoint(endpoint: Endpoint, lower: bool) -> Result<Endpoint> {
     // A raw type prefix is before every payload of that type, regardless of
     // the prefix's inclusive bit. A gap after a finite type can use its maximum
     // on an upper bound and the next type's minimum on a lower bound.
-    let (value, inclusive) = match endpoint.key[0] {
+    Some(match tag {
         3 => {
             if lower {
                 (Bson::Null, true)
@@ -102,14 +110,13 @@ fn endpoint(endpoint: Endpoint, lower: bool) -> Result<Endpoint> {
             }
         }
         52 => (empty_regex(), lower),
-        53 | 57 => {
-            // DBPointer has no public constructor in bson. Its smallest ordered
-            // payload is an empty, null-terminated namespace and a zero ObjectId.
-            let mut key = vec![57];
-            key.extend(1u32.to_be_bytes());
-            key.extend([0; 13]);
-            return Ok(Endpoint::new(key, lower));
-        }
+        53 | 57 => (
+            Bson::RawLegacy(Box::new(bson::RawLegacy::DbPointer {
+                namespace: Vec::new(),
+                id: ObjectId::from_bytes([0; 12]),
+            })),
+            lower,
+        ),
         58 | 62 => (Bson::JavaScriptCode(String::new()), lower),
         63 | 67 => (
             Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
@@ -120,7 +127,6 @@ fn endpoint(endpoint: Endpoint, lower: bool) -> Result<Endpoint> {
         ),
         68 => (Bson::MaxKey, lower),
         // MinKey, undefined, null and MaxKey are complete one-byte values.
-        _ => return Ok(endpoint),
-    };
-    Ok(Endpoint::new(encode(&value)?, inclusive))
+        _ => return None,
+    })
 }

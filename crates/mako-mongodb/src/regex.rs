@@ -42,29 +42,43 @@ impl Regex {
             .collect()
     }
 
+    pub(crate) fn exact_prefix(&self) -> bool {
+        crate::collation::simple()
+            && index_prefix(self.compiled.as_str().as_bytes(), &self.options).1
+    }
+
+    /// String limits shared by index bounds and their BSON description.
+    pub(crate) fn index_strings(&self) -> Vec<Vec<u8>> {
+        // Regex matching uses original bytes. ICU keys do not retain a
+        // literal prefix, even for a case-sensitive locale.
+        if !crate::collation::simple() {
+            return vec![Vec::new()];
+        }
+        let (prefix, _) = index_prefix(self.compiled.as_str().as_bytes(), &self.options);
+        let mut successor = prefix.clone();
+        while successor.last() == Some(&255) {
+            successor.pop();
+        }
+        if let Some(last) = successor.last_mut() {
+            *last += 1;
+            vec![prefix, successor]
+        } else {
+            vec![prefix]
+        }
+    }
+
     pub fn identifier_bounds(&self) -> Result<crate::index_bounds::Bounds> {
         use crate::index_bounds::{Bounds, Endpoint};
-        let literal = Bson::RegularExpression(bson::Regex {
-            pattern: self.compiled.as_str().to_owned(),
-            options: self.options.clone(),
-        });
-        let prefix = index_prefix(self.compiled.as_str().as_bytes(), &self.options);
-        // A regex reads the source bytes. An ICU sort key has no usable
-        // literal regex prefix, even with a case-sensitive collation.
-        let strings = if prefix.is_empty() || !crate::collation::simple() {
+        let literal = Bson::RegularExpression(self.bson());
+        let interval = self.index_strings();
+        let strings = if interval[0].is_empty() {
             crate::query::bounds::type_bounds(15)
         } else {
-            let lower = crate::ordered_key::string_boundary(&prefix);
-            let mut successor = prefix;
-            while successor.last() == Some(&255) {
-                successor.pop();
-            }
-            let upper = if let Some(last) = successor.last_mut() {
-                *last += 1;
-                crate::ordered_key::string_boundary(&successor)
-            } else {
-                vec![18]
-            };
+            let lower = crate::ordered_key::string_boundary(&interval[0]);
+            let upper = interval.get(1).map_or_else(
+                || vec![18],
+                |bytes| crate::ordered_key::string_boundary(bytes),
+            );
             Bounds::range(Endpoint::new(lower, true), Endpoint::new(upper, false))
         };
         Ok(strings.union(Bounds::point(crate::ordered_key::encode(&literal)?)))
@@ -261,13 +275,13 @@ pub(crate) fn invalid_utf8_message(pattern: &[u8]) -> String {
 
 /// The 8.0 prefix analysis operates on bytes, including optional trailing UTF-8
 /// bytes. Keep those index candidates separate from PCRE2 match evaluation.
-fn index_prefix(pattern: &[u8], options: &str) -> Vec<u8> {
+fn index_prefix(pattern: &[u8], options: &str) -> (Vec<u8>, bool) {
     let (mut tail, absolute) = if let Some(tail) = pattern.strip_prefix(b"\\A") {
         (tail, true)
     } else if let Some(tail) = pattern.strip_prefix(b"^") {
         (tail, false)
     } else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     if options
         .bytes()
@@ -276,7 +290,7 @@ fn index_prefix(pattern: &[u8], options: &str) -> Vec<u8> {
             *byte == b'|' && (i == 0 || tail[i - 1] != b'\\' || i >= 2 && tail[i - 2] == b'\\')
         })
     {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let extended = options.contains('x');
     let mut prefix = Vec::new();
@@ -285,11 +299,11 @@ fn index_prefix(pattern: &[u8], options: &str) -> Vec<u8> {
         match byte {
             b'*' | b'?' => {
                 prefix.pop();
-                break;
+                return (prefix, false);
             }
             b'\\' => {
                 let Some((&escaped, rest)) = tail.split_first() else {
-                    break;
+                    return (prefix, false);
                 };
                 tail = rest;
                 if escaped == b'Q' {
@@ -302,18 +316,20 @@ fn index_prefix(pattern: &[u8], options: &str) -> Vec<u8> {
                         tail = &tail[1..];
                     }
                 } else if escaped.is_ascii_alphanumeric() {
-                    break;
+                    return (prefix, false);
                 } else {
                     prefix.push(escaped);
                 }
             }
-            b'^' | b'$' | b'.' | b'[' | b'(' | b')' | b'+' | b'{' => break,
-            b'#' if extended => break,
+            b'.' if tail == b"*" => break,
+            b'^' | b'$' | b'.' | b'[' | b'(' | b')' | b'+' | b'{' => return (prefix, false),
+            b'#' if extended => return (prefix, false),
             byte if extended && b" \t\n\r\x0b\x0c".contains(&byte) => (),
             byte => prefix.push(byte),
         }
     }
-    prefix
+    let exact = !prefix.is_empty();
+    (prefix, exact)
 }
 
 #[cfg(test)]

@@ -36,6 +36,8 @@ mod partial_implication;
 mod paths;
 #[path = "query_point.rs"]
 mod point;
+#[path = "query_redaction.rs"]
+mod redaction;
 #[path = "query_secondary.rs"]
 mod secondary;
 #[path = "query_secondary_assignments.rs"]

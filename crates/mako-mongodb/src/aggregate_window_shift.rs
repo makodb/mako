@@ -9,9 +9,9 @@ use bson::{Bson, Document, FieldName};
 use std::collections::VecDeque;
 
 pub(super) struct Shift {
-    by: i32,
+    pub(super) by: i32,
     pub(super) output: Expression,
-    fallback: Value,
+    pub(super) fallback: Value,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
