@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from .model import Model
 from .snapshot import majority
-from .terms import Bind, CollectionOf, Contains, Kind, NamespaceIn, OneOf, Ref, Step, TimeFloor, fail, ok, require
+from .terms import Bind, CollectionOf, Contains, Kind, Long, NamespaceIn, OneOf, Ref, Step, TimeFloor, fail, ok, require
 
 WIRE = ("wire.frame", "wire.body")
 CURSOR = (*WIRE, "cursor.reply", "stream.batch")
@@ -18,13 +18,19 @@ class Change:
     before: dict | None
     after: dict | None
     namespace: dict | None = None
+    transaction: tuple[Ref, Long] | None = None
 
 
 def event(change, namespace, token, time, lookup=False, current=None):
     """Check exact user data and delta fields, leaving other event metadata open."""
     body = {"_id": token, "ns": Contains(namespace), "documentKey": {"_id": change.key},
             "clusterTime": time, "wallTime": Kind.WALL_TIME}
-    absent = ("lsid", "txnNumber", "collectionUUID", "fullDocumentBeforeChange")
+    absent = ("collectionUUID", "fullDocumentBeforeChange")
+    if change.transaction:
+        owner, number = change.transaction
+        body.update(lsid=Contains({"id": owner}), txnNumber=number)
+    else:
+        absent = (*absent, "lsid", "txnNumber")
     op = change.operation
     if op == "delete":
         return Contains({**body, "operationType": op}, (*absent, "updateDescription", "fullDocument"))
@@ -166,6 +172,8 @@ class Stream:
         require(self.index < len(self.log), "no pending change")
         entry = self.log[self.index]
         rules = [*CURSOR, "stream.await", "stream.data", "stream." + entry.operation]
+        if entry.transaction:
+            rules.append("stream.transaction")
         if self.lookup and entry.operation == "update":
             rules.append("stream.lookup")
         if self.index in self.tokens:

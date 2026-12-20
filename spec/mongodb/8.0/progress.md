@@ -247,6 +247,11 @@ Spec `dc43877f43bef078` adds the C database and client watch helpers.
 Each target passed 20 stream histories with 237 steps. All 128 offline
 checks passed. There are 298 mandatory rules and 34 partial C entry points.
 
+Spec `abe8876634f38ad2` checks private and aborted transactions, event
+metadata and resumption within a single commit. All 129 offline checks
+passed. Each target passed 22 stream histories with 289 steps. There are
+301 mandatory rules.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.

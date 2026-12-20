@@ -140,6 +140,16 @@ then [invalidation](https://www.mongodb.com/docs/v8.0/reference/change-events/in
 Require closure. A drop's invalidate token fails with resumeAfter.
 With startAfter on a new stream, see the recreated collection.
 
+The [transaction stream](mongo80/stream_transaction.py) interleaves
+an independent collection watch with two inserts in a transaction.
+The visible log stays unchanged between statements and after an abort.
+A majority commit appends both entries with their [transaction
+metadata](https://www.mongodb.com/docs/v8.0/changeStreams/#change-streams-and-transactions).
+Require the session id and exact transaction number on each event. Use
+the first token to resume at the second event, even if both events
+have the same logical time. Reusing aborted keys must expose only the
+subsequent committed events.
+
 ## Causal consistency
 
 The [causal model](mongo80/causal.py) tracks operation and cluster time

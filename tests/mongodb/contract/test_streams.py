@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import contract
 from mongo80.stream_catalog import CatalogStream
+from mongo80.stream_transaction import TransactionStream
 from mongo80.streams import Change, Stream, event
 from mongo80.terms import (Bind, CollectionOf, Contains, IfPresent, Kind, Long, Millis, NamespaceIn,
                            OneOf, Ref, Timestamp, Unsupported, Violation, check, resolve)
@@ -12,6 +13,28 @@ import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_only_committed_notifications_appear_with_their_writer(self):
+        m = TransactionStream("visibility")
+        m.open()
+        m.insert_pair(1, commit=False)
+        self.assertFalse(m.log)
+        self.assertEqual(set(m.model.state.data), {0})
+        m.insert_pair(1, commit=True)
+        self.assertEqual([c.key for c in m.log], [1, 2])
+        self.assertEqual([c.transaction for c in m.log], [(m.owner, Long(2))] * 2)
+        token, _ = m.next()
+        row = m.model.steps[-1].expect.fields["cursor"].fields["nextBatch"][0].fields
+        with self.assertRaises(Violation):
+            check(row["txnNumber"], Long(1), {})
+        with self.assertRaises(Violation):
+            check(row["lsid"], {"id": "foreign"}, {m.owner.name: "writer"})
+        m.close()
+        m.open(resumeAfter=token)
+        self.assertEqual(m.index, 1)
+        self.assertNotEqual(m.next()[0], token)
+        m.close()
+        m.finish()
+
     def test_driver_uses_the_returned_namespace_for_each_watch_scope(self):
         for scope, db in (("database", "contract"), ("client", "admin")):
             plan = run.selected("streams", "driver-stream_" + scope)[-1]

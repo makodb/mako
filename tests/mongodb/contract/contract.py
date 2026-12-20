@@ -23,6 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
+from mongo80 import stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, IfPresent, OneOf, Ref
 import ledger
@@ -251,7 +252,7 @@ def _suites():
     retry_wire = list(retry.histories())
     snapshot_wire = list(snapshot.histories())
     causal_wire = list(causal.histories())
-    events = [*streams.histories(), *stream_catalog.histories()]
+    events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories()]
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     plans = histories() + catalog + bulk + aggregate + stable + concern + rs
     storage = list(storage_histories())
