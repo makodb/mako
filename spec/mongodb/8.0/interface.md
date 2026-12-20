@@ -562,6 +562,24 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Buffered client cursors
+
+For the [ordinary cursor](mongo80/cursor_client.py), keep the caller's
+position, end of the buffered batch and server handle separate. The
+first `next` sends find. A negative [limit](https://mongoc.org/libmongoc/current/mongoc_cursor_set_limit.html)
+sets a positive wire limit with `singleBatch`. Once primed, a limit
+setter returns false. The [batch setter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1264-L1300)
+updates the stored size even after iteration starts. Buffer hits require
+no command. At the next refresh cap the new positive size by the
+remaining positive limit. Require the previously bound handle.
+
+The final batch clears the server ID on arrival. While in the batch,
+`more` can still be true. Advancing beyond the last row returns false
+and clears the current row without error. A further attempt produces a
+local cursor error in [libmongoc 2.6.1](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1102-L1112).
+Destroying the exhausted cursor sends no kill. All these observations
+use public calls and started events, without access to driver internals.
+
 ## Acknowledgment and response ordering
 
 The [write-concern histories](mongo80/concerns.py) distinguish a sent

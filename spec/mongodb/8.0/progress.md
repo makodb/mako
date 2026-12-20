@@ -122,6 +122,16 @@ find (20/37 observations passed in each). The independent MongoDB 8.0.38
 source check passed all 37. The rules require the range independently of
 the server's choice of physical execution plan.
 
+Rules in `4fc346969` and `f776b1ff0` guided Mako change `bce54849c`.
+The explicit scan interval survives duplicate endpoints and pagination
+in both directions. Six focused Rust tests, formatting and Clippy passed.
+Spec `f0c674f1bf49f16a` adds three C histories for buffering, signed
+limits, resizing, clean exhaustion and a repeated advance after completion.
+The expanded `reads` suite passed nine histories and 171 steps in memory,
+nine and 171 on durable Mako, and nine and 171 on the independent 8.0.38
+check. All 187 offline tests passed. These results leave compound bounds,
+non-integer endpoints, exact full terminal batches and exhaust mode open.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

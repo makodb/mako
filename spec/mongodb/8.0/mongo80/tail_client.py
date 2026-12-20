@@ -2,28 +2,17 @@
 
 from copy import deepcopy
 
-from .client import Call, Client, event
-from .terms import Bind, Contains, Kind, Long, Ref, require
+from .client import event
+from .cursor_client import ExplicitCursor
+from .terms import Bind, Kind, Long, require
 
 
-class Cursor(Client):
+class Cursor(ExplicitCursor):
     def __init__(self, name):
         super().__init__("tail_" + name)
-        self.live = False
-        self.primed = False
-        self.cursor = Ref("cursor")
         self.wait = False
         self.timeout = 0
-        self.position = 0
-        self.current = None
         self.comment = {"use": "tail"}
-
-    def record(self, api, rule, result, *, args=None, started=None, absent=()):
-        request = {"api": "mongoc_" + api, **(args or {})}
-        fields = {"events": [started] if started else [], **result}
-        rules = (rule, "client.monitor") if started else (rule,)
-        self.calls.append(Call(rules, started["name"] if started else None, request,
-                               Contains(fields, ("error", *absent))))
 
     def create(self):
         opts = {"capped": True, "size": 65536}
@@ -96,10 +85,6 @@ class Cursor(Client):
         self.record("cursor_destroy", "client.cursor_destroy", {},
                     started=event({"killCursors": self.collection, "cursors": [self.cursor]}))
         self.live = False
-
-    def finish(self):
-        require(not self.live, "leaked C cursor")
-        return super().finish()
 
 
 def histories():

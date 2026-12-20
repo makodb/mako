@@ -61,6 +61,24 @@ bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
         if (failed) {
             BSON_APPEND_UTF8(out, "message", error.message);
         }
+    } else if (!strcmp(api, "mongoc_cursor_set_limit")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "limit") || !BSON_ITER_HOLDS_INT64(&it) ||
+            bson_iter_int64(&it) == INT64_MIN) {
+            exit(2);
+        }
+        BSON_APPEND_BOOL(out, "accepted", mongoc_cursor_set_limit(*cursor, bson_iter_int64(&it)));
+    } else if (!strcmp(api, "mongoc_cursor_get_limit")) {
+        BSON_APPEND_INT64(out, "limit", mongoc_cursor_get_limit(*cursor));
+    } else if (!strcmp(api, "mongoc_cursor_set_batch_size")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "batchSize") || !BSON_ITER_HOLDS_INT32(&it) ||
+            bson_iter_int32(&it) < 0) {
+            exit(2);
+        }
+        mongoc_cursor_set_batch_size(*cursor, (uint32_t) bson_iter_int32(&it));
+    } else if (!strcmp(api, "mongoc_cursor_get_batch_size")) {
+        BSON_APPEND_INT64(out, "batchSize", mongoc_cursor_get_batch_size(*cursor));
     } else if (!strcmp(api, "mongoc_cursor_set_max_await_time_ms")) {
         bson_iter_t it;
         if (!bson_iter_init_find(&it, req, "milliseconds") || !BSON_ITER_HOLDS_INT32(&it) ||

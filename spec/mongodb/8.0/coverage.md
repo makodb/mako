@@ -1,9 +1,9 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `463b503079415c9b`. Regenerate with `coverage --matrix`.
+Snapshot `f0c674f1bf49f16a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 50 have a required successful reply, 108 lack a raw example and 3 were removed.
+Of 161 command pages, 52 have a required successful reply, 106 lack a raw example and 3 were removed.
 No command is certified complete.
 
 ## Deployment profiles
@@ -14,22 +14,23 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 93 | 0 | 671 | 537 | 268 | 2 |
-| standalone | 193 | 3 | 1035 | 200 | 227 | 0 |
+| standalone | 214 | 4 | 1195 | 414 | 265 | 0 |
 
 ### Source questions
 
 - `api.required` has 4 checks under review. The named InvalidOptions error did not pass the independent 8.0 source check. Keep the documented identity under review and enforce rejection and state preservation separately.
 - `diagnostic.host_scope` has 1 check under review. The hostInfo page directs the caller to admin without defining enforcement. Mandatory rejection outside admin failed independent 8.0 validation. Preserve the probe pending explicit evidence of server behavior.
 - `metadata.sparse` has 2 checks under review. The pinned 8.0 command manual excludes sparse but the independent strict creation check did not validate rejection. The separate strict hint rule remains mandatory.
+- `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 
 ### Wire rules
 
 | Rule | configured | replica | standalone |
 |---|---|---|---|
-| `wire.body` | 30 | 671 | 1035 |
-| `wire.bson` | 3 | 223 | 507 |
+| `wire.body` | 30 | 671 | 1195 |
+| `wire.bson` | 3 | 223 | 586 |
 | `wire.checksum` | 0 | 0 | 1 |
-| `wire.frame` | 30 | 671 | 1035 |
+| `wire.frame` | 30 | 671 | 1195 |
 | `wire.optional` | 0 | 0 | 1 |
 | `wire.sequence` | 0 | 13 | 41 |
 | `wire.silence` | 0 | 0 | 8 |
@@ -45,30 +46,30 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `cloneCollectionAsCapped` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `collMod` | partial | 0 | 11 | 5 | 16 | 0 | 11 | — |
+| `cloneCollectionAsCapped` | partial | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
+| `collMod` | partial | 0 | 11 | 9 | 19 | 1 | 11 | — |
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `convertToCapped` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `create` | partial | 0 | 15 | 11 | 26 | 0 | 0 | 5/22 |
-| `createIndexes` | partial | 0 | 5 | 20 | 22 | 2 | 2 | 6/24 |
+| `convertToCapped` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
+| `create` | partial | 0 | 15 | 19 | 33 | 1 | 3 | 9/22 |
+| `createIndexes` | partial | 0 | 5 | 26 | 28 | 2 | 3 | 6/24 |
 | `currentOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `drop` | partial | 0 | 8 | 2 | 10 | 0 | 0 | 1/2 |
 | `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `dropDatabase` | partial | 0 | 2 | 1 | 3 | 0 | 0 | 1/2 |
 | `dropIndexes` | partial | 0 | 4 | 6 | 10 | 0 | 0 | 2/3 |
 | `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 1/3 |
+| `fsync` | partial | 0 | 0 | 2 | 2 | 0 | 0 | 1/3 |
 | `fsyncUnlock` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getDefaultRWConcern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `getParameter` | partial | 20 | 0 | 36 | 55 | 1 | 0 | 2/2 |
-| `killCursors` | partial | 0 | 29 | 2 | 31 | 0 | 15 | 1/2 |
+| `getParameter` | partial | 20 | 0 | 37 | 56 | 1 | 0 | 2/2 |
+| `killCursors` | partial | 0 | 29 | 4 | 33 | 0 | 18 | 1/2 |
 | `killOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `listCollections` | partial | 0 | 18 | 6 | 24 | 0 | 0 | 2/4 |
+| `listCollections` | partial | 0 | 18 | 7 | 25 | 0 | 0 | 2/4 |
 | `listDatabases` | partial | 0 | 1 | 2 | 3 | 0 | 0 | 2/4 |
-| `listIndexes` | partial | 0 | 2 | 15 | 17 | 0 | 0 | 0/2 |
+| `listIndexes` | partial | 0 | 2 | 18 | 20 | 0 | 0 | 0/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -79,7 +80,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `setDefaultRWConcern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `setParameter` | partial | 6 | 0 | 19 | 21 | 4 | 0 | — |
+| `setParameter` | partial | 6 | 0 | 20 | 22 | 4 | 0 | — |
 | `setQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
 | `setUserWriteBlockMode` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
@@ -119,7 +120,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `buildInfo` | partial | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `collStats` | partial | 0 | 0 | 4 | 4 | 0 | 0 | 1/1 |
+| `collStats` | partial | 0 | 0 | 18 | 18 | 0 | 0 | 1/1 |
 | `connPoolStats` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `connectionStatus` | partial | 0 | 0 | 4 | 4 | 0 | 4 | 1/1 |
 | `dataSize` | partial | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
@@ -145,7 +146,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 122 | 17 | 132 | 7 | 105 | 3/4 |
+| `getMore` | partial | 0 | 122 | 35 | 148 | 9 | 114 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -162,9 +163,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 9 | 10 | 0 | 16 | 12/21 |
 | `delete` | partial | 0 | 21 | 56 | 75 | 0 | 28 | 4/10 |
-| `find` | partial | 3 | 113 | 369 | 480 | 5 | 108 | 9/22 |
+| `find` | partial | 3 | 113 | 417 | 524 | 9 | 120 | 20/22 |
 | `findAndModify` | partial | 0 | 9 | 17 | 23 | 3 | 8 | 13/15 |
-| `insert` | partial | 1 | 112 | 144 | 249 | 4 | 90 | 4/6 |
+| `insert` | partial | 1 | 112 | 194 | 299 | 4 | 100 | 4/6 |
 | `update` | partial | 0 | 30 | 140 | 167 | 1 | 45 | 11/16 |
 
 ### Replication Commands
@@ -297,8 +298,8 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-side-encryption.h` | 0 | 114 |
 | `mongoc-client.h` | 4 | 41 |
 | `mongoc-collection.h` | 14 | 29 |
-| `mongoc-cursor.h` | 0 | 20 |
-| `mongoc-database.h` | 1 | 25 |
+| `mongoc-cursor.h` | 12 | 8 |
+| `mongoc-database.h` | 2 | 24 |
 | `mongoc-error.h` | 0 | 1 |
 | `mongoc-gridfs-bucket.h` | 0 | 12 |
 | `mongoc-gridfs-file-list.h` | 0 | 3 |
