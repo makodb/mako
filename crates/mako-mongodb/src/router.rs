@@ -109,7 +109,7 @@ pub(crate) fn admit(
         ));
     }
     let db = command.get_str("$db").unwrap_or("admin");
-    if db == "local" && !self::command(name) {
+    if db == "local" && !self::command(name) && name != "collMod" {
         return Err(local_error());
     }
     if name == "bulkWrite"

@@ -5010,6 +5010,43 @@ The zone management release with digest prefix `1855706eb70ba91d` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 15:25 UTC on 2026-12-20.
 
+## Compare the complete command lists for both listeners
+
+The inventory in `tests/mongodb/command_discovery.json` separates
+advertised names and omissions for each listener. At this checkpoint,
+the direct listener advertised 130 of the 287 names returned by the
+MongoDB 8.0.38 [listCommands](https://www.mongodb.com/docs/v8.0/reference/command/listCommands/)
+probe. The embedded router advertised 145 of 169. The comparison checks
+every advertised descriptor, with parameter names checked against the
+implemented parameter sets. Use `tests/mongodb/report.py --show-missing`
+inside the test container to see the current gaps. Discovery alone does
+not establish command or option parity.
+
+Added the missing `collMod` descriptor, corrected member `mapReduce`
+admission, and isolated authentication settings, TLS rotation and
+runtime parameters between the embedded router and the config member.
+Credential generation still uses the member's password policy. Tests
+cover independent certificate rotation and incremental transport mode
+changes on each endpoint. Remote shards, most server parameters,
+unlisted aliases and full help output remain open.
+
+Build `017c30ee` passed 19,712 comparisons in 25 live suites, 32 TLS
+checks and 1,150 single-member, 311 three-member and 3,410 router
+comparisons. The router results include 1,376 authorization checks.
+
+Tree `b87667588affc0242fc4275f8107429e2de99f8c` passed formatting, strict
+Clippy and 1,026 native tests. The driver suite verified binary SHA-256
+`a6231e22f85651f7142c5c21391d28825c36a4e5a5b04ca28e97c400165c8138`.
+It passed 409,756 comparisons in 370 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 32 TLS comparisons.
+The same binary passed 1,150 single-member, 311 three-member and
+3,410 config-shard router comparisons. The native and Node.js
+discovery tests initially used fixed command counts that predated
+the collMod descriptor. Both now check command names. The final
+driver run reused the verified native build after a test-only change.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

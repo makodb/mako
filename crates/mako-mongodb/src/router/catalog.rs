@@ -335,6 +335,9 @@ pub(crate) fn listing() -> Document {
         if let Some(msg) = help(name) {
             entry.insert("help", msg);
         }
+        if matches!(name, "getParameter" | "setParameter") {
+            entry.insert("help", crate::parameters::parameter_help(name, true));
+        }
         if matches!(
             name,
             "abortTransaction"

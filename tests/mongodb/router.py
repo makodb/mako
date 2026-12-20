@@ -20,6 +20,8 @@ import router_replacement
 import router_reshard
 import router_consistency
 import router_registration
+import router_options
+import command_discovery
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -193,6 +195,8 @@ def run(paths, root, binary, log, script, digests):
             admin = conn.admin
             config = conn.config
             if fresh:
+                checks += command_discovery.compare(direct, "direct", binary is None)
+                checks += command_discovery.compare(conn, "router", binary is None)
                 assert admin.command("listShards")["shards"] == []
                 checks += router_registration.dedicated(conn, direct, address)
                 for q, db in [({"find": "x"}, "shop"), ({"create": "x"}, "shop"),
@@ -204,6 +208,7 @@ def run(paths, root, binary, log, script, digests):
                 poll(lambda: admin.command("listShards")["shards"])
                 checks += envelopes(address)
                 checks += router_registration.run(conn, direct, address)
+                checks += router_options.run(conn, direct, address)
                 cluster = config.version.find_one()
                 assert isinstance(cluster["clusterId"], ObjectId)
                 shard, = admin.command("listShards")["shards"]

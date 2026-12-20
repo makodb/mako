@@ -196,8 +196,30 @@ def topology(group, leader):
             failed = send(address, {"insert": "rows", "documents": [{"_id": 88}], "$db": "group"})
             assert failed["code"] == 10107, failed
             rejected.append((failed["code"], failed["codeName"]))
+            rejected.extend(secondary_commands(address))
     assert len(identities) == 1
     return results + rejected, identities.pop()
+
+
+def secondary_commands(address):
+    commands = send(address, {"listCommands": 1, "$db": "admin"})["commands"]
+    assert not commands["collMod"]["secondaryOk"]
+    assert not commands["mapReduce"]["secondaryOk"] and commands["mapReduce"]["secondaryOverrideOk"]
+    results = []
+    for preference in [{}, {"$readPreference": {"mode": "secondaryPreferred"}}]:
+        for query in [{"collMod": "rows"}, {"collMod": "rows", "help": True}] + [
+                {key: "rows", "map": "function () { emit(this._id, 1); }",
+                 "reduce": "function (k, v) { return Array.sum(v); }", "out": {"inline": 1}}
+                for key in ["mapReduce", "mapreduce"]]:
+            reply = send(address, {**query, **preference, "$db": "group"})
+            if "collMod" in query:
+                assert (reply.get("help") if query.get("help") else reply.get("code") == 10107), reply
+            elif preference:
+                assert reply["ok"] and "results" in reply
+            else:
+                assert reply["code"] == 13435, reply
+            results.append((reply["ok"], reply.get("help"), reply.get("code"), reply.get("results")))
+    return results
 
 
 def node(group, script, leader, cycle):

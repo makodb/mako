@@ -18,6 +18,7 @@ from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
 import replica_oplog
+import command_discovery
 import replica_clock
 import replica_changes
 import replica_concern
@@ -235,6 +236,7 @@ def run(paths, binary, log, directory, node_script):
         results = initial(conn, address, bool(binary))
         checks, before = discovery(conn, address, 1)
         results += checks
+        results += command_discovery.compare(conn, "direct", binary is None)
         results += replica_oplog.limits(conn)
         results += driver_checks(paths, address, "start", node_script)
         results += replica_oplog.check(conn, address)

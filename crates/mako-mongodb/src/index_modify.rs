@@ -5,6 +5,8 @@ use crate::{
 };
 use bson::{Bson, Document};
 
+pub(crate) const HELP: &str = "Sets collection options.\nExample: { collMod: 'foo', viewOn: 'bar'} Example: { collMod: 'foo', index: {keyPattern: {a: 1}, expireAfterSeconds: 600} Example: { collMod: 'foo', index: {name: 'bar', expireAfterSeconds: 600} }\n";
+
 #[derive(Default)]
 pub(crate) struct Change {
     pub name: Option<String>,
@@ -120,6 +122,8 @@ impl Request {
                     "viewOn",
                     "pipeline",
                     "index",
+                    "help",
+                    "readConcern",
                     "writeConcern",
                     "maxTimeMS",
                     "dryRun",

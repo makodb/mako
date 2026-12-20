@@ -8,8 +8,9 @@ from transaction_generic_wire_cases import exchange
 from parameter_cases import NAMES as PARAMETERS, RUNTIME
 from replica_commands_cases import REPLICA
 from sharding_commands_cases import SHARDING
+import command_discovery
 
-NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
+NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collMod', 'collStats',
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
     'dataSize', 'dbHash', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
@@ -40,10 +41,12 @@ def normalize(encoded, reference, test_commands=False):
     assert list(reply) == ['commands', 'ok'] and reply['ok'] == 1.0
     commands = reply['commands']
     names = sorted(NAMES + (['refreshLogicalSessionCacheNow'] if test_commands else []))
-    if reference:
-        assert len(commands) == (323 if test_commands else 287)
+    if test_commands and reference:
+        assert len(commands) == 323
     else:
-        assert sorted(commands) == names, sorted(commands)
+        extra = ["refreshLogicalSessionCacheNow"] if test_commands else []
+        listed = command_discovery.assert_names(commands, "direct", reference, extra)
+        assert listed == NAMES
     # Help lists parameters available on each server. Validate this section
     # separately and compare the remaining descriptor fields byte for byte.
     for name in ("getParameter", "setParameter"):

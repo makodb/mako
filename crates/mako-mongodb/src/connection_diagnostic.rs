@@ -262,8 +262,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 129);
-                    assert_eq!(actual.len(), 2);
+                    assert_eq!(actual, crate::command_listing::response(false));
                 }
             } else {
                 assert_eq!(
@@ -281,6 +280,7 @@ mod tests {
         parameters.sessions.enable_test_commands = true;
         let mut testing = execute(&request, None, false, "listCommands", &parameters).unwrap();
         let commands = testing.get_document_mut("commands").unwrap();
+        assert!(commands.contains_key("collMod"));
         assert!(commands.contains_key("dbHash"));
         assert!(commands.contains_key("validate"));
         assert!(commands.contains_key("validateDBMetadata"));

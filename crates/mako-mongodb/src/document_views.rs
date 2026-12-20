@@ -179,13 +179,38 @@ impl Context {
     }
 
     pub(super) fn modify_namespace(&mut self, command: &Document) -> Result<Document> {
+        // mongos handles help before forwarding the typed command. A
+        // member parses its IDL fields and namespace before returning help.
+        let routed = crate::router::active();
+        let help = crate::distinct::help_requested(command)?;
+        if routed {
+            crate::write_concern::parse(command)?;
+            if help {
+                return Ok(doc! {"help":"help for: collMod no help defined","ok":1.0});
+            }
+            crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+            crate::read_metadata::local_concern(command, "collMod", None)?;
+            if command.get_str("$db") == Ok("local") {
+                return Err(crate::router::local_error());
+            }
+        }
         let request = crate::index_modify::Request::parse(command)?;
         let collection = crate::ddl_request::collection(command, "collMod")?;
-        let deadline = crate::read_metadata::deadline(command)?;
-        crate::operation::set_deadline(deadline);
+        if help {
+            crate::session::validate(command)?;
+            return Ok(
+                doc! {"help":format!("help for: collMod {}",crate::index_modify::HELP),"ok":1.0},
+            );
+        }
+        if !routed {
+            crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+            crate::read_metadata::local_concern(command, "collMod", None)?;
+        }
         crate::session_cache::check_interrupt()?;
         crate::session::validate(command)?;
-        crate::write_concern::parse(command)?;
+        if !routed {
+            crate::write_concern::parse(command)?;
+        }
         let database = string(command, "$db")?;
         if collection.starts_with(crate::timeseries::PREFIX) {
             return Err(Error::new(73, "InvalidNamespace", "collMod on a time-series collection's underlying buckets collection is not supported."));

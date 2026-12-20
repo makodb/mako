@@ -342,6 +342,68 @@ def observe(binary, reference, log, base, rogue):
     return rows, digest
 
 
+def routed_tls(binary, reference, base, log):
+    """Two listeners can change modes and rotate their certificates independently."""
+    from contextlib import ExitStack
+    from integration import process
+    from replica_group import addresses, poll
+
+    with tempfile.TemporaryDirectory(prefix="router-tls-") as temp, ExitStack() as stack:
+        member, router = addresses(2)
+        settings = flags(base, "allowTLS", optional=True)
+
+        def start(executable, bind, *args):
+            common = (["--bind_ip", "127.0.0.1", "--port", bind.split(":")[1], "--nounixsocket"]
+                      if reference else ["--bind", bind])
+            child = stack.enter_context(process([str(executable), *common, *args, *settings], stdout=log, stderr=log))
+            ready(bind, child)
+            return child
+
+        extra = (["--configsvr", "--wiredTigerCacheSizeGB", "0.25", "--oplogSize", "60"]
+                 if reference else ["--makoRouter", router])
+        child = start(binary, member, "--replSet", "cfg", "--dbpath", temp, *extra)
+        direct = stack.enter_context(connect(member, base))
+        direct.admin.command({"replSetInitiate": {"_id": "cfg", "configsvr": True,
+                                                  "members": [{"_id": 0, "host": member}]}})
+        poll(lambda: direct.admin.command("hello").get("isWritablePrimary"))
+        if reference:
+            start(Path(binary).with_name("mongos"), router, "--configdb", "cfg/" + member)
+        else:
+            ready(router, child)
+        routed = stack.enter_context(connect(router, base))
+        assert routed.admin.command("hello")["msg"] == "isdbgrid"
+        results = []
+
+        def modes():
+            result = [c.admin.command({"getParameter": 1, "tlsMode": 1})["tlsMode"] for c in (direct, routed)]
+            results.append(result)
+            return result
+
+        assert modes() == ["allowTLS", "allowTLS"]
+        for new in ("preferTLS", "requireTLS"):
+            routed.admin.command({"setParameter": 1, "tlsMode": new})
+            assert modes() == ["allowTLS", new]
+        rejected(client(router, serverSelectionTimeoutMS=650))
+        with client(member) as plain:
+            plain.admin.command("ping")
+        old = read_leaf(router, base)
+        assert read_leaf(member, base) == old
+        path = base / "server.pem"
+        original = path.read_bytes()
+        try:
+            path.write_bytes((base / "renewal.pem").read_bytes())
+            routed.admin.command({"rotateCertificates": 1})
+            new = read_leaf(router, base)
+            assert new != old and read_leaf(member, base) == old
+            results.append("router")
+            direct.admin.command({"rotateCertificates": 1})
+            assert new == read_leaf(member, base)
+            results.append("member")
+        finally:
+            path.write_bytes(original)
+        return results
+
+
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("TLS tests require a container")
@@ -357,12 +419,14 @@ def main():
         certificates(rogue)
         with (results / "mongo.log").open("w") as log:
             expected, _ = observe(paths["mongod"], True, log, base, rogue)
+            expected["router"] = routed_tls(paths["mongod"], True, base, log)
         with (results / "mako.log").open("w") as log:
             actual, digest = observe(target / "debug/mako-mongodb", False, log, base, rogue)
+            actual["router"] = routed_tls(target / "debug/mako-mongodb", False, base, log)
     diff = [(k, actual.get(k), expected.get(k)) for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k)]
     assert not diff, sorted(diff)[:10]
     print(json.dumps({"binary_sha256": digest, "tls_comparisons": len(expected), "x509": True,
-                      "rotation": True, "durable_restart": True}))
+                      "rotation": True, "router": True, "durable_restart": True}))
 
 
 if __name__ == "__main__":

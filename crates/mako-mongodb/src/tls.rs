@@ -29,7 +29,7 @@ const TLS: [&str; 4] = ["disabled", "allowTLS", "preferTLS", "requireTLS"];
 const SSL: [&str; 4] = ["disabled", "allowSSL", "preferSSL", "requireSSL"];
 const MAX_PEM_BYTES: u64 = 16 * 1024 * 1024;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Options {
     mode: Option<String>,
     cert: Option<String>,
@@ -39,6 +39,7 @@ pub(crate) struct Options {
     optional: bool,
 }
 
+#[derive(Clone)]
 struct Identity {
     config: Arc<ServerConfig>,
     subject: String,
@@ -250,6 +251,23 @@ impl Options {
 }
 
 impl Listener {
+    pub fn for_router(&mut self) -> Self {
+        // Both sockets start with the same immutable TLS identity. Mode
+        // transitions and future certificate rotations are independent.
+        Self {
+            mode: AtomicU8::new(*self.mode.get_mut()),
+            configured: self.configured.as_mut().map(|c| Configured {
+                paths: c.paths.clone(),
+                current: RwLock::new(
+                    c.current
+                        .get_mut()
+                        .expect("unused startup listener")
+                        .clone(),
+                ),
+            }),
+        }
+    }
+
     pub fn rotate(&self) -> Result<bool> {
         let Some(configured) = &self.configured else {
             return Ok(false);

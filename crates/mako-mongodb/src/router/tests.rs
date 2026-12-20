@@ -53,6 +53,67 @@ fn code(ctx: &mut Context, cmd: Document, expected: i32) {
 }
 
 #[test]
+fn routed_parameters_and_help_stay_local_to_the_listener() {
+    let mut ctx = context(Store::in_memory_config().unwrap(), true);
+    ok(&mut ctx, doc! {"transitionFromDedicatedConfigServer":1});
+    // Initialize the process-wide descriptor cache from the router first.
+    let commands = ok(&mut ctx, doc! {"listCommands":1});
+    let advertised = &commands["commands"];
+    let parameter = "ttlMonitorEnabled";
+    assert!(!advertised["getParameter"]["help"]
+        .as_str()
+        .unwrap()
+        .contains(parameter));
+    assert_eq!(
+        advertised["collMod"]["help"].as_str(),
+        Some("no help defined")
+    );
+    code(
+        &mut ctx,
+        doc! {"setParameter":1,"ttlMonitorEnabled":false},
+        72,
+    );
+    for name in ["allowDiskUseByDefault", "writePeriodicNoops"] {
+        let mut set = doc! {"setParameter":1};
+        set.insert(name, false);
+        assert_eq!(ok(&mut ctx, set).get_bool("was"), Ok(true));
+    }
+    let get = doc! {"getParameter":1,"allowDiskUseByDefault":1,"writePeriodicNoops":1,"ttlMonitorEnabled":1};
+    let changes = ok(&mut ctx, get.clone());
+    assert_eq!(changes.get_bool("allowDiskUseByDefault"), Ok(false));
+    assert_eq!(changes.get_bool("writePeriodicNoops"), Ok(false));
+    assert!(!changes.contains_key(parameter));
+    let help = doc! {"collMod":"orders","help":true,"validator":{"key":7},"$db":"shop"};
+    ok(&mut ctx, doc! {"create":"orders","$db":"shop"});
+    assert!(ok(&mut ctx, help.clone()).contains_key("help"));
+    ctx.routed = false;
+    let direct = ok(&mut ctx, get);
+    for name in ["allowDiskUseByDefault", "writePeriodicNoops", parameter] {
+        assert_eq!(direct.get_bool(name), Ok(true));
+    }
+    let commands = ok(&mut ctx, doc! {"listCommands":1});
+    let listed = &commands["commands"];
+    assert!(listed["getParameter"]["help"]
+        .as_str()
+        .unwrap()
+        .contains(parameter));
+    assert_eq!(
+        listed["mapReduce"]["secondaryOverrideOk"].as_bool(),
+        Some(true)
+    );
+    let reply = ok(&mut ctx, help);
+    assert!(reply
+        .get_str("help")
+        .unwrap()
+        .ends_with(crate::index_modify::HELP));
+    let reply = ok(
+        &mut ctx,
+        doc! {"insert":"orders","documents":[{"_id":1}],"$db":"shop"},
+    );
+    assert!(!reply.contains_key("writeErrors"));
+}
+
+#[test]
 fn config_shard_registration_is_idempotent_and_never_dials_unknown_seeds() {
     let mut router = context(Store::in_memory_config().unwrap(), true);
     let address = "cfg/127.0.0.1:27017";

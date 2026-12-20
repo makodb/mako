@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {MongoClient, BSON} from 'mongodb';
 
+const inventory = JSON.parse(readFileSync(new URL('command_discovery.json', import.meta.url), 'utf8')).direct;
 const results=[];
 for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
     const client=new MongoClient(`mongodb://${address}`,{directConnection:true,retryWrites:false,monitorCommands:true,maxPoolSize:1});
@@ -44,9 +46,11 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         assert.deepEqual(listing.commands.listCommands.apiVersions,[]);
         if (index===0) {
             assert.equal(listing.commands.createUser.requiresAuth,true);
-            assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 130 : 129);
+            const expected = [...inventory.listed];
+            if (listing.commands.refreshLogicalSessionCacheNow) expected.push('refreshLogicalSessionCacheNow');
+            assert.deepEqual(Object.keys(listing.commands).sort(), expected.sort());
         }
+        assert.deepEqual(listing.commands.collMod.apiVersions, ['1']);
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
         const directory=client.db('node_role_admin');

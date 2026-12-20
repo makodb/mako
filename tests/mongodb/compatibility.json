@@ -1903,7 +1903,15 @@
         "crates/mako-mongodb/src/router/chunk.rs",
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "tests/mongodb/command_discovery.json",
+        "tests/mongodb/command_discovery.py",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router_options.py",
+        "crates/mako-mongodb/src/replica/election.rs"
       ]
     },
     "collStats": {
@@ -5909,7 +5917,14 @@
         "tests/mongodb/ttl_index_cases.py",
         "tests/mongodb/index_hashed_ttl_cases.py",
         "tests/mongodb/router_replacement.py",
-        "crates/mako-mongodb/src/router/replacement.rs"
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "tests/mongodb/command_discovery.json",
+        "tests/mongodb/command_discovery.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router_options.py",
+        "crates/mako-mongodb/src/router/tests.rs"
       ],
       "gaps": [
         "The implemented settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
@@ -5918,7 +5933,8 @@
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
         "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
-        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open."
+        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open.",
+        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open."
       ]
     },
     "getShardMap": {
@@ -6744,12 +6760,13 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/command_discovery.json",
+        "tests/mongodb/command_discovery.py",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
-        "Authentication and authorization, replication/topology-specific command registration and complete generic metadata, wire, cancellation, resource and concurrency audits remain incomplete.",
-        "Command descriptors cover current standalone handlers. Option/operator coverage and remaining commands are tracked by their own inventory entries.",
-        "The embedded router supports driver discovery and a separate command inventory. Router parameter help, multiple shards, role-specific metadata, routing of reads during elections and nonlocal topologies require further coverage."
+        "The complete pinned discovery lists and omitted names for direct servers and routers are in command_discovery.json. Descriptor equality only covers advertised names. The getParameter and setParameter help lists expose the supported subset. Missing internal operations, test commands, aliases and option behavior need further work."
       ]
     },
     "listDatabases": {
@@ -7133,7 +7150,15 @@
         "crates/mako-mongodb/src/explain.rs",
         "crates/mako-mongodb/src/aggregate_explain_stages.rs",
         "crates/mako-mongodb/tests/fixtures/explain_map_reduce.hex",
-        "tests/mongodb/explain_map_reduce_cases.py"
+        "tests/mongodb/explain_map_reduce_cases.py",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "tests/mongodb/command_discovery.json",
+        "tests/mongodb/command_discovery.py",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router.py",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/election.rs"
       ],
       "gaps": [
         "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Uncommon BSON and JavaScript types, system.js, mixed-locale catalog changes, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open.",
@@ -8437,7 +8462,14 @@
         "tests/mongodb/ttl_index_cases.py",
         "tests/mongodb/index_hashed_ttl_cases.py",
         "tests/mongodb/router_replacement.py",
-        "crates/mako-mongodb/src/router/replacement.rs"
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "tests/mongodb/command_discovery.json",
+        "tests/mongodb/command_discovery.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router_options.py",
+        "crates/mako-mongodb/src/router/tests.rs"
       ],
       "gaps": [
         "Runtime changes include allowDiskUseByDefault, SCRAM iteration counts and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
@@ -8446,7 +8478,8 @@
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
         "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
-        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open."
+        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open.",
+        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open."
       ]
     },
     "setQuerySettings": {

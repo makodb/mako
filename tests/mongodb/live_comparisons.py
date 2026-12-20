@@ -17,6 +17,9 @@ def node_driver(addresses, filename):
     with tempfile.TemporaryDirectory(dir=paths["node_project"]) as directory:
         script = Path(directory) / filename
         shutil.copyfile(Path(__file__).with_name(script.name), script)
+        if filename == "connection_diagnostic_driver.mjs":
+            inventory = Path(__file__).with_name("command_discovery.json")
+            shutil.copyfile(inventory, script.with_name(inventory.name))
         subprocess.run([paths["node"], str(script), json.dumps(addresses)], check=True, timeout=90)
     return 1
 

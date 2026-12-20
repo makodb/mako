@@ -237,8 +237,26 @@ const NAMES: [&str; 26] = [
     NOOPS,
 ];
 
+fn available(name: &str, routed: bool) -> bool {
+    !routed
+        || !matches!(
+            name,
+            HISTORY
+                | INTERVAL
+                | LIFETIME
+                | RESHARD_DELAY
+                | RESHARD_MIN
+                | TTL_DOCS
+                | TTL_TIME
+                | TTL_BATCH
+                | TTL_ENABLED
+                | TTL_SLEEP
+                | TTL_SUBPASS
+        )
+}
+
 fn visible(name: &str) -> bool {
-    !crate::router::active() || !matches!(name, RESHARD_DELAY | RESHARD_MIN)
+    available(name, crate::router::active())
 }
 
 fn runtime(name: &str) -> bool {
@@ -267,13 +285,17 @@ fn startup(name: &str) -> bool {
 }
 
 pub(crate) fn help(name: &str) -> String {
+    parameter_help(name, crate::router::active())
+}
+
+pub(crate) fn parameter_help(name: &str, routed: bool) -> String {
     let mut text = if name == "getParameter" {
         "get administrative option(s)\nexample:\n{ getParameter:1, allowDiskUseByDefault:1 }\npass a document as the value for getParameter to request options\nexample:\n{ getParameter:{showDetails: true}, allowDiskUseByDefault:1}\nsupported:\n".to_owned()
     } else {
         "set administrative option(s)\n{ setParameter:1, <param>:<value> }\nsupported:\n".to_owned()
     };
     for parameter in NAMES {
-        if visible(parameter) && (name == "getParameter" || runtime(parameter)) {
+        if available(parameter, routed) && (name == "getParameter" || runtime(parameter)) {
             text.push_str(&format!("  {parameter}\n"));
         }
     }
@@ -285,6 +307,15 @@ pub(crate) fn help(name: &str) -> String {
     text
 }
 
+// The embedded mongos has its own process-local knobs. In particular,
+// changing writePeriodicNoops here must not pause the member's oplog.
+struct RouterSettings {
+    authentication: Arc<crate::authorization::Settings>,
+    tls: crate::tls::Listener,
+    allow_disk: AtomicBool,
+    noops: AtomicBool,
+}
+
 pub(crate) struct Parameters {
     pub limits: Arc<Limits>,
     pub ttl: crate::storage::ttl::Metrics,
@@ -294,6 +325,7 @@ pub(crate) struct Parameters {
     pub scripting: bool,
     pub startup: Option<Document>,
     allow_disk: AtomicBool,
+    router: Option<Box<RouterSettings>>,
 }
 
 impl Default for Parameters {
@@ -313,11 +345,43 @@ impl Parameters {
             sessions,
             startup,
             allow_disk: AtomicBool::new(allow_disk),
+            router: None,
+        }
+    }
+
+    pub fn enable_router(&mut self) {
+        self.router = Some(Box::new(RouterSettings {
+            authentication: Arc::new(self.authentication.for_router()),
+            tls: self.tls.for_router(),
+            allow_disk: AtomicBool::new(self.allow_disk.load(Ordering::Relaxed)),
+            noops: AtomicBool::new(self.limits.noops.load(Ordering::Relaxed)),
+        }));
+    }
+
+    fn router(&self) -> Option<&RouterSettings> {
+        self.router.as_deref().filter(|_| crate::router::active())
+    }
+
+    pub fn endpoint_tls(&self) -> &crate::tls::Listener {
+        self.router().map_or(&self.tls, |s| &s.tls)
+    }
+
+    pub fn endpoint_auth(&self) -> &Arc<crate::authorization::Settings> {
+        self.router()
+            .map_or(&self.authentication, |s| &s.authentication)
+    }
+
+    fn flag(&self, key: &str) -> &AtomicBool {
+        match (key, self.router()) {
+            (DISK, Some(s)) => &s.allow_disk,
+            (DISK, None) => &self.allow_disk,
+            (NOOPS, Some(s)) => &s.noops,
+            _ => self.limits.switch(key).expect("boolean parameter"),
         }
     }
 
     pub fn allow_disk(&self) -> bool {
-        self.allow_disk.load(Ordering::Relaxed)
+        self.flag(DISK).load(Ordering::Relaxed)
     }
 
     pub fn get(&self, command: &Document) -> Result<Document> {
@@ -370,7 +434,7 @@ impl Parameters {
                 DISK => Bson::Boolean(self.allow_disk()),
                 DRIFT => Bson::Int64(self.limits.clock_drift()),
                 NOOPS | TTL_BATCH | TTL_ENABLED => {
-                    Bson::Boolean(self.limits.switch(name).unwrap().load(Ordering::Relaxed))
+                    Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
                 HISTORY | LIFETIME | INTERVAL | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS
                 | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
@@ -384,11 +448,11 @@ impl Parameters {
                     Bson::Int32(self.sessions.refresh_interval.as_millis() as i32)
                 }
                 "maxSessions" => Bson::Int32(self.sessions.maximum as i32),
-                "tlsMode" | "sslMode" => Bson::String(self.tls.mode(name).into()),
+                "tlsMode" | "sslMode" => Bson::String(self.endpoint_tls().mode(name).into()),
                 "authenticationMechanisms"
                 | "enableLocalhostAuthBypass"
                 | "scramIterationCount"
-                | "scramSHA256IterationCount" => self.authentication.get(name),
+                | "scramSHA256IterationCount" => self.endpoint_auth().get(name),
                 _ => unreachable!(),
             };
             if details {
@@ -457,18 +521,13 @@ impl Parameters {
                 }
                 DISK | NOOPS | TTL_BATCH | TTL_ENABLED => {
                     let enabled = crate::operation_command::truthy(value)?;
-                    let flag = if key == DISK {
-                        &self.allow_disk
-                    } else {
-                        self.limits.switch(key).unwrap()
-                    };
-                    let previous = flag.swap(enabled, Ordering::Relaxed);
+                    let previous = self.flag(key).swap(enabled, Ordering::Relaxed);
                     doc! {"was":previous,"ok":1.0}
                 }
                 "scramIterationCount" | "scramSHA256IterationCount" => {
-                    self.authentication.set(key, value)?
+                    self.endpoint_auth().set(key, value)?
                 }
-                "sslMode" | "tlsMode" => self.tls.set(key, value)?,
+                "sslMode" | "tlsMode" => self.endpoint_tls().set(key, value)?,
                 _ => unreachable!(),
             };
             first.get_or_insert(result);

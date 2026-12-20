@@ -48,7 +48,7 @@ fn catalog() -> &'static Document {
         catalog.insert("findAndModify", doc! {"help": "{ findAndModify: \"collection\", query: {processed:false}, update: {$set: {processed:true}}, new: true}\n{ findAndModify: \"collection\", query: {processed:false}, remove: true, sort: {priority:-1}}\nEither update or remove is required, all other fields have default values.\nOutput is in the \"value\" field\n", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("getCmdLineOpts", doc! {"help": "no help defined", "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("getMore", doc! {"help": "retrieve more results from an existing cursor", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
-        catalog.insert("getParameter", doc! {"help": crate::parameters::help("getParameter"), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("getParameter", doc! {"help": crate::parameters::parameter_help("getParameter", false), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("hello", doc! {"help": "Check if this server is primary for a replica set\n{ hello : 1 }", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("insert", doc! {"help": "insert documents", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("isMaster", doc! {"help": "Check if this server is primary for a replica set\n{ isMaster : 1 }", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
@@ -69,7 +69,7 @@ fn catalog() -> &'static Document {
         catalog.insert("refreshSessions", doc! {"help": "renew a set of logical sessions", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("removeQuerySettings", doc! {"help":crate::query_controls::help("removeQuerySettings"),"requiresAuth":true,"secondaryOk":false,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("renameCollection", doc! {"help": " example: { renameCollection: foo.a, to: bar.b }", "requiresAuth": true, "secondaryOk": false, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
-        catalog.insert("setParameter", doc! {"help": crate::parameters::help("setParameter"), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("setParameter", doc! {"help": crate::parameters::parameter_help("setParameter", false), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("setQuerySettings", doc! {"help":crate::query_controls::help("setQuerySettings"),"requiresAuth":true,"secondaryOk":false,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("startSession", doc! {"help": "start a logical session", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("update", doc! {"help": "update documents", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
@@ -87,6 +87,7 @@ fn catalog() -> &'static Document {
         for &(name,help) in crate::cluster_parameters::COMMANDS {
             catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":name=="getClusterParameter","adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         }
+        catalog.insert("collMod",doc! {"help":crate::index_modify::HELP,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":["1"],"deprecatedApiVersions":[]});
         for &(name,help,admin) in crate::feature_commands::COMMANDS {
             catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":false,"adminOnly":admin,"apiVersions":[],"deprecatedApiVersions":[]});
         }
@@ -111,11 +112,28 @@ fn catalog() -> &'static Document {
 }
 
 pub(crate) fn descriptor(name: &str) -> Option<&'static Document> {
+    if name == "mapReduce" && crate::replica::active() && !crate::router::active() {
+        return Some(member_map_reduce());
+    }
     catalog().get_document(name).ok()
+}
+
+fn member_map_reduce() -> &'static Document {
+    static COMMAND: OnceLock<Document> = OnceLock::new();
+    COMMAND.get_or_init(|| {
+        doc! {
+            "help":crate::document::map_reduce::HELP,"requiresAuth":true,
+            "secondaryOk":false,"adminOnly":false,"secondaryOverrideOk":true,
+            "apiVersions":[],"deprecatedApiVersions":[]
+        }
+    })
 }
 
 pub(crate) fn response(include_test_commands: bool) -> Document {
     let mut commands = catalog().clone();
+    if crate::replica::active() {
+        commands.insert("mapReduce", member_map_reduce().clone());
+    }
     if include_test_commands {
         commands.insert("refreshLogicalSessionCacheNow", doc! {"help": "force the logical session cache to refresh. Test command only.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
     }

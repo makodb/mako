@@ -31,6 +31,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn for_router(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            localhost: self.localhost,
+            mechanisms: self.mechanisms.clone(),
+            metrics: Default::default(),
+            sha1: AtomicI32::new(self.sha1.load(Relaxed)),
+            sha256: AtomicI32::new(self.sha256.load(Relaxed)),
+        }
+    }
+
     pub fn startup(&mut self, name: &str, value: &str) -> std::result::Result<bool, String> {
         match name {
             "authenticationMechanisms" => {
