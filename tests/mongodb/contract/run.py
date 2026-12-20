@@ -1,0 +1,75 @@
+"""One target, a precompiled plan and a verdict with no reusable replies."""
+
+from collections import Counter
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import tempfile
+import time
+import uuid
+
+import contract
+from mongo80.terms import Violation
+from sources import CACHE
+import targets
+import wire
+
+
+def record(report):
+    path = CACHE / "reports" / report["target"] / f"{uuid.uuid4().hex}.json"
+    path.parent.mkdir(exist_ok=True, parents=True)
+    with path.open("x") as f:
+        json.dump(report, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Report {path}", flush=True)
+
+
+def execute(target, plans, port, report):
+    passed = Counter()
+    failures = report["failures"]
+    for plan in plans:
+        env = {}
+        step = plan.steps[0]
+        index = 0
+        try:
+            with wire.connect(port) as connection:
+                for index, step in enumerate(plan.steps, 1):
+                    wire.exchange(connection, index, step, env)
+                    passed.update(step.rules)
+                    report["passedSteps"] += 1
+            report["passedHistories"] += 1
+        except (Violation, OSError, ValueError) as error:
+            failure = {"history": plan.name, "step": index, "command": step.command,
+                       "obligations": list(step.rules), "reason": str(error)[:600],
+                       "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
+            failures.append(failure)
+            print(f"{target} {plan.name} step {index} {step.command} {error}", flush=True)
+    report["passingWitnesses"] = dict(passed)
+
+
+def run(args):
+    plans = contract.compile_plans()
+    version = contract.contract_id()
+    if args.case:
+        plans = [h for h in plans if h.name == args.case]
+    if not plans:
+        raise ValueError(f"no such history {args.case}")
+    binary = targets.binary_for(args.target, args.offline)
+    report = {
+        "target": args.target, "binarySHA256": targets.binary_id(binary),
+        "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
+        "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
+        "passedHistories": 0, "passedSteps": 0, "failures": [],
+    }
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp:
+        with targets.server(args.target, binary, Path(tmp)) as port:
+            execute(args.target, plans, port, report)
+    report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
+    if version != contract.contract_id():
+        raise RuntimeError("specification changed during the run")
+    print(f"{args.target} {report['passedHistories']}/{len(plans)} histories, "
+          f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
+    record(report)
+    if report["failures"]:
+        raise SystemExit(1)

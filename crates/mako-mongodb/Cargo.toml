@@ -11,6 +11,10 @@ description = "MongoDB 8.0 client protocol and document operations over Mako"
 # Explicit opt-in for external test harnesses. Never selected by the server.
 test-memory = []
 
+[[example]]
+name = "contract_memory"
+required-features = ["test-memory"]
+
 [dependencies]
 base64 = "=0.22.1"
 bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }

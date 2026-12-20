@@ -1,0 +1,134 @@
+"""Start exactly one isolated target and own its process for the whole run."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import socket
+import subprocess
+import tarfile
+import tempfile
+import time
+
+from sources import CACHE, HOME, obtain
+
+
+def build_mako(memory, offline):
+    env = dict(os.environ)
+    if fast := env.get("MAKO_MONGODB_FAST_TARGET_DIR"):
+        env.update(CARGO_TARGET_DIR=fast, CARGO_INCREMENTAL="1",
+                   CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
+    args = ["cargo", "build", "--manifest-path", "crates/Cargo.toml", "--locked",
+            "-p", "mako-mongodb"]
+    if offline:
+        args.append("--offline")
+    if memory:
+        args.extend(["--features", "test-memory", "--example", "contract_memory"])
+        path = "examples/contract_memory"
+    else:
+        args.extend(["--bin", "mako-mongodb"])
+        path = "mako-mongodb"
+    result = subprocess.run(args, env=env, stderr=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise RuntimeError(f"Mako build failed\n{result.stderr[-3500:]}")
+    return Path(env["CARGO_TARGET_DIR"]) / "debug" / path
+
+
+def mongodb_binary(offline):
+    spec = json.loads((HOME.parent / "reference.json").read_text())["mongodb"]
+    if not spec["version"].startswith("8.0."):
+        raise ValueError("expected a MongoDB 8.0 release")
+    archive = CACHE.parent / "mongo-tools" / f"mongodb-{spec['version']}.archive"
+    obtain(archive, spec["url"], spec["sha256"], offline)
+    path = CACHE / "bin" / spec["sha256"] / "mongod"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive) as tar, tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            [info] = [m for m in tar if m.isfile() and m.name.endswith("/bin/mongod")]
+            binary = Path(tmp) / "mongod"
+            with tar.extractfile(info) as source, binary.open("wb") as dest:
+                shutil.copyfileobj(source, dest)
+            binary.chmod(0o755)
+            binary.replace(path)
+    return path
+
+
+def binary_for(target, offline):
+    if target == "mongodb":
+        return mongodb_binary(offline)
+    if target not in ("memory", "durable"):
+        raise ValueError("unknown target")
+    return build_mako(target == "memory", offline)
+
+
+def binary_id(binary):
+    with binary.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def port_for_mako(proc):
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        if not selector.select(30):
+            raise RuntimeError("Mako startup timed out")
+        line = proc.stdout.readline().decode().strip()
+    prefix = "MAKO_MONGODB_LISTEN=127.0.0.1:"
+    if not line.startswith(prefix):
+        raise RuntimeError(f"unexpected Mako startup {line!r}")
+    return int(line[len(prefix):])
+
+
+def wait_for_mongodb(proc, port):
+    deadline = time.monotonic() + 40
+    while proc.poll() is None and time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                return port
+        except OSError:
+            time.sleep(0.05)
+    raise RuntimeError("isolated MongoDB startup failed")
+
+
+@contextmanager
+def server(target, binary, data):
+    """Each target gets an empty temporary directory, never the user's data."""
+    log = data / "startup.log"
+    if target == "mongodb":
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        args = [binary, "--bind_ip", "127.0.0.1", "--port", str(port),
+                "--dbpath", data, "--logpath", data / "mongod.log", "--logappend",
+                "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"]
+    elif target == "durable":
+        args = [binary, "--bind", "127.0.0.1:0", "--dbpath", data / "mako"]
+    elif target == "memory":
+        args = [binary]
+    else:
+        raise ValueError("unknown target")
+    with log.open("wb") as stderr, subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as proc:
+        try:
+            try:
+                ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
+            except RuntimeError as error:
+                details = log.read_text()[-1500:]
+                if (data / "mongod.log").exists():
+                    details += (data / "mongod.log").read_text()[-1500:]
+                raise RuntimeError(f"{error}\n{details}") from error
+            yield ready
+            if proc.poll() is not None:
+                raise RuntimeError(f"target exited during run ({proc.returncode})")
+        finally:
+            proc.stdin.close()
+            if target != "memory":
+                proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise RuntimeError("target failed to stop in time")

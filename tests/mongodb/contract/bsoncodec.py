@@ -1,0 +1,151 @@
+"""Small strict BSON transport codec for the contract's typed value domain.
+
+Grammar: https://bsonspec.org/spec.html. Extra reply metadata may contain
+timestamps and non-generic binary values. No coercion through JSON.
+"""
+
+from dataclasses import dataclass
+import struct
+
+from mongo80.terms import Binary, Long, Millis, ObjectId, Violation
+
+
+@dataclass(frozen=True)
+class Timestamp:
+    value: int
+
+
+def i32(n):
+    return struct.pack("<i", n)
+
+
+def cstring(s):
+    if type(s) is not str or "\x00" in s:
+        raise ValueError("invalid BSON key")
+    return s.encode() + b"\x00"
+
+
+def element(value):
+    if value is None:
+        return 10, b""
+    if type(value) is bool:
+        return 8, bytes([value])
+    if type(value) is int:
+        return 16, i32(value)
+    if type(value) is Long:
+        return 18, struct.pack("<q", value)
+    if type(value) is float:
+        return 1, struct.pack("<d", value)
+    if type(value) is str:
+        data = value.encode() + b"\x00"
+        return 2, i32(len(data)) + data
+    if type(value) is dict:
+        return 3, encode(value)
+    if type(value) is list:
+        return 4, encode({str(i): entry for i, entry in enumerate(value)})
+    if type(value) is Binary:
+        return 5, i32(len(value.data)) + bytes([value.subtype]) + value.data
+    if type(value) is ObjectId and len(value.data) == 12:
+        return 7, value.data
+    if type(value) is Millis:
+        return 9, struct.pack("<q", value.value)
+    if type(value) is Timestamp:
+        return 17, struct.pack("<Q", value.value)
+    raise ValueError(f"unsupported BSON value {value!r}")
+
+
+def encode(doc):
+    body = bytearray()
+    for key, value in doc.items():
+        tag, payload = element(value)
+        body.append(tag)
+        body.extend(cstring(key))
+        body.extend(payload)
+    return i32(len(body) + 5) + body + b"\x00"
+
+
+class Reader:
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+        self.end = len(data)
+
+    def take(self, size):
+        if size < 0 or self.pos + size > self.end:
+            raise Violation("invalid BSON length")
+        self.pos += size
+        return self.data[self.pos-size:self.pos]
+
+    def number(self, fmt):
+        return struct.unpack("<" + fmt, self.take(struct.calcsize("<" + fmt)))[0]
+
+    def value(self, tag, depth):
+        if tag == 1:
+            return self.number("d")
+        if tag == 2:
+            data = self.take(self.number("i"))
+            if not data.endswith(b"\x00"):
+                raise Violation("unterminated BSON string")
+            return data[:-1].decode()
+        if tag in (3, 4):
+            doc = self.document(depth + 1)
+            if tag == 3:
+                return doc
+            if any(k != str(i) for i, k in enumerate(doc)):
+                raise Violation("noncanonical BSON array keys")
+            return list(doc.values())
+        if tag == 5:
+            size, subtype = self.number("i"), self.number("B")
+            if subtype == 2 and self.number("i") != size - 4:
+                raise Violation("invalid old binary length")
+            return Binary(self.take(size - 4 if subtype == 2 else size), subtype)
+        if tag == 7:
+            return ObjectId(self.take(12))
+        if tag == 8:
+            value = self.number("B")
+            if value > 1:
+                raise Violation("invalid BSON boolean")
+            return bool(value)
+        if tag == 9:
+            return Millis(self.number("q"))
+        if tag == 10:
+            return None
+        if tag == 16:
+            return self.number("i")
+        if tag == 17:
+            return Timestamp(self.number("Q"))
+        if tag == 18:
+            return Long(self.number("q"))
+        raise ValueError(f"unmodeled BSON tag {tag}")
+
+    def document(self, depth=0):
+        if depth > 128:
+            raise ValueError("document exceeds the adapter depth limit")
+        outer = self.end
+        size = self.number("i")
+        self.end = self.pos + size - 4
+        if size < 5 or self.end > outer or self.data[self.end - 1] != 0:
+            raise Violation("bad BSON document boundary")
+        doc = {}
+        while self.pos < self.end - 1:
+            tag = self.number("B")
+            stop = self.data.find(b"\x00", self.pos, self.end - 1)
+            if stop < 0:
+                raise Violation("unterminated BSON key")
+            key = self.take(stop - self.pos + 1)[:-1].decode()
+            if key in doc:
+                raise Violation(f"duplicate BSON key {key!r}")
+            doc[key] = self.value(tag, depth)
+        if self.pos != self.end - 1:
+            raise Violation("payload consumed BSON terminator")
+        self.pos += 1
+        self.end = outer
+        return doc
+
+
+def decode(data):
+    reader = Reader(data)
+    doc = reader.document()
+    if reader.pos != reader.end:
+        raise Violation("trailing BSON bytes")
+    return doc

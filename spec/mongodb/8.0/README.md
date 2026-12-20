@@ -78,3 +78,30 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
 For Rust formatting, Clippy and the production server build use `native`.
 The [tools](../../../tests/mongodb/contract/) keep the source extractor,
 model checks and target adapters separate.
+
+## Checking a target
+
+Choose **one** deployment per invocation. Each run compiles expectations
+before it opens a connection and starts a temporary loopback-only server.
+No external endpoint, expected-output file or other report can be supplied.
+The controller tears down the process and data directory when the run ends.
+
+```sh
+# The fast path uses the production listener and command engine.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case cursor-lifetime
+
+# A release check uses the production STO/RocksDB binary.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
+
+# Independently check the published obligations against the pinned 8.0 binary.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
+```
+
+Use `--offline` for a provisioned environment. Set
+`MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo
+artifacts. A run writes one fresh JSON verdict under
+`$CARGO_TARGET_DIR/mongodb-spec/reports/<target>/`. It contains digests,
+counts and failing obligations, with no response corpus. An adapter failure
+requires diagnosis before attributing a violation to a server. Passing the
+in-memory lane says nothing about persistence.

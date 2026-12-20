@@ -1,0 +1,77 @@
+"""OP_MSG adapter for one target. Observations live only for the current step."""
+
+import socket
+import struct
+
+from bsoncodec import cstring, decode, encode, i32
+from mongo80.terms import Violation, check, resolve
+
+MAX_FRAME = 48_000_000
+OP_MSG = 2013
+
+
+def crc32c(data):
+    value = 0xffff_ffff
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = (value >> 1) ^ (0x82f63b78 if value & 1 else 0)
+    return value ^ 0xffff_ffff
+
+
+def frame(request_id, request, sequence=None, flags=0):
+    body = dict(request)
+    tail = b""
+    if sequence:
+        documents = body.pop(sequence)
+        payload = cstring(sequence) + b"".join(encode(d) for d in documents)
+        tail = b"\x01" + i32(len(payload) + 4) + payload
+    payload = b"\x00" + encode(body) + tail
+    length = 20 + len(payload) + (4 if flags & 1 else 0)
+    msg = struct.pack("<iiiiI", length, request_id, 0, OP_MSG, flags) + payload
+    if flags & 1:
+        msg += struct.pack("<I", crc32c(msg))
+    return msg
+
+
+def reply(msg, request_id):
+    if not 26 <= len(msg) <= MAX_FRAME:
+        raise Violation("wire.frame invalid frame size")
+    length, _, response_to, opcode, flags = struct.unpack_from("<iiiiI", msg)
+    if length != len(msg) or response_to != request_id or opcode != OP_MSG:
+        raise Violation(f"wire.frame invalid header {length=}, {response_to=}, {opcode=}")
+    if flags & 0xfffe or flags & (1 << 16):
+        raise Violation(f"wire.frame invalid reply flags {flags:#x}")
+    if flags & 1:
+        if crc32c(msg[:-4]) != struct.unpack("<I", msg[-4:])[0]:
+            raise Violation("wire.checksum mismatch")
+        msg = msg[:-4]
+    # None of the modeled replies has a document sequence.
+    if msg[20] != 0:
+        raise Violation("wire.body expected a single kind-0 command reply")
+    return decode(msg[21:])
+
+
+def read_exact(connection, n):
+    out = bytearray()
+    while len(out) < n:
+        chunk = connection.recv(n - len(out))
+        if not chunk:
+            raise Violation(f"wire.frame EOF after {len(out)} of {n} bytes")
+        out.extend(chunk)
+    return bytes(out)
+
+
+def exchange(connection, number, step, env):
+    request = resolve(step.request, env)
+    connection.sendall(frame(number, request, step.sequence, step.flags))
+    prefix = read_exact(connection, 4)
+    length, = struct.unpack("<i", prefix)
+    if not 26 <= length <= MAX_FRAME:
+        raise Violation(f"wire.frame invalid declared length {length}")
+    value = reply(prefix + read_exact(connection, length - 4), number)
+    check(step.expect, value, env)
+
+
+def connect(port):
+    return socket.create_connection(("127.0.0.1", port), timeout=10)

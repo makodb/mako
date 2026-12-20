@@ -27,6 +27,10 @@ def main():
                        help="refresh extracted metadata from locked sources only")
     driver = actions.add_parser("driver", help="build the official C driver only")
     driver.add_argument("--offline", action="store_true")
+    run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
+    run.add_argument("target", choices=["memory", "durable", "mongodb"])
+    run.add_argument("--case", help="run one named history")
+    run.add_argument("--offline", action="store_true")
     args = parser.parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
@@ -35,6 +39,10 @@ def main():
     elif args.action == "driver":
         import build_driver
         build_driver.build(args.offline)
+    elif args.action == "run":
+        check()
+        import run as runner
+        runner.run(args)
     else:
         check()
 
@@ -42,5 +50,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         sys.exit(str(error))
