@@ -281,6 +281,12 @@ offline checks passed. Each target passed six diagnostic histories
 with 12 steps. There are 325 mandatory rules, 38 partial commands,
 35 partial C entry points and 95 witnessed options.
 
+Spec `666735409807098c` adds collStats and dbStats for live data and
+indexes, including scale and free allocation. The source audit covers
+libbson inside the same pinned C archive. All 140 offline checks passed.
+Each target passed eight diagnostic histories with 31 steps. There are
+333 mandatory rules, 40 partial commands and 98 witnessed options.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

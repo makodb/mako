@@ -626,6 +626,19 @@ metadata. Require the 16 MiB BSON document limit. The [command listing](https://
 must advertise a core set as names or keys in a single list or document.
 Its field name, per-command descriptors and exhaustiveness remain open.
 
+For [collection and database statistics](mongo80/statistics.py) calculate
+logical bytes independently from the [libbson encoding](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libbson/src/bson/bson.c#L1553-L1589).
+The document contributes five bytes plus one type byte, a terminated key
+and a value per element. The domain here includes int32 and UTF-8 strings.
+Use quiescent nonempty collections, known identifiers and divisible sizes.
+Check counts, index names, logical bytes and average bytes after changes.
+The [collStats scale description](https://www.mongodb.com/docs/v8.0/reference/command/collStats/)
+accepts a fraction despite the int label and uses its integer part.
+Scale logical bytes and preserve the average. At scale one, check sums
+of allocated sizes within the same reply. For dbStats require the free
+space fields only when requested. Allocation and compression are local
+to the storage engine.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

@@ -31,6 +31,7 @@ PARENTS = {
 # the extracted label and line in the key so a change requires review.
 REFINEMENTS = {
     ("aggregate", 86, "aggregate", "string"): ("string or integer one", "aggregate.source"),
+    ("collStats", 91, "scale", "int"): ("number", "stats.collection_scale"),
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
 }

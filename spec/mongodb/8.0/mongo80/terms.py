@@ -59,6 +59,7 @@ class Kind(Enum):
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
+    NONNEGATIVE_NUMBER = "finite nonnegative number"
     COUNTER = "nonnegative int64"
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
@@ -77,6 +78,8 @@ class Kind(Enum):
             return type(value) is str
         if self is Kind.BOOLEAN:
             return type(value) is bool
+        if self is Kind.NONNEGATIVE_NUMBER:
+            return type(value) in (int, Long, float) and 0 <= value < float("inf")
         if self is Kind.WALL_TIME:
             return type(value) is Millis and type(value.value) is int and -(2**63) <= value.value < 2**63
         if self is Kind.TOKEN:
@@ -181,6 +184,11 @@ class Elements:
 @dataclass(frozen=True)
 class VersionString:
     patch: Ref
+
+
+@dataclass(frozen=True)
+class Total:
+    parts: tuple[Ref, ...]
 
 
 @dataclass(frozen=True)
@@ -292,6 +300,11 @@ def _match(pattern, value, env, path):
                 _match(pattern.member, item, trial, f"{path}[{i}]")
                 if trial != env:
                     raise Violation(f"{path} cannot bind values in a variable-length array")
+            return
+    elif type(pattern) is Total:
+        parts = [resolve(ref, env) for ref in pattern.parts]
+        if (parts and all(Kind.NONNEGATIVE_NUMBER.accepts(n) for n in parts)
+                and Kind.NONNEGATIVE_NUMBER.accepts(value) and value == sum(parts)):
             return
     elif type(pattern) is VersionString:
         patch = resolve(pattern.patch, env)

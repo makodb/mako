@@ -7,6 +7,14 @@ from mongo80.fields import compatible, values
 
 
 class LedgerTests(unittest.TestCase):
+    def test_collection_scale_has_documented_fractional_input(self):
+        fields = contract.coverage(command="collStats")["collStats"]["fields"]
+        [scale] = [f for f in fields if f["path"] == "scale"]
+        self.assertEqual((scale["line"], scale["typeLabel"]), (91, "int"))
+        self.assertEqual(scale["typeRule"], "stats.collection_scale")
+        self.assertTrue(compatible(scale["effectiveType"], 4.75))
+        self.assertFalse(compatible(scale["effectiveType"], False))
+
     def test_collectionless_aggregate_is_integer_one(self):
         fields = contract.coverage(command="aggregate")["aggregate"]["fields"]
         [arg] = [f for f in fields if f["path"] == "aggregate"]
