@@ -138,9 +138,16 @@ class TimeFloor:
 
 
 @dataclass(frozen=True)
+class Metric:
+    """A cumulative integer metric, optionally with an exact increment."""
+    previous: Ref
+    delta: int | None = None
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | NamespaceIn
+    kind: Kind | TimeFloor | NamespaceIn | Metric
     fresh: bool = False
 
 
@@ -249,6 +256,13 @@ def _match(pattern, value, env, path):
         if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)
                 and value.value >= lower.value):
             return
+    if type(pattern) is Metric:
+        previous = resolve(pattern.previous, env)
+        if Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value):
+            if pattern.delta is None and value >= previous:
+                return
+            if type(pattern.delta) is int and pattern.delta >= 0 and value == previous + pattern.delta:
+                return
     if type(pattern) is Increment:
         baseline = resolve(pattern.base, env)
         if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:

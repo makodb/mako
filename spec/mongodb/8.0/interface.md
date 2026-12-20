@@ -654,6 +654,14 @@ examples](https://www.mongodb.com/docs/v8.0/reference/command/dbHash/)
 constrain selection by name and the empty-input value. This profile
 does not compute the checksum algorithm or use another database's digest.
 
+For [top](https://www.mongodb.com/docs/v8.0/reference/command/top/)
+take a baseline on two initialized collections. The [usage model](mongo80/usage.py)
+checks successive count increments in the operation category, its lock
+category and the total. Times for affected categories may stay constant
+or increase. All other observed counts and times remain fixed. These
+histories use single-document writes and single-batch reads in an
+isolated process. They exclude background traffic to the measured collections.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

@@ -4,11 +4,33 @@ import contract
 from mongo80.diagnostics import diagnostic
 from mongo80.database_hash import DatabaseHash
 from mongo80.range_size import RangeSize
+from mongo80.usage import Usage
 from mongo80.statistics import database, measurements, octets, populate, sample
 from mongo80.terms import Bind, Elements, Kind, Long, Unsupported, Violation, check
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_usage_metrics_cannot_move_between_categories_or_collections(self):
+        m = Usage("sample")
+        m.issue({"insert": "active", "documents": [{"_id": 1}]})
+        with self.assertRaises(Unsupported):
+            m.finish()
+        m.observe()
+        rows = m.steps[-1].expect.fields["totals"].fields
+        for collection in ("active", "idle"):
+            for key, field in rows["usage_sample." + collection].fields.items():
+                changed = collection == "active" and key in ("writeLock", "total", "insert")
+                counter = field.fields["count"].kind
+                env = {counter.previous.name: 42}
+                check(counter, Long(42 + changed), env)
+                with self.assertRaises(Violation):
+                    check(counter, 42 + (not changed), env)
+                elapsed = field.fields["time"].kind
+                env = {elapsed.previous.name: Long(101)}
+                check(elapsed, 101 + changed, env)
+                with self.assertRaises(Violation):
+                    check(elapsed, 100, env)
+
     def test_data_size_field_must_report_exact_and_estimated_quantities(self):
         m = RangeSize()
         m.measure()

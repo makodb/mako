@@ -292,6 +292,11 @@ selection. All 142 offline checks passed. Each target passed ten
 diagnostic histories with 54 steps. There are 340 mandatory rules,
 42 partial commands and 104 witnessed options.
 
+Spec `892e14dff11da69e` adds per-namespace top metrics for CRUD and
+aggregation. All 143 offline checks passed. Each target passed 12
+diagnostic histories with 75 steps. There are 342 mandatory rules and
+43 partial commands.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import database_hash, diagnostics, range_size, statistics
+from mongo80 import database_hash, diagnostics, range_size, statistics, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -262,7 +262,7 @@ def _suites():
               *stream_images.histories(), *stream_expanded.histories()]
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     diagnostic = [*diagnostics.histories(), *statistics.histories(),
-                  *range_size.histories(), *database_hash.histories()]
+                  *range_size.histories(), *database_hash.histories(), *usage.histories()]
     plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
