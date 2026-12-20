@@ -184,6 +184,12 @@ Before the Mako fix, memory passed 26 histories and 147 steps.
 Durable Mako passed 26 histories and 147 steps. Each violated
 `output.linearizable` on both stages, including via the C client.
 
+After `d7973652e`, memory passed 30 histories and 155 steps and durable
+Mako passed 30 histories and 155 steps. Both returned 3 pending the
+independent action-pair review. Three focused Rust tests, formatting
+and Clippy passed. The contract requires rejection without specifying
+a numeric code or message for this read concern.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
