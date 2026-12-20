@@ -724,6 +724,19 @@ impl Pipeline {
         hint: &Hint,
         exists: bool,
     ) -> Result<Choice> {
+        // A key pattern on a time-series view names measurement fields.
+        // Named indexes and natural directions already refer to the source.
+        let mapped;
+        let hint = match (self.stages.first(), hint) {
+            (Some(Stage::Unpack(unpack)), Hint::Index(Bson::Document(pattern)))
+                if crate::timeseries::is_bucket(collection) =>
+            {
+                mapped = unpack.physical_hint(pattern);
+                self.secondary_hint = true;
+                &mapped
+            }
+            _ => hint,
+        };
         let query = match self.stages.first() {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,

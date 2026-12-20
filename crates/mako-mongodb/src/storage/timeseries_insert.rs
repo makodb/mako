@@ -1,0 +1,550 @@
+//! Time-series writes use the same collection, validation, index maintenance,
+//! and commit boundary as ordinary writes to the physical bucket namespace.
+use super::{timeseries::Bucket, *};
+use crate::timeseries::{
+    bucket::{meta_key, Measurement, Open, MAX_ROWS},
+    Series, PREFIX,
+};
+use std::collections::HashMap;
+
+type SeriesKey = ([u8; 12], [u8; 32]);
+
+// A single preferred open bucket per collection generation and metadata
+// value. This is only a hint. Always recheck the actual record under the
+// transaction gate, including its exact BSON metadata and time interval.
+#[derive(Clone, Copy)]
+struct Pointer {
+    start: i64,
+    id: ObjectId,
+}
+
+#[derive(Default)]
+pub(super) struct Directory(HashMap<SeriesKey, Pointer>);
+
+impl Directory {
+    fn committed(&mut self, result: &mut InsertResult) {
+        for (key, pointer) in result.pointers.drain(..) {
+            if self.0.len() >= 16384 {
+                self.0.clear();
+            }
+            self.0.insert(key, pointer);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct InsertResult {
+    pub(crate) inserted: i64,
+    pub(crate) errors: Vec<(usize, Error)>,
+    pointers: Vec<(SeriesKey, Pointer)>,
+}
+
+impl Store {
+    pub(crate) fn insert_measurements(
+        &self,
+        worker: &mut Worker,
+        db: &str,
+        name: &str,
+        docs: &[&Document],
+        ordered: bool,
+    ) -> Result<Option<InsertResult>> {
+        if !self.has_clustered.load(AtomicOrdering::Acquire) || name.starts_with("system.") {
+            return Ok(None);
+        }
+        self.database.check_worker(worker)?;
+        let mut gate = self.lock_gate()?;
+        let mut directory = self
+            .open_buckets
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let mut executing = false;
+        let mut result = self.transaction_under_gate(worker, &mut gate, |tx| {
+            let Some(bucket) = tx.logical_bucket(db, name)? else {
+                return Ok(None);
+            };
+            executing = true;
+            let result = tx.append_measurements(db, name, &bucket, docs, ordered, &directory)?;
+            executing = false;
+            Ok(Some(result))
+        });
+        // Once commit starts the result can be uncertain. Only a batch rolled
+        // back by a write error can safely retry individual measurements.
+        if let Ok(Some(batch)) = &mut result {
+            directory.committed(batch);
+        }
+        let Err(error) = result else {
+            return result;
+        };
+        if !executing || matches!(error.code, 1 | 50 | 11600 | 11601) {
+            return Err(error);
+        }
+        if docs.len() == 1 {
+            return Ok(Some(InsertResult {
+                inserted: 0,
+                errors: vec![(0, error)],
+                ..Default::default()
+            }));
+        }
+        let mut report = InsertResult::default();
+        for (index, source) in docs.iter().enumerate() {
+            executing = false;
+            let result = self.transaction_under_gate(worker, &mut gate, |tx| {
+                let Some(bucket) = tx.logical_bucket(db, name)? else {
+                    return Err(Error::new(
+                        26,
+                        "NamespaceNotFound",
+                        "time-series collection disappeared",
+                    ));
+                };
+                executing = true;
+                let mut single = tx.append_measurements(
+                    db,
+                    name,
+                    &bucket,
+                    std::slice::from_ref(source),
+                    true,
+                    &directory,
+                )?;
+                if let Some((_, error)) = single.errors.pop() {
+                    return Err(error);
+                }
+                executing = false;
+                Ok(single)
+            });
+            match result {
+                Ok(mut single) => {
+                    directory.committed(&mut single);
+                    report.inserted += 1;
+                }
+                Err(e) if !executing || matches!(e.code, 1 | 50 | 11600 | 11601) => return Err(e),
+                Err(e) => {
+                    report.errors.push((index, e));
+                    if ordered {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(Some(report))
+    }
+}
+
+struct Pending {
+    bucket: Open,
+    original: Option<(Vec<u8>, Document)>,
+}
+
+#[derive(Default)]
+struct Group {
+    rows: Vec<Measurement>,
+    existing: BTreeMap<i64, Vec<u8>>,
+    pointer: Option<Pointer>,
+    key: SeriesKey,
+}
+
+impl DocumentTransaction<'_> {
+    fn append_measurements(
+        &mut self,
+        db: &str,
+        name: &str,
+        bucket: &Bucket,
+        docs: &[&Document],
+        ordered: bool,
+        directory: &Directory,
+    ) -> Result<InsertResult> {
+        let Bucket { metadata, series } = bucket;
+        let _scope = metadata.ordering()?.enter();
+        let mut report = InsertResult::default();
+        let mut groups = Vec::<Group>::new();
+        let mut positions = HashMap::<Vec<u8>, usize>::new();
+        let (mut earliest, mut latest) = (i64::MAX, i64::MIN);
+        for (index, doc) in docs.iter().enumerate() {
+            if index % 128 == 0 {
+                crate::session_cache::check_interrupt()?;
+            }
+            match Measurement::new(series, doc) {
+                Ok(value) => {
+                    let key = meta_key(value.meta.as_ref())?;
+                    let at = *positions.entry(key).or_insert_with_key(|key| {
+                        let key = (metadata.generation, Sha256::digest(key).into());
+                        groups.push(Group {
+                            key,
+                            pointer: directory.0.get(&key).copied(),
+                            ..Group::default()
+                        });
+                        groups.len() - 1
+                    });
+                    let group = &mut groups[at];
+                    if group
+                        .pointer
+                        .is_none_or(|p| value.time < p.start && series.meta.is_some())
+                    {
+                        earliest = earliest.min(value.time);
+                        latest = latest.max(value.time);
+                    }
+                    group.rows.push(value);
+                    report.inserted += 1;
+                }
+                Err(e) => {
+                    report.errors.push((index, e));
+                    if ordered {
+                        break;
+                    }
+                }
+            }
+        }
+        if groups.is_empty() {
+            return Ok(report);
+        }
+        // Read the clustered time interval once for all metadata groups,
+        // retaining only candidate keys. A wrapped ObjectId seconds field
+        // is disambiguated by the signed date in control.min.
+        if earliest <= latest {
+            let low = earliest.saturating_sub(series.span_ms() - 1);
+            let (start, end) = time_bounds(metadata, low, latest)?;
+            let mut error = None;
+            self.inner
+                .visit_read_only(self.table, &start, Some(&end), true, |key, bytes| {
+                    let mut remember = || -> Result<()> {
+                        crate::session_cache::check_interrupt()?;
+                        let doc = decode_document(bytes)?;
+                        let Some(&index) = positions.get(&meta_key(doc.get("meta"))?) else {
+                            return Ok(());
+                        };
+                        let Ok(control) = doc.get_document("control") else {
+                            return Ok(());
+                        };
+                        let Ok(min) = control.get_document("min") else {
+                            return Ok(());
+                        };
+                        let Ok(time) = series.millis(min) else {
+                            return Ok(());
+                        };
+                        if time < low || time > latest {
+                            return Ok(());
+                        }
+                        let group = &mut groups[index];
+                        if group
+                            .pointer
+                            .is_some_and(|p| time >= p.start || series.meta.is_none())
+                        {
+                            return Ok(());
+                        }
+                        // The most recent bucket at a given start supersedes one
+                        // closed by an earlier schema or size change.
+                        group.existing.entry(time).or_insert_with(|| {
+                            if control.get_bool("closed") == Ok(true)
+                                || control.get_i32("count").is_ok_and(|n| n >= MAX_ROWS as i32)
+                            {
+                                Vec::new()
+                            } else {
+                                key.to_vec()
+                            }
+                        });
+                        Ok(())
+                    };
+                    error = remember().err();
+                    error.is_none()
+                })?;
+            if let Some(e) = error {
+                return Err(e);
+            }
+        }
+        let physical = format!("{PREFIX}{name}");
+        for mut group in groups {
+            if let Some(p) = group.pointer {
+                let key = document_key(
+                    &metadata.id,
+                    &record_address::address(metadata, &Bson::ObjectId(p.id))?,
+                );
+                group.existing.insert(p.start, key);
+            }
+            let key = group.key;
+            let preferred = self.append_group(db, &physical, series, group)?;
+            report.pointers.push((key, preferred));
+        }
+        Ok(report)
+    }
+
+    fn append_group(
+        &mut self,
+        db: &str,
+        name: &str,
+        series: &Series,
+        group: Group,
+    ) -> Result<Pointer> {
+        let Group {
+            rows,
+            mut existing,
+            pointer,
+            ..
+        } = group;
+        let mut pending = BTreeMap::<i64, Pending>::new();
+        let mut active = None;
+        for row in rows {
+            let earliest = row.time.saturating_sub(series.span_ms() - 1);
+            let covers = |start: &i64| *start >= earliest && *start <= row.time;
+            let mut selected = active.filter(covers).or_else(|| {
+                pending
+                    .range(earliest..=row.time)
+                    .next_back()
+                    .map(|(&t, _)| t)
+            });
+            if selected.is_none() {
+                if let Some((&time, _)) = existing.range(earliest..=row.time).next_back() {
+                    let key = existing.remove(&time).unwrap();
+                    let bytes = if key.is_empty() {
+                        None
+                    } else {
+                        self.inner.get(self.table, &key)?
+                    };
+                    if let Some(bytes) = bytes {
+                        let original = decode_document(bytes)?;
+                        let eligible = original.get_document("control").is_ok_and(|ctrl| {
+                            ctrl.get_bool("closed") != Ok(true)
+                                && ctrl
+                                    .get_i32("count")
+                                    .is_ok_and(|n| n > 0 && n < MAX_ROWS as i32)
+                        }) && meta_key(original.get("meta"))?
+                            == meta_key(row.meta.as_ref())?;
+                        if let Some(open) = if eligible {
+                            Open::reopen(series, original.clone())?
+                        } else {
+                            None
+                        } {
+                            if open.start == time && open.accepts(&row) {
+                                pending.insert(
+                                    time,
+                                    Pending {
+                                        bucket: open,
+                                        original: Some((key, original)),
+                                    },
+                                );
+                                selected = Some(time);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(t) = selected {
+                if !pending[&t].bucket.accepts(&row) {
+                    self.store_bucket(db, name, series, pending.remove(&t).unwrap())?;
+                    selected = None;
+                }
+            }
+            let time = selected.unwrap_or_else(|| series.rounded(row.time));
+            // After a schema change a newly rounded interval can coincide
+            // with another pending bucket. Finish that bucket separately.
+            if selected.is_none() {
+                if let Some(previous) = pending.remove(&time) {
+                    self.store_bucket(db, name, series, previous)?;
+                }
+            }
+            let entry = pending.entry(time).or_insert_with(|| Pending {
+                bucket: Open::empty(time, row.meta.clone()),
+                original: None,
+            });
+            entry.bucket.push(series, row)?;
+            active = Some(time);
+        }
+        let (&start, last) = pending
+            .last_key_value()
+            .expect("nonempty measurement group");
+        let mut preferred = Pointer {
+            start,
+            id: last.bucket.id,
+        };
+        if let Some(previous) =
+            pointer.filter(|p| p.start > start && existing.contains_key(&p.start))
+        {
+            // A newly opened older interval leaves the current interval
+            // available. Reopening an archived bucket replaces it.
+            if last.original.is_none() {
+                preferred = previous;
+            }
+        }
+        for entry in pending.into_values() {
+            self.store_bucket(db, name, series, entry)?;
+        }
+        Ok(preferred)
+    }
+
+    fn store_bucket(
+        &mut self,
+        db: &str,
+        name: &str,
+        series: &Series,
+        entry: Pending,
+    ) -> Result<()> {
+        crate::session_cache::check_interrupt()?;
+        let document = entry.bucket.finish(series)?;
+        if let Some((key, old)) = entry.original {
+            if crate::codec::encode(&document)?.len() > MAX_BSON_BYTES {
+                return Err(Error::new(
+                    10334,
+                    "BSONObjectTooLarge",
+                    "document exceeds 16 MiB",
+                ));
+            }
+            let record = self.write_reference(key)?;
+            self.update_scanned(
+                db,
+                name,
+                &record,
+                old,
+                crate::update::Applied {
+                    document,
+                    modified: true,
+                },
+            )?;
+        } else {
+            self.insert(db, name, &document)?;
+        }
+        Ok(())
+    }
+}
+
+fn time_bounds(metadata: &Collection, low: i64, high: i64) -> Result<(Vec<u8>, Vec<u8>)> {
+    let a = low.div_euclid(1000);
+    let b = high.div_euclid(1000);
+    if a.div_euclid(1_i64 << 32) != b.div_euclid(1_i64 << 32) {
+        return scan_range(&metadata.id, None);
+    }
+    let bound = |seconds: i64, fill: u8| -> Result<Vec<u8>> {
+        let mut id = [fill; 12];
+        id[..4].copy_from_slice(&(seconds as u32).to_be_bytes());
+        let addr = record_address::address(metadata, &Bson::ObjectId(ObjectId::from_bytes(id)))?;
+        Ok(document_key(&metadata.id, &addr))
+    };
+    Ok((bound(a, 0)?, exclusive_after(&bound(b, 255)?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{collection_validation_options::Options, timeseries::unpack::Rows};
+
+    #[test]
+    fn concurrent_appends_and_aborted_bucket_rewrites_keep_every_measurement() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let db = "measures";
+        let name = "series";
+        let physical = "system.buckets.series";
+        let series = Series::parse(&Bson::Document(
+            doc! {"timeField":"at","metaField":"device"},
+        ))
+        .unwrap();
+        let mut options = Options::default();
+        crate::timeseries::create::configure(&Document::new(), db, name, &series, &mut options)
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.create_timeseries(db, name, &series, &options, &store.expression_context())
+            })
+            .unwrap();
+        let measurement = |seq: i32| {
+            let device = if seq % 2 == 0 {
+                doc! {"a":1,"b":2}
+            } else {
+                doc! {"b":2,"a":1}
+            };
+            doc! {"device":device,"at":bson::DateTime::from_millis(i64::from(seq)*10),"i":seq}
+        };
+        std::thread::scope(|scope| {
+            let store = &store;
+            for i in 0..4 {
+                scope.spawn(move || {
+                    let mut worker = store.attach_worker().unwrap();
+                    for j in 0..5 {
+                        let batch = (0..8)
+                            .map(|k| measurement(i * 40 + j * 8 + k))
+                            .collect::<Vec<_>>();
+                        let docs = batch.iter().collect::<Vec<_>>();
+                        let result = store
+                            .insert_measurements(&mut worker, db, name, &docs, true)
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(result.inserted, 8);
+                        assert!(result.errors.is_empty());
+                    }
+                });
+            }
+        });
+        let before = store
+            .read_transaction(&mut worker, |tx| tx.scan(db, physical, None, 10))
+            .unwrap();
+        assert_eq!(before.len(), 1);
+        let abort: Result<()> = store.transaction(&mut worker, |tx| {
+            let bucket = tx.logical_bucket(db, name)?.unwrap();
+            let docs = [
+                measurement(160),
+                doc! {"at":bson::DateTime::from_millis(7200000),"device":"new"},
+            ];
+            let result = tx.append_measurements(
+                db,
+                name,
+                &bucket,
+                &[&docs[0], &docs[1]],
+                true,
+                &Directory::default(),
+            )?;
+            assert_eq!(result.inserted, 2);
+            Err(Error::bad_value(
+                "abort after rewriting one bucket and inserting another",
+            ))
+        });
+        assert_eq!(abort.unwrap_err().code, 2);
+        let saved = store
+            .read_transaction(&mut worker, |tx| tx.scan(db, physical, None, 10))
+            .unwrap();
+        assert_eq!(before, saved);
+        let mut rows = Rows::new(saved[0].1.clone(), "at", Some("device")).unwrap();
+        let mut seen = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            assert_eq!(
+                row.get_document("device")
+                    .unwrap()
+                    .keys()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+                ["a", "b"]
+            );
+            seen.push(row.get_i32("i").unwrap());
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, (0..160).collect::<Vec<_>>());
+
+        // Reopen several buckets in a single command. Reading the next
+        // record's incarnation must see the transaction's staged changes.
+        for step in 0..2 {
+            let batch = (0..4)
+                .map(|device| doc! {"device":device,"at":bson::DateTime::from_millis(step)})
+                .collect::<Vec<_>>();
+            let result = store
+                .insert_measurements(
+                    &mut worker,
+                    db,
+                    name,
+                    &batch.iter().collect::<Vec<_>>(),
+                    true,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.inserted, 4);
+        }
+        let buckets = store
+            .read_transaction(&mut worker, |tx| tx.scan(db, physical, None, 10))
+            .unwrap();
+        assert_eq!(buckets.len(), 5);
+        for (_, bucket) in buckets {
+            if bucket.get_i32("meta").is_ok() {
+                assert_eq!(
+                    bucket.get_document("control").unwrap().get_i32("count"),
+                    Ok(2)
+                );
+            }
+        }
+    }
+}

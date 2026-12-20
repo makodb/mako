@@ -23,45 +23,47 @@ fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(FieldName, Bson)>> {
         return Err("BSON depth exceeds 200".into());
     }
     let mut values = Vec::new();
-    let mut offset = 4;
     for element in raw.iter_elements() {
         let element = element.map_err(error)?;
-        offset += 1 + element.key_bytes().len() + 1;
-        let end = offset + element.len();
-        let body = raw
-            .as_bytes()
-            .get(offset..end)
-            .ok_or("invalid BSON element bounds")?;
-        let value = if element.element_type() == ElementType::String {
-            let declared = body.get(..4).ok_or("truncated string length")?;
-            let len = i32::from_le_bytes(declared.try_into().unwrap());
-            if len < 1 || body.len() != 4 + len as usize || body.last() != Some(&0) {
-                return Err("invalid BSON string length or terminator".into());
-            }
-            Bson::from_string_bytes(body[4..body.len() - 1].to_vec())
-        } else if let Some(value) = legacy::decode(element.element_type(), body, depth)? {
-            value
-        } else {
-            match element.value().map_err(error)? {
-                RawBsonRef::RegularExpression(regex) => Bson::RegularExpression(bson::Regex {
-                    pattern: regex.pattern.to_owned(),
-                    options: regex.options.to_owned(),
-                }),
-                RawBsonRef::Document(raw) => Bson::Document(document(raw, depth + 1)?),
-                RawBsonRef::Array(_) => Bson::Array(values_from_array(body, depth + 1)?),
-                RawBsonRef::JavaScriptCodeWithScope(code) => {
-                    Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
-                        code: code.code.to_owned(),
-                        scope: document(code.scope, depth + 2)?,
-                    })
-                }
-                raw => raw.to_raw_bson().try_into().map_err(error)?,
-            }
-        };
-        values.push((FieldName::from(element.key_bytes()), value));
-        offset = end;
+        let key = FieldName::from(element.key_bytes());
+        values.push((key, element_value(element, depth)?));
     }
     Ok(values)
+}
+
+pub(super) fn element_value(element: bson::raw::RawElement<'_>, depth: usize) -> Result<Bson> {
+    let body = element.value_bytes();
+    let value = if element.element_type() == ElementType::String {
+        let declared = body.get(..4).ok_or("truncated string length")?;
+        let len = i32::from_le_bytes(declared.try_into().unwrap());
+        if len < 1 || body.len() != 4 + len as usize || body.last() != Some(&0) {
+            return Err("invalid BSON string length or terminator".into());
+        }
+        Bson::from_string_bytes(body[4..body.len() - 1].to_vec())
+    } else if let Some(value) = legacy::decode(element.element_type(), body, depth)? {
+        value
+    } else {
+        match element.value().map_err(error)? {
+            RawBsonRef::RegularExpression(regex) => Bson::RegularExpression(bson::Regex {
+                pattern: regex.pattern.to_owned(),
+                options: regex.options.to_owned(),
+            }),
+            RawBsonRef::Document(raw) => Bson::Document(document(raw, depth + 1)?),
+            RawBsonRef::Array(_) => Bson::Array(values_from_array(body, depth + 1)?),
+            RawBsonRef::JavaScriptCodeWithScope(code) => {
+                Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                    code: code.code.to_owned(),
+                    scope: document(code.scope, depth + 2)?,
+                })
+            }
+            raw => raw.to_raw_bson().try_into().map_err(error)?,
+        }
+    };
+    Ok(value)
+}
+
+pub(super) fn column_literal(value: &Bson, out: &mut Vec<u8>) -> Result<()> {
+    write_element("", value, out, 0, 200)
 }
 
 fn document(raw: &RawDocument, depth: usize) -> Result<Document> {

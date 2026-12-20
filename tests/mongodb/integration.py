@@ -436,6 +436,10 @@ from geo_index_results_cases import geo_index_results_cases
 from timeseries_catalog_cases import timeseries_catalog_cases
 from timeseries_changes_cases import timeseries_changes_cases
 from timeseries_diagnostics_cases import timeseries_diagnostics_cases
+from timeseries_unpack_cases import timeseries_unpack_cases
+from timeseries_measurements_cases import timeseries_measurements_cases
+from timeseries_reads_cases import timeseries_reads_cases
+from timeseries_interop_cases import timeseries_interop_cases
 from text_or_results_cases import text_or_results_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
@@ -1879,6 +1883,10 @@ def main():
                     timeseries_catalog_checks = timeseries_catalog_cases(addresses, client)
                     timeseries_changes_checks = timeseries_changes_cases(addresses, client)
                     timeseries_diagnostics_checks = timeseries_diagnostics_cases(addresses, client)
+                    timeseries_unpack_checks = timeseries_unpack_cases(addresses, client)
+                    timeseries_measurements_checks = timeseries_measurements_cases(addresses, client)
+                    timeseries_reads_checks = timeseries_reads_cases(addresses, client)
+                    timeseries_interop_checks = timeseries_interop_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
@@ -2103,6 +2111,10 @@ def main():
                               "python_timeseries_catalog_cases": timeseries_catalog_checks,
                               "python_timeseries_changes_cases": timeseries_changes_checks,
                               "python_timeseries_diagnostics_cases": timeseries_diagnostics_checks,
+                              "python_timeseries_unpack_cases": timeseries_unpack_checks,
+                              "python_timeseries_measurements_cases": timeseries_measurements_checks,
+                              "python_timeseries_reads_cases": timeseries_reads_checks,
+                              "python_timeseries_interop_cases": timeseries_interop_checks,
                               "python_text_or_results_cases": text_or_results_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,

@@ -188,6 +188,10 @@ from geo_index_results_cases import geo_index_results_cases
 from timeseries_catalog_cases import timeseries_catalog_cases
 from timeseries_changes_cases import timeseries_changes_cases
 from timeseries_diagnostics_cases import timeseries_diagnostics_cases
+from timeseries_unpack_cases import timeseries_unpack_cases
+from timeseries_measurements_cases import timeseries_measurements_cases
+from timeseries_reads_cases import timeseries_reads_cases
+from timeseries_interop_cases import timeseries_interop_cases
 from text_or_results_cases import text_or_results_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
@@ -462,6 +466,10 @@ SUITES = {suite.__name__: suite for suite in (
     timeseries_catalog_cases,
     timeseries_changes_cases,
     timeseries_diagnostics_cases,
+    timeseries_unpack_cases,
+    timeseries_measurements_cases,
+    timeseries_reads_cases,
+    timeseries_interop_cases,
     text_or_results_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,

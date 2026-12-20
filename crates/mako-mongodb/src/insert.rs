@@ -30,7 +30,7 @@ impl Prepared {
     }
 }
 
-pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Result<Prepared> {
+pub(crate) fn validate_size_depth(document: &Document) -> Result<usize> {
     let bytes = codec::encode(document)?.len();
     if bytes > MAX_BSON_BYTES {
         return Err(Error::new(
@@ -42,6 +42,11 @@ pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Resul
     for value in document.values() {
         validate_depth(value, 1)?;
     }
+    Ok(bytes)
+}
+
+pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Result<Prepared> {
+    let bytes = validate_size_depth(document)?;
     if let Some(id) = document.get("_id") {
         validate_id(id)?;
     }

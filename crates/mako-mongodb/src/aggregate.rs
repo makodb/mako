@@ -123,6 +123,7 @@ enum Stage {
     Skip(u64),
     Limit(u64),
     Count { field: bson::FieldName, count: u64 },
+    Unpack(Box<crate::timeseries::unpack::Unpack>),
     Unwind(Box<unwind::Unwind>),
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
@@ -758,6 +759,18 @@ impl Pipeline {
                     allow_disk,
                     Some(context),
                 )?)),
+                Some("$_internalUnpackBucket") => {
+                    let unpack = crate::timeseries::unpack::Unpack::parse(operand, context)?;
+                    if stages.iter().any(|s| matches!(s, Stage::Unpack(_))) {
+                        return Err(Error::new(
+                            7183900,
+                            "Location7183900",
+                            "$_internalUnpackBucket can only be used once in the pipeline",
+                        ));
+                    }
+                    parsed_classic = true;
+                    Stage::Unpack(Box::new(unpack))
+                }
                 Some("$unwind") => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 Some("$match") => {
                     let document = operand.as_document().ok_or_else(|| {
@@ -1073,6 +1086,15 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         validate_expanded_length(&stages, source_stages)?;
+        if let Some(at) = stages.iter().position(|s| matches!(s, Stage::Unpack(_))) {
+            let (prefix, tail) = stages.split_at_mut(at + 1);
+            let Stage::Unpack(unpack) = &mut prefix[at] else {
+                unreachable!()
+            };
+            let mut deps = crate::expression::Dependencies::default();
+            plan::residual_dependencies(tail, &mut deps);
+            unpack.project(deps);
+        }
         let search = if matches!(stages.first(), Some(Stage::GeoNear(_))) {
             let Stage::GeoNear(mut source) = stages.remove(0) else {
                 unreachable!()
@@ -1155,7 +1177,8 @@ impl Pipeline {
                     native_count |= !classic;
                     classic = true;
                 }
-                Stage::Unwind(_)
+                Stage::Unpack(_)
+                | Stage::Unwind(_)
                 | Stage::GeoNear(_)
                 | Stage::GraphLookup(_)
                 | Stage::LookupCache
@@ -1471,6 +1494,7 @@ impl Pipeline {
                 self.source_batch.clear();
                 for stage in &mut self.stages[..=cutoff] {
                     match stage {
+                        Stage::Unpack(unpack) => unpack.clear(),
                         Stage::Unwind(unwind) => unwind.clear(),
                         Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
@@ -1503,6 +1527,7 @@ impl Pipeline {
                     })?;
                     lookup.measured(|join| join.next_unwind(tx))?
                 }
+                Stage::Unpack(unpack) => unpack.next()?,
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::BucketAuto(bucket) => bucket.next()?,
@@ -1609,6 +1634,10 @@ impl Pipeline {
                     sort.push(value)?;
                     return Ok(None);
                 }
+                Stage::Unpack(unpack) => match unpack.start(value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
                 Stage::Unwind(unwind) => match unwind.start(value)? {
                     Some(output) => value = output,
                     None => return Ok(None),

@@ -135,7 +135,9 @@ impl DocumentTransaction<'_> {
         let mut collection = collection.to_owned();
         let mut definitions = Vec::new();
         while let Some(view) = self.view_definition(database, &collection)? {
-            view.check_ordering(None)?;
+            if !definitions.is_empty() || self.bucket_for_view(database, &view)?.is_none() {
+                view.check_ordering(None)?;
+            }
             if definitions.len() == 19 {
                 return Err(Error::new(
                     165,

@@ -305,7 +305,7 @@ impl DeleteCursor {
         let document = decode_document(bytes)?;
         if self.query.point_id().is_some() || self.query.matches(&document)? {
             self.staged.push(Staged {
-                record: tx.deletion_reference(key)?,
+                record: tx.write_reference(key)?,
                 document,
                 snapshot: self.snapshot,
             });
@@ -374,9 +374,9 @@ impl DeleteCursor {
 }
 
 impl DocumentTransaction<'_> {
-    // Delete batches can already contain writes when they refetch a later row.
+    // A batch can already contain writes when it fetches another record.
     // The read-only cursor helpers reject that state and cannot be used here.
-    fn deletion_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
+    pub(super) fn write_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
         let generation = self
             .inner
             .get(self.table, &record_generation_key(&key)?)?
@@ -390,7 +390,7 @@ impl DocumentTransaction<'_> {
     }
 
     fn refetch_for_deletion(&mut self, reference: &RecordRef) -> Result<Option<Document>> {
-        if self.deletion_reference(reference.key.clone())?.generation != reference.generation {
+        if self.write_reference(reference.key.clone())?.generation != reference.generation {
             return Ok(None);
         }
         self.inner

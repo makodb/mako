@@ -269,14 +269,27 @@ impl Context {
             ));
         }
         if operation.kind == "insert" {
-            let prepared = self.engine.store.prepare_insert(
-                document.get_document("document").unwrap(),
-                request.bypass_timestamps,
-            )?;
-            self.engine.store.transaction(&mut self.worker, |tx| {
-                tx.bypass_document_validation(request.bypass_validation);
-                tx.insert_prepared(database, collection, &prepared)
-            })?;
+            let source = document.get_document("document").unwrap();
+            if let Some(mut result) = self.engine.store.insert_measurements(
+                &mut self.worker,
+                database,
+                collection,
+                &[source],
+                true,
+            )? {
+                if let Some((_, error)) = result.errors.pop() {
+                    return Err(error);
+                }
+            } else {
+                let prepared = self
+                    .engine
+                    .store
+                    .prepare_insert(source, request.bypass_timestamps)?;
+                self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.bypass_document_validation(request.bypass_validation);
+                    tx.insert_prepared(database, collection, &prepared)
+                })?;
+            }
             return Ok(Outcome {
                 count: 1,
                 modified: 0,

@@ -41,6 +41,34 @@ pub(crate) fn reply_value_size(value: &Bson) -> Result<usize> {
     raw::reply_value_size(value).map_err(Error::bad_value)
 }
 
+pub(crate) fn write_column_literal(value: &Bson, out: &mut Vec<u8>) -> Result<()> {
+    raw::column_literal(value, out).map_err(Error::bad_value)
+}
+
+/// A literal is a BSON element with an empty name. Reuse the checked
+/// raw iterator for the first element only. The four bytes immediately
+/// before it have already been consumed by the caller.
+pub(crate) fn read_column_literal(remaining: &mut [u8]) -> Result<(Bson, usize)> {
+    let invalid = || Error::bad_value("invalid BSON Column literal");
+    let len = i32::try_from(remaining.len()).map_err(|_| invalid())?;
+    remaining
+        .get_mut(..4)
+        .ok_or_else(invalid)?
+        .copy_from_slice(&len.to_le_bytes());
+    let raw = bson::RawDocument::from_bytes(remaining).map_err(|_| invalid())?;
+    let first = raw
+        .iter_elements()
+        .next()
+        .ok_or_else(invalid)?
+        .map_err(|_| invalid())?;
+    if !first.key_bytes().is_empty() {
+        return Err(invalid());
+    }
+    let consumed = first.len() + 2;
+    let value = raw::element_value(first, 0).map_err(Error::bad_value)?;
+    Ok((value, consumed))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

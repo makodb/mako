@@ -6,7 +6,11 @@ use crate::{
 };
 use bson::{doc, Bson, Document};
 
+pub(crate) mod bucket;
+mod column;
 pub(crate) mod create;
+pub(crate) mod index;
+pub(crate) mod unpack;
 
 pub(crate) const PREFIX: &str = "system.buckets.";
 const SPAN: &str = "bucketMaxSpanSeconds";
@@ -307,9 +311,10 @@ impl Series {
         let Some(meta) = &self.meta else {
             return Ok(None);
         };
-        let mut key = doc! {"meta":1};
-        key.insert(format!("control.min.{}", self.time), 1);
-        key.insert(format!("control.max.{}", self.time), 1);
+        let mut logical = Document::new();
+        logical.insert(meta, 1);
+        logical.insert(&self.time, 1);
+        let key = index::physical_key(Some(meta), &logical);
         let name = format!("{meta}_1_{}_1", self.time);
         let spec = doc! {"v":2, "name":name, "key":key};
         crate::index_spec::CommandSpec::parse(&spec)?

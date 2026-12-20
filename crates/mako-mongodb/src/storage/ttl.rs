@@ -10,11 +10,13 @@ const BATCH_ENTRIES: usize = 32;
 const BATCH_BYTES: usize = 2 * 1024 * 1024;
 const INDEX_DOCUMENTS: usize = 50_000;
 
+#[derive(Clone)]
 struct Target {
     database: String,
     collection: String,
     generation: [u8; 12],
     index: [u8; 12],
+    after_bucket: Option<Vec<u8>>,
 }
 
 pub(crate) struct Pass {
@@ -54,9 +56,10 @@ impl Store {
         pass: &mut Pass,
         now: bson::DateTime,
     ) -> Result<bool> {
-        if let Some(target) = pass.targets.front() {
+        if let Some(mut target) = pass.targets.front().cloned() {
             let (deleted, exhausted) =
-                self.transaction(worker, |tx| tx.expire_batch(target, now))?;
+                self.transaction(worker, |tx| tx.expire_batch(&mut target, now))?;
+            *pass.targets.front_mut().unwrap() = target;
             pass.index_deleted += deleted;
             if exhausted {
                 pass.next_index();
@@ -91,6 +94,7 @@ impl Store {
                         collection: collection.to_owned(),
                         generation: metadata.generation,
                         index: metadata.identifier,
+                        after_bucket: None,
                     });
                 }
                 for index in metadata.indexes {
@@ -104,6 +108,7 @@ impl Store {
                             collection: collection.to_owned(),
                             generation: metadata.generation,
                             index: index.id,
+                            after_bucket: None,
                         });
                     }
                 }
@@ -127,7 +132,7 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
-    fn expire_batch(&mut self, target: &Target, now: bson::DateTime) -> Result<(usize, bool)> {
+    fn expire_batch(&mut self, target: &mut Target, now: bson::DateTime) -> Result<(usize, bool)> {
         let Some(metadata) = self.metadata(&target.database, &target.collection, false)? else {
             return Ok((0, true));
         };
@@ -141,6 +146,16 @@ impl DocumentTransaction<'_> {
                 let Ok(seconds) = metadata.options.get_i64("expireAfterSeconds") else {
                     return Ok((0, true));
                 };
+                if let Some(options) = metadata.options.get("timeseries") {
+                    let series = crate::timeseries::Series::parse(options)?;
+                    let Some(cutoff) = seconds
+                        .checked_mul(1000)
+                        .and_then(|ms| now.timestamp_millis().checked_sub(ms))
+                    else {
+                        return Ok((0, true));
+                    };
+                    return self.expire_buckets(target, &metadata, &series, cutoff);
+                }
                 (
                     Tree::primary(&mut self.inner, self.table, &metadata, true)?,
                     false,
@@ -206,6 +221,68 @@ impl DocumentTransaction<'_> {
             }
         }
         Ok((deleted, exhausted && deleted == count))
+    }
+
+    /// The clustered key is an ObjectId whose seconds wrap outside the
+    /// usual epoch. Check signed dates and the entire bucket window. A
+    /// continuation bounds work even when no bucket is ready to expire.
+    fn expire_buckets(
+        &mut self,
+        target: &mut Target,
+        metadata: &Collection,
+        series: &crate::timeseries::Series,
+        cutoff: i64,
+    ) -> Result<(usize, bool)> {
+        let Some(start_limit) = cutoff.checked_sub(series.span_ms()) else {
+            return Ok((0, true));
+        };
+        let (low, high) = scan_range(&metadata.id, target.after_bucket.as_deref())?;
+        let mut records = Vec::new();
+        let mut bytes = 0;
+        let mut examined = 0;
+        let mut error = None;
+        let mut exhausted = true;
+        let started = Instant::now();
+        self.inner
+            .visit_read_only(self.table, &low, Some(&high), false, |key, value| {
+                let doc = match decode_document(value) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        error = Some(e);
+                        return false;
+                    }
+                };
+                let ready = doc.get_document("control").is_ok_and(|c| {
+                    let time = |name: &str| {
+                        c.get_document(name)
+                            .ok()
+                            .and_then(|v| series.millis(v).ok())
+                    };
+                    time("min").is_some_and(|t| t <= start_limit)
+                        && time("max").is_some_and(|t| t <= cutoff)
+                });
+                if ready {
+                    records.push((key.to_vec(), doc));
+                }
+                examined += 1;
+                bytes += value.len();
+                if examined >= BATCH_ENTRIES
+                    || bytes >= BATCH_BYTES
+                    || started.elapsed() >= Duration::from_millis(5)
+                {
+                    target.after_bucket = Some(key.to_vec());
+                    exhausted = false;
+                    return false;
+                }
+                true
+            })?;
+        if let Some(e) = error {
+            return Err(e);
+        }
+        for (key, doc) in &records {
+            self.erase_record(metadata, doc, key)?;
+        }
+        Ok((records.len(), exhausted))
     }
 }
 
@@ -303,6 +380,99 @@ mod tests {
             }
         }
         panic!("TTL pass failed to finish");
+    }
+
+    #[test]
+    fn timeseries_expiration_uses_signed_windows_and_survives_reopen() {
+        use crate::collection_validation_options::Options;
+        use crate::timeseries::{unpack::Rows, Series};
+        let home = tempfile::tempdir().unwrap();
+        let physical = "system.buckets.weather";
+        let open = || Store::open(home.path()).unwrap();
+        {
+            let store = open();
+            let mut worker = store.attach_worker().unwrap();
+            let mut options = Options::default();
+            options
+                .field(&"expireAfterSeconds".into(), &Bson::Int32(1), "create")
+                .unwrap();
+            let series=Series::parse(&Bson::Document(doc! {"timeField":"at","metaField":"device","bucketRoundingSeconds":60,"bucketMaxSpanSeconds":60})).unwrap();
+            crate::timeseries::create::configure(
+                &Document::new(),
+                "ttl",
+                "weather",
+                &series,
+                &mut options,
+            )
+            .unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.create_timeseries(
+                        "ttl",
+                        "weather",
+                        &series,
+                        &options,
+                        &store.expression_context(),
+                    )
+                })
+                .unwrap();
+            let mut measurements = (0..80)
+                .map(|i| doc! {"at":date(1000),"device":i})
+                .collect::<Vec<_>>();
+            measurements.push(doc! {"at":date(-315619200000),"device":80});
+            measurements.push(doc! {"at":date(5680281600000),"device":81});
+            let result = store
+                .insert_measurements(
+                    &mut worker,
+                    "ttl",
+                    "weather",
+                    &measurements.iter().collect::<Vec<_>>(),
+                    true,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.inserted, 82);
+            assert!(result.errors.is_empty());
+            drain(&store, &mut worker, 60999);
+            assert_eq!(
+                store
+                    .read_transaction(&mut worker, |tx| tx.scan("ttl", physical, None, 100))
+                    .unwrap()
+                    .len(),
+                81
+            );
+        }
+        {
+            let store = open();
+            let mut worker = store.attach_worker().unwrap();
+            let later = doc! {"at":date(59000),"device":3,"sample":9};
+            let result = store
+                .insert_measurements(&mut worker, "ttl", "weather", &[&later], true)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.inserted, 1);
+            let saved = store
+                .read_transaction(&mut worker, |tx| tx.scan("ttl", physical, None, 100))
+                .unwrap();
+            assert_eq!(saved.len(), 81);
+            let (_, bucket) = saved
+                .into_iter()
+                .find(|(_, d)| d.get_i32("meta") == Ok(3))
+                .unwrap();
+            let mut rows = Rows::new(bucket, "at", Some("device")).unwrap();
+            assert_eq!(
+                rows.next().unwrap(),
+                Some(doc! {"at":date(1000),"device":3})
+            );
+            assert_eq!(rows.next().unwrap(), Some(later));
+            assert!(rows.next().unwrap().is_none());
+            assert!(drain(&store, &mut worker, 61000) > 2);
+            let saved = store
+                .read_transaction(&mut worker, |tx| tx.scan("ttl", physical, None, 100))
+                .unwrap();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].1.get_i32("meta"), Ok(81));
+        }
     }
 
     #[test]
@@ -546,7 +716,10 @@ mod tests {
         let now = bson::DateTime::from_millis(2000);
         store.ttl_batch(&mut worker, &mut pass, now).unwrap();
         let result: Result<()> = store.transaction(&mut worker, |tx| {
-            assert_eq!(tx.expire_batch(pass.targets.front().unwrap(), now)?.0, 1);
+            assert_eq!(
+                tx.expire_batch(pass.targets.front_mut().unwrap(), now)?.0,
+                1
+            );
             Err(Error::bad_value("injected abort after TTL deletion"))
         });
         assert_eq!(result.unwrap_err().code, 2);

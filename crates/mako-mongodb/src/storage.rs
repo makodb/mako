@@ -65,6 +65,7 @@ mod sessions;
 #[cfg(test)]
 mod snapshot_read;
 mod timeseries;
+mod timeseries_insert;
 pub(crate) mod ttl;
 mod validate;
 mod views;
@@ -89,6 +90,7 @@ pub struct Store {
     // may leave the hint true. Only the catalog supplies an ordering.
     has_collations: AtomicBool,
     has_clustered: AtomicBool,
+    open_buckets: Mutex<timeseries_insert::Directory>,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -120,6 +122,7 @@ impl Store {
             database,
             has_collations: AtomicBool::new(false),
             has_clustered: AtomicBool::new(false),
+            open_buckets: Mutex::default(),
             table,
             gate: Mutex::new(BTreeSet::new()),
             clock: Arc::new(Clock::default()),

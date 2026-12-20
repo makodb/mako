@@ -58,6 +58,38 @@ for (const address of JSON.parse(process.argv[2])) {
         const views = await db.collection('system.views').find({_id: db.databaseName + '.meter'}).toArray();
         assert.equal(views.length, 1);
         assert.equal(views[0].pipeline[0].$_internalUnpackBucket.bucketMaxSpanSeconds, 86400);
+        const instant = seconds => new Date(Date.UTC(2025, 1, 15, 0, 0, seconds));
+        const sample = (i, sensor, seconds) => ({_id: i, at: instant(seconds), sensor, n: i * 4});
+        const docs = [sample(1, 'alpha', 5), sample(2, 'beta', 9), sample(3, 'alpha', 3)];
+        assert.equal((await meter.insertMany(docs)).insertedCount, 3);
+        const late = sample(1, 'alpha', 1);
+        await meter.insertOne(late);
+        assert.equal(await meter.countDocuments(), 4);
+        const ordered = await meter.find({sensor: 'ALPHA'}, {collation: {locale: 'en', strength: 1}})
+            .sort({at: 1}).hint(index).batchSize(1).toArray();
+        assert.deepEqual(ordered, [late, docs[2], docs[0]]);
+        assert.deepEqual(await meter.distinct('sensor', {n: 8}), ['beta']);
+        const summary = await meter.aggregate([
+            {$group: {_id: '$sensor', total: {$sum: '$n'}, size: {$sum: 1}}}, {$sort: {_id: 1}},
+        ], {batchSize: 1}).toArray();
+        assert.deepEqual(summary, [{_id: 'alpha', total: 20, size: 3}, {_id: 'beta', total: 8, size: 1}]);
+        const raw = await db.collection(bucket).find().sort({meta: 1}).toArray();
+        assert.equal(raw.length, 2);
+        assert.deepEqual(raw.map(b => b.control.version), [3, 2]);
+        assert.deepEqual(raw.map(b => b.control.count), [3, 1]);
+        for (const b of raw) {
+            assert.equal(b.control.min.at.getTime(), instant(0).getTime());
+            assert.ok(Object.values(b.data).every(column => column.sub_type === 7));
+        }
+        const report = await db.command({validate: 'meter', full: true});
+        assert.equal(report.valid, true);
+        assert.deepEqual(report.keysPerIndex, {sensor_1_at_1: 2});
+        const partial = await db.command({insert: 'meter', ordered: false, documents: [
+            {at: instant(13)}, {at: 1}, {at: instant(21), _id: [3]}, {sensor: 'alpha'},
+        ]});
+        assert.equal(partial.n, 2);
+        assert.deepEqual(partial.writeErrors.map(e => [e.index, e.code]), [[1, 2], [3, 2]]);
+        assert.equal(await meter.countDocuments({_id: {$exists: false}}), 1);
         assert.equal(await meter.drop(), true);
         assert.equal(await catalog('meter'), null);
         assert.equal(await catalog(bucket), null);
@@ -72,11 +104,11 @@ for (const address of JSON.parse(process.argv[2])) {
         });
         assert.equal(await catalog(bucket), null);
         assert.equal((await stats()).timeseries, before.timeseries);
-        results.push([logical, initial, modified, views]);
+        results.push([logical, initial, modified, views, ordered, summary]);
     } finally {
         await db.dropDatabase();
         await client.close();
     }
 }
 assert.deepEqual(results[0], results[1]);
-console.log('Node time-series catalogs, indexes, granularity changes, expiration and drop passed');
+console.log('Node time-series catalogs, indexes, measurements, late writes, reads and drop passed');

@@ -83,7 +83,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/",
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
-        "remaining collectionless source options, remaining view options, time series, remaining collation interactions and full namespace validation",
+        "remaining collectionless source options, remaining view options, remaining collation interactions and full namespace validation",
         "replicated concerns, validation bypass outside $out and $merge and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
@@ -128,7 +128,8 @@
         "Explain covers selected redaction filters, sampling, bucket and densify rewrites. Nested reassociation, spill behavior, cancellation, larger samples and order guarantees for multi-partition ranges need additional coverage.",
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
         "Explain shares the cursor batch policy for selected classic, native, distinct and competing paths. Remaining work includes metadata byte accounting, plan cache feedback, nested and sharded sources, compound native joins with trial winners, spill and interruption timing.",
-        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills."
+        "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills.",
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -918,7 +919,26 @@
         "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
         "tests/mongodb/explain_geo_indexes_cases.py",
         "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
-        "tests/mongodb/geo_index_results_cases.py"
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
+        "tests/mongodb/timeseries_unpack_cases.py",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/src/timeseries/column.rs",
+        "crates/mako-mongodb/src/timeseries/column/delta.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
+        "tests/mongodb/timeseries_measurements_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1093,7 +1113,8 @@
         "schema validation, concern variants and command option combinations",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
-        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
+        "Time-series inserts cover missing and repeated identifiers, unordered errors, late appends, metadata grouping, bounded bucket scans and interoperable BSON Columns. Mixed bulk operations, large-document rollover, archive eviction, compression choices and concurrent catalog changes need more comparisons."
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -1224,7 +1245,25 @@
         "tests/mongodb/collation_identifiers_cases.py",
         "crates/mako-mongodb/src/document.rs",
         "crates/mako-mongodb/tests/fixtures/write_selection.hex",
-        "tests/mongodb/write_selection_cases.py"
+        "tests/mongodb/write_selection_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/src/timeseries/column.rs",
+        "crates/mako-mongodb/src/timeseries/column/delta.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
+        "tests/mongodb/timeseries_measurements_cases.py"
       ]
     },
     "checkMetadataConsistency": {
@@ -1326,7 +1365,8 @@
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Clustered copies include suffix selection, retained expiry and updates to capped limits. Copy estimates on storage engines with different accounting, interruptions and concurrent DDL remain open.",
-        "Time-series changes to expiry and interval settings have standalone coverage. More index modifications, state changes during writes and concurrency still need comparison."
+        "Time-series changes to expiry and interval settings have standalone coverage. More index modifications, state changes during writes and concurrency still need comparison.",
+        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes, simultaneous interval changes and expiration scheduling still need reference tests."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1495,7 +1535,8 @@
         "crates/mako-mongodb/src/storage/timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_changes.hex",
         "tests/mongodb/timeseries_changes_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs"
       ]
     },
     "collStats": {
@@ -1784,7 +1825,8 @@
         "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
-        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -2032,7 +2074,19 @@
         "crates/mako-mongodb/src/secondary_text_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
         "tests/mongodb/explain_search_commands_cases.py",
-        "tests/mongodb/geo_driver.mjs"
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
+        "tests/mongodb/timeseries_unpack_cases.py"
       ]
     },
     "create": {
@@ -2047,7 +2101,8 @@
         "Explicit idIndex specifications include v1 and v2, name normalization, locale checks, catalog reads and rebuild behavior. Additional duplicate BSON fields, option interactions and specialized collection types remain open.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
-        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
+        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes, simultaneous interval changes and expiration scheduling still need reference tests."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2158,7 +2213,8 @@
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
         "tests/mongodb/timeseries_catalog_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs"
       ]
     },
     "createIndexes": {
@@ -2843,7 +2899,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
       "gaps": [
         "remaining competing-index and OR plan alternatives, identifier competition, cache behavior and DISTINCT_SCAN eligibility beyond tested leading and compound fields. Bounded secondary FETCH cold trials and eligible indexed OR have query coverage.",
-        "remaining collation behavior, remaining view options, time series and unsupported index families",
+        "remaining collation behavior, remaining view options and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
@@ -2858,7 +2914,8 @@
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
-        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -3079,7 +3136,19 @@
         "crates/mako-mongodb/src/secondary_text_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
         "tests/mongodb/explain_search_commands_cases.py",
-        "tests/mongodb/geo_driver.mjs"
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
+        "tests/mongodb/timeseries_unpack_cases.py"
       ]
     },
     "drop": {
@@ -3850,7 +3919,8 @@
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
         "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
-        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage."
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4520,7 +4590,18 @@
         "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
         "tests/mongodb/explain_geo_indexes_cases.py",
         "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
-        "tests/mongodb/geo_index_results_cases.py"
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
+        "tests/mongodb/timeseries_unpack_cases.py"
       ]
     },
     "findAndModify": {
@@ -5058,7 +5139,8 @@
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "Insert groups reserve local RecordIds for tested duplicate and index failures. Interruption, mixed bulkWrite retries, post-crash gaps and unusual capped or system collections need further coverage.",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Time-series inserts cover missing and repeated identifiers, unordered errors, late appends, metadata grouping, bounded bucket scans and interoperable BSON Columns. Mixed bulk operations, large-document rollover, archive eviction, compression choices and concurrent catalog changes need more comparisons."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5221,7 +5303,18 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/src/timeseries/column.rs",
+        "crates/mako-mongodb/src/timeseries/column/delta.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
+        "tests/mongodb/timeseries_measurements_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -7599,7 +7692,8 @@
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
         "The internal $listCatalog stage has reference coverage for named collections and global reads. Storage-specific catalog fields, concurrent changes, additional system namespaces and version-specific behavior remain open.",
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
-        "Clustered tailable cursors check majority read concern and restore binary positions. Replicated majority visibility, awaitData under sustained DDL, more compound ranges and concurrent expiry remain open."
+        "Clustered tailable cursors check majority read concern and restore binary positions. Replicated majority visibility, awaitData under sustained DDL, more compound ranges and concurrent expiry remain open.",
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -7725,7 +7819,20 @@
         "crates/mako-mongodb/tests/fixtures/clustered_tailable.hex",
         "tests/mongodb/clustered_tailable_cases.py",
         "crates/mako-mongodb/src/aggregate_lookup_foreign.rs",
-        "tests/mongodb/lookup_unwind_pin_cases.py"
+        "tests/mongodb/lookup_unwind_pin_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_reads.hex",
+        "tests/mongodb/timeseries_reads_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
+        "tests/mongodb/timeseries_unpack_cases.py"
       ]
     }
   },
@@ -9033,12 +9140,16 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
+        "tests/mongodb/timeseries_measurements_cases.py"
       ],
       "gaps": [
         "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing and remaining allocation, cancellation and cross-command audit; binary-to-string allocation and aggregate diagnostic BSON limits have boundary coverage",
-        "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit"
+        "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit",
+        "ObjectId date coercion uses signed seconds. Additional conversion combinations and extreme values need testing."
       ]
     },
     "$cos": {
@@ -11286,12 +11397,16 @@
         "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
         "tests/mongodb/expression_cast_cases.py",
         "tests/mongodb/expression_cast_driver.mjs",
-        "tests/mongodb/expression_cast_observations_provenance.json"
+        "tests/mongodb/expression_cast_observations_provenance.json",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
+        "tests/mongodb/timeseries_measurements_cases.py"
       ],
       "gaps": [
         "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit",
-        "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit"
+        "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit",
+        "ObjectId date coercion uses signed seconds. Additional conversion combinations and extreme values need testing."
       ]
     },
     "$toDecimal": {

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs and granularity changes have standalone coverage. Measurement execution remains open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs, compressed measurements and signed expiration windows have standalone coverage. Secondary indexes and mutations remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -3558,6 +3558,85 @@ Tree `6ee40220818f0ad179322d22e6ff4aa88c6bdcbc` passed formatting, strict
 Clippy and 896 native tests. The same snapshot produced binary SHA-256
 `642ac0136c60812069af3470a7df7f10fa638a2e2beeb5e0edc6171e9ba3b23c`.
 It passed 290,036 comparisons in 253 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
+## Time-series measurements and compressed buckets
+
+Mako stores a measurement in the clustered bucket collection, sharing
+the generated validator, index maintenance and transaction with other
+physical writes. The insert path checks the time field before selecting
+a bucket. The metadata key includes BSON types and recursively ordered
+object keys. Missing metadata and null metadata remain distinct.
+Measurement identifiers can be absent or repeated.
+
+A bounded directory remembers the preferred bucket per collection
+generation and metadata value after commit. Each append checks the
+physical record under the write gate. A cold lookup bounds the search
+by the bucket time interval and checks signed dates when the ObjectId
+seconds wrap. Recursive extrema, changes of schema, time rounding,
+count limits and late writes influence bucket selection. A new batch
+is sorted by time within each bucket. Appending an earlier measurement
+keeps committed offsets stable and switches to version 3. The
+[expiration worker](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-automatic-removal/) checks the whole
+window and the latest stored measurement and removes the bucket
+and index entries in one transaction. A durable restart test crosses
+multiple expiration batches, appends to a reopened bucket and retains
+a future date outside the ObjectId range.
+
+The [BSON Column format](https://raw.githubusercontent.com/mongodb/mongo/master/src/mongo/bson/column/README.md)
+defines scalar literals, packed integer differences, missing values
+and interleaved reference objects. The reader accepts version 1
+document columns and version 2 and 3 compressed columns. It retains
+the decoder position across cursor batches and skips unneeded columns
+for projections. The writer uses subtype 7, type-specific differences,
+scaled doubles, packed words, repeated runs and literal nested values.
+Packing choices can differ from MongoDB's encoder. The interoperability
+suite transfers real buckets between the two servers in both directions.
+It checks ordered BSON after explicitly selecting fields, including nested
+interleaving, sparse values, late writes and a thousand-row run.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `timeseries_unpack` | 172 | `925c912043cde017ec8d216fc327dd0440b8a7984f0ff083f74c15a95aef457b` |
+| `timeseries_measurements` | 700 | `bda46dc575881169c0039750952fa54f807d071bf54b3ccc3790cdaef0e1d6d7` |
+| `timeseries_reads` | 607 | `62a52de235c5e2aac186ae7def2c0c132f62e0245502d5f79e001ea61ddf3830` |
+
+The initial live run at SHA-256
+`d0eb722597a6c23f10f3c6c04ef590cda0a84a5a0d7fa303f29989c007fbbbc8`
+passed 27,323 comparisons in 37 suites including 4,712 interoperability
+checks and a shared Node scenario. A later durable test retained all
+160 measurements from four concurrent writers. Aborting a transaction
+after a bucket rewrite and a new bucket insertion restored the prior
+snapshot. The date tests also found a signed ObjectId conversion
+difference in `$toDate` for seconds past January 2038.
+
+A subsequent index test exposed a snapshot read after the first
+staged write to an existing bucket. Bucket rewrites now use the same
+transaction-aware record lookup as batched deletes. The durable
+regression appends to four existing buckets in one request.
+
+Remaining work includes secondary indexes, query and explain pushdown,
+updates, deletes, mixed bulk writes, large-document rollover, cache
+eviction, more compressed shapes, unprojected field ordering, malformed
+buckets, partial TTL indexes, sharding and replicated behavior.
+
+All 223,605 cases across 171 traces passed on the in-memory backend
+in 307.37 seconds using 399 groups and four workers.
+
+The preceding full driver run completed on tree
+`1d05838c0fd511105772d1f98fc072e6d1224cab` with binary SHA-256
+`ae8f5fdcdfc06544e938ebfdf7d83949004826376ac28f4a38407f88c00253fa`.
+It passed 2,270,388 Python comparisons, 106 shared Node scripts and
+109 Node scenarios from 02:08:52 through 03:49:12 UTC on December 20.
+This run includes the fresh Node server pair and precedes the
+time-series extensions. It used eight independent workers.
+
+Tree `715f75bda6cdb225c266ad9298a1941833334692` passed formatting, strict
+Clippy and 908 native tests. The same snapshot produced binary SHA-256
+`c86ed17edad6891fe66cdd96d305644ca612d80080c98f026d7a3aed3b963dd6`.
+It passed 323,226 comparisons in 270 live suites against MongoDB
 8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.

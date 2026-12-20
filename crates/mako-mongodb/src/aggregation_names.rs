@@ -209,6 +209,7 @@ pub(crate) fn stage(name: &str) -> bool {
             | "$sortByCount"
             | "$unionWith"
             | "$unset"
+            | "$_internalUnpackBucket"
             | "$unwind"
             | "$vectorSearch"
     )

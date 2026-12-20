@@ -169,6 +169,9 @@ const GEO_INDEX_RESULTS: &str = "geo_index_results.hex";
 const TIMESERIES_CATALOG: &str = "timeseries_catalog.hex";
 const TIMESERIES_CHANGES: &str = "timeseries_changes.hex";
 const TIMESERIES_DIAGNOSTICS: &str = "timeseries_diagnostics.hex";
+const TIMESERIES_UNPACK: &str = "timeseries_unpack.hex";
+const TIMESERIES_MEASUREMENTS: &str = "timeseries_measurements.hex";
+const TIMESERIES_READS: &str = "timeseries_reads.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -1304,6 +1307,57 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_READS, 607));
+}
+
+#[test]
+fn timeseries_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_READS,
+            607,
+        );
+    });
+}
+
+#[test]
+fn timeseries_measurements_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_MEASUREMENTS, 700));
+}
+
+#[test]
+fn timeseries_measurements_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_MEASUREMENTS,
+            700,
+        );
+    });
+}
+
+#[test]
+fn timeseries_unpack_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_UNPACK, 172));
+}
+
+#[test]
+fn timeseries_unpack_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_UNPACK,
+            172,
         );
     });
 }

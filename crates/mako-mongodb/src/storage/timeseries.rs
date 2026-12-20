@@ -55,6 +55,10 @@ impl DocumentTransaction<'_> {
         Ok(Some(Bucket { metadata, series }))
     }
 
+    pub(crate) fn is_timeseries_view(&mut self, db: &str, view: &Definition) -> Result<bool> {
+        Ok(self.bucket_for_view(db, view)?.is_some())
+    }
+
     pub(super) fn logical_bucket(&mut self, db: &str, name: &str) -> Result<Option<Bucket>> {
         let Some(view) = self.view_definition(db, name)? else {
             return Ok(None);

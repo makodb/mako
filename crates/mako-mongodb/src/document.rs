@@ -1675,6 +1675,24 @@ impl Context {
             acknowledged,
             ..
         } = write_request::Request::parse(command, "insert")?;
+        if let Some(result) = self.engine.store.insert_measurements(
+            &mut self.worker,
+            database,
+            collection,
+            &documents,
+            ordered,
+        )? {
+            if !acknowledged {
+                return write_response(0, Vec::new(), None);
+            }
+            let errors = result
+                .errors
+                .into_iter()
+                .enumerate()
+                .map(|(n, (i, e))| write_error(i, e, n))
+                .collect();
+            return write_response(result.inserted, errors, None);
+        }
         let mut inserted = 0;
         let mut errors = Vec::new();
         let mut documents = documents.into_iter().enumerate().peekable();
@@ -2940,7 +2958,9 @@ impl Context {
                 let Some(view) = tx.view_definition(database, collection)? else {
                     return Ok(false);
                 };
-                view.check_ordering(None)?;
+                if !tx.is_timeseries_view(database, &view)? {
+                    view.check_ordering(None)?;
+                }
                 Ok(true)
             })?
         {

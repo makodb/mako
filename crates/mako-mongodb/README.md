@@ -842,9 +842,16 @@ and exact syntax and stack diagnostics remain open.
   paired custom intervals or expiry. Logical and physical listings,
   index statistics, validation, compaction and drop use the same
   durable collection. Stored WiredTiger option strings have no effect
-  on Mako's storage engine. Measurement execution, secondary index
-  options, expiration and concurrent catalog changes need further work.
+  on Mako's storage engine. Concurrent catalog changes need further work.
   Run `bash scripts/test_mongodb.sh compare timeseries_catalog_cases timeseries_changes_cases timeseries_diagnostics_cases node_timeseries`.
+- Time-series inserts use the physical transaction and index paths.
+  Measurements can omit or reuse `_id`. A cursor streams legacy buckets
+  and compressed BSON Columns across batches. Local tests cover
+  concurrent appends, aborted writes, reopen and expiration. The live
+  interoperability test exchanges buckets in both directions with
+  MongoDB 8.0. Additional index patterns, bucket filtering, large
+  measurement rollover and mixed writes need more comparison.
+  Run `bash scripts/test_mongodb.sh compare timeseries_measurements_cases timeseries_unpack_cases timeseries_reads_cases timeseries_interop_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.
