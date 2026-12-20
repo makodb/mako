@@ -40,8 +40,9 @@ def observe(binary, port, plan):
 def invoke(binary, port, plan):
     steps = plan.steps
     retry = "true" if plan.retry_writes else "false"
+    reads = "true" if plan.retry_reads else "false"
     uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
-           "&retryReads=false&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
+           f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
     batch = b"".join(bsoncodec.encode(step.request) for step in steps)
     try:
         result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,

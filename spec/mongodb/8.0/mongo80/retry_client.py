@@ -3,9 +3,10 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from .client import event
 from .histories import seed
 from .session_client import SessionClient
-from .terms import Contains, Long, Number, ok, require
+from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, ok, require
 
 
 class RetryClient(SessionClient):
@@ -60,6 +61,7 @@ class RetryClient(SessionClient):
 
 
 def histories():
+    yield from reads()
     c = RetryClient("eligibility")
     c.insert(seed(), many=True)
     c.update({"group": 1}, {"$inc": {"v": 2}}, many=True)
@@ -82,3 +84,50 @@ def histories():
             c.delete({"_id": 2})
         c.find({}, sort={"_id": 1})
         yield c.finish()
+
+
+def reads():
+    for command, enabled in (("find", True), ("aggregate", True), ("find", False), ("getMore", True)):
+        c = SessionClient(f"retry_{command}_{enabled}")
+        c.start(causalConsistency=False)
+        c.insert(seed(), many=True)
+        if command == "aggregate":
+            c.aggregate([{"$sort": {"_id": 1}}])
+        elif command == "getMore":
+            c.find({}, sort={"_id": 1}, batchSize=2)
+        else:
+            c.find({}, sort={"_id": 1})
+        call = c.calls.pop()
+        rules = list(call.rules)
+        expected = dict(call.expect.fields)
+        events = list(expected["events"])
+        rows = expected["rows"]
+        cursor = {"ns": "contract." + c.collection}
+        if command == "getMore":
+            cursor.update(id=Kind.LIVE_CURSOR, nextBatch=rows[2:4])
+            first, more, _ = events
+            old = more["command"]
+            fields = {**old.fields, "getMore": Bind("live", Kind.LIVE_CURSOR)}
+            more = {**more, "command": Contains(fields, old.absent)}
+            cleanup = event({"killCursors": c.collection, "cursors": [Ref("live")],
+                             "lsid": {"id": c.active}})
+            # Destruction can send killCursors if reconnection succeeds.
+            events = [first, more, IfPresent(cleanup)]
+            rules.append("client.read_more_loss")
+        else:
+            cursor.update(id=Long(0), firstBatch=rows)
+            if enabled:
+                events.append(deepcopy(events[0]))
+                rules.append("client.read_retry")
+            else:
+                rules.append("client.read_disabled")
+        failed = not enabled or command == "getMore"
+        if failed:
+            expected.update(success=False, error=Contains({"streamSocket": True, "message": Kind.NONEMPTY}),
+                            rows=rows[:2] if command == "getMore" else [])
+        expected.update(events=events, interruptedReply=ok(cursor=Contains(cursor)))
+        c.calls.append(replace(call, request={**call.request, "dropReply": command},
+                               expect=Contains(expected, () if failed else call.expect.absent),
+                               rules=tuple(rules)))
+        c.end()
+        yield replace(c.finish(), retry_reads=enabled)

@@ -6,7 +6,7 @@ from .client import Call, Client, ClientHistory
 from .histories import seed
 from .query import fields
 from .stable import API_KEYS
-from .terms import Contains, Kind, require
+from .terms import Contains, IfPresent, Kind, require
 
 
 def api_fields(config):
@@ -38,15 +38,17 @@ def annotate(call, config):
     if not expected["events"]:
         return call
     events = []
-    for event in expected["events"]:
+    for item in expected["events"]:
+        event = item.pattern if type(item) is IfPresent else item
         cmd = event["command"]
         require(not set(cmd.fields).intersection(API_KEYS), "manual API fields require a separate rule")
         command = Contains({**cmd.fields, **api.fields}, cmd.absent + api.absent)
-        events.append({**event, "command": command})
+        annotated = {**event, "command": command}
+        events.append(IfPresent(annotated) if type(item) is IfPresent else annotated)
     expected["events"] = events
     rule = "client.api_declared" if config is not None else "client.api_omitted"
     rules = [*call.rules, rule]
-    if config and any(e["name"] == "getMore" for e in events):
+    if config and any(type(e) is dict and e["name"] == "getMore" for e in events):
         rules.append("client.api_more")
     return replace(call, rules=tuple(rules), expect=Contains(expected, call.expect.absent))
 

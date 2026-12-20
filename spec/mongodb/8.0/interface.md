@@ -150,6 +150,20 @@ and the expected counts. The driver must emit two command events
 with the same session and number, produce the correct public result and
 leave exactly one data effect. No captured bytes are saved or sent again.
 
+## Retryable reads
+
+For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)
+use one explicit session, a fixed dataset and a total order. Withhold
+the initial successful reply to find or a read-only aggregate. With retries
+enabled, require exactly two identical projected command events and
+one copy of each row. With retries disabled, the find must fail after
+one event, return no rows and report a socket error.
+
+A lost getMore reply cannot be retried. Require the complete original
+batch at the C boundary, independently check the second batch in the
+withheld reply, and require a socket error. Destruction can optionally
+send one killCursors for the original cursor on the same session.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
@@ -167,6 +181,7 @@ sort and pipeline inputs is preserved.
 | `Bag(V)` | Same multiset of ground values, with multiplicities and no order requirement. |
 | `Bind(x,K)` | x is fresh and the observed value has kind K. Bind it only on success. |
 | `Ref(x)` | The value equals the binding of x including its BSON type. |
+| `IfPresent(P)` | An optional field or final array element. If present, its value satisfies P. |
 
 The [wire rules](rules.json) use a single-response OP_MSG profile. All
 integers in the frame are little-endian. The declared length must equal

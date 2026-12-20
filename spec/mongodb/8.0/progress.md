@@ -185,7 +185,13 @@ passed ten retry histories with 80 steps. All 100 offline checks passed.
 The model now has 239 mandatory rules and partial raw witnesses for
 35 commands. There are 123 non-removed commands without raw witnesses.
 
-Open work includes replicated concerns, client retries, causal and snapshot
+Spec `255a3f5f02105e42` extends controlled reply loss to reads. All 102
+offline checks passed. Each target passed 14 retry histories with 100 steps,
+including retryable initial reads, disabled retries and a lost continuation.
+The model has 242 mandatory rules. Retry exhaustion, failover and deadlines
+remain open.
+
+Open work includes replicated concerns, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
 

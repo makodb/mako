@@ -24,7 +24,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import stable_client
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
-from mongo80.terms import Bind, Ref
+from mongo80.terms import Bind, IfPresent, Ref
 import ledger
 
 
@@ -96,6 +96,32 @@ def rulebook(docs=None, driver=None):
     return rules
 
 
+def driver_events(plan, step, seen, drops):
+    events = step.expect.fields["events"]
+    optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
+    if optional != ([2] if "client.read_more_loss" in step.rules else []):
+        raise ValueError(f"{plan.name} invalid optional command event")
+    names = [(e.pattern if type(e) is IfPresent else e)["name"] for e in events]
+    checks = {"client.retry_lost": (True, False, [step.command] * 2),
+              "client.read_retry": (False, True, [step.command] * 2),
+              "client.read_disabled": (False, False, ["find"]),
+              "client.read_more_loss": (False, True, ["find", "getMore", "killCursors"])}
+    selected = set(step.rules).intersection(checks)
+    loss = "dropReply" in step.request
+    if len(selected) != int(loss) or loss != ("interruptedReply" in step.expect.fields):
+        raise ValueError(f"{plan.name} incomplete reply-loss rule")
+    if loss:
+        drops += 1
+        key = selected.pop()
+        command = "getMore" if key == "client.read_more_loss" else step.command
+        if (drops > 1 or plan.profile != "replica" or command in seen
+                or step.request["dropReply"] != command
+                or (plan.retry_writes, plan.retry_reads, names) != checks[key]):
+            raise ValueError(f"{plan.name} invalid reply-loss schedule")
+    seen.update(names)
+    return drops
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -126,17 +152,7 @@ def validate(plans, rules, layer="wire"):
             if layer == "client" and step.request["api"] not in exports:
                 raise ValueError(f"unknown C entry point {step.request['api']}")
             if layer == "client":
-                loss = "dropReply" in step.request
-                if (loss != ("client.retry_lost" in step.rules)
-                        or loss != ("interruptedReply" in step.expect.fields)):
-                    raise ValueError(f"{plan.name} incomplete reply-loss rule")
-                if loss:
-                    drops += 1
-                    if (drops > 1 or plan.profile != "replica" or not plan.retry_writes
-                            or step.request["dropReply"] != step.command or step.command in seen_commands
-                            or len(step.expect.fields["events"]) != 2):
-                        raise ValueError(f"{plan.name} invalid reply-loss schedule")
-                seen_commands.update(e["name"] for e in step.expect.fields["events"])
+                drops = driver_events(plan, step, seen_commands, drops)
             if not step.rules:
                 raise ValueError(f"step lacks evidence in {plan.name}")
             review = getattr(step, "review", None)
