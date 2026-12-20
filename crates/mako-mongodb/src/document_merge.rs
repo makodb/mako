@@ -557,6 +557,9 @@ impl Merge {
                     self.write(tx, db, coll, row, &filter)
                 });
                 if let Err(error) = result {
+                    if error.code == 166 {
+                        return Err(crate::view::read_only(db, coll));
+                    }
                     // Writes in a merge batch are unordered. Keep the first
                     // write error and finish independent writes in that batch.
                     if !matches!(error.code, 66 | 11000 | 121 | 13113) {

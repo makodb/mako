@@ -57,7 +57,7 @@ impl Window {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct WindowOptions {
     granularity: Option<Window>,
     span: Option<i32>,
@@ -191,9 +191,17 @@ pub(crate) struct Series {
     pub(crate) window: Window,
 }
 
-impl Series {
-    pub(crate) fn parse(value: &Bson) -> Result<Self> {
-        let path = "create.timeseries";
+/// IDL validation is eager. Output cursors defer window consistency checks
+/// until the first request that actually writes the destination.
+#[derive(Clone)]
+pub(crate) struct Specification {
+    time: String,
+    meta: Option<String>,
+    window: WindowOptions,
+}
+
+impl Specification {
+    pub(crate) fn parse(value: &Bson, path: &str) -> Result<Self> {
         let doc = value
             .as_document()
             .ok_or_else(|| wrong_type(path, value, "object"))?;
@@ -223,12 +231,63 @@ impl Series {
                 _ => window.field(path, key, value, false)?,
             }
         }
-        let time = time.ok_or_else(|| missing("create.timeseries.timeField"))?;
-        Ok(Self {
-            time,
-            meta,
-            window: window.resolve()?,
+        let time = time.ok_or_else(|| missing(&format!("{path}.timeField")))?;
+        Ok(Self { time, meta, window })
+    }
+
+    pub(crate) fn describe(&self) -> Document {
+        let mut options = doc! {"timeField": &self.time};
+        if let Some(meta) = &self.meta {
+            options.insert("metaField", meta);
+        }
+        if let Some(window) = self.window.granularity {
+            window.write(&mut options);
+            options.remove(SPAN);
+        }
+        if let Some(round) = self.window.round {
+            options.insert(ROUND, round);
+        }
+        if let Some(span) = self.window.span {
+            options.insert(SPAN, span);
+        }
+        options
+    }
+
+    fn matches(&self, current: &Series) -> bool {
+        let (granularity, round) = match current.window {
+            Window::Custom(n) => (None, Some(n)),
+            window => (Some(window), None),
+        };
+        self.time == current.time
+            && self.meta == current.meta
+            && self.window.round == round
+            && self.window.granularity.unwrap_or(Window::Seconds)
+                == granularity.unwrap_or(Window::Seconds)
+            && self
+                .window
+                .span
+                .is_none_or(|span| span == current.window.span())
+    }
+
+    pub(crate) fn resolve(&self, current: Option<&Series>) -> Result<Series> {
+        if let Some(destination) = current.filter(|series| !self.matches(series)) {
+            let mut message = b"Time-series options inputted must match the existing time-series collection. Received: ".to_vec();
+            crate::bson_diagnostic::document(&mut message, &self.describe())?;
+            message.extend_from_slice(b"Found: timeseries: ");
+            crate::bson_diagnostic::document(&mut message, &destination.options())?;
+            return Err(Error::from_bytes(7406103, "Location7406103", message));
+        }
+        Ok(Series {
+            time: self.time.clone(),
+            meta: self.meta.clone(),
+            window: self.window.resolve()?,
         })
+    }
+}
+
+impl Series {
+    pub(crate) fn parse(value: &Bson) -> Result<Self> {
+        Specification::parse(value, "create.timeseries")?.resolve(None)
     }
 
     pub(crate) fn validate_names(&self, database: &str, collection: &str) -> Result<()> {

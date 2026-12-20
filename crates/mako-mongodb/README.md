@@ -130,11 +130,19 @@ arithmetic uses UTC. Range frames and some document frames buffer the
 partition and can rescan inputs for each output. The window buffer is
 limited to 100 MiB and cannot spill to disk.
 
-A terminal `$out` replaces an ordinary collection in the same or another
+A terminal `$out` replaces an ordinary or time-series collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
 indexes, default collation and validation options apply to the replacement.
 Publication uses one native write transaction, which limits the size of a job and
 can delay other writes. Use an explicit sort when reading back the results.
+
+For a new time-series target, use
+`{$out: {db: "metrics", coll: "samples", timeseries: {timeField: "at", metaField: "site"}}}`.
+For an existing time-series collection, omit `timeseries` to keep its settings.
+If specified, options must match the destination. With a zero-sized first batch
+the executor checks the destination when the cursor advances. A failed output
+leaves its prior contents intact, including for an invalid window that MongoDB
+8.0.38 can reject after replacing the target.
 
 A terminal `$merge` matches by `_id` or by fields covered by a unique index.
 An explicit `on` requires a unique index with the aggregation's collation

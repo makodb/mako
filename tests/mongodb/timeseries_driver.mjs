@@ -178,6 +178,31 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.equal(validation.valid, true);
         assert(validation.keysPerIndex.earth > 0);
         assert.equal(await locations.drop(), true);
+        const feed = db.collection('feed');
+        await feed.insertMany([1, 2, 3, 4].map(i =>
+            ({_id: i, at: instant(i), sensor: 'one', n: i})));
+        const destination = {db: db.databaseName, coll: 'archive', timeseries: time};
+        const pipeline = [{$sort: {_id: 1}}, {$out: destination}];
+        const explained = await feed.aggregate(pipeline).explain('queryPlanner');
+        assert.deepEqual(explained.stages.at(-1).$out, destination);
+        assert.equal(await catalog('archive'), null);
+        assert.deepEqual(await feed.aggregate(pipeline).toArray(), []);
+        const archive = db.collection('archive');
+        const counts = async () => (await db.command({collStats: 'archive'})).timeseries;
+        assert.equal((await counts()).numMeasurementsCommitted, 4);
+        await archive.createIndex({n: 1}, {name: 'by_n'});
+        const physicalId = async () => (await catalog('system.buckets.archive')).info.uuid.toString();
+        const original = await physicalId();
+        await assert.rejects(feed.aggregate([{$unset: 'at'}, {$out: 'archive'}]).toArray(),
+            error => error.code === 2 && error.message.includes('time-series insert failed'));
+        assert.equal(await physicalId(), original);
+        assert.equal(await archive.countDocuments(), 4);
+        await feed.aggregate([{$match: {n: {$gt: 2}}}, {$out: 'archive'}]).toArray();
+        assert.notEqual(await physicalId(), original);
+        const saved = await archive.find({n: {$gt: 2}}).hint('by_n').sort({_id: 1}).toArray();
+        assert.deepEqual(saved.map(x => x._id), [3, 4]);
+        assert.equal((await counts()).numMeasurementsCommitted, 2);
+        assert.equal(await archive.drop(), true);
         assert.equal((await stats()).timeseries, before.timeseries);
         results.push([logical, initial, modified, views, ordered, summary, indexes, removed, distances]);
     } finally {
@@ -186,4 +211,4 @@ for (const address of JSON.parse(process.argv[2])) {
     }
 }
 assert.deepEqual(results[0], results[1]);
-console.log('Node time-series catalogs, indexes, measurements, updates, deletes, geospatial scans, statistics and drop passed');
+console.log('Node time-series catalogs, indexes, measurements, updates, deletes, geospatial scans, statistics, output and drop passed');

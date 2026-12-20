@@ -159,8 +159,12 @@ pub(crate) fn configure(
         }
     }
     options.clustered.validate_expiration(true)?;
+    configure_bucket(series, options);
+    Ok(())
+}
+
+pub(crate) fn configure_bucket(series: &Series, options: &mut Options) {
     options.clustered.index = Some(doc! {"v":2,"key":{"_id":1},"name":"_id_","unique":true});
     options.validator = Some(series.validator());
     options.series = Some(series.clone());
-    Ok(())
 }

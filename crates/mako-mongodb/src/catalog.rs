@@ -354,7 +354,11 @@ impl Collection {
                     return Err(invalid());
                 }
                 let series = crate::timeseries::Series::parse(value).map_err(|_| invalid())?;
-                series.validate_names("", "bucket").map_err(|_| invalid())?;
+                // $out accepts field combinations that create rejects. A
+                // persisted paired view still needs a single-path metaField.
+                if series.meta.as_ref().is_some_and(|name| name.contains('.')) {
+                    return Err(invalid());
+                }
                 parsed.series = Some(series);
             }
             for (field, value) in information {

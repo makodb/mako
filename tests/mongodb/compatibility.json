@@ -133,7 +133,8 @@
         "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification.",
         "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open."
+        "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open.",
+        "Standalone time-series $out covers atomic publication and destination conflicts. Recovery across crash boundaries, unusual targets, authentication combinations, larger files and distributed writes remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -960,7 +961,12 @@
         "tests/mongodb/timeseries_geo_reads_cases.py",
         "crates/mako-mongodb/src/aggregate_timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_counts.hex",
-        "tests/mongodb/timeseries_counts_cases.py"
+        "tests/mongodb/timeseries_counts_cases.py",
+        "crates/mako-mongodb/src/storage/timeseries_output.rs",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_output.hex",
+        "tests/mongodb/timeseries_output_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -13857,13 +13863,23 @@
         "tests/mongodb/collation_map_reduce_cases.py",
         "tests/mongodb/explain_aggregate_stages_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
-        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/storage/timeseries_output.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_output.hex",
+        "tests/mongodb/timeseries_output_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/out_cases.py"
       ],
       "gaps": [
         "An anonymous file holds the complete source before writes begin. Batch sizes, failures during the source read, partial progress, self-merges and large-job resource limits can differ.",
         "Explicit on fields require a matching unique index under the aggregation collation. Multikey and mixed-type indexes, special BSON types, update expressions and all error payloads still need coverage.",
         "Authorization, replicated and sharded execution, concurrent writes and catalog changes, interruption and crash recovery remain incomplete.",
-        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
+        "Time-series targets return the reference view error for nonempty sources. More on fields, merge strategies and malformed metadata still need comparison."
       ]
     },
     "$out": {
@@ -13889,13 +13905,22 @@
         "tests/mongodb/collation_map_reduce_cases.py",
         "tests/mongodb/explain_aggregate_stages_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
-        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/storage/timeseries_output.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_output.hex",
+        "tests/mongodb/timeseries_output_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "An anonymous BSON snapshot holds the input. Replacing the target uses one native write transaction, with corresponding disk, memory and write contention limits.",
-        "Time series and capped targets, $currentOp sources, authorization and distributed execution remain unsupported.",
+        "Capped targets are rejected. Additional source restrictions, privileges and distributed execution need verification.",
         "Physical order, concurrent catalog changes and writes, index options, malformed requests, failure messages, interruption and crash boundaries require further coverage.",
-        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
+        "Time-series output covers creation and replacement, view and bucket catalogs, inherited indexes, deferred writes, rollback and database changes. More high-cardinality series, atypical fields, TTL races, collation, interruption and large transactions need testing. One error 72 reference anomaly is recorded separately."
       ]
     },
     "$planCacheStats": {
@@ -14652,6 +14677,17 @@
     }
   },
   "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Time-series $out with bucketMaxSpanSeconds of 3600 and neither a granularity nor bucketRoundingSeconds on an existing default-window collection.",
+      "reference_behavior": "A standalone returned InvalidOptions (72) after changing the physical collection UUID and replacing all measurements. The test isolates this case from subsequent reads.",
+      "mako_behavior": "Return the same error before publishing a replacement. Preserve the destination data, identity and indexes.",
+      "evidence": [
+        "tests/mongodb/timeseries_output_cases.py",
+        "crates/mako-mongodb/src/storage/timeseries_output.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs"
+      ]
+    },
     {
       "reference_version": "8.0.38",
       "case": "Read getLog global after creating an index with a non-UTF-8 nested field path.",

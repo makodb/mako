@@ -67,6 +67,7 @@ mod snapshot_read;
 mod timeseries;
 mod timeseries_activity;
 mod timeseries_insert;
+mod timeseries_output;
 pub(crate) mod ttl;
 mod validate;
 mod views;

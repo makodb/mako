@@ -451,6 +451,7 @@ from timeseries_geo_reads_cases import timeseries_geo_reads_cases
 from timeseries_counts_cases import timeseries_counts_cases
 from timeseries_stats_cases import timeseries_stats_cases
 from collection_counters_cases import collection_counters_cases
+from timeseries_output_cases import timeseries_output_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -1911,6 +1912,7 @@ def main():
                     timeseries_counts_checks = timeseries_counts_cases(addresses, client)
                     timeseries_stats_checks = timeseries_stats_cases(addresses, client)
                     collection_counters_checks = collection_counters_cases(addresses, client)
+                    timeseries_output_checks = timeseries_output_cases(addresses, client)
                     timeseries_interop_checks = timeseries_interop_cases(addresses, client)
                     timeseries_index_builds_checks = timeseries_index_builds_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
@@ -2152,6 +2154,7 @@ def main():
                               "python_timeseries_counts_cases": timeseries_counts_checks,
                               "python_timeseries_stats_cases": timeseries_stats_checks,
                               "python_collection_counters_cases": collection_counters_checks,
+                              "python_timeseries_output_cases": timeseries_output_checks,
                               "python_timeseries_interop_cases": timeseries_interop_checks,
                               "python_timeseries_index_builds_cases": timeseries_index_builds_checks,
                               "python_text_or_results_cases": text_or_results_checks,

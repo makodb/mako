@@ -184,6 +184,7 @@ const TIMESERIES_GEO_READS: &str = "timeseries_geo_reads.hex";
 const TIMESERIES_COUNTS: &str = "timeseries_counts.hex";
 const TIMESERIES_STATS: &str = "timeseries_stats.hex";
 const COLLECTION_COUNTERS: &str = "collection_counters.hex";
+const TIMESERIES_OUTPUT: &str = "timeseries_output.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -842,6 +843,18 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         }
     }
     actual.insert("batches", batches);
+    if row.get_bool("normalizeOutputUUID") == Ok(true) {
+        let message = actual.get_str("errmsg").unwrap();
+        let (before, rest) = message.split_once(".system.buckets.tmp.agg_out.").unwrap();
+        let (uuid, after) = rest.split_once(" :: caused by :: ").unwrap();
+        let id = bson::Uuid::parse_str(uuid).unwrap();
+        assert_eq!(id.to_string(), uuid);
+        assert_eq!(id.bytes()[6] >> 4, 4);
+        actual.insert(
+            "errmsg",
+            format!("{before}.system.buckets.tmp.agg_out.<uuid> :: caused by :: {after}"),
+        );
+    }
     if row.get_bool("normalizeCollectionUUID") == Ok(true) {
         assert!(command.contains_key("listCollections"));
         for row in &mut rows {
@@ -920,6 +933,102 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn failed_timeseries_output_preserves_the_original_bucket_collection() {
+    fn run(ctx: &mut Context, mut command: Document) -> Document {
+        command.insert("$db", "export");
+        let reply = ctx.execute(&command, 1);
+        if command.contains_key("count") {
+            assert_eq!(reply.get_i32("ok"), Ok(1), "{command:?}: {reply:?}");
+        } else {
+            assert_eq!(reply.get_f64("ok"), Ok(1.0), "{command:?}: {reply:?}");
+        }
+        assert!(!reply.contains_key("writeErrors"), "{reply:?}");
+        reply
+    }
+
+    fn state(ctx: &mut Context) -> Vec<Document> {
+        [
+            doc! {"listCollections":1,"filter":{"name":"system.buckets.sink"}},
+            doc! {"listIndexes":"sink"},
+            doc! {"find":"sink","sort":{"_id":1}},
+            doc! {"find":"system.buckets.sink","sort":{"_id":1}},
+            doc! {"find":"system.views","filter":{"_id":"export.sink"}},
+        ]
+        .into_iter()
+        .map(|cmd| run(ctx, cmd))
+        .collect()
+    }
+
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        let open = || Context::new(Engine::new(Store::open(directory.path()).unwrap())).unwrap();
+        let mut ctx = open();
+        let at = bson::DateTime::from_millis(1740000000000);
+        let spec = doc! {"timeField":"at","metaField":"site"};
+        run(&mut ctx, doc! {"create":"sink","timeseries":&spec});
+        run(
+            &mut ctx,
+            doc! {"createIndexes":"sink","indexes":[{"name":"n","key":{"n":1}}]},
+        );
+        run(
+            &mut ctx,
+            doc! {"insert":"sink","documents":[{"_id":-1,"at":at,"site":"old","n":9}]},
+        );
+        run(
+            &mut ctx,
+            doc! {"insert":"source","documents":[{"_id":1,"at":at,"site":"fresh","n":2}]},
+        );
+        let before = state(&mut ctx);
+        let mut invalid = spec.clone();
+        invalid.insert("bucketMaxSpanSeconds", 3600);
+        let write = |spec: &Document| {
+            doc! {"aggregate":"source","pipeline":[{"$sort":{"_id":1}},
+            {"$out":{"db":"export","coll":"sink","timeseries":spec}}],"cursor":{},"$db":"export"}
+        };
+        // MongoDB 8.0.38 returned 72 after replacing the bucket collection.
+        // Reject this malformed interval before publishing any changes.
+        let conflict = ctx.execute(&write(&invalid), 1);
+        assert_eq!(conflict.get_i32("code"), Ok(72), "{conflict:?}");
+        assert_eq!(state(&mut ctx), before);
+
+        // Force at least one complete output page to be staged before the
+        // last measurement fails. Both namespace and index data roll back.
+        let mut docs = (2..=1001)
+            .map(|i| doc! {"_id":i,"at":at,"site":"fresh","n":i})
+            .collect::<Vec<_>>();
+        docs.push(doc! {"_id":1002, "site":"invalid"});
+        run(&mut ctx, doc! {"insert":"source","documents":docs});
+        let bad_date = ctx.execute(&write(&spec), 1);
+        assert_eq!(bad_date.get_i32("code"), Ok(2), "{bad_date:?}");
+        assert!(bad_date
+            .get_str("errmsg")
+            .unwrap()
+            .contains("time-series insert failed"));
+        assert_eq!(state(&mut ctx), before);
+        drop(ctx);
+        let mut ctx = open();
+        assert_eq!(state(&mut ctx), before);
+        run(
+            &mut ctx,
+            doc! {"delete":"source","deletes":[{"q":{"_id":1002},"limit":1}]},
+        );
+        run(&mut ctx, write(&spec));
+        assert_ne!(state(&mut ctx)[0], before[0]);
+        drop(ctx);
+        let mut ctx = open();
+        assert_eq!(run(&mut ctx, doc! {"count":"sink"}).get_i32("n"), Ok(1001));
+        assert_eq!(
+            run(
+                &mut ctx,
+                doc! {"count":"sink","query":{"n":1001},"hint":"n"}
+            )
+            .get_i32("n"),
+            Ok(1)
+        );
+    });
 }
 
 #[test]
@@ -1474,6 +1583,23 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_output_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_OUTPUT, 964));
+}
+
+#[test]
+fn timeseries_output_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_OUTPUT,
+            964,
         );
     });
 }

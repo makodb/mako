@@ -54,6 +54,26 @@ pub(super) struct Directory {
 }
 
 impl Directory {
+    // A private replacement directory has no readers until the rename commits.
+    pub(super) fn publish_output(
+        &mut self,
+        db: &str,
+        name: &str,
+        temporary: &str,
+        staged: Self,
+        generation: [u8; 12],
+    ) {
+        self.activity.drop_collection(db, name);
+        if let Some(activity) = staged.activity.lookup(db, temporary, generation) {
+            let mut result = InsertResult {
+                pointers: staged.pointers.into_iter().collect(),
+                activity,
+                ..InsertResult::default()
+            };
+            self.committed(db, name, &mut result);
+        }
+    }
+
     fn committed(&mut self, db: &str, name: &str, result: &mut InsertResult) {
         if let Some(((generation, _), _)) = result.pointers.first() {
             self.activity
@@ -302,6 +322,7 @@ impl Check {
 
 enum Action<'a> {
     Insert { ordered: bool },
+    Output,
     Check(&'a mut Check),
 }
 
@@ -327,6 +348,23 @@ struct Group {
 }
 
 impl DocumentTransaction<'_> {
+    pub(super) fn output_measurements(
+        &mut self,
+        db: &str,
+        temporary: &str,
+        bucket: &Bucket,
+        rows: &[Document],
+        directory: &mut Directory,
+    ) -> Result<()> {
+        let refs = rows.iter().collect::<Vec<_>>();
+        let mut result = self.ingest(db, temporary, bucket, &refs, Action::Output, directory)?;
+        if let Some((_, error)) = result.errors.pop() {
+            return Err(error);
+        }
+        directory.committed(db, temporary, &mut result);
+        Ok(())
+    }
+
     fn append_measurements(
         &mut self,
         db: &str,
@@ -355,7 +393,7 @@ impl DocumentTransaction<'_> {
         action: Action<'_>,
         directory: &Directory,
     ) -> Result<InsertResult> {
-        let ordered = matches!(action, Action::Insert { ordered: true });
+        let ordered = matches!(action, Action::Insert { ordered: true } | Action::Output);
         let Bucket { metadata, series } = bucket;
         let _scope = metadata.ordering()?.enter();
         let mut report = InsertResult::default();
@@ -401,7 +439,9 @@ impl DocumentTransaction<'_> {
         // retaining only candidate keys. A wrapped ObjectId seconds field
         // is disambiguated by the signed date in control.min.
         let indexed = can_reopen(metadata, series);
-        if earliest <= latest && indexed {
+        // An $out bucket collection was just created in this transaction.
+        // Its only reopen candidates come from earlier output pages.
+        if earliest <= latest && indexed && !matches!(action, Action::Output) {
             let low = earliest.saturating_sub(series.span_ms() - 1);
             let (start, end) = time_bounds(metadata, low, latest)?;
             let mut error = None;
@@ -657,7 +697,7 @@ impl DocumentTransaction<'_> {
         crate::session_cache::check_interrupt()?;
         let document = entry.bucket.finish(series)?;
         match &mut batch.action {
-            Action::Insert { .. } => {
+            Action::Insert { .. } | Action::Output => {
                 if let Some((_, original)) = &entry.original {
                     batch.activity.updates += 1;
                     let version =

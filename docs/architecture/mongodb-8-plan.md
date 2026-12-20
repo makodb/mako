@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs, compressed measurements, indexes, expiration windows, metadata updates, measurement deletions and mixed writes have standalone coverage. Geospatial time-series queries and further bucket planning remain open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -3896,6 +3896,52 @@ Further work includes attribution during plan trials and nested queries,
 timing breakdowns for multiple lookups sharing a clock, failed commands,
 overlapping catalog changes, storage-engine counters, and replicated
 transaction activity.
+
+## Publishing aggregation output into time series
+
+The [8.0 output stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/out/)
+accepts a time-series specification. The standalone adapter creates
+the destination or checks an existing series for compatible time,
+metadata and window fields. It copies secondary index definitions,
+packs measurements under a private generation and publishes both the
+catalog and the bucket directory on commit. It rechecks the destination
+after producing the rows. An index addition or concurrent recreation
+during output aborts publication. A nonempty [merge](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/)
+into a time series fails with the view error, code 166.
+
+The 964 command cases cover creation, replacement, cross-database
+output, empty input, deferred execution, ordinary collections, views,
+invalid options and catalog inspection. Two MongoDB 8.0.38 recordings
+agreed after validation and normalization of generated identifiers.
+A durable regression writes a full page of 1,000 rows before a later
+invalid measurement aborts output, checks the previous bucket bytes,
+indexes and identity across restart, and then reopens a successful
+replacement with 1,001 measurements. Both stores passed the catalog
+race checks.
+
+One deliberate safety exception is recorded in the reference defects.
+On an existing series with the default window, MongoDB 8.0.38 returned
+code 72 for an explicit 3,600-second maximum span without a matching
+rounding interval, yet replaced the destination. Mako returns that
+error before publication and preserves the previous collection.
+
+Binary SHA-256
+`1856b68bfb7686a0a3afc81cbf47313108e9ffc83de5959e4d806e4eff21ce81`
+passed 28,325 comparisons across 36 live suites and the Node.js
+time-series scenario. The four-worker in-memory replay passed
+237,900 cases from 184 traces in 412 groups in 349.65 seconds.
+
+High-cardinality metadata, concurrent expiration, private directory
+pressure, very large transactions, nondefault collations, cancellation,
+crash recovery and replicated publication need further verification.
+
+Tree `a086a202c8202bb0c15b309a5e237c4949d90e56` passed formatting, strict
+Clippy and 941 native tests. The same snapshot produced binary SHA-256
+`d82f1f26579ec7f7bcee5213aab1185132e45f98279703a3c30bf5a1ffbf0a7b`.
+It passed 368,121 comparisons in 311 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
 
 ## References
 

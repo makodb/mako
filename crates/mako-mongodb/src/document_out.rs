@@ -16,6 +16,7 @@ pub(super) struct Target {
     collection: String,
     bypass_validation: bool,
     merge: Option<Box<super::merge::Merge>>,
+    series: Option<crate::timeseries::Specification>,
 }
 
 impl Target {
@@ -25,7 +26,11 @@ impl Target {
         if let Some(merge) = &self.merge {
             merge.explain(&self.database, &self.collection)
         } else {
-            Ok(bson::doc! {"$out":{"coll":&self.collection,"db":&self.database}})
+            let mut target = bson::doc! {"coll":&self.collection,"db":&self.database};
+            if let Some(specification) = &self.series {
+                target.insert("timeseries", specification.describe());
+            }
+            Ok(bson::doc! {"$out":target})
         }
     }
 
@@ -80,10 +85,12 @@ impl Target {
                     collection,
                     bypass_validation,
                     merge: Some(Box::new(merge)),
+                    series: None,
                 })),
                 &values[..index],
             ));
         }
+        let mut series = None;
         let (database, collection) = match value {
             Bson::String(name) => (database, name.as_str()),
             Bson::Document(fields) => {
@@ -98,13 +105,11 @@ impl Target {
                             return Err(wrong_type(&format!("$out.{name}"), value, "string"));
                         }
                         Some("coll" | "db") => (),
-                        Some("timeseries") if value.as_document().is_none() => {
-                            return Err(wrong_type("$out.timeseries", value, "object"))
-                        }
                         Some("timeseries") => {
-                            return Err(Error::unsupported(
-                                "time series $out targets are not implemented",
-                            ))
+                            series = Some(crate::timeseries::Specification::parse(
+                                value,
+                                "$out.timeseries",
+                            )?);
                         }
                         _ => return Err(unknown("$out", name)),
                     }
@@ -162,6 +167,7 @@ impl Target {
                 collection: collection.to_owned(),
                 bypass_validation,
                 merge: None,
+                series,
             })),
             &values[..index],
         ))
@@ -206,11 +212,19 @@ impl Context {
             if batch_size == 0 {
                 return Ok((Vec::new(), true));
             }
-            let original = if target.merge.is_some() {
-                None
+            let (original, series) = if target.merge.is_some() {
+                (None, None)
+            } else if let Some(output) = tx
+                .series_output(&target.database, &target.collection, target.series.as_ref())
+                .map_err(write_error)?
+            {
+                (None, Some(output))
             } else {
-                tx.output_catalog(&target.database, &target.collection)
-                    .map_err(write_error)?
+                (
+                    tx.output_catalog(&target.database, &target.collection)
+                        .map_err(write_error)?,
+                    None,
+                )
             };
             let mut writer = SnapshotWriter::new().map_err(write_error)?;
             loop {
@@ -223,10 +237,28 @@ impl Context {
                     break;
                 }
             }
-            pending = Some((target, original, writer.finish().map_err(write_error)?));
+            pending = Some((
+                target,
+                original,
+                series,
+                writer.finish().map_err(write_error)?,
+            ));
             Ok((Vec::new(), false))
         })?;
-        if let Some((target, original, mut snapshot)) = pending {
+        if let Some((target, original, series, mut snapshot)) = pending {
+            if let Some(output) = series {
+                self.engine
+                    .store
+                    .publish_series_output(
+                        &mut self.worker,
+                        &target.database,
+                        &target.collection,
+                        output,
+                        snapshot,
+                    )
+                    .map_err(write_error)?;
+                return Ok(page);
+            }
             if let Some(merge) = target.merge {
                 merge
                     .publish(
