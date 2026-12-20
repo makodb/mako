@@ -111,6 +111,7 @@ pub struct Store {
     has_clustered: AtomicBool,
     open_buckets: Mutex<timeseries_insert::Directory>,
     document_claims: Arc<batch::ClaimTable>,
+    reservations: Arc<record_sequence::Reservations>,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -263,6 +264,7 @@ impl Store {
             has_clustered: AtomicBool::new(replicated),
             open_buckets: Mutex::default(),
             document_claims: Arc::default(),
+            reservations: Arc::default(),
             table,
             gate: Mutex::new(BTreeSet::new()),
             clock,
@@ -413,11 +415,13 @@ impl Store {
             index_changes,
             journal,
             progress,
+            allocated,
         ) = {
             let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
                 touched: transactional.then_some(&mut touched),
+                record_ids: record_sequence::Allocation::new(&self.reservations),
                 placement: &self.placement,
                 journal: journal::Journal::new(self.replica.get().map(|node| node.log_term())),
                 oplog: crate::replica::oplog::Pending {
@@ -475,6 +479,7 @@ impl Store {
             }
             let DocumentTransaction {
                 inner,
+                record_ids,
                 journal,
                 oplog,
                 cache_invalidations,
@@ -499,6 +504,7 @@ impl Store {
                 index_changes,
                 journal,
                 progress,
+                record_ids.last,
             )
         };
         if let Some((node, at)) = progress {
@@ -510,6 +516,9 @@ impl Store {
         }
         if let Some(batch) = &mut worker.1 {
             batch.unclaimed.extend(touched);
+            if let Some(highest) = allocated {
+                batch.reservation = Some(self.reservations.reserve(highest));
+            }
             let base = batch.entries.len();
             batch.images.extend(
                 journal
@@ -596,6 +605,7 @@ impl Store {
             let mut transaction = DocumentTransaction {
                 inner,
                 touched: None,
+                record_ids: record_sequence::Allocation::new(&self.reservations),
                 placement: &self.placement,
                 journal: journal::Journal::default(),
                 oplog: Default::default(),
@@ -682,6 +692,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
     touched: Option<&'worker mut Vec<batch::DocumentKey>>,
+    record_ids: record_sequence::Allocation<'worker>,
     placement: &'worker Placement,
     journal: journal::Journal,
     oplog: crate::replica::oplog::Pending,

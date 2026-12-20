@@ -318,6 +318,12 @@ impl Transaction<'_> {
         }
     }
 
+    // The generation allocator is shared by all collections. A private
+    // snapshot determines visible rows, never the next globally free id.
+    pub(super) fn current_record_sequence(&mut self, table: u64) -> Result<Option<Vec<u8>>> {
+        dispatch!(self, get, table, &super::record_sequence::KEY)
+    }
+
     pub(crate) fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         if self.overlay.is_some() {
             return self.get_read_only(table, key);

@@ -48,6 +48,7 @@ pub(crate) struct Pending {
     pub(crate) number: Option<i64>,
     pub(super) unclaimed: Vec<DocumentKey>,
     claims: Option<Claims>,
+    pub(super) reservation: Option<record_sequence::Reservation>,
     pub(super) point: Option<history::Point>,
     pub(super) view: backend::View,
     pub(super) entries: Vec<Document>,
@@ -65,6 +66,7 @@ impl Pending {
             number: None,
             unclaimed: Vec::new(),
             claims: None,
+            reservation: None,
             point: None,
             view,
             entries: Vec::new(),
@@ -178,7 +180,8 @@ impl Store {
     // gate. Reads of unrelated documents are allowed to go stale under
     // snapshot isolation. Changes to catalog identities must never turn a
     // commit into writes to a dropped generation or an incomplete index.
-    fn check_batch(&self, worker: &mut Worker, view: &backend::View) -> Result<()> {
+    fn check_batch(&self, worker: &mut Worker, pending: &Pending) -> Result<()> {
+        let view = &pending.view;
         let mut tx = worker.begin_snapshot_read()?;
         tx.replace_read_snapshot(Some(view.snapshot.clone()))?;
         if !view.writes.is_empty() && tx.position() != view.position {
@@ -187,6 +190,11 @@ impl Store {
                 // Each collection's revision is a publication stamp. Two
                 // updates of different rows can share a starting revision.
                 if key.first() == Some(&COLLECTION_REVISION_KIND) {
+                    continue;
+                }
+                // The allocator has reserved a distinct generation. Only
+                // the high water mark needs merging during publication.
+                if pending.reservation.is_some() && key.as_slice() == record_sequence::KEY {
                     continue;
                 }
                 if key.first() == Some(&1) {
@@ -211,7 +219,7 @@ impl Store {
     pub(crate) fn validate_batch(&self, worker: &mut Worker, pending: &mut Pending) -> Result<()> {
         self.database.check_worker(worker)?;
         let _gate = self.lock_catalog()?;
-        self.check_batch(worker, &pending.view)?;
+        self.check_batch(worker, pending)?;
         if !pending.unclaimed.is_empty() {
             let claims = pending.claims.get_or_insert_with(|| Claims {
                 table: Arc::clone(&self.document_claims),
@@ -237,13 +245,16 @@ impl Store {
             ));
         }
         let mut gate = self.lock_gate()?;
-        self.check_batch(worker, &pending.view)?;
+        self.check_batch(worker, &pending)?;
         let pending = *pending;
         let buckets = pending.buckets;
         let result = self.transaction_under_gate(worker, &mut gate, move |tx| {
             for (key, value) in pending.view.writes {
                 crate::session_cache::check_interrupt()?;
                 match value {
+                    Some(value) if key.as_slice() == record_sequence::KEY => {
+                        tx.publish_sequence(&value)?
+                    }
                     Some(_) if key.first() == Some(&COLLECTION_REVISION_KIND) => {
                         tx.inner
                             .put(tx.table, &key, &tx.inner.position().index.to_le_bytes())?

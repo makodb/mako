@@ -6,6 +6,51 @@ use super::*;
 // Global singleton, deliberately outside the per-namespace cleanup prefixes.
 pub(super) const KEY: [u8; 1] = [12];
 
+type Generation = [u8; 12];
+
+// An idle snapshot may outlive several committed inserts. While holding
+// the publication gate, allocate above the durable sequence and the last
+// allocation of every open batch. Only the largest id per batch is needed.
+#[derive(Default)]
+pub(super) struct Reservations(Mutex<BTreeSet<Generation>>);
+
+pub(super) struct Reservation {
+    table: Arc<Reservations>,
+    highest: Generation,
+}
+
+impl Reservations {
+    pub(super) fn reserve(self: &Arc<Self>, highest: Generation) -> Reservation {
+        let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(active.insert(highest), "duplicate pending generation");
+        Reservation {
+            table: Arc::clone(self),
+            highest,
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut active = self.table.0.lock().unwrap_or_else(|e| e.into_inner());
+        active.remove(&self.highest);
+    }
+}
+
+pub(super) struct Allocation<'a> {
+    reserved: &'a Reservations,
+    pub(super) last: Option<Generation>,
+}
+
+impl<'a> Allocation<'a> {
+    pub(super) fn new(reserved: &'a Reservations) -> Self {
+        Self {
+            reserved,
+            last: None,
+        }
+    }
+}
+
 fn decode(bytes: &[u8]) -> Result<[u8; 12]> {
     bytes
         .try_into()
@@ -65,14 +110,39 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
-    pub(super) fn allocate_record_id(&mut self) -> Result<[u8; 12]> {
+    fn current_sequence(&mut self) -> Result<Generation> {
         let bytes = self
             .inner
-            .get(self.table, &KEY)?
+            .current_record_sequence(self.table)?
             .ok_or_else(|| Error::new(1, "InternalError", "missing document record sequence"))?;
-        let id = successor(decode(&bytes)?)?;
+        decode(&bytes)
+    }
+
+    pub(super) fn allocate_record_id(&mut self) -> Result<Generation> {
+        let last = match self.record_ids.last {
+            Some(last) => last,
+            None => {
+                let current = self.current_sequence()?;
+                let active = self
+                    .record_ids
+                    .reserved
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                current.max(active.last().copied().unwrap_or_default())
+            }
+        };
+        let id = successor(last)?;
         self.inner.put(self.table, &KEY, &id)?;
+        self.record_ids.last = Some(id);
         Ok(id)
+    }
+
+    pub(super) fn publish_sequence(&mut self, bytes: &[u8]) -> Result<()> {
+        if decode(bytes)? > self.current_sequence()? {
+            self.inner.put(self.table, &KEY, bytes)?;
+        }
+        Ok(())
     }
 }
 

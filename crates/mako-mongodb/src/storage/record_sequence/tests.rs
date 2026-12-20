@@ -15,6 +15,76 @@ fn sequence(tx: &mut DocumentTransaction<'_>) -> Result<[u8; 12]> {
 }
 
 #[test]
+fn pending_batches_reserve_generations_without_rewinding_or_reusing_committed_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |store: Arc<Store>| -> Result<Generation> {
+        let mut worker = store.attach_worker()?;
+        let insert = |w: &mut Worker, coll: &str, id: i32| -> Result<Generation> {
+            store.transaction(w, |tx| {
+                tx.insert("sequence", coll, &doc! {"_id":id})?;
+                sequence(tx)
+            })
+        };
+        for coll in ["a", "b", "c"] {
+            insert(&mut worker, coll, 0)?;
+        }
+        let before = store.transaction(&mut worker, sequence)?;
+        let mut a = store.begin_batch(&mut worker)?;
+        let b = store.begin_batch(&mut worker)?;
+        // The first allocation must see newer commits even from an old view.
+        let outside = insert(&mut worker, "c", 1)?;
+        worker.attach_batch(a);
+        let first = insert(&mut worker, "a", 1)?;
+        a = worker.take_batch();
+        worker.attach_batch(b);
+        let second = insert(&mut worker, "b", 1)?;
+        let b = worker.take_batch();
+        assert!(before < outside && outside < first && first < second);
+        assert_eq!(store.transaction(&mut worker, sequence)?, outside);
+        assert_eq!(store.reservations.0.lock().unwrap().len(), 2);
+        // A second statement in the same batch replaces its reservation.
+        worker.attach_batch(a);
+        let third = insert(&mut worker, "a", 2)?;
+        let a = worker.take_batch();
+        assert!(second < third);
+        assert_eq!(store.reservations.0.lock().unwrap().len(), 2);
+        store.commit_batch(&mut worker, a, |_| Ok(()))?;
+        store.commit_batch(&mut worker, b, |_| Ok(()))?;
+        assert_eq!(store.transaction(&mut worker, sequence)?, third);
+        store.transaction(&mut worker, |tx| {
+            for (coll, id, expected) in [("a", 1, first), ("a", 2, third), ("b", 1, second)] {
+                let metadata = tx.metadata("sequence", coll, false)?.unwrap();
+                let key = tx.key_for_record(&metadata, &Bson::Int32(id))?;
+                assert_eq!(
+                    tx.inner.get(tx.table, &record_generation_key(&key)?)?,
+                    Some(expected.to_vec())
+                );
+            }
+            Ok(())
+        })?;
+        let aborted = store.begin_batch(&mut worker)?;
+        worker.attach_batch(aborted);
+        insert(&mut worker, "a", 3)?;
+        drop(worker.take_batch());
+        assert!(store.reservations.0.lock().unwrap().is_empty());
+        assert_eq!(store.transaction(&mut worker, sequence)?, third);
+        Ok(third)
+    };
+    run(Store::in_memory().unwrap()).unwrap();
+    let last = run(Store::open(dir.path()).unwrap()).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    assert_eq!(store.transaction(&mut worker, sequence).unwrap(), last);
+    store
+        .transaction(&mut worker, |tx| {
+            tx.insert("sequence", "rows", &doc! {"_id":1})?;
+            assert_eq!(generation(tx, 1)?, Some(successor(last)?.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn carries_across_every_byte_without_wrapping() {
     for trailing in 0..12 {
         let mut before = [0; 12];
