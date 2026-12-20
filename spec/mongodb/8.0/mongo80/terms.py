@@ -133,7 +133,7 @@ class Number:
 
 @dataclass(frozen=True)
 class IfPresent:
-    """A document member or final list item may be absent. If supplied it must match."""
+    """A document member or one array item may be absent. If supplied it must match."""
     pattern: Any
 
 
@@ -247,9 +247,13 @@ def _match(pattern, value, env, path):
                 and not set(pattern.forbidden).intersection(value)):
             return
     elif type(pattern) is list and type(value) is list:
-        if pattern and type(pattern[-1]) is IfPresent:
-            required, tail = pattern[:-1], pattern[-1].pattern
-            pattern = required if len(value) == len(required) else [*required, tail]
+        optional = [i for i, term in enumerate(pattern) if type(term) is IfPresent]
+        if len(optional) > 1:
+            raise Violation(f"{path} ambiguous optional array positions")
+        if optional:
+            [i] = optional
+            item = [pattern[i].pattern] if len(value) == len(pattern) else []
+            pattern = pattern[:i] + item + pattern[i + 1:]
         if len(value) != len(pattern):
             raise Violation(f"{path} expected {len(pattern)} elements, got {len(value)}")
         for index, (expected, actual) in enumerate(zip(pattern, value)):

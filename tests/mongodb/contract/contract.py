@@ -39,7 +39,12 @@ def contract_id():
 
 
 def handles(pattern):
-    if isinstance(pattern, OneOf):
+    if isinstance(pattern, IfPresent):
+        terms = list(handles(pattern.pattern))
+        if any(type(term) is Bind for term in terms):
+            raise ValueError("optional terms cannot introduce handles")
+        yield from terms
+    elif isinstance(pattern, OneOf):
         variants = [list(handles(choice)) for choice in pattern.choices]
         if len(variants) < 2 or any(row != variants[0] for row in variants[1:]):
             raise ValueError("alternatives require the same handle contract")
@@ -107,18 +112,21 @@ def rulebook(docs=None, driver=None):
 def driver_events(plan, step, seen, drops):
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
-    stream = bool({"client.stream_watch", "client.stream_event", "client.stream_empty"}.intersection(step.rules))
+    resume = "client.stream_resume" in step.rules
+    stream = resume or bool({"client.stream_watch", "client.stream_event", "client.stream_empty"}.intersection(step.rules))
     if (stream != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
-            or stream and (len(step.expect.fields["batches"]) != len(events) or plan.profile != "replica" or clock)):
+            or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
+                           or plan.profile != "replica" or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
             or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
-    if optional != ([2] if "client.read_more_loss" in step.rules else []):
+    if optional != ([1] if resume else [2] if "client.read_more_loss" in step.rules else []):
         raise ValueError(f"{plan.name} invalid optional command event")
     names = [(e.pattern if type(e) is IfPresent else e)["name"] for e in events]
     checks = {"client.retry_lost": (True, False, [step.command] * 2),
+              "client.stream_resume": (False, False, ["getMore", "killCursors", "aggregate", "getMore"]),
               "client.read_retry": (False, True, [step.command] * 2),
               "client.read_disabled": (False, False, ["find"]),
               "client.read_more_loss": (False, True, ["find", "getMore", "killCursors"])}

@@ -117,6 +117,13 @@ false and leaves the error accessor clear. A failed watch exposes
 the server error through the accessor. The public destructor closes
 the live cursor in the successful case.
 
+For [resumption after network loss](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L726-L758)
+request zero initial rows. After the first successful getMore reply
+is lost, require one new aggregate with the last cached batch token
+and the same session. Allow cleanup only for the old cursor. The new
+cursor's continuation must deliver the missed event with the original
+identity and timestamp. The next wait must return no duplicates.
+
 ## Causal consistency
 
 The [causal model](mongo80/causal.py) tracks operation and cluster time
@@ -277,7 +284,7 @@ sort and pipeline inputs is preserved.
 | `Bind(x,K)` | x is fresh and the observed value has kind K. Bind it only on success. |
 | `Ref(x)` | The value equals the binding of x including its BSON type. |
 | `TimeFloor(x)` | Positive BSON timestamp at or after the previously bound logical time x. |
-| `IfPresent(P)` | An optional field or final array element. If present, its value satisfies P. |
+| `IfPresent(P)` | An optional field or a single optional position in an array. If present, it satisfies P. It cannot introduce handles. |
 | `OneOf(P)` | Exactly one whole alternative matches. Each arm exposes the same set of handle obligations in the same order. |
 
 The [wire rules](rules.json) use a single-response OP_MSG profile. All

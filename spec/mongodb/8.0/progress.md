@@ -232,6 +232,11 @@ cache, cleanup and opening failure. Each target passed 11 stream
 histories with 143 steps. All 120 offline checks passed. There are
 287 mandatory rules and 32 partial C entry points.
 
+Spec `43dd9c3eca13772f` adds C stream recovery after a complete reply
+is withheld. All 122 offline checks passed. Each target passed 12 stream
+histories with 156 steps. The recovery case also passed in 12 fresh
+memory deployments.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.

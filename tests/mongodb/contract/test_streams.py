@@ -4,13 +4,41 @@ from unittest.mock import patch
 
 import contract
 from mongo80.streams import Change, Stream, event
-from mongo80.terms import (Bind, Contains, Kind, Long, Millis, OneOf, Ref, Timestamp,
+from mongo80.terms import (Bind, Contains, IfPresent, Kind, Long, Millis, OneOf, Ref, Timestamp,
                            Unsupported, Violation, check)
 import run
 import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_one_optional_cleanup_cannot_introduce_a_handle_or_swallow_retries(self):
+        events = ["getMore", IfPresent("killCursors"), "aggregate", "getMore"]
+        check(events, ["getMore", "aggregate", "getMore"], {})
+        check(events, ["getMore", "killCursors", "aggregate", "getMore"], {})
+        for bad in (["getMore", "getMore"], ["getMore", "getMore", "aggregate", "getMore"]):
+            with self.assertRaises(Violation):
+                check(events, bad, {})
+        with self.assertRaises(Violation):
+            check([IfPresent(1), IfPresent(2)], [1], {})
+        with self.assertRaisesRegex(ValueError, "cannot introduce handles"):
+            list(contract.handles(IfPresent(Bind("maybe", Kind.TOKEN))))
+
+    def test_lost_reply_cannot_advance_the_resume_position(self):
+        plan = run.selected("streams", "driver-stream_resume")[-1]
+        watch = next(s for s in plan.steps if s.command == "aggregate")
+        cached = watch.expect.fields["batches"][0]["postBatchResumeToken"]
+        call = next(s for s in plan.steps if "dropReply" in s.request)
+        fields = call.expect.fields
+        _, cleanup, resume, more = fields["events"]
+        self.assertEqual(cleanup.pattern["command"].fields["cursors"], [Ref("stream")])
+        stage = resume["command"].fields["pipeline"][0]["$changeStream"]
+        self.assertEqual(stage, {"resumeAfter": Ref(cached.name)})
+        self.assertEqual(more["command"].fields["getMore"], Bind("resumed", Kind.LIVE_CURSOR))
+        with self.assertRaises(Violation):
+            check(fields["event"].fields["_id"], {"x": 2}, {"lostToken": {"x": 1}})
+        with self.assertRaisesRegex(ValueError, "reply-loss schedule"):
+            contract.validate([replace(plan, retry_reads=True)], contract.rulebook(), "client")
+
     def test_client_retains_the_latest_post_batch_token(self):
         plan = run.selected("streams", "driver-stream_lifecycle")[-1]
         tokens = []

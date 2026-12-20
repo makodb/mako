@@ -70,6 +70,9 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     if (!monitor->metadata) {
         return;
     }
+    if (monitor->stream && !strcmp(mongoc_apm_command_succeeded_get_command_name(event), "killCursors")) {
+        return;
+    }
     const bson_t *reply = mongoc_apm_command_succeeded_get_reply(event);
     bson_t fields = BSON_INITIALIZER;
     bson_iter_t it;

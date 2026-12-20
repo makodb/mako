@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .client import Call, Client, event
 from .streams import Change, event as change_event
-from .terms import Bind, Contains, Kind, Long, Ref, fail, require
+from .terms import Bind, Contains, IfPresent, Kind, Long, Ref, fail, ok, require
 
 
 class WatchClient(Client):
@@ -39,13 +39,15 @@ class WatchClient(Client):
             self.stream("change_stream_error_document", "client.stream_status", hasError=False,
                         absent=("message", "reply"))
 
-    def watch(self, extra=None, *, lookup=False, invalid=False):
+    def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1):
         require(not self.opened, "one live stream")
+        require(type(batch_size) is int and batch_size in (0, 1), "zero or one initial batch")
+        self.batch_size = batch_size
         stage = {"fullDocument": "updateLookup"} if lookup else {}
-        opts = {**stage, "batchSize": 1, "maxAwaitTimeMS": Long(250)}
+        opts = {**stage, "batchSize": batch_size, "maxAwaitTimeMS": Long(250)}
         pipeline = extra or []
         cmd = {"aggregate": self.collection, "pipeline": [{"$changeStream": stage}, *pipeline],
-               "cursor": {"batchSize": 1}, "lsid": {"id": Bind(self.lsid.name, Kind.UUID4)}}
+               "cursor": {"batchSize": batch_size}, "lsid": {"id": Bind(self.lsid.name, Kind.UUID4)}}
         args = {"collection": self.collection, "pipeline": pipeline, "opts": opts}
         expected = {}
         if not invalid:
@@ -59,19 +61,50 @@ class WatchClient(Client):
         if not invalid:
             self.check_token()
 
+    def continuation(self, cursor):
+        cmd = {"getMore": cursor, "collection": self.collection,
+               "maxTimeMS": Long(250), "lsid": {"id": self.lsid}}
+        absent = ["maxAwaitTimeMS", "readConcern"]
+        if self.batch_size:
+            cmd["batchSize"] = Long(self.batch_size)
+        else:
+            absent.append("batchSize")
+        return event(cmd, tuple(absent))
+
     def next(self, change=None):
         require(self.opened and self.token, "no live cursor")
-        cmd = {"getMore": self.cursor, "collection": self.collection, "batchSize": Long(1),
-               "maxTimeMS": Long(250), "lsid": {"id": self.lsid}}
         result = {}
         if change:
             ns = {"db": "contract", "coll": self.collection}
             result["event"] = change_event(change, ns, Kind.TOKEN, Kind.LOGICAL_TIME, self.lookup,
                                            self.data.get(change.key))
         self.stream("change_stream_next", "client.stream_event" if change else "client.stream_empty",
-                    request={"observeStream": True}, commands=[event(cmd, ("maxAwaitTimeMS", "readConcern"))],
+                    request={"observeStream": True}, commands=[self.continuation(self.cursor)],
                     success=change is not None, absent=() if change else ("event",),
                     batches=self.batch(self.cursor, int(change is not None)), **result)
+        self.status()
+        self.check_token()
+
+    def resume_on_loss(self, change):
+        require(self.opened and self.token and self.batch_size == 0 and not self.lookup
+                and change.operation == "insert", "one pending insert on an immediate watch")
+        previous = self.cursor
+        ns = {"db": "contract", "coll": self.collection}
+        lost = change_event(change, ns, Bind("lostToken", Kind.TOKEN), Bind("lostTime", Kind.LOGICAL_TIME))
+        reply = ok(cursor=Contains({"id": previous, "ns": "contract." + self.collection,
+                                    "nextBatch": [lost], "postBatchResumeToken": Kind.TOKEN}))
+        cleanup = event({"killCursors": self.collection, "cursors": [previous], "lsid": {"id": self.lsid}})
+        reopen = event({"aggregate": self.collection, "lsid": {"id": self.lsid},
+                        "pipeline": [{"$changeStream": {"resumeAfter": self.token}}],
+                        "cursor": {"batchSize": 0}}, ("maxAwaitTimeMS", "maxTimeMS"))
+        self.cursor = Ref("resumed")
+        commands = [self.continuation(previous), IfPresent(cleanup), reopen,
+                    self.continuation(Bind(self.cursor.name, Kind.LIVE_CURSOR))]
+        first = {"id": self.cursor, "count": 0, "postBatchResumeToken": Kind.TOKEN}
+        self.stream("change_stream_next", "client.stream_resume", commands=commands,
+                    request={"observeStream": True, "dropReply": "getMore"},
+                    interruptedReply=reply, event=change_event(change, ns, Ref("lostToken"), Ref("lostTime")),
+                    batches=[first, *self.batch(self.cursor, 1)])
         self.status()
         self.check_token()
 
@@ -88,6 +121,14 @@ class WatchClient(Client):
 
 
 def histories():
+    c = WatchClient("resume")
+    c.watch(batch_size=0)
+    row = {"_id": 1, "v": 3}
+    c.insert([row])
+    c.resume_on_loss(Change("insert", 1, None, row))
+    c.next()
+    yield c.finish()
+
     c = WatchClient("lifecycle")
     c.watch(lookup=True)
     c.next()
