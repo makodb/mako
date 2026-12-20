@@ -14,12 +14,14 @@ from pymongo import MongoClient
 
 import router_chunks
 import router_vectors
+import router_versions
 import router_zones
 import router_moves
 import router_security
 import router_replacement
 import router_reshard
 import router_consistency
+import router_history
 import router_registration
 import router_options
 import command_discovery
@@ -247,11 +249,13 @@ def run(paths, root, binary, log, script, digests):
                 admin.command("balancerStop")
                 checks += router_chunks.run(conn, direct, address)
                 checks += router_vectors.run(conn, direct)
+                checks += router_versions.run(conn, direct, f"{SET}/{member}")
                 checks += router_zones.run(conn, address)
                 checks += router_moves.run(conn, address, f"{SET}/{member}")
                 checks += router_replacement.run(conn, direct, address)
                 checks += router_reshard.run(conn, direct, address)
                 checks += router_consistency.run(conn, direct, address)
+                checks += router_history.run(conn, direct, address)
                 shard, = admin.command("listShards")["shards"]
                 assert shard == config.shards.find_one()
             else:
@@ -266,7 +270,8 @@ def run(paths, root, binary, log, script, digests):
             checks += router_zones.verify(conn)
             checks += router_replacement.verify(conn)
             checks += router_reshard.verify(conn)
-            for name in ["shards", "databases", "tags", "chunks", "collections", "version"]:
+            checks += router_history.verify(conn)
+            for name in ["shards", "databases", "tags", "chunks", "collections", "version", "placementHistory", "rangeDeletions"]:
                 checks.append((name, list(config[name].list_indexes())))
             checks.append(list(conn.shop.items.find().sort("_id").batch_size(2)))
             checks += cursor_ownership(endpoints)

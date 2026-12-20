@@ -5,12 +5,14 @@ use bson::{Timestamp, Uuid};
 mod balancing;
 mod chunks;
 mod consistency;
+mod history;
 mod refine;
 pub(crate) mod replacement;
 mod reshard;
 mod round;
 mod sharded;
 mod vector;
+mod versions;
 mod zone;
 
 pub(crate) fn invalid() -> Error {
@@ -76,6 +78,7 @@ impl DocumentTransaction<'_> {
         ] {
             self.create_collection("config", name)?;
         }
+        self.init_history_catalog()?;
         self.create_empty_indexes(
             "config",
             "shards",
@@ -149,8 +152,34 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 
+    pub(crate) fn check_rename_target(
+        &mut self,
+        source: (&str, &str),
+        (db, name): (&str, &str),
+        drop_target: bool,
+    ) -> Result<()> {
+        if crate::router::active() {
+            self.require_routed_database(source.0)?;
+            if db != source.0 {
+                if !drop_target && self.catalog_entry(db, name)?.is_some() {
+                    return Err(Error::new(
+                        48,
+                        "NamespaceExists",
+                        format!("Target collection {db}.{name} exists but dropTarget is not set"),
+                    ));
+                }
+                if self.routing_entry(source.0, source.1)?.is_some() {
+                    return Err(sharded::cross_database_rename(source));
+                }
+                self.require_routed_database(db)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn route_database(&mut self, db: &str) -> Result<()> {
         if matches!(self.placement, Placement::ConfigServer)
+            && crate::router::active()
             && !matches!(db, "admin" | "config" | "local")
         {
             self.assign_database(db, None)?;
@@ -213,7 +242,9 @@ impl DocumentTransaction<'_> {
             return Err(Error::new(13297, "DatabaseDifferCase", format!("Database {db} could not be created :: caused by :: can't have 2 databases that just differ on case  have: {old} want to add: {db}")));
         }
         self.inner.put(self.table, &folded, db.as_bytes())?;
-        let version = doc! {"uuid":Uuid::new(),"timestamp":self.clock.timestamp()?,"lastMod":1};
+        let at = self.clock.timestamp()?;
+        let version = doc! {"uuid":Uuid::new(),"timestamp":at,"lastMod":1};
+        self.record_placement(db, None, at, true)?;
         self.internal_write(|tx| {
             tx.insert(
                 "config",
@@ -233,14 +264,19 @@ impl DocumentTransaction<'_> {
             ));
         }
         let prefix = format!("{db}.");
-        for row in self.routing_rows("collections", |r| {
+        let mut rows = self.routing_rows("collections", |r| {
             r.get_str("_id").is_ok_and(|n| n.starts_with(&prefix))
-        })? {
+        })?;
+        // Database drops retire placements in namespace order. A scan
+        // of local records alone would expose their creation order.
+        rows.sort_unstable_by(|a, b| a.get_str("_id").ok().cmp(&b.get_str("_id").ok()));
+        for row in rows {
             let coll = &row.get_str("_id").map_err(|_| invalid())?[prefix.len()..];
             self.drop_routing_collection(db, coll)?;
         }
         self.drop_zones(|ns| ns.starts_with(&prefix))?;
         if self.internal_write(|tx| tx.delete("config", "databases", &Bson::String(db.into())))? {
+            self.record_placement(db, None, self.clock.timestamp()?, false)?;
             self.inner.delete(self.table, &case_key(db))?;
         }
         Ok(())

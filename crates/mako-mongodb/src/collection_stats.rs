@@ -76,6 +76,15 @@ impl Request {
                 ],
             )?;
             match key.as_str() {
+                Some("scale") if crate::router::active() && !matches!(value, Bson::Null | Bson::Undefined) => {
+                    let n = crate::key::numeric_i64(value)?.ok_or_else(|| {
+                        Error::new(4390201, "Location4390201", "scale has to be a number >= 1")
+                    })?;
+                    if n < 1 {
+                        return Err(Error::new(4390200, "Location4390200", "scale has to be >= 1"));
+                    }
+                    scale = n.min(i64::from(i32::MAX)) as i32;
+                }
                 Some("scale") if !matches!(value, Bson::Null | Bson::Undefined) => {
                     scale = parse_scale(value, "collStats.scale", "int, decimal, long, double")?;
                 }

@@ -81,6 +81,7 @@ pub(crate) struct Node {
     name: String,
     config_server: bool,
     pub(crate) balancer: crate::router::Balancer,
+    pub(crate) observed: crate::router::version::Observed,
     pub(crate) replacements: crate::router::replacement::Coordinator,
     address: SocketAddr,
     peers: Option<peers::Peers>,
@@ -199,6 +200,7 @@ impl Node {
             name,
             config_server: store.config_server(),
             balancer: Default::default(),
+            observed: Default::default(),
             replacements: Default::default(),
             address,
             peers,
@@ -250,6 +252,7 @@ impl Node {
             node.check_host(&primary.host, primary.version, primary.term)?;
             if node.config_server {
                 tx.verify_router(&format!("{}/{}", node.name, primary.host))?;
+                tx.init_history_catalog()?;
                 tx.publish_shard_config(primary.version)?;
                 node.replacements.restore(tx)?;
             }

@@ -138,6 +138,8 @@ impl Coordinator {
                     .unwrap_or_default()
             )),
             "setAllowMigrations"
+            | "untrackUnshardedCollection"
+            | "repairShardedCollectionChunksHistory"
             | "refineCollectionShardKey"
             | "shardCollection"
             | "renameCollection" => Some(

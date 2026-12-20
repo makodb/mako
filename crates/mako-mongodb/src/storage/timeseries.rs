@@ -277,6 +277,11 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn drop_namespace(&mut self, db: &str, name: &str) -> Result<Document> {
+        if crate::router::active()
+            && (crate::router::unregistered(db) || !self.known_database(db)?)
+        {
+            return Ok(doc! {"ok":1.0});
+        }
         let logical = name.strip_prefix(PREFIX).unwrap_or(name);
         if self.logical_bucket(db, logical)?.is_some() {
             self.drop_view(db, logical)?;

@@ -82,6 +82,7 @@ impl DocumentTransaction<'_> {
         if points.is_empty() {
             return Ok(());
         }
+        chunk.remove("historyIsAt40");
         chunk.insert("jumbo", false);
         for (j, upper) in points.iter().chain([&end]).enumerate() {
             chunk.insert("max", upper);
@@ -131,6 +132,7 @@ impl DocumentTransaction<'_> {
             }
         }
         merged.insert("max", map.point(last, "max")?);
+        merged.remove("historyIsAt40");
         merged.insert("lastmod", version);
         if automatic {
             merged.insert("_id", ObjectId::new());

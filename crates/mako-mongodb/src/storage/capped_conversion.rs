@@ -136,6 +136,7 @@ impl Conversion<'_> {
     fn start(&self, tx: &mut DocumentTransaction<'_>) -> Result<CopyState> {
         let db = self.db;
         let src = self.source;
+        tx.require_routed_database(db)?;
         tx.writable(db, src)?;
         if self.destination.is_none() && tx.routing_entry(db, src)?.is_some() {
             return Err(Error::new(

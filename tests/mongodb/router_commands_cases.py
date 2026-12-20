@@ -13,10 +13,11 @@ ABSENT = [
     "commitReshardCollection", "configureCollectionBalancing", "enableSharding", "getAuditConfig",
     "isdbgrid", "listShards", "logApplicationMessage", "mergeAllChunksOnShard",
     "moveChunk", "moveCollection", "movePrimary", "moveRange",
-    "refineCollectionShardKey", "removeShard", "removeShardFromZone", "reshardCollection",
+    "recreateRangeDeletionTasks", "refineCollectionShardKey", "removeShard", "removeShardFromZone",
+    "repairShardedCollectionChunksHistory", "resetPlacementHistory", "reshardCollection",
     "setAllowMigrations", "setAuditConfig", "shardCollection", "shardConnPoolStats",
     "split", "transitionFromDedicatedConfigServer", "transitionToDedicatedConfigServer", "unsetSharding",
-    "unshardCollection", "updateZoneKeyRange",
+    "unshardCollection", "untrackUnshardedCollection", "updateZoneKeyRange",
 ]
 
 

@@ -10,9 +10,9 @@ from transaction_generic_wire_cases import frame
 
 def requests():
     options = {"setUserWriteBlockMode": {"global": False}, "analyzeShardKey": KEY}
-    namespaces = {"analyzeShardKey", "mergeChunks", "cleanupOrphaned"}
+    namespaces = {"analyzeShardKey", "mergeChunks", "cleanupOrphaned", "getShardVersion"}
     for name in [*REPLICA, *SHARDING, "isdbgrid", "listShards"]:
-        value = NS if name in namespaces else 1
+        value = NS if name in namespaces else ("example" if name == "getDatabaseVersion" else 1)
         base = [(name, value), *options.get(name, {}).items()]
         for i, extra in enumerate([
             [(name, value)], [("help", False), ("help", True)], [("help", "yes")],

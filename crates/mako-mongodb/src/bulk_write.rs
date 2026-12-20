@@ -148,6 +148,29 @@ impl Context {
             )?;
         }
         crate::operation::set_deadline(request.deadline);
+        if crate::router::active() {
+            let mut seen = std::collections::HashSet::new();
+            // An unused nsInfo entry has no authorized operation. It must
+            // never grant a client the ability to create an unrelated DB.
+            let used: std::collections::HashSet<_> =
+                request.operations.iter().map(|op| op.namespace).collect();
+            for (index, &(db, coll)) in request.namespaces.iter().enumerate() {
+                if (used.contains(&index)
+                    || crate::authorization::access::check_write(
+                        "bulkWrite",
+                        db,
+                        coll,
+                        "insert",
+                        false,
+                        false,
+                    )
+                    .is_ok())
+                    && seen.insert(db)
+                {
+                    crate::router::register(&self.engine.store, &mut self.worker, db)?;
+                }
+            }
+        }
         let entry;
         let mut owner;
         let mut statements = if let Some((node, attempt, original)) = retry {

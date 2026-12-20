@@ -20,6 +20,17 @@ impl Context {
             return Ok(crate::explain::help());
         }
         let name = command::command_name(&request.command)?;
+        if !matches!(name, "find" | "aggregate") {
+            if let Ok(db) = command.get_str("$db") {
+                if crate::router::unregistered(db) {
+                    return Err(Error::new(
+                        26,
+                        "NamespaceNotFound",
+                        format!("database {db} not found"),
+                    ));
+                }
+            }
+        }
         match name {
             "find" | "count" | "distinct" | "aggregate" | "update" | "delete" | "findAndModify"
             | "findandmodify" | "mapReduce" | "mapreduce" => {

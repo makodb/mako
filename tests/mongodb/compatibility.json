@@ -206,7 +206,8 @@
         "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
         "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
-        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage.",
+        "An unregistered router database returns an empty aggregate cursor without publishing an output collection. Foreign namespace visibility, pipeline validation order, remote merge cursors and concurrent registration need wider coverage."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -1076,7 +1077,25 @@
         "tests/mongodb/replica_output.py",
         "tests/mongodb/replica_security.py",
         "crates/mako-mongodb/src/document_relay.rs",
-        "crates/mako-mongodb/src/relay_transport.rs"
+        "crates/mako-mongodb/src/relay_transport.rs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
+      ]
+    },
+    "analyze": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/analyze_cmd.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command/gated.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/gated_commands.hex",
+        "tests/mongodb/gated_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Validates the collection, sampling bounds and bucket count and reports the disabled Common Query Framework on each endpoint. Collecting, storing and refreshing optimizer statistics when enabled is still open."
       ]
     },
     "analyzeShardKey": {
@@ -1362,7 +1381,8 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
-        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison.",
+        "The router assigns databases after authorization. A privileged batch can register unused namespaces too. For safety Mako skips unused namespaces without insert permission. MongoDB 8.0.38 can create those database entries."
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -1557,7 +1577,9 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "changePrimary": {
@@ -1589,11 +1611,14 @@
         "crates/mako-mongodb/src/router/tests/consistency.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/router_consistency.py",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ],
       "gaps": [
         "The config-shard router audits a consistent snapshot at cluster, database and collection scope. Cross-shard index and collection comparisons, routing cache disagreement, misplaced collections, concurrent distributed DDL and precise diagnostics for every inconsistency require more work.",
-        "The checkIndexes flag is validated. A single data owner has no peers for comparing index definitions. Local shard-key index eligibility is checked even without that flag. Result paging uses the catalog cursor and an initial zero-sized batch reserves a cursor."
+        "The checkIndexes flag is validated. A single data owner has no peers for comparing index definitions. Local shard-key index eligibility is checked even without that flag. Result paging uses the catalog cursor and an initial zero-sized batch reserves a cursor.",
+        "Direct drops leave placement intact and an audit reports MissingLocalCollection. A routed drop retires that placement. Recovery with multiple owners, a concurrent catalog change or an external shard remains open."
       ]
     },
     "checkShardingIndex": {
@@ -1950,7 +1975,9 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/router.py",
         "tests/mongodb/router_options.py",
-        "crates/mako-mongodb/src/replica/election.rs"
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "collStats": {
@@ -2022,7 +2049,9 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "commitReshardCollection": {
@@ -2293,7 +2322,9 @@
         "tests/mongodb/aggregation_replay.py",
         "crates/mako-mongodb/src/storage/ttl.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_conversion.hex",
-        "tests/mongodb/clustered_conversion_cases.py"
+        "tests/mongodb/clustered_conversion_cases.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ],
       "gaps": [
         "Concurrent replacement, legacy insertion order, special namespaces, UUIDs, authorization and distributed DDL need coverage.",
@@ -2625,7 +2656,9 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "create": {
@@ -2779,7 +2812,9 @@
         "tests/mongodb/replica_changes.py",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "createIndexes": {
@@ -3065,7 +3100,9 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "createRole": {
@@ -3887,7 +3924,8 @@
         "replicated catalog operations",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
         "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
-        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
+        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open.",
+        "Direct drops leave placement intact and an audit reports MissingLocalCollection. A routed drop retires that placement. Recovery with multiple owners, a concurrent catalog change or an external shard remains open."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -3938,7 +3976,11 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -4011,7 +4053,8 @@
         "change streams",
         "replicated and sharded database drops",
         "replicated write concerns and remaining generic command options",
-        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
+        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open.",
+        "Direct drops leave placement intact and an audit reports MissingLocalCollection. A routed drop retires that placement. Recovery with multiple owners, a concurrent catalog change or an external shard remains open."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -4038,7 +4081,11 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ]
     },
     "dropIndexes": {
@@ -4187,7 +4234,9 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "dropRole": {
@@ -4272,7 +4321,9 @@
         "tests/mongodb/router.py",
         "tests/mongodb/router.mjs",
         "crates/mako-mongodb/src/authorization/policy.rs",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ],
       "gaps": [
         "The embedded config shard supports automatic and explicit primary assignment with database versions. Moving a primary requires another data shard. Cross-shard migration, metadata propagation and broader validation remain open."
@@ -4625,7 +4676,9 @@
         "crates/mako-mongodb/src/catalog.rs",
         "crates/mako-mongodb/tests/fixtures/explain_timeseries.hex",
         "tests/mongodb/explain_timeseries_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -4665,7 +4718,8 @@
         "Text aggregation explain covers ordinary, scored and native grouped plans. Extend nested Boolean branches, combined metadata, language and collation variants, score ties with early limits, profile details, resource failures and view rewrites.",
         "Proximity plans include measured interval bounds and counts, selected compound keys and legacy spherical levels. Audit array and partial index bounds, physical covering differences, spills, equal-distance order, concurrent changes and resource failures.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
-        "Time-series find and aggregate tests check expanded commands, bucket and event filters, clustered interval scans, overlaps, compound metadata trials and extended dates. More projection, sort, count, distinct, write, index selection and nested pipeline shapes need comparison."
+        "Time-series find and aggregate tests check expanded commands, bucket and event filters, clustered interval scans, overlaps, compound metadata trials and extended dates. More projection, sort, count, distinct, write, index selection and nested pipeline shapes need comparison.",
+        "On an unregistered database, aggregate returns an empty cursor and count, distinct and writes report NamespaceNotFound. The routed find response still lacks the mongos EOF envelope, query shape hash and parameter details."
       ]
     },
     "features": {
@@ -5839,6 +5893,22 @@
         "The 8.0 manual lists Community compatibility for this audit command. The pinned 8.0.38 Community binaries omit it from listCommands and return code 59. Audit-enabled deployments and their actual execution semantics have not been verified."
       ]
     },
+    "getChangeStreamState": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/change_stream_state_command.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command/gated.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/gated_commands.hex",
+        "tests/mongodb/gated_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Returns the Community serverless restriction after validating command options and cluster permissions. Tenant-specific change stream state lookup and serverless deployment support remain open."
+      ]
+    },
     "getClusterParameter": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getClusterParameter/",
@@ -5905,10 +5975,16 @@
         "tests/mongodb/router.py",
         "tests/mongodb/router.mjs",
         "crates/mako-mongodb/src/authorization/policy.rs",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router/version.rs",
+        "crates/mako-mongodb/src/storage/routing/versions.rs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "tests/mongodb/deployment_wire_cases.py",
+        "tests/mongodb/sharding_commands_cases.py"
       ],
       "gaps": [
-        "Database UUID, timestamp, version and primary are checked on the config shard. Cache propagation, nonlocal shards and privileges remain open."
+        "Both listeners test primary-shard presence and version identity, removal and recreation. Database cache invalidation during remote primary moves and stale metadata retries remain open."
       ]
     },
     "getDefaultRWConcern": {
@@ -6053,11 +6129,19 @@
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "tests/mongodb/router_chunks.py",
         "crates/mako-mongodb/src/authorization/policy.rs",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router/version.rs",
+        "crates/mako-mongodb/src/storage/routing/versions.rs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "tests/mongodb/deployment_wire_cases.py",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ],
       "gaps": [
-        "The embedded router reads the initial chunk version, epoch, creation time and complete bounds. Remote cache refresh, independent shard versions and topology changes remain open.",
-        "The embedded router reads the latest committed bounds after DDL. MongoDB may retain earlier bounds until its cache refreshes. Multiple caches and inter-shard version checks remain open."
+        "The router and config member read committed versions, bounds, epochs, key patterns and global metadata. MongoDB can retain an older cache until refresh. Independent shard ownership, delayed refresh and multiple concurrent router caches remain open.",
+        "The member remembers at most 8,192 additional namespace observations across routed empty reads and drops. Eviction, startup of internal namespaces and stale entries during direct concurrent DDL can differ."
       ]
     },
     "grantPrivilegesToRole": {
@@ -6899,6 +6983,22 @@
         "tests/mongodb/router.mjs"
       ]
     },
+    "listDatabasesForAllTenants": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/list_databases_for_all_tenants.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command/gated.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/gated_commands.hex",
+        "tests/mongodb/gated_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Requires cluster internal access. Parses filter and nameOnly before reporting that multitenancy is disabled. Cross-tenant listing, tenant identity and authorization in multitenant deployments remain open."
+      ]
+    },
     "listIndexes": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/",
@@ -7087,7 +7187,9 @@
         "crates/mako-mongodb/src/geo/keys.rs",
         "crates/mako-mongodb/src/geo/index.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
-        "tests/mongodb/timeseries_geo_indexes_cases.py"
+        "tests/mongodb/timeseries_geo_indexes_cases.py",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs"
       ]
     },
     "listSearchIndexes": {
@@ -7589,6 +7691,24 @@
         "History entries are best effort and skipped under backup locks. Authorization, startup settings, distributed contexts, concurrent transitions, system namespace and index hint handling need more coverage."
       ]
     },
+    "recreateRangeDeletionTasks": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/history.rs",
+        "crates/mako-mongodb/src/storage/routing/history.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/src/router/tests/history.rs",
+        "tests/mongodb/router_history.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "In the embedded profile, the config shard owns the complete range. The command validates local UUID, contiguous coverage and ownership. It cannot yet schedule orphan cleanup on remote shards or exercise skipEmptyRanges with foreign ranges."
+      ]
+    },
     "refineCollectionShardKey": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/",
@@ -7832,7 +7952,29 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router.rs",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
+      ]
+    },
+    "repairShardedCollectionChunksHistory": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/s/commands/cluster_repair_sharded_collection_chunks_history_cmd.cpp",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/history.rs",
+        "crates/mako-mongodb/src/storage/routing/history.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/src/router/tests/history.rs",
+        "tests/mongodb/router_history.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config shard repairs individual unmarked ranges in sorted order and supports a forced rewrite. Per-shard migration histories, stale cache invalidation, partial coordinator failures and multi-owner repairs remain open."
       ]
     },
     "replSetAbortPrimaryCatchUp": {
@@ -8139,6 +8281,24 @@
         "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
       ]
     },
+    "resetPlacementHistory": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/s/commands/cluster_reset_placement_history_cmd.cpp",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/history.rs",
+        "crates/mako-mongodb/src/storage/routing/history.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/src/router/tests/history.rs",
+        "tests/mongodb/router_history.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The single owner rebuilds the placement log and range timestamps with transactional markers. The config and shard replicas share a store. Distributed config transactions, log truncation, historical routing and old upgrade histories remain open."
+      ]
+    },
     "reshardCollection": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reshardcollection/",
@@ -8151,7 +8311,9 @@
         "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
         "crates/mako-mongodb/src/router/tests/resharding.rs",
         "tests/mongodb/router_reshard.py",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ],
       "gaps": [
         "The config shard can reshard populated collections, build and reuse indexes, assign zones and explicit ranges, and resume from saved boundaries after restart. Multiple owners, independent donor and recipient pipelines, placement history, exact sampling under skew, a durable replay history for completed requests, concurrent writes at scale and time-series edge cases remain open.",
@@ -8444,6 +8606,22 @@
         "The 8.0 manual lists Community compatibility for this audit command. The pinned 8.0.38 Community binaries omit it from listCommands and return code 59. Audit-enabled deployments and their actual execution semantics have not been verified."
       ]
     },
+    "setChangeStreamState": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/change_stream_state_command.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command/gated.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/gated_commands.hex",
+        "tests/mongodb/gated_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Validates enabled and the cluster privilege before reporting the Community serverless restriction. Per-tenant change collection lifecycle and replicated state changes remain open."
+      ]
+    },
     "setClusterParameter": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setClusterParameter/",
@@ -8579,6 +8757,22 @@
         "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open."
       ]
     },
+    "setProfilingFilterGlobally": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/set_profiling_filter_globally_cmd.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command/gated.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/gated_commands.hex",
+        "tests/mongodb/gated_commands_cases.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Handles the disabled profiling filter setting with router and member argument validation and global enableProfiler authorization. Enabling the query setting and updating every database filter are still open."
+      ]
+    },
     "setQuerySettings": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/",
@@ -8630,7 +8824,9 @@
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "tests/mongodb/router_zones.py",
         "crates/mako-mongodb/src/authorization/policy.rs",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ],
       "gaps": [
         "The embedded config shard persists range, compound, hashed and time-series placement, including initial ranges for empty zoned collections. Multiple shards, online index changes, cross-router retries, presplitting distribution and validation precedence need work."
@@ -8662,11 +8858,16 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "tests/mongodb/router_versions.py",
+        "crates/mako-mongodb/src/router/version.rs",
+        "crates/mako-mongodb/src/storage/routing/versions.rs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "The config server reports its durable shard identity. Per-namespace version diagnostics, external membership, shard servers and metadata recovery remain open."
+        "The config member reports its identity and namespace versions. Lazy population of system namespaces, external membership, metadata recovery and cache eviction can differ."
       ]
     },
     "shutdown": {
@@ -8850,11 +9051,31 @@
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_replacement.py",
         "tests/mongodb/router_security.py",
-        "crates/mako-mongodb/src/router/metadata.rs"
+        "crates/mako-mongodb/src/router/metadata.rs",
+        "tests/mongodb/router_history.py",
+        "crates/mako-mongodb/src/storage/routing/history.rs"
       ],
       "gaps": [
         "The config shard changes the physical identity and placement atomically while retaining writes and local indexes. External shards, recipient transfer, exact phase transitions, concurrent DDL ordering, migration deadlines and recovery across elections remain open.",
         "The embedded router validates shardVersion and databaseVersion. Duplicate metadata, version checks at remote recipients and stale routing behavior remain open."
+      ]
+    },
+    "untrackUnshardedCollection": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/history.rs",
+        "crates/mako-mongodb/src/storage/routing/history.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/src/router/tests/history.rs",
+        "tests/mongodb/router_history.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Tracked unsharded collections on the config primary lose their placement without losing data, indexes or zones. Remote owners, primary changes during the operation and crash recovery between separate shard stores remain open."
       ]
     },
     "update": {

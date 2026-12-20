@@ -150,7 +150,9 @@ impl Create {
         crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::index_catalog::local_read_concern(command, "createIndexes")?;
         crate::write_concern::parse(command)?;
-        if indexes.is_empty() {
+        // Mongos creates the database before the member rejects an empty
+        // index list. Preserve the standalone validation order.
+        if indexes.is_empty() && !crate::router::active() {
             return Err(Error::bad_value(
                 "Must specify at least one index to create",
             ));

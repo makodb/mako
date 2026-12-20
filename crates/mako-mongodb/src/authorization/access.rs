@@ -152,6 +152,9 @@ impl Access {
                     format!("no such command: '{name}'"),
                 ));
             }
+            if name == "getShardVersion" {
+                crate::router::version::shard_name(&command[name])?;
+            }
             if self.owner.is_none() && !self.localhost {
                 return Err(denied(format!("Command {name} requires authentication")));
             }

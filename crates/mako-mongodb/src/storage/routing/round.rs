@@ -44,7 +44,7 @@ impl Store {
     }
 }
 
-fn uuid(row: &Document) -> Result<[u8; 16]> {
+pub(super) fn uuid(row: &Document) -> Result<[u8; 16]> {
     crate::session::uuid("uuid", row.get("uuid").ok_or_else(invalid)?)
 }
 

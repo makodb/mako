@@ -16,6 +16,7 @@ pub(crate) mod catalog;
 pub(crate) mod chunk;
 pub(crate) mod collection;
 pub(crate) mod consistency;
+mod history;
 pub(crate) mod metadata;
 mod placement;
 mod registration;
@@ -24,24 +25,44 @@ pub(crate) mod reply;
 pub(crate) mod reshard;
 #[cfg(test)]
 mod tests;
+pub(crate) mod version;
 pub(crate) mod zone;
 
 thread_local! {
     static ROUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UNREGISTERED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
-pub(crate) struct Scope(bool);
+pub(crate) struct Scope(bool, Option<String>);
 impl Scope {
     pub(crate) fn enter(routed: bool) -> Self {
-        Self(ROUTED.replace(routed))
+        Self(ROUTED.replace(routed), UNREGISTERED.take())
     }
 }
 impl Drop for Scope {
     fn drop(&mut self) {
         ROUTED.set(self.0);
+        UNREGISTERED.replace(self.1.take());
     }
 }
 pub(crate) fn active() -> bool {
     ROUTED.get()
+}
+
+/// Mongos resolves an unregistered database to an empty namespace, even
+/// if someone has written to a shard directly. Internal catalog reads
+/// must still see the real database.
+pub(crate) fn unregistered(db: &str) -> bool {
+    active() && UNREGISTERED.with_borrow(|name| name.as_deref() == Some(db))
+}
+
+pub(crate) fn register(store: &Store, worker: &mut Worker, db: &str) -> Result<()> {
+    if active()
+        && !matches!(db, "config" | "admin" | "local")
+        && !store.read_transaction(worker, |tx| tx.known_database(db))?
+    {
+        store.transaction(worker, |tx| tx.assign_database(db, None))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn protected(db: &str, name: &str) -> bool {
@@ -56,6 +77,8 @@ pub(crate) fn protected(db: &str, name: &str) -> bool {
                 | "tags"
                 | "databases"
                 | "settings"
+                | "placementHistory"
+                | "rangeDeletions"
                 | "reshardingOperations"
         ) | ("admin", "system.version")
     )
@@ -99,7 +122,14 @@ pub(crate) fn handles(store: &Store, name: &str) -> bool {
         command(name)
     } else {
         store.config_server()
-            && matches!(name, "shardingState" | "getShardMap" | "flushRouterConfig")
+            && matches!(
+                name,
+                "shardingState"
+                    | "getShardMap"
+                    | "flushRouterConfig"
+                    | "getDatabaseVersion"
+                    | "getShardVersion"
+            )
     }
 }
 
@@ -114,7 +144,11 @@ pub(crate) fn admit(
     }
     check_name(name)?;
     let db = command.get_str("$db").unwrap_or("admin");
-    if db == "local" && !self::command(name) && name != "collMod" {
+    // These handlers validate the body and answer help before the database check.
+    if db == "local"
+        && !self::command(name)
+        && !matches!(name, "collMod" | "analyze" | "setProfilingFilterGlobally")
+    {
         return Err(local_error());
     }
     if name == "bulkWrite"
@@ -146,6 +180,49 @@ pub(crate) fn admit(
     }
     if let Some(node) = store.replica.get() {
         node.replacements.wait_ddl(canonical(name), command, db)?;
+    }
+    if !matches!(db, "admin" | "config" | "local") && command.get_bool("help") != Ok(true) {
+        match canonical(name) {
+            "collStats" if command.get_bool("apiStrict") != Ok(true) => {
+                let target = &command[name];
+                let collection = target.as_str().ok_or_else(|| {
+                    Error::new(
+                        73,
+                        "InvalidNamespace",
+                        format!(
+                            "collection name has invalid type {}",
+                            crate::command::bson_type_name(target)
+                        ),
+                    )
+                })?;
+                if collection.is_empty() {
+                    return Err(Error::new(
+                        73,
+                        "InvalidNamespace",
+                        format!("Invalid namespace specified '{db}'"),
+                    ));
+                }
+                crate::collection_stats::validate_namespace(db, collection)?;
+                crate::read_metadata::deadline(command)?;
+                register(store, worker, db)?;
+            }
+            "validate"
+            | "filemd5"
+            | "mapReduce"
+            | "planCacheClear"
+            | "planCacheClearFilters"
+            | "planCacheListFilters"
+            | "planCacheSetFilter" => {
+                store.read_transaction(worker, |tx| tx.require_routed_database(db))?;
+            }
+            "find" | "count" | "distinct" | "aggregate" | "listCollections" | "explain"
+            | "drop" | "dropDatabase"
+                if !store.read_transaction(worker, |tx| tx.known_database(db))? =>
+            {
+                UNREGISTERED.replace(Some(db.to_owned()));
+            }
+            _ => (),
+        }
     }
     Ok(())
 }
@@ -208,7 +285,21 @@ pub(crate) fn execute(
 ) -> Result<Document> {
     let key = crate::command::command_name(cmd)?;
     let name = canonical(key);
-    let request = Request::parse(cmd, raw, name, sequences)?;
+    if matches!(name, "getDatabaseVersion" | "getShardVersion") {
+        return version::execute(name, cmd, raw, sequences, Some((node, store, worker)));
+    }
+    let typed = matches!(
+        name,
+        "untrackUnshardedCollection" | "resetPlacementHistory" | "recreateRangeDeletionTasks"
+    );
+    let request = if name == "repairShardedCollectionChunksHistory" {
+        Request::legacy(cmd, raw, name, sequences)?
+    } else {
+        Request::parse(cmd, raw, name, sequences && !typed)?
+    };
+    if typed || name == "repairShardedCollectionChunksHistory" {
+        metadata::validate_fields(&request, name, typed)?;
+    }
     let target = request.fields.0[0].value.as_ref();
     let accepts_write = matches!(
         name,
@@ -220,11 +311,13 @@ pub(crate) fn execute(
             | "shardCollection"
             | "refineCollectionShardKey"
             | "setAllowMigrations"
+            | "resetPlacementHistory"
             | "transitionFromDedicatedConfigServer"
             | "transitionToDedicatedConfigServer"
             | "movePrimary"
             | "changePrimary"
     );
+    let maintenance = history::Maintenance::parse(cmd, name)?;
     let mut balance = None;
     let mut refinement = None;
     let mut placement = None;
@@ -264,7 +357,7 @@ pub(crate) fn execute(
             string(cmd, name, "to")?;
             string(cmd, name, key)?;
         }
-        "enableSharding" | "getDatabaseVersion" => {
+        "enableSharding" => {
             string(cmd, name, key)?;
         }
         _ => (),
@@ -279,8 +372,11 @@ pub(crate) fn execute(
     if active() && cmd.get_str("$db") == Ok("local") {
         return Err(local_error());
     }
-    if name != "isdbgrid" {
+    if !matches!(name, "isdbgrid" | "recreateRangeDeletionTasks") {
         request.require_admin()?;
+    }
+    if let Some(change) = maintenance {
+        return change.execute(node, store, worker);
     }
     if name == "isdbgrid" {
         let host = std::fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "localhost".into());
@@ -331,9 +427,12 @@ pub(crate) fn execute(
             return chunk::execute(node, store, worker, name, cmd);
         }
         "shardingState" => {
-            let cluster = store.read_transaction(worker, |tx| tx.verify_router(&address))?;
+            let known = node.observed.names()?;
+            let (cluster, versions) = store.read_transaction(worker, |tx| {
+                Ok((tx.verify_router(&address)?, tx.placement_versions(&known)?))
+            })?;
             return Ok(
-                doc! {"enabled":true,"configServer":address,"shardName":"config","clusterId":cluster,"versions":{},"ok":1.0},
+                doc! {"enabled":true,"configServer":address,"shardName":"config","clusterId":cluster,"versions":versions,"ok":1.0},
             );
         }
         "getShardMap" => {
@@ -398,31 +497,6 @@ pub(crate) fn execute(
                 .map(|_| string(cmd, name, "primaryShard"))
                 .transpose()?;
             store.transaction(worker, |tx| tx.assign_database(db, primary))?;
-        }
-        "getDatabaseVersion" | "getShardVersion" => {
-            let ns = target.as_str().ok_or_else(|| {
-                Error::bad_value(format!(
-                    "namespace has invalid type {}",
-                    crate::command::bson_type_name(target)
-                ))
-            })?;
-            let (db, coll) = if name == "getShardVersion" {
-                ns.split_once('.').unwrap_or((ns, ""))
-            } else {
-                (ns, "")
-            };
-            if !coll.is_empty() {
-                return store.read_transaction(worker, |tx| {
-                    tx.shard_version(db, coll, cmd.get_bool("fullMetadata") == Ok(true))
-                });
-            }
-            let version = store.read_transaction(worker, |tx| tx.database_version(db))?;
-            let field = if name == "getDatabaseVersion" {
-                "dbVersion"
-            } else {
-                "version"
-            };
-            return Ok(doc! {"primaryShard":"config",field:version,"ok":1.0});
         }
         "movePrimary" | "changePrimary" => {
             let db = string(cmd, name, key)?;

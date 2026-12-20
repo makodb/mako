@@ -36,9 +36,37 @@ def run(anonymous, address, member_address):
         {"unshardCollection": ns, "toShard": "absent"}, {"abortUnshardCollection": ns},
         {"abortMoveCollection": ns}, {"abortReshardCollection": ns}, {"commitReshardCollection": ns},
         {"cleanupReshardCollection": ns}, {"reshardCollection": ns, "key": {"x": 1}},
+        {"repairShardedCollectionChunksHistory": ns}, {"resetPlacementHistory": 1},
     ]
 
     def exercise(user, conn):
+        def optional(target, endpoint):
+            for db, query in [
+                ("shop", {"analyze": "secure"}),
+                ("shop", {"setProfilingFilterGlobally": 1, "filter": {}}),
+                ("admin", {"setProfilingFilterGlobally": 1, "filter": "unset"}),
+                ("admin", {"getChangeStreamState": 1}),
+                ("admin", {"setChangeStreamState": 1, "enabled": True}),
+                ("admin", {"listDatabasesForAllTenants": 1}),
+            ]:
+                try:
+                    code = target[db].command(query, check=False).get("code")
+                except OperationFailure as exc:
+                    code = exc.code
+                checks.append((user, endpoint, db, next(iter(query)), code))
+
+        optional(conn, "router")
+        for database, query in [
+            ("shop", {"recreateRangeDeletionTasks": "secure", "skipEmptyRanges": True}),
+            ("admin", {"untrackUnshardedCollection": ns}),
+        ]:
+            try:
+                code = conn[database].command(query, check=False).get("code")
+            except OperationFailure as exc:
+                code = exc.code
+            if user in ("anonymous", "manager"):
+                assert code == 13, (user, query, code)
+            checks.append((user, next(iter(query)), code))
         vectors = [
             {"splitVector": ns, "keyPattern": {"x": 1}, "force": True},
             {"autoSplitVector": "secure", "keyPattern": {"x": 1}, "min": {}, "max": {}, "maxChunkSizeBytes": 1 << 20},
@@ -47,12 +75,18 @@ def run(anonymous, address, member_address):
         for query in vectors:
             reply = conn.shop.command(query, check=False)
             checks.append((user, "router", next(iter(query)), reply.get("code")))
-        if user in ("manager", "clusterAdmin", "clusterManager", "readWriteAnyDatabase", "ns_splitVector", "ns_find"):
+        if user in ("manager", "clusterAdmin", "clusterManager", "readWriteAnyDatabase", "ns_splitVector", "ns_find",
+                    "ns_getShardVersion", "database", "clusterSplitVector", "clusterInternal", "dbAdminAnyDatabase",
+                    "readState", "writeState", "globalProfiler", "shopProfiler", "clusterProfiler", "analyzeRows"):
             with MongoClient(member_address, username=user, password=password, authSource="admin", directConnection=True,
                              authMechanism="SCRAM-SHA-256", serverSelectionTimeoutMS=20000) as shard:
+                optional(shard, "member")
                 for query in vectors:
                     reply = shard.shop.command(query, check=False)
                     checks.append((user, "member", next(iter(query)), reply.get("code")))
+                for query in [{"getShardVersion": ns}, {"getShardVersion": "shop"}, {"getDatabaseVersion": "shop"}]:
+                    reply = shard.admin.command(query, check=False)
+                    checks.append((user, "member", query, reply.get("code")))
         for query in [{"features": 1}, {"features": 1, "oidReset": False}, {"features": 1, "oidReset": True},
                       {"connPoolSync": 1}, {"listSearchIndexes": "secure"}]:
             try:
@@ -102,7 +136,8 @@ def run(anonymous, address, member_address):
             with connect(name) as visitor:
                 exercise(name, visitor)
 
-        for role in ("clusterManager", "clusterMonitor", "clusterAdmin", "readWriteAnyDatabase", "backup", "restore"):
+        for role in ("clusterManager", "clusterMonitor", "clusterAdmin", "readWriteAnyDatabase", "backup", "restore",
+                     "dbAdminAnyDatabase"):
             check_role(role)
 
         def custom(name, *grants):
@@ -131,6 +166,16 @@ def run(anonymous, address, member_address):
         custom("otherCollection", ("shop.other", "moveChunk splitChunk enableSharding"))
         custom("database", ("shop.", "enableSharding moveChunk getDatabaseVersion"))
         custom("clusterEnable", ("cluster", "enableSharding"))
+        custom("namespaceInternal", (ns, "internal"))
+        custom("clusterInternal", ("cluster", "internal"))
+        custom("clusterSplitVector", ("cluster", "splitVector"))
+        custom("readState", ("cluster", "getChangeStreamState"))
+        custom("writeState", ("cluster", "setChangeStreamState"))
+        custom("globalProfiler", (".", "enableProfiler"))
+        custom("shopProfiler", ("shop.", "enableProfiler"))
+        custom("clusterProfiler", ("cluster", "enableProfiler"))
+        custom("analyzeRows", (ns, "analyze"))
+        custom("placementHistory", ("admin.", "moveChunk"))
         custom("clusterRead", ("cluster", "listShards getShardMap"))
         custom("collectionRows", ("config.collections", "find update"))
         custom("shardRows", ("config.shards", "update"))

@@ -1068,6 +1068,9 @@ impl DocumentTransaction<'_> {
     }
 
     fn catalog_entry(&mut self, database: &str, collection: &str) -> Result<Option<Collection>> {
+        if crate::router::unregistered(database) {
+            return Ok(None);
+        }
         // Catalog reads accept '$' and long names that creation rejects.
         let mut key = catalog_prefix(database)?;
         key.extend(collection.as_bytes());
@@ -1138,6 +1141,8 @@ impl DocumentTransaction<'_> {
     ) -> Result<Option<Collection>> {
         if create {
             self.writable(database, collection)?;
+        } else if crate::router::unregistered(database) {
+            return Ok(None);
         }
         let key = catalog_key(database, collection)?;
         let epoch = self.database_epoch(database)?;
@@ -1217,7 +1222,14 @@ impl DocumentTransaction<'_> {
 
     pub fn drop_database(&mut self, database: &str) -> Result<()> {
         if matches!(self.placement, Placement::ConfigServer) {
-            self.drop_routing_database(database)?;
+            if crate::router::active()
+                && (crate::router::unregistered(database) || !self.known_database(database)?)
+            {
+                return Ok(());
+            }
+            if crate::router::active() || matches!(database, "admin" | "config" | "local") {
+                self.drop_routing_database(database)?;
+            }
         }
         if matches!(database, "local" | "config") {
             self.writable(
@@ -1390,9 +1402,19 @@ impl DocumentTransaction<'_> {
     ) -> Result<Option<usize>> {
         self.writable_namespace(database, collection)?;
         let Some(metadata) = self.metadata(database, collection, false)? else {
+            // A previous shard-local drop may have removed only the data.
+            if crate::router::active() {
+                self.drop_routing_collection(database, collection)?;
+            }
             return Ok(None);
         };
-        self.drop_routing_collection(database, collection)?;
+        if matches!(self.placement, Placement::ConfigServer) && !crate::router::active() {
+            if let Some(row) = self.routing_entry(database, collection)? {
+                routing::replacement::idle(&row)?;
+            }
+        } else {
+            self.drop_routing_collection(database, collection)?;
+        }
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.queue_collection_cleanup(&metadata)?;
@@ -1589,6 +1611,9 @@ impl DocumentTransaction<'_> {
             filter,
             &crate::expression::Context::with_cluster_time(self.clock.current()),
         )?;
+        if crate::router::unregistered(database) {
+            return Ok(());
+        }
         let mut emit = |mut information: Document| -> Result<()> {
             if query.matches(&information)? {
                 if name_only {

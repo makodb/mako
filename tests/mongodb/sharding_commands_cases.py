@@ -4,6 +4,7 @@ from replica_commands_cases import envelopes, standalone
 
 SHARDING = [
     "shardingState", "getShardMap", "flushRouterConfig", "cleanupOrphaned", "mergeChunks", "analyzeShardKey",
+    "getDatabaseVersion", "getShardVersion",
 ]
 NS = "shard_commands.data"
 KEY = {"key": {"a": 1}}
@@ -14,6 +15,8 @@ def operations():
         "mergeChunks": (NS, {"bounds": [{"a": 1}, {"a": 5}]}),
         "cleanupOrphaned": (NS, {"startingFromKey": {"a": 1}}),
         "analyzeShardKey": (NS, KEY),
+        "getDatabaseVersion": ("shard_commands", {}),
+        "getShardVersion": (NS, {"fullMetadata": True}),
     })
     for name in SHARDING:
         for i, ns in enumerate(["", "db", ".a", "db.", "db..c", "a.b.c", "admin.$cmd", "db.$c",
@@ -45,6 +48,8 @@ def operations():
                              "sampleSize", "readConcern", "collation", "force", "splitPoints"]),
         ("cleanupOrphaned", ["startingFromKey", "secondaryThrottle", "writeConcern", "maxTimeMS"]),
         ("mergeChunks", ["bounds", "shardName", "epoch"]),
+        ("getDatabaseVersion", ["fullMetadata", "db", "flush"]),
+        ("getShardVersion", ["fullMetadata", "flush", "forceRefresh"]),
     ]:
         yield f"bare-{name}", [], {name: NS}
         for field in fields:

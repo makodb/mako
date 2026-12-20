@@ -1,5 +1,6 @@
 """Time-series bucket statistics through both namespaces and the pipeline source."""
 from datetime import timedelta
+from time import sleep
 
 from aggregation_replay import aggregate, capture_commands, capture_pipeline, compare_pipeline, run
 from clustered_metrics_cases import normalize
@@ -99,10 +100,13 @@ def snapshot(db, command, between):
     # holds the catalog. Retry that exact shape to compare the idle result.
     name = command["aggregate"]
     names = {name, BUCKET + name.removeprefix(BUCKET)}
-    for _ in range(2):
+    for delay in (0.001, 0.004, 0.016, 0.064, 0.128):
         if not any(result == {"ok": 1.0, "batches": [1], "rows": [{"ns": f"{db.name}.{n}"}]}
                    for n in names):
             break
+        # Give a contending writer a chance to release the catalog gate.
+        # A partial metrics row or an error is never eligible for retry.
+        sleep(delay)
         result = run(db, command, between)
     return result
 

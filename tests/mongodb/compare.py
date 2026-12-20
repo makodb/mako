@@ -81,6 +81,7 @@ from backup_commands_cases import backup_commands_cases
 from server_admin_cases import server_admin_cases
 from server_status_cases import server_status_cases
 from split_vector_cases import split_vector_cases
+from gated_commands_cases import gated_commands_cases
 from cluster_parameters_cases import cluster_parameters_cases
 from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
@@ -381,6 +382,7 @@ SUITES = {suite.__name__: suite for suite in (
     server_admin_cases,
     server_status_cases,
     split_vector_cases,
+    gated_commands_cases,
     cluster_parameters_cases,
     feature_commands_cases,
     capped_collections_cases,

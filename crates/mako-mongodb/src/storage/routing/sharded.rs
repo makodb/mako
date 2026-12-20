@@ -36,6 +36,10 @@ pub(super) fn id_key(key: &Document) -> bool {
     key.len() == 1 && key.contains_key("_id") && !hashed(key)
 }
 
+pub(super) fn cross_database_rename((db, name): (&str, &str)) -> Error {
+    Error::new(125, "CommandFailed", format!("Source and destination collections must be on the same database because {db}.{name} is sharded."))
+}
+
 impl DocumentTransaction<'_> {
     // A bounded scan is also used when changing several rows of the same
     // catalog. Save the keys before mutating a secondary index.
@@ -279,6 +283,12 @@ impl DocumentTransaction<'_> {
     ) -> Result<()> {
         let at = row.get_timestamp("timestamp").map_err(|_| invalid())?;
         let uuid = row.get("uuid").ok_or_else(invalid)?;
+        self.record_placement(
+            row.get_str("_id").map_err(|_| invalid())?,
+            Some(uuid),
+            at,
+            true,
+        )?;
         self.internal_write(|tx| {
             tx.insert("config", "collections", row)?;
             for (i, pair) in points.windows(2).enumerate() {
@@ -307,40 +317,6 @@ impl DocumentTransaction<'_> {
         sorted_ranges(chunks)
     }
 
-    pub(crate) fn shard_version(&mut self, db: &str, coll: &str, full: bool) -> Result<Document> {
-        self.database_version(db)?;
-        let row = self.routing_entry(db, coll)?.ok_or_else(|| {
-            Error::new(
-                26,
-                "NamespaceNotFound",
-                format!("Collection {db}.{coll} does not have a routing table."),
-            )
-        })?;
-        let chunks = self.routing_chunks(&row)?;
-        let version = chunks
-            .iter()
-            .filter_map(|c| c.get_timestamp("lastmod").ok())
-            .max_by_key(|t| (t.time, t.increment))
-            .ok_or_else(invalid)?;
-        let mut out = doc! {"version":version,
-        "versionEpoch":row.get_object_id("lastmodEpoch").map_err(|_|invalid())?,
-        "versionTimestamp":row.get_timestamp("timestamp").map_err(|_|invalid())?};
-        if full {
-            let ranges = chunks
-                .into_iter()
-                .map(|mut c| {
-                    Ok(Bson::Array(vec![
-                        c.remove("min").ok_or_else(invalid)?,
-                        c.remove("max").ok_or_else(invalid)?,
-                    ]))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            out.insert("chunks", ranges);
-        }
-        out.insert("ok", 1.0);
-        Ok(out)
-    }
-
     pub(in crate::storage) fn drop_routing_collection(
         &mut self,
         db: &str,
@@ -350,6 +326,7 @@ impl DocumentTransaction<'_> {
             return Ok(());
         };
         replacement::idle(&row)?;
+        self.record_removal(&row)?;
         self.remove_placement(&row, true)
     }
 
@@ -385,7 +362,7 @@ impl DocumentTransaction<'_> {
             replacement::idle(existing)?;
         }
         if row.is_some() && source.0 != target.0 {
-            return Err(Error::new(125,"CommandFailed",format!("Source and destination collections must be on the same database because {}.{} is sharded.",source.0,source.1)));
+            return Err(cross_database_rename(source));
         }
         self.drop_routing_collection(target.0, target.1)?;
         let Some(mut row) = row else { return Ok(()) };
@@ -395,9 +372,15 @@ impl DocumentTransaction<'_> {
             range.insert("ns", &new);
             self.update_routing_row("tags", &range)?;
         }
+        self.record_removal(&row)?;
+        let mut chunks = self.routing_chunks(&row)?;
+        let index = self.advance_ddl_version(&mut chunks, 1)?;
+        self.update_routing_row("chunks", &chunks[index])?;
+        let at = self.clock.timestamp()?;
+        self.record_placement(&new, row.get("uuid"), at, true)?;
         row.insert("_id", new);
         row.insert("lastmodEpoch", ObjectId::new());
-        row.insert("timestamp", self.clock.timestamp()?);
+        row.insert("timestamp", at);
         self.internal_write(|tx| {
             tx.delete("config", "collections", &old)?;
             tx.insert("config", "collections", &row)?;

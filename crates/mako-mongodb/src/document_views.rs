@@ -51,6 +51,8 @@ impl Context {
         let options = crate::view::Options::parse(command, "create")?;
         let mut validation = crate::collection_validation_options::Options::default();
         let mut id_index = None;
+        let mut routed_index = None;
+        let mut routed_collation = None;
         let strict = command.get_bool("apiStrict").unwrap_or(false);
         for (field, value) in command {
             if series.is_some()
@@ -58,7 +60,17 @@ impl Context {
             {
                 continue;
             }
-            if field == "idIndex" && !matches!(value, Bson::Null | Bson::Undefined) {
+            if crate::router::active() && field == "clusteredIndex" {
+                routed_index = Some(crate::clustered::Index::parse(value)?);
+            } else if crate::router::active()
+                && field == "collation"
+                && value.as_document().is_some()
+            {
+                routed_collation = Some(crate::collation::creation_options(
+                    value.as_document().unwrap(),
+                    "create.collation",
+                )?);
+            } else if field == "idIndex" && !matches!(value, Bson::Null | Bson::Undefined) {
                 id_index = Some(value.as_document().ok_or_else(|| {
                     crate::ddl_request::wrong_type("create.idIndex", value, "object")
                 })?);
@@ -69,13 +81,29 @@ impl Context {
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
+        if crate::router::active() {
+            if routed_index.is_some() {
+                crate::clustered::validate_capped(&validation.capped)?;
+            } else if validation.capped.enabled == Some(true) && validation.capped.size.is_none() {
+                return Err(crate::index_modify::invalid(
+                    "specify size:<n> when capped is true",
+                ));
+            }
+            crate::router::register(&self.engine.store, &mut self.worker, database)?;
+            if let Some(spec) = routed_collation {
+                validation.collation = crate::collation::Collation::parse(&spec)?.spec().cloned();
+            }
+        }
         let context = self
             .engine
             .store
             .expression_context()
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
-        if options.source.is_none() && validation.clustered.index.is_none() {
+        if options.source.is_none()
+            && validation.clustered.index.is_none()
+            && routed_index.is_none()
+        {
             validation.capped.validate()?;
         }
         if let Some(series) = series {
@@ -112,6 +140,9 @@ impl Context {
                 validation.capped.auto_index.is_some(),
                 validation.collation.as_ref(),
             )?);
+        }
+        if let Some(index) = routed_index {
+            index.apply(&mut validation.clustered, options.source.is_some())?;
         }
         validation.clustered.validate_create(
             &validation.capped,
@@ -219,6 +250,7 @@ impl Context {
         request.validation.validate_images(database)?;
         if crate::router::active() {
             self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.require_routed_database(database)?;
                 tx.start_coll_mod(database, collection)
             })?;
         }
@@ -229,6 +261,7 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.require_routed_database(database)?;
             let Some(mut definition) = tx.view_definition(database, collection)? else {
                 return tx.modify_collection(database, collection, &request);
             };

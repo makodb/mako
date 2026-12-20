@@ -5,6 +5,7 @@ use crate::{
 };
 use std::sync::Arc;
 mod consistency;
+mod history;
 mod resharding;
 
 fn startup() -> Startup {
@@ -494,6 +495,112 @@ fn ranged_size_and_count_use_the_router_view() {
         doc! {"dataSize":"shop.log","maxObjects":2,"$db":"shop"},
     );
     assert_eq!(size.get_bool("maxReached"), Ok(true));
+}
+
+#[test]
+fn routing_does_not_mutate_an_unregistered_member_database() {
+    let mut ctx = config_shard();
+    ctx.routed = false;
+    let db = "unregistered";
+    let ns = "unregistered.rows";
+    let row = doc! {"_id":10, "k":3};
+    let database = doc! {"getDatabaseVersion":db};
+    let placement = doc! {"getShardVersion":ns,"fullMetadata":true};
+    assert_eq!(
+        ok(&mut ctx, placement.clone()).get_str("global"),
+        Ok("UNKNOWN")
+    );
+    ok(
+        &mut ctx,
+        doc! {"insert":"rows","documents":[row.clone()],"$db":db},
+    );
+    assert!(ok(&mut ctx, database.clone())
+        .get_document("dbVersion")
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        ok(&mut ctx, placement.clone()).get_timestamp("global"),
+        Ok(bson::Timestamp {
+            time: 0,
+            increment: 0
+        })
+    );
+
+    ctx.routed = true;
+    code(&mut ctx, doc! {"create":"new","capped":true,"$db":db}, 72);
+    code(
+        &mut ctx,
+        doc! {"listIndexes":"rows","invalid":1,"$db":db},
+        40415,
+    );
+    code(
+        &mut ctx,
+        doc! {"createIndexes":"rows","indexes":2,"$db":db},
+        14,
+    );
+    for cmd in [
+        doc! {"collMod":"rows","validator":{"k":9},"$db":db},
+        doc! {"convertToCapped":"rows","size":4096,"$db":db},
+        doc! {"renameCollection":ns,"to":"unregistered.new"},
+        doc! {"dropIndexes":"rows","index":"*","$db":db},
+    ] {
+        code(&mut ctx, cmd, 26);
+    }
+    for stage in [
+        doc! {"$out":"rows"},
+        doc! {"$facet":{"rows":[]}},
+        doc! {"$merge":"rows"},
+    ] {
+        let result = ok(
+            &mut ctx,
+            doc! {"aggregate":"rows","pipeline":[stage],"cursor":{"batchSize":0},"$db":db},
+        );
+        assert_eq!(result["cursor"]["id"].as_i64(), Some(0));
+        assert!(result["cursor"]["firstBatch"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+    assert!(first_batch(&mut ctx, db, "rows", doc! {}).is_empty());
+    ok(&mut ctx, doc! {"drop":"rows","$db":db});
+    ok(&mut ctx, doc! {"dropDatabase":1,"$db":db});
+    code(&mut ctx, database.clone(), 26);
+    ctx.routed = false;
+    assert_eq!(
+        first_batch(&mut ctx, db, "rows", doc! {}),
+        vec![Bson::Document(row)]
+    );
+    ctx.routed = true;
+    let reply = ok(
+        &mut ctx,
+        doc! {"update":"rows","updates":[{"q":{"_id":10},"u":{"$set":{"k":4}}}],"$db":db},
+    );
+    assert_eq!(reply.get_i32("n"), Ok(1));
+    let db_version = ok(&mut ctx, database.clone());
+    ok(&mut ctx, doc! {"shardCollection":ns,"key":{"_id":1}});
+    let before = version(&mut ctx, ns);
+    ctx.routed = false;
+    let info = ok(&mut ctx, placement);
+    assert_eq!(info["global"], before["version"]);
+    assert_eq!(info["metadata"]["chunks"], before["chunks"]);
+    ok(&mut ctx, doc! {"dropDatabase":1,"$db":db});
+    assert_eq!(
+        ok(&mut ctx, database.clone())["dbVersion"],
+        db_version["dbVersion"]
+    );
+    ctx.routed = true;
+    let result = ok(&mut ctx, doc! {"checkMetadataConsistency":1,"$db":db});
+    assert_eq!(
+        result["cursor"]["firstBatch"].as_array().unwrap()[0]["type"].as_str(),
+        Some("MissingLocalCollection")
+    );
+    ok(&mut ctx, doc! {"dropDatabase":1,"$db":db});
+    code(&mut ctx, database, 26);
+    ctx.routed = false;
+    assert_eq!(
+        ok(&mut ctx, doc! {"getShardVersion":ns}).get_str("global"),
+        Ok("UNKNOWN")
+    );
 }
 
 fn version(ctx: &mut Context, ns: &str) -> Document {

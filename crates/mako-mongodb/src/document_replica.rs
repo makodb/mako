@@ -156,6 +156,9 @@ impl Context {
         if let Some(target) = target {
             reply = target.reply(reply);
         }
+        if store.config_server() && reply.get_f64("ok") == Ok(1.0) && !reply.contains_key("help") {
+            node.observed.record(command, name, self.routed);
+        }
         if let Some(error) = self
             .output_ack
             .take()

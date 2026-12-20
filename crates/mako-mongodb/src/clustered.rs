@@ -16,109 +16,167 @@ pub(crate) struct Options {
     expiration: Option<Bson>,
 }
 
-fn specification(input: &Document) -> Result<Document> {
-    const FIELD: &str = "create.clusteredIndex";
-    let mut key = None;
-    let mut unique = None;
-    let mut name = "_id_";
-    let mut version = 2;
-    for (field, value) in input {
-        if !matches!(field.as_str(), Some("key" | "unique" | "name" | "v")) {
-            return Err(unknown(FIELD, field));
+/// A router validates typed fields before assigning a database. The
+/// selected shard checks the actual key and index options afterwards.
+pub(crate) enum Index<'a> {
+    Legacy(bool),
+    Spec {
+        key: &'a Document,
+        unique: bool,
+        name: &'a str,
+        version: i32,
+    },
+}
+
+impl<'a> Index<'a> {
+    pub(crate) fn parse(value: &'a Bson) -> Result<Self> {
+        let input = match value {
+            Bson::Document(spec) => spec,
+            Bson::Null | Bson::Undefined => {
+                return Err(wrong_types("create.clusteredIndex", value, ""))
+            }
+            other => {
+                return Ok(Self::Legacy(
+                    crate::write_concern::safe_bool("create.clusteredIndex", other, "")?
+                        == Some(true),
+                ))
+            }
+        };
+        const FIELD: &str = "create.clusteredIndex";
+        let mut key = None;
+        let mut unique = None;
+        let mut name = "_id_";
+        let mut version = 2;
+        for (field, value) in input {
+            if !matches!(field.as_str(), Some("key" | "unique" | "name" | "v")) {
+                return Err(unknown(FIELD, field));
+            }
+            if matches!(value, Bson::Null | Bson::Undefined) {
+                continue;
+            }
+            let path = format!("{FIELD}.{field}");
+            match field.as_str() {
+                Some("key") => {
+                    key = Some(
+                        value
+                            .as_document()
+                            .ok_or_else(|| wrong_type(&path, value, "object"))?,
+                    );
+                }
+                Some("unique") => {
+                    unique = crate::write_concern::safe_bool(
+                        &path,
+                        value,
+                        "decimal, bool, int, long, double",
+                    )?;
+                }
+                Some("name") => {
+                    name = value
+                        .as_str()
+                        .ok_or_else(|| wrong_type(&path, value, "string"))?;
+                }
+                Some("v") => {
+                    version = crate::key::numeric_i64(value)?
+                        .ok_or_else(|| wrong_types(&path, value, "int, decimal, long, double"))?
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                        as i32;
+                }
+                _ => unreachable!(),
+            }
         }
-        if matches!(value, Bson::Null | Bson::Undefined) {
-            continue;
-        }
-        let path = format!("{FIELD}.{field}");
-        match field.as_str() {
-            Some("key") => {
-                key = Some(
-                    value
-                        .as_document()
-                        .ok_or_else(|| wrong_type(&path, value, "object"))?,
-                );
-            }
-            Some("unique") => {
-                unique = crate::write_concern::safe_bool(
-                    &path,
-                    value,
-                    "decimal, bool, int, long, double",
-                )?;
-            }
-            Some("name") => {
-                name = value
-                    .as_str()
-                    .ok_or_else(|| wrong_type(&path, value, "string"))?;
-            }
-            Some("v") => {
-                version = crate::key::numeric_i64(value)?
-                    .ok_or_else(|| wrong_types(&path, value, "int, decimal, long, double"))?
-                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                    as i32;
-            }
-            _ => unreachable!(),
-        }
+        let key = key.ok_or_else(|| missing("create.clusteredIndex.key"))?;
+        let unique = unique.ok_or_else(|| missing("create.clusteredIndex.unique"))?;
+        Ok(Self::Spec {
+            key,
+            unique,
+            name,
+            version,
+        })
     }
-    let key = key.ok_or_else(|| missing("create.clusteredIndex.key"))?;
-    let unique = unique.ok_or_else(|| missing("create.clusteredIndex.unique"))?;
-    if !unique {
+
+    pub(crate) fn apply(self, options: &mut Options, view: bool) -> Result<()> {
+        if view && !matches!(self, Self::Legacy(false)) {
+            return Err(view_error());
+        }
+        let (key, unique, name, version) = match self {
+            Self::Legacy(false) => { options.disabled = true; return Ok(()); }
+            Self::Legacy(true) => return Err(Error::new(5979703,"Location5979703",
+                "The 'clusteredIndex' legacy format {clusteredIndex: <bool>} is only supported for specific internal collections and vice versa")),
+            Self::Spec {key,unique,name,version} => (key,unique,name,version),
+        };
+        if !unique {
+            return Err(Error::new(
+                5979700,
+                "Location5979700",
+                "The clusteredIndex option requires unique: true to be specified",
+            ));
+        }
+        if key.len() != 1
+            || !key.contains_key("_id")
+            || crate::compare::compare(&key["_id"], &Bson::Int32(1))? != std::cmp::Ordering::Equal
+        {
+            return Err(Error::new(
+                197,
+                "InvalidIndexSpecificationOption",
+                "The clusteredIndex option is only supported for key: {_id: 1}",
+            ));
+        }
+        let spec = doc! {"v":version, "key":key, "name":name, "unique":true};
+        if version != 2 {
+            let mut message = b"Invalid clusteredIndex specification ".to_vec();
+            crate::bson_diagnostic::document(&mut message, &spec)?;
+            message.extend_from_slice(
+                format!("; cannot create a clusteredIndex with v={version}").as_bytes(),
+            );
+            return Err(Error::from_bytes(5979704, "Location5979704", message));
+        }
+        if name.is_empty() || name.contains('\0') {
+            return Err(Error::new(
+                67,
+                "CannotCreateIndex",
+                if name.is_empty() {
+                    "The clusteredIndex name cannot be empty"
+                } else {
+                    "The clusteredIndex name cannot contain NUL bytes"
+                },
+            ));
+        }
+        options.index = Some(spec);
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_capped(capped: &crate::capped::Options) -> Result<()> {
+    if capped.size.is_some() {
+        return Err(Error::new(6049200,"Location6049200",
+                "'size' field for capped collections is not allowed on clustered collections. Did you mean 'capped: true' with 'expireAfterSeconds'?"));
+    }
+    if capped.max.is_some() {
+        return Err(Error::new(6049204,"Location6049204",
+                "'max' field for capped collections is not allowed on clustered collections. Did you mean 'capped: true' with 'expireAfterSeconds'?"));
+    }
+    if capped.enabled == Some(true) {
         return Err(Error::new(
-            5979700,
-            "Location5979700",
-            "The clusteredIndex option requires unique: true to be specified",
+            6127800,
+            "Location6127800",
+            "Clustered capped collection only available with 'enableTestCommands' server parameter",
         ));
     }
-    if key.len() != 1
-        || !key.contains_key("_id")
-        || crate::compare::compare(&key["_id"], &Bson::Int32(1))? != std::cmp::Ordering::Equal
-    {
-        return Err(Error::new(
-            197,
-            "InvalidIndexSpecificationOption",
-            "The clusteredIndex option is only supported for key: {_id: 1}",
-        ));
-    }
-    let spec = doc! {"v":version, "key":key, "name":name, "unique":true};
-    if version != 2 {
-        let mut message = b"Invalid clusteredIndex specification ".to_vec();
-        crate::bson_diagnostic::document(&mut message, &spec)?;
-        message.extend_from_slice(
-            format!("; cannot create a clusteredIndex with v={version}").as_bytes(),
-        );
-        return Err(Error::from_bytes(5979704, "Location5979704", message));
-    }
-    if name.is_empty() || name.contains('\0') {
-        return Err(Error::new(
-            67,
-            "CannotCreateIndex",
-            if name.is_empty() {
-                "The clusteredIndex name cannot be empty"
-            } else {
-                "The clusteredIndex name cannot contain NUL bytes"
-            },
-        ));
-    }
-    Ok(spec)
+    Ok(())
+}
+
+fn view_error() -> Error {
+    Error::new(
+        6026500,
+        "Location6026500",
+        "The 'clusteredIndex' option is not supported with views",
+    )
 }
 
 impl Options {
     pub(crate) fn field(&mut self, field: &FieldName, value: &Bson, command: &str) -> Result<bool> {
         match (command, field.as_str()) {
-            ("create", Some("clusteredIndex")) => match value {
-                Bson::Document(spec) => self.index = Some(specification(spec)?),
-                Bson::Null | Bson::Undefined => {
-                    return Err(wrong_types("create.clusteredIndex", value, ""))
-                }
-                value => {
-                    if crate::write_concern::safe_bool("create.clusteredIndex", value, "")?
-                        == Some(true)
-                    {
-                        return Err(Error::new(5979703,"Location5979703",
-                            "The 'clusteredIndex' legacy format {clusteredIndex: <bool>} is only supported for specific internal collections and vice versa"));
-                    }
-                    self.disabled = true;
-                }
-            },
+            ("create", Some("clusteredIndex")) => Index::parse(value)?.apply(self, false)?,
             ("create" | "collMod", Some("expireAfterSeconds")) => {
                 let path = format!("{command}.expireAfterSeconds");
                 self.expiration = match value {
@@ -163,11 +221,7 @@ impl Options {
             return Ok(());
         }
         if view {
-            return Err(Error::new(
-                6026500,
-                "Location6026500",
-                "The 'clusteredIndex' option is not supported with views",
-            ));
+            return Err(view_error());
         }
         if capped.auto_index == Some(false) {
             return Err(Error::new(
@@ -181,18 +235,7 @@ impl Options {
                 "The 'clusteredIndex' option is not supported with the 'idIndex' option",
             ));
         }
-        if capped.size.is_some() {
-            return Err(Error::new(6049200,"Location6049200",
-                "'size' field for capped collections is not allowed on clustered collections. Did you mean 'capped: true' with 'expireAfterSeconds'?"));
-        }
-        if capped.max.is_some() {
-            return Err(Error::new(6049204,"Location6049204",
-                "'max' field for capped collections is not allowed on clustered collections. Did you mean 'capped: true' with 'expireAfterSeconds'?"));
-        }
-        if capped.enabled == Some(true) {
-            return Err(Error::new(6127800,"Location6127800",
-                "Clustered capped collection only available with 'enableTestCommands' server parameter"));
-        }
+        validate_capped(capped)?;
         self.validate_expiration(true)
     }
 

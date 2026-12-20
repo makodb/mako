@@ -106,13 +106,27 @@ impl<'a> Request<'a> {
                 ],
             )?;
             match field.as_str() {
-                Some("query") => query = object(value, field)?.cloned().unwrap_or_default(),
+                Some("query") => {
+                    // Only the shard compiles the filter. An untargeted
+                    // count still validates its envelope on the router.
+                    let filter = object(value, field)?;
+                    if !command
+                        .get_str("$db")
+                        .is_ok_and(crate::router::unregistered)
+                    {
+                        query = filter.cloned().unwrap_or_default();
+                    }
+                }
                 Some("limit") => {
                     if !matches!(
                         value,
                         Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
                     ) {
-                        return Err(Error::bad_value("limit must be numeric"));
+                        return Err(Error::bad_value(if crate::router::active() {
+                            "limit value is not a valid number"
+                        } else {
+                            "limit must be numeric"
+                        }));
                     }
                     let value = crate::key::numeric_integer(value)?.ok_or_else(|| {
                         Error::new(
@@ -134,6 +148,11 @@ impl<'a> Request<'a> {
                     let value = crate::key::numeric_i64(value)?
                         .ok_or_else(|| Error::new(14, "TypeMismatch", "skip must be numeric"))?;
                     if value < 0 {
+                        if crate::router::active() {
+                            return Err(Error::bad_value(format!(
+                                "BSON field 'skip' value must be >= 0, actual value '{value}'"
+                            )));
+                        }
                         return Err(Error::bad_value("skip must be nonnegative"));
                     }
                     skip = value as u64;

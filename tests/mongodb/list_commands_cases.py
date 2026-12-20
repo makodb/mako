@@ -6,33 +6,9 @@ from connection_diagnostic_wire_cases import requests as wire_requests
 from transaction_command_raw_cases import wire_command
 from transaction_generic_wire_cases import exchange
 from parameter_cases import NAMES as PARAMETERS, RUNTIME
-from replica_commands_cases import REPLICA
-from sharding_commands_cases import SHARDING
 import command_discovery
 
-NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collMod', 'collStats',
-    'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
-    'dataSize', 'dbHash', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
-    'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
-    'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
-    'listCollections', 'listCommands', 'listDatabases', 'fsync', 'fsyncUnlock', 'lockInfo',
-    'connPoolStats', 'connPoolSync', 'features', 'dropConnections', 'getLog', 'logRotate', 'rotateCertificates', 'shutdown',
-    'serverStatus', 'top', 'hostInfo',
-    'mapReduce',
-    'applyOps',
-    'authenticate', 'logout', 'saslStart', 'saslContinue',
-    'createUser', 'dropAllUsersFromDatabase', 'dropUser', 'grantRolesToUser', 'revokeRolesFromUser', 'updateUser', 'usersInfo',
-    'createRole', 'dropAllRolesFromDatabase', 'dropRole', 'grantPrivilegesToRole', 'grantRolesToRole', 'invalidateUserCache', 'revokePrivilegesFromRole', 'revokeRolesFromRole', 'rolesInfo', 'updateRole',
-    'profile',
-    'convertToCapped', 'cloneCollectionAsCapped',
-    'setFeatureCompatibilityVersion', 'compactStructuredEncryptionData',
-    'getClusterParameter', 'setClusterParameter',
-    'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
-    'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection', 'autoCompact', 'compact',
-    'splitVector', 'checkShardingIndex', 'autoSplitVector',
-    'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
-    'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'listSearchIndexes', 'setIndexCommitQuorum',
-    'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])
+NAMES = command_discovery.inventory()["direct"]["listed"]
 
 
 def normalize(encoded, reference, test_commands=False):
@@ -46,8 +22,7 @@ def normalize(encoded, reference, test_commands=False):
         assert len(commands) == 323
     else:
         extra = ["refreshLogicalSessionCacheNow"] if test_commands else []
-        listed = command_discovery.assert_names(commands, "direct", reference, extra)
-        assert listed == NAMES
+        command_discovery.assert_names(commands, "direct", reference, extra)
     # Help lists parameters available on each server. Validate this section
     # separately and compare the remaining descriptor fields byte for byte.
     for name in ("getParameter", "setParameter"):

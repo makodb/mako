@@ -6,6 +6,33 @@ use crate::{
 };
 use bson::{Bson, Document, RawDocument};
 
+pub(crate) fn validate_fields(request: &super::Request<'_>, name: &str, typed: bool) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for field in request.fields.0.iter().skip(1) {
+        let key = field.name.as_str();
+        if key.is_some_and(|k| crate::request_metadata::FIELDS.contains(&k)) {
+            continue;
+        }
+        if typed {
+            if !super::active() {
+                return Err(crate::ddl_request::unknown(name, &field.name));
+            }
+            field.check_duplicate(&mut seen, name)?;
+        }
+        if super::active() && (key == Some(name) || (!typed && !seen.insert(&field.name))) {
+            return Err(Error::new(
+                9,
+                "FailedToParse",
+                format!(
+                    "Parsed command object contains duplicate top level key: {}",
+                    field.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn shard_version(value: &Bson) -> Result<()> {
     let fields = match value {
         Bson::Document(fields) => fields,

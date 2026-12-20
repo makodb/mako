@@ -135,7 +135,13 @@ impl Access {
             | "listSearchIndexes" => has(name),
             "features" => !on(c, "oidReset") || self.cluster("oidReset"),
             "connPoolSync" => self.cluster("connPoolSync"),
+            "listDatabasesForAllTenants" => self.cluster("internal"),
+            "getChangeStreamState" | "setChangeStreamState" => self.cluster(name),
+            "setProfilingFilterGlobally" => self.database("", "enableProfiler"),
             "autoSplitVector" => self.cluster("splitVector"),
+            "untrackUnshardedCollection" => self.cluster("internal"),
+            "recreateRangeDeletionTasks" => has("internal"),
+            "resetPlacementHistory" => database("moveChunk"),
             "splitVector" | "checkShardingIndex" => coll.split_once('.').is_some_and(|(db, c)| {
                 self.requirement(
                     db,
@@ -182,6 +188,7 @@ impl Access {
             "split"
             | "mergeChunks"
             | "mergeAllChunksOnShard"
+            | "repairShardedCollectionChunksHistory"
             | "clearJumboFlag"
             | "configureCollectionBalancing"
                 if crate::router::active() =>

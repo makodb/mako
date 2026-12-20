@@ -1048,6 +1048,18 @@ impl Context {
                 .unwrap_or_else(|error| error.response());
         }
         if name == "compact" {
+            if self.routed {
+                return if command.get_bool("help") == Ok(true) {
+                    doc! {"help":"help for: compact no help defined","ok":1.0}
+                } else {
+                    Error::new(
+                        115,
+                        "CommandNotSupported",
+                        "compact not allowed through mongos",
+                    )
+                    .response()
+                };
+            }
             return self
                 .engine
                 .store
@@ -1503,15 +1515,21 @@ impl Context {
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;
-                self.engine.store.create_indexes_command(
-                    &mut self.worker,
-                    string(command, "$db")?,
-                    &request,
-                )
+                let db = string(command, "$db")?;
+                crate::router::register(&self.engine.store, &mut self.worker, db)?;
+                if request.specs.is_empty() {
+                    return Err(Error::bad_value(
+                        "Must specify at least one index to create",
+                    ));
+                }
+                self.engine
+                    .store
+                    .create_indexes_command(&mut self.worker, db, &request)
             }
             "dropIndexes" => {
                 let request = crate::index_command::Drop::parse(command)?;
                 self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.require_routed_database(string(command, "$db")?)?;
                     tx.drop_indexes(
                         string(command, "$db")?,
                         &request.collection,
@@ -1601,6 +1619,11 @@ impl Context {
         crate::read_metadata::collection_concern(command, "count", raw)?;
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
+        if crate::router::unregistered(database) {
+            let context = self.engine.store.expression_context().for_count_query();
+            crate::count::Request::parse(command, &context)?;
+            return Ok(doc! {"shards":{}, "n":0, "ok":1.0});
+        }
         let aggregation_context = self
             .engine
             .store
@@ -1699,11 +1722,18 @@ impl Context {
                 },
             ));
         }
-        self.engine.profiler.drop_database(database, || {
-            self.engine
-                .store
-                .transaction(&mut self.worker, |tx| tx.drop_database(database))
+        let versions = self.engine.profiler.drop_database(database, || {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                let versions = tx.dropped_versions(database)?;
+                tx.drop_database(database)?;
+                Ok(versions)
+            })
         })?;
+        if self.engine.store.config_server() {
+            if let Some(node) = self.engine.store.replica.get() {
+                node.observed.dropped(versions);
+            }
+        }
         Ok(doc! { "ok": 1.0 })
     }
 
@@ -1753,6 +1783,7 @@ impl Context {
             }
         }
         self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.check_rename_target(request.source, request.target, request.drop_target)?;
             tx.rename_collection(request.source, request.target, request.drop_target)
         })?;
         Ok(doc! { "ok": 1.0 })
@@ -1836,6 +1867,7 @@ impl Context {
     fn list_indexes(&mut self, command: &Document) -> Result<Document> {
         let request = crate::index_catalog::Request::parse(command)?;
         let database = string(command, "$db")?;
+        crate::router::register(&self.engine.store, &mut self.worker, database)?;
         let (collection, snapshot, logical_series) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 tx.list_indexes(database, &request.target, request.build_info)
@@ -1890,6 +1922,7 @@ impl Context {
             acknowledged,
             ..
         } = write_request::Request::parse(command, "insert")?;
+        crate::router::register(&self.engine.store, &mut self.worker, database)?;
         if let Some(result) = self.engine.store.insert_measurements(
             &mut self.worker,
             database,
@@ -1989,6 +2022,7 @@ impl Context {
     fn find_modify(&mut self, command: &Document) -> Result<Document> {
         let request = crate::find_modify::Request::parse(command)?;
         crate::operation::set_deadline(request.deadline);
+        crate::router::register(&self.engine.store, &mut self.worker, request.database)?;
         self.engine.store.await_write_access()?;
         if let Some(target) = self.engine.store.write_series(
             &mut self.worker,
@@ -2015,6 +2049,7 @@ impl Context {
 
     fn update(&mut self, command: &Document) -> Result<Document> {
         let request = write_request::Request::parse(command, "update")?;
+        crate::router::register(&self.engine.store, &mut self.worker, request.database)?;
         let write_request::Request {
             database,
             collection,
@@ -2163,6 +2198,7 @@ impl Context {
 
     fn delete(&mut self, command: &Document) -> Result<Document> {
         let request = write_request::Request::parse(command, "delete")?;
+        crate::router::register(&self.engine.store, &mut self.worker, request.database)?;
         let write_request::Request {
             database,
             collection,
@@ -2647,7 +2683,11 @@ impl Context {
             }
         }
         let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
-        if let Some(target) = &output {
+        // An untargeted pipeline has no executor or deferred publication.
+        // Still parse its stages and cursor options before returning.
+        let empty_source = collection.is_some() && crate::router::unregistered(database);
+        let empty_reply = || doc! {"cursor":{"id":0_i64,"ns":format!("{database}.{}",collection.unwrap_or_default()),"firstBatch":[]},"ok":1.0};
+        if let Some(target) = output.as_ref().filter(|_| !empty_source) {
             if let Some((origin, worker)) = self.replicated.as_deref_mut() {
                 target.validate(&origin.store, worker)?;
             } else {
@@ -2740,6 +2780,9 @@ impl Context {
         } else if list_catalog {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
+            if empty_source {
+                return Ok(empty_reply());
+            }
             let source = collection
                 .map(|name| {
                     self.engine.store.read_transaction(&mut self.worker, |tx| {
@@ -2761,6 +2804,9 @@ impl Context {
                 DocumentInput::ClusterCatalog(catalog),
             ))
         } else if let Some((kind, name, pipeline)) = collection_stats {
+            if empty_source {
+                return Ok(empty_reply());
+            }
             let (source, prefix) =
                 self.engine
                     .store
@@ -2789,6 +2835,9 @@ impl Context {
                 )
             })?;
             let pipeline = crate::aggregate::Pipeline::parse_external(tail, &context, allow_disk)?;
+            if empty_source {
+                return Err(Error::new(26, "NamespaceNotFound", format!("Unable to retrieve information for $collStats stage :: caused by :: database {database} not found")));
+            }
             Some((collection, pipeline, DocumentInput::Statistics(stats)))
         } else if collection.is_none()
             && values
@@ -2858,7 +2907,7 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        if let Some(request) = explain {
+        if let Some(request) = explain.filter(|_| !empty_source) {
             let name = collection.ok_or_else(|| {
                 let first = values
                     .first()
@@ -2916,6 +2965,12 @@ impl Context {
             }
         };
         pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+        if empty_source {
+            if let Some(error) = expansion_error {
+                return Err(error);
+            }
+            return Ok(empty_reply());
+        }
         let collection = collection.ok_or_else(|| {
             Error::new(
                 73,

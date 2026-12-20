@@ -221,6 +221,10 @@ pub(super) fn handles(name: &str) -> bool {
             | "commitReshardCollection"
             | "reshardCollection"
             | "checkMetadataConsistency"
+            | "recreateRangeDeletionTasks"
+            | "repairShardedCollectionChunksHistory"
+            | "resetPlacementHistory"
+            | "untrackUnshardedCollection"
             | "addShard"
             | "netstat"
     )
@@ -260,6 +264,10 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "moveCollection" => "Move an unsharded collection from source shard to destination shard.",
         "moveRange" => "Example: move range starting from {num : 7} to shard001 (max bound automatically chosen)\n  { moveRange : 'test.foo' , min : { num : 7 } , to : 'shard0001' }\nExample: move range with lower bound 0 and upper bound 10 to shard001\n  { moveRange : 'test.foo' , min : { num : 0 } , max: { num : 10 }  , to : 'shard001' }\n",
         "netstat" => "Shows status/reachability of servers in the cluster",
+        "recreateRangeDeletionTasks" => "Command to recreate range deletion tasks for all unowned ranges on all shards knowing the collection.",
+        "repairShardedCollectionChunksHistory" => "Administrative command to repair the effects of SERVER-62065. If the collection has been upgraded through a cluster comprised of binaries which do not contain this command, the chunks cache collections on the shards will miss history entries. This command will correct that and will mark such collections as correctly repaired, so that a subsequent invocation will not cause any changes to the routing information. In rare cases where the history entries are missing due to corrupted restore, the 'force:true' parameter can be passed which will force all history entries to be re-added.",
+        "resetPlacementHistory" => "Invoke adminCommand({resetPlacementHistory: 1}) to reset the log of namespace placement changes. Meant to be used only under the guidance of tech support.",
+        "untrackUnshardedCollection" => "Internal command, which is exposed for emergency use only. Safely unregisters from the sharding catalog a tracked unsharded collection. Requires the collection to be placed on its primary shard to succeed.",
         "planCacheClear" => "Drops one or all plan cache entries for a collection.",
         "planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
         "refineCollectionShardKey" => "Adds a suffix to the shard key of an existing collection ('refines the shard key').",
@@ -323,6 +331,10 @@ pub(crate) fn listing() -> Document {
                 ("commitReshardCollection", false, true),
                 ("reshardCollection", false, true),
                 ("checkMetadataConsistency", false, false),
+                ("recreateRangeDeletionTasks", false, false),
+                ("repairShardedCollectionChunksHistory", true, true),
+                ("resetPlacementHistory", false, true),
+                ("untrackUnshardedCollection", false, true),
                 ("addShard", true, true),
                 ("netstat", true, true),
             ]

@@ -35,6 +35,7 @@ const PLAN_CACHE_FILTERS: &str = "plan_cache_filters.hex";
 const QUERY_SOURCES: &str = "query_sources.hex";
 const QUERY_CONTROLS: &str = "query_controls.hex";
 const SPLIT_VECTOR: &str = "split_vector.hex";
+const GATED_COMMANDS: &str = "gated_commands.hex";
 const DEPLOYMENT_STAGES: &str = "deployment_stages.hex";
 const SEARCH_INDEXES: &str = "search_indexes.hex";
 const GEO_PREDICATES: &str = "geo_predicates.hex";
@@ -3775,7 +3776,7 @@ fn commit_quorum_reference_on_mako() {
 
 #[test]
 fn sharding_commands_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), SHARDING_COMMANDS, 920));
+    on_worker(|| replay(Store::in_memory().unwrap(), SHARDING_COMMANDS, 1226));
 }
 
 #[test]
@@ -3785,14 +3786,14 @@ fn sharding_commands_reference_on_mako() {
         replay(
             Store::open(directory.path()).unwrap(),
             SHARDING_COMMANDS,
-            920,
+            1226,
         );
     });
 }
 
 #[test]
 fn deployment_wire_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), DEPLOYMENT_WIRE, 1029));
+    on_worker(|| replay(Store::in_memory().unwrap(), DEPLOYMENT_WIRE, 1103));
 }
 
 #[test]
@@ -3802,14 +3803,14 @@ fn deployment_wire_reference_on_mako() {
         replay(
             Store::open(directory.path()).unwrap(),
             DEPLOYMENT_WIRE,
-            1029,
+            1103,
         );
     });
 }
 
 #[test]
 fn router_commands_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), ROUTER_COMMANDS, 2280));
+    on_worker(|| replay(Store::in_memory().unwrap(), ROUTER_COMMANDS, 2520));
 }
 
 #[test]
@@ -3819,7 +3820,7 @@ fn router_commands_reference_on_mako() {
         replay(
             Store::open(directory.path()).unwrap(),
             ROUTER_COMMANDS,
-            2280,
+            2520,
         );
     });
 }
@@ -4050,6 +4051,19 @@ fn deployment_stages_reference_on_mako() {
             DEPLOYMENT_STAGES,
             1441,
         );
+    });
+}
+
+#[test]
+fn gated_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GATED_COMMANDS, 536));
+}
+
+#[test]
+fn gated_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GATED_COMMANDS, 536);
     });
 }
 

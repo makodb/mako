@@ -11,6 +11,8 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
+mod gated;
+
 pub(crate) struct Command {
     pub name: &'static str,
     help: &'static str,
@@ -20,8 +22,14 @@ pub(crate) struct Command {
 
 impl Command {
     pub fn descriptor(&self) -> Document {
-        doc! {"help": self.help, "requiresAuth":true, "secondaryOk": self.secondary,
-        "adminOnly": self.admin, "apiVersions":[], "deprecatedApiVersions":[]}
+        let mut entry = doc! {"help": self.help, "requiresAuth":true, "secondaryOk": self.secondary,
+        "adminOnly": self.admin};
+        if self.name == "listDatabasesForAllTenants" {
+            entry.insert("secondaryOverrideOk", true);
+        }
+        entry.insert("apiVersions", Bson::Array(Vec::new()));
+        entry.insert("deprecatedApiVersions", Bson::Array(Vec::new()));
+        entry
     }
 }
 
@@ -35,12 +43,17 @@ pub(crate) fn lookup(name: &str) -> Option<&'static Command> {
 // Public command descriptors from the pinned listCommands response, sorted by name.
 #[rustfmt::skip]
 pub(crate) const COMMANDS: &[Command] = &[
+    Command { name: "analyze", admin: false, secondary: false, help: "Command to generate statistics for a collection for use in the optimizer." },
     Command { name: "analyzeShardKey", admin: true, secondary: true, help: "Returns metrics for evaluating a shard key for a collection." },
     Command { name: "appendOplogNote", admin: true, secondary: false, help: "Adds a no-op entry to the oplog" },
     Command { name: "cleanupOrphaned", admin: true, secondary: false, help: "no help defined" },
     Command { name: "flushRouterConfig", admin: true, secondary: true, help: "Flushes the cached routing information for a single collection, entire database (and its collections) or all databases, which would cause full reload from the config server on the next access.\nUsage:\n{flushRouterConfig: 1} flushes all databases\n{flushRouterConfig: 'db'} flushes only the given database (and its collections)\n{flushRouterconfig: 'db.coll'} flushes only the given collection" },
+    Command { name: "getChangeStreamState", admin: true, secondary: false, help: "Gets the change stream state in the serverless\nUsage:\n    {getChangeStreamState: 1}" },
+    Command { name: "getDatabaseVersion", admin: true, secondary: true, help: " example: { getDatabaseVersion : 'foo'  } " },
     Command { name: "getDefaultRWConcern", admin: true, secondary: true, help: "get the current read/write concern defaults being applied by this node" },
     Command { name: "getShardMap", admin: true, secondary: true, help: "lists the set of shards known to this instance" },
+    Command { name: "getShardVersion", admin: true, secondary: true, help: " example: { getShardVersion : 'alleyinsider.foo'  } " },
+    Command { name: "listDatabasesForAllTenants", admin: true, secondary: false, help: "{ listDatabasesForAllTenants:1, [filter: <filterObject>] [, nameOnly: true ] }\ncommand which lists databases for all tenants on this server" },
     Command { name: "mergeChunks", admin: true, secondary: false, help: "Internal command to merge a contiguous range of chunks.\nUsage: { mergeChunks: <ns>, epoch: <epoch>, bounds: [<min key>, <max key>] }" },
     Command { name: "replSetAbortPrimaryCatchUp", admin: true, secondary: true, help: "{ CmdReplSetAbortPrimaryCatchUp : 1 }\nAbort primary catch-up mode; immediately finish the transition to primary without fetching any further unreplicated writes from any other online nodes" },
     Command { name: "replSetFreeze", admin: true, secondary: true, help: "{ replSetFreeze : <seconds> }\n'freeze' state of member to the extent we can do that.  What this really means is that\nthis node will not attempt to become primary until the time period specified expires.\nYou can call again with {replSetFreeze:0} to unfreeze sooner.\nA process restart unfreezes the member also.\nhttp://dochub.mongodb.org/core/replicasetcommands" },
@@ -57,7 +70,9 @@ pub(crate) const COMMANDS: &[Command] = &[
     Command { name: "replSetStepUp", admin: true, secondary: true, help: "no help defined" },
     Command { name: "replSetSyncFrom", admin: true, secondary: true, help: "{ replSetSyncFrom : \"host:port\" }\nChange who this member is syncing from. Note: This will interrupt and restart an in-progress initial sync." },
     Command { name: "replSetUpdatePosition", admin: true, secondary: true, help: "no help defined" },
+    Command { name: "setChangeStreamState", admin: true, secondary: false, help: "Sets the change stream state in the serverless\nUsage:\n    {setChangeStreamState: 1, enabled: <true|false>}\nFields:\n    enabled:  enable or disable the change stream" },
     Command { name: "setDefaultRWConcern", admin: true, secondary: false, help: "set the current read/write concern defaults (cluster-wide)" },
+    Command { name: "setProfilingFilterGlobally", admin: false, secondary: true, help: "updates a global filter that determines which operations are eligible for logging/profiling" },
     Command { name: "setUserWriteBlockMode", admin: false, secondary: false, help: "Set whether user write blocking is enabled" },
     Command { name: "shardingState", admin: true, secondary: true, help: "no help defined" },
 ];
@@ -84,6 +99,12 @@ impl Command {
         )>,
     ) -> Result<Document> {
         let name = self.name;
+        if matches!(name, "getDatabaseVersion" | "getShardVersion") {
+            return crate::router::version::execute(name, command, raw, sequences, member);
+        }
+        if gated::handles(name) {
+            return gated::execute(self, command, raw, sequences);
+        }
         let basic = !matches!(
             name,
             "setDefaultRWConcern"
