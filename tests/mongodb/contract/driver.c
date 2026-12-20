@@ -200,7 +200,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         return;
     }
     if (!strcmp(api, "mongoc_bulkwrite_execute")) {
-        invoke_bulk(client, req, output);
+        invoke_bulk(client, *session, req, output);
         return;
     }
     mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));

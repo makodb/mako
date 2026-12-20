@@ -12,8 +12,8 @@ UNUSED = Binary(bytes.fromhex("8057d8206c814d17a94f68613febd530"), 4)
 
 
 class Sessions:
-    def __init__(self, name):
-        self.model = Model("sessions-" + name, "sessions_" + name)
+    def __init__(self, name, database="contract"):
+        self.model = Model("sessions-" + name, "sessions_" + name, database)
         self.collection = self.model.collection
         self.active = set()
         self.killed = set()

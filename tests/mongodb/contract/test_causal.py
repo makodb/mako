@@ -12,6 +12,33 @@ def reply(time):
 
 
 class CausalTests(unittest.TestCase):
+    def test_catalog_and_bulk_observe_a_preceding_read_and_check_the_effects(self):
+        commands = set()
+        for plan in contract.compile_plans("causal"):
+            for i, step in enumerate(plan.steps):
+                if set(step.rules).intersection(("causal.catalog", "causal.bulk")):
+                    commands.add(step.command)
+                    prior = plan.steps[i - 1]
+                    self.assertEqual(prior.command, "find")
+                    self.assertEqual(step.request["lsid"], prior.request["lsid"])
+                    self.assertEqual(step.request["readConcern"], {"afterClusterTime": Ref("operation1")})
+                    self.assertEqual(step.request["writeConcern"], {"w": "majority"})
+                    self.assertIn(plan.steps[i + 1].command, ("find", "listIndexes", "listCollections",
+                                                             "listDatabases"))
+        self.assertEqual(commands, {"bulkWrite", "create", "drop", "dropDatabase", "createIndexes", "dropIndexes"})
+
+    def test_bulk_time_is_not_a_read_level(self):
+        plan = run.selected("causal", "driver-causal_True_False")[-1]
+        call = next(s for s in plan.steps if s.command == "bulkWrite")
+        [event] = call.expect.fields["events"]
+        fields = event["command"].fields
+        self.assertEqual(fields["readConcern"], {"afterClusterTime": Ref("operation1")})
+        with self.assertRaises(Violation):
+            check(fields["readConcern"], {"level": "majority", "afterClusterTime": Timestamp(1)},
+                  {"operation1": Timestamp(1)})
+        with self.assertRaises(Violation):
+            check(fields["writeConcern"], "majority", {})
+
     def test_order_checks_both_timestamp_components_and_binding_scope(self):
         previous = Timestamp(2**33 - 1)
         pattern = Bind("new", TimeFloor(Ref("old")))

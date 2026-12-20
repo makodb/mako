@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from .bulk import Bulk
 from .histories import seed
 from .sessions import Sessions
 from .snapshot import majority
@@ -35,8 +36,8 @@ class Clock:
 
 
 class Causal(Sessions):
-    def __init__(self, name):
-        super().__init__("causal_" + name)
+    def __init__(self, name, database="contract"):
+        super().__init__("causal_" + name, database)
         self.clock = Clock()
         self.reader = self.start()
 
@@ -52,19 +53,87 @@ class Causal(Sessions):
         else:
             majority(self.model, request)
         step = self.model.steps.pop()
+        self._append(step, reading)
+
+    def _append(self, step, reading):
         rules = list(step.rules)
         if not reading:
             rules.append("session.attach")
         rc = self.clock.concern(level="majority" if reading else None)
         if self.clock.operation:
-            rules.append("causal.read" if reading else "causal.write")
+            if reading:
+                rules.append("causal.read")
+            elif step.command == "bulkWrite":
+                rules.append("causal.bulk")
+            elif step.command in DDL:
+                rules.append("causal.catalog")
+            else:
+                rules.append("causal.write")
         rules.append("causal.clocks")
         body = {**step.request, **rc, "lsid": {"id": self.reader}}
         expect = Contains({**step.expect.fields, **self.clock.observe()}, step.expect.absent)
         self.model.steps.append(replace(step, request=body, expect=expect, rules=tuple(rules)))
 
+    def catalog(self, command):
+        require(self.reader in self.active and self.clock.operation, "first establish a causal session")
+        require(next(iter(command)) in DDL, "causal catalog write")
+        self.model.issue(command)
+        step = self.model.steps.pop()
+        self._append(replace(step, request={**step.request, "writeConcern": {"w": "majority"}}), False)
+
+    def bulk(self):
+        require(self.reader in self.active and self.clock.operation, "first establish a causal session")
+        require(not self.model.state.data, "fresh namespaces")
+        names = (self.collection, self.collection + "_other")
+        bulk = Bulk(self.model.database, names)
+        bulk.issue([{"insert": 0, "document": {"_id": 1, "v": 1}},
+                    {"insert": 1, "document": {"_id": 1, "v": 3}},
+                    {"update": 0, "filter": {"_id": 1}, "updateMods": {"$inc": {"v": 8}}}])
+        step, *checks = bulk.finish().steps
+        self._append(replace(step, request={**step.request, "writeConcern": {"w": "majority"}},
+                             rules=(*step.rules, "bulk.concern")), False)
+        self.model.steps.extend(checks)
+        self.model.state.data = bulk.states[0]
+
+
+DDL = ("create", "createIndexes", "drop", "dropDatabase", "dropIndexes")
+
+
+def catalog_cases():
+    for cmd in DDL:
+        m = Causal(cmd, "catalog_causal_" + cmd)
+        c = m.collection
+        index = {"name": "by_v", "key": {"v": 1}}
+        create_index = {"createIndexes": c, "indexes": [index]}
+        if cmd != "create":
+            m.model.issue({"create": c})
+        if cmd == "dropIndexes":
+            m.model.issue(create_index)
+        m.issue_causal({"find": c, "sort": {"_id": 1}})
+        m.catalog({
+            "create": {"create": c}, "createIndexes": create_index,
+            "drop": {"drop": c}, "dropDatabase": {"dropDatabase": 1},
+            "dropIndexes": {"dropIndexes": c, "index": "by_v"},
+        }[cmd])
+        if cmd == "dropDatabase":
+            m.model.issue({"listDatabases": 1, "filter": {"name": m.model.database}, "nameOnly": True})
+        elif cmd in ("create", "drop"):
+            m.model.issue({"listCollections": 1, "filter": {"name": c}, "nameOnly": True})
+        else:
+            m.model.issue({"listIndexes": c})
+        m.manage("endSessions", m.reader)
+        yield m.finish()
+
 
 def histories():
+    yield from catalog_cases()
+    m = Causal("bulk")
+    m.issue_causal({"find": m.collection, "sort": {"_id": 1}})
+    m.bulk()
+    m.issue_causal({"find": m.collection, "sort": {"_id": 1}})
+    m.manage("endSessions", m.reader)
+    yield m.finish()
+
     for cmd in ("insert", "update", "delete", "findAndModify"):
         m = Causal(cmd)
         c = m.collection

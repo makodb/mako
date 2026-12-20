@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from . import bulk_client
 from .causal import Clock, cluster
 from .histories import seed
 from .session_client import SessionClient
@@ -46,7 +47,7 @@ class CausalClient(SessionClient):
     def observe(self, level=None):
         require(self.active and level in (None, "majority"), "explicit causal operation")
         call = self.calls.pop()
-        write = call.command in ("insert", "update", "delete")
+        write = call.command in ("insert", "update", "delete", "bulkWrite")
         require(write or call.command in ("find", "aggregate"), "modeled causal operation")
         require(not (level and write), "write concern cannot set a read level")
         req = {**call.request, "observeTimes": True}
@@ -79,6 +80,7 @@ class CausalClient(SessionClient):
 
 def histories():
     yield local()
+    yield bulk()
     for mode, duplicate in ((None, False), (True, True), (False, False)):
         c = CausalClient(mode, duplicate)
         if duplicate:
@@ -98,3 +100,27 @@ def histories():
         c.observe()
         c.end()
         yield c.finish()
+
+
+def bulk():
+    c = CausalClient(True, False)
+    c.find({}, sort={"_id": 1})
+    c.observe("majority")
+    a, b = c.collection, c.collection + "_other"
+    call, state = bulk_client.execute({}, {"models": [
+        {"insertOne": {"namespace": "contract." + a, "document": {"_id": 1, "v": 4}}},
+        {"insertOne": {"namespace": "contract." + b, "document": {"_id": 1, "v": 5}}},
+        {"updateOne": {"namespace": "contract." + b, "filter": {"_id": 1}, "update": {"$inc": {"v": 1}}}},
+    ], "verboseResults": True})
+    [event] = call.expect.fields["events"]
+    cmd = Contains({**event["command"].fields, "lsid": {"id": c.active}}, ("txnNumber",))
+    expect = Contains({**call.expect.fields, "events": [{**event, "command": cmd}]}, call.expect.absent)
+    c.calls.append(replace(call, request={**call.request, "useSession": True},
+                           expect=expect, rules=(*call.rules, "client.causal_bulk")))
+    c.observe()
+    for name in (a, b):
+        c.collection, c.data = name, state["contract." + name]
+        c.find({}, sort={"_id": 1})
+        c.observe("majority")
+    c.end()
+    return c.finish()

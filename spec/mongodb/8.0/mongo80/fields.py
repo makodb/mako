@@ -31,6 +31,7 @@ PARENTS = {
 # the extracted label and line in the key so a change requires review.
 REFINEMENTS = {
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
+    ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
 }
 
 

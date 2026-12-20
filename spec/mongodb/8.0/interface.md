@@ -94,6 +94,13 @@ allows a read concern containing only that time bound. The
 [C driver tests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/causal_consistency/causal-consistency-write-commands.json#L1-L12)
 include replica sets. The raw histories exercise insert, update, delete
 and findAndModify independently with subsequent data checks.
+Separate histories exercise the same bound for bulkWrite, create,
+createIndexes, drop, dropIndexes and dropDatabase. Each includes a
+prior read, the write and a check of the affected data or catalog.
+The C client also checks the public bulk command with an explicit
+session. The [C test runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L135-L139)
+skips the optional dropIndexes helper. Its wire obligation comes from
+the read concern specification.
 
 The [C client](mongo80/causal_client.py) checks explicit session defaults,
 opt-out, concern merging and getMore. Observe the two fields in the
@@ -469,6 +476,13 @@ The cursor retains original operation indexes. Filtering to errors leaves
 the counters and committed state unchanged. Check paginated ordered
 results across the initial batch and continuation. Check unordered results
 as a multiset. Finally, read back every namespace.
+
+The [bulkWrite table](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
+labels writeConcern as a string. Its linked [write concern specification](https://www.mongodb.com/docs/v8.0/reference/write-concern/#write-concern-specification)
+defines a document. The [C bulk implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1677-L1690)
+uses the [standard BSON document encoder](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L318-L330).
+Rule `bulk.concern` checks the document `{w: "majority"}` and keeps
+the source label in the field ledger.
 
 For an inserting upsert, the [manual](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
 describes per-item `n` in terms of affected documents. The

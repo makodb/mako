@@ -210,6 +210,13 @@ Rust replica tests passed, including a deadline that prevents the write.
 This leaves multi-member causal ordering and clock advancement under
 failover open.
 
+Spec `73851987849884a5` covers the six remaining write commands in the
+time-bound list and the explicit-session client bulk call. All 113
+offline checks passed. The independent 8.0.38 check passed 18 histories
+with 214 steps. Initial Mako checks failed seven histories across
+`causal.catalog`, `causal.bulk` and `client.causal_bulk`. There are now
+266 mandatory rules and 92 witnessed option paths.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.

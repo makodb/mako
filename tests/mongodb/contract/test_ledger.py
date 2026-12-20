@@ -7,6 +7,15 @@ from mongo80.fields import compatible, values
 
 
 class LedgerTests(unittest.TestCase):
+    def test_bulk_write_concern_type_tracks_both_sources(self):
+        fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
+        [wc] = [f for f in fields if f["path"] == "writeConcern"]
+        self.assertEqual((wc["line"], wc["typeLabel"]), (274, "string"))
+        self.assertEqual((wc["typeRule"], wc["effectiveType"]), ("bulk.concern", "document"))
+        self.assertGreater(wc["occurrences"], 0)
+        self.assertFalse(compatible(wc["effectiveType"], "majority"))
+        self.assertTrue(compatible(wc["effectiveType"], {"w": "majority"}))
+
     def test_pipeline_type_review_is_specific_to_a_cited_row(self):
         fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
         [mods] = [f for f in fields if f["path"] == "ops[].updateMods"]

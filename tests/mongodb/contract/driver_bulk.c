@@ -75,9 +75,30 @@ static void observe_result(bson_t *output, const mongoc_bulkwriteresult_t *res) 
     bson_destroy(&value);
 }
 
-void invoke_bulk(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
+                 const bson_t *req, bson_t *output) {
     mongoc_bulkwrite_t *bulk = mongoc_client_bulkwrite_new(client);
     mongoc_bulkwriteopts_t *opts = mongoc_bulkwriteopts_new();
+    if (bson_has_field(req, "useSession")) {
+        if (!session) {
+            exit(2);
+        }
+        mongoc_bulkwrite_set_session(bulk, session);
+    }
+    if (bson_has_field(req, "opts")) {
+        bson_t args, wc;
+        subdoc(req, "opts", &args);
+        subdoc(&args, "writeConcern", &wc);
+        if (strcmp(text(&wc, "w"), "majority") || bson_count_keys(&wc) != 1) {
+            exit(2);
+        }
+        mongoc_write_concern_t *concern = mongoc_write_concern_new();
+        mongoc_write_concern_set_wmajority(concern, 0);
+        mongoc_bulkwriteopts_set_writeconcern(opts, concern);
+        mongoc_write_concern_destroy(concern);
+        bson_destroy(&wc);
+        bson_destroy(&args);
+    }
     bson_iter_t it;
     if (bson_iter_init_find(&it, req, "ordered")) {
         mongoc_bulkwriteopts_set_ordered(opts, bson_iter_bool(&it));
