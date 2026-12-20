@@ -12,6 +12,7 @@ pub(crate) mod create;
 mod filter;
 pub(crate) mod index;
 pub(crate) mod unpack;
+pub(crate) mod write;
 
 pub(crate) const PREFIX: &str = "system.buckets.";
 const SPAN: &str = "bucketMaxSpanSeconds";

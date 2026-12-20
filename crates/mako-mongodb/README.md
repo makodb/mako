@@ -850,7 +850,7 @@ and exact syntax and stack diagnostics remain open.
   concurrent appends, aborted writes, reopen and expiration. The live
   interoperability test exchanges buckets in both directions with
   MongoDB 8.0. Additional index patterns, bucket filtering, large
-  measurement rollover and mixed writes need more comparison.
+  measurement rollover and bucket eviction need more comparison.
   Run `bash scripts/test_mongodb.sh compare timeseries_measurements_cases timeseries_unpack_cases timeseries_reads_cases timeseries_interop_cases node_timeseries`.
 - Time-series secondary indexes translate metadata paths and ordered
   extrema to keys on physical buckets. Creation, listing, grouped
@@ -861,6 +861,15 @@ and exact syntax and stack diagnostics remain open.
   contains an array. Additional geometry, filtering, planning and
   concurrent build behavior need comparison.
   Run `bash scripts/test_mongodb.sh compare timeseries_indexes_cases timeseries_index_changes_cases timeseries_index_builds_cases timeseries_partial_indexes_cases node_timeseries`.
+- Time-series updates accept multi-document modifiers on metadata.
+  Counts refer to the measurements in each affected bucket. Deletes can
+  remove a bucket or rebuild it with surviving rows. A single removal
+  through `findAndModify` returns the selected measurement. The durable
+  contention test runs two update workers and two delete workers on one
+  bucket and verifies the remaining rows and indexes after restart.
+  Mixed bulk writes include cursor continuations. More projection,
+  geospatial and concurrent catalog cases need comparison.
+  Run `bash scripts/test_mongodb.sh compare timeseries_updates_cases timeseries_deletes_cases timeseries_bulk_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.

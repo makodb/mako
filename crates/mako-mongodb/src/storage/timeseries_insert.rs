@@ -40,6 +40,27 @@ pub(crate) struct InsertResult {
 }
 
 impl Store {
+    // Called under the transaction gate. An external rewrite removes this
+    // bucket from the active set. Further inserts may reopen it via an index.
+    pub(crate) fn forget_bucket(&self, generation: [u8; 12], bucket: &Document) -> Result<()> {
+        let key = (
+            generation,
+            Sha256::digest(meta_key(bucket.get("meta"))?).into(),
+        );
+        let mut directory = self
+            .open_buckets
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if directory
+            .0
+            .get(&key)
+            .is_some_and(|p| bucket.get_object_id("_id") == Ok(p.id))
+        {
+            directory.0.remove(&key);
+        }
+        Ok(())
+    }
+
     pub(crate) fn insert_measurements(
         &self,
         worker: &mut Worker,
@@ -310,7 +331,7 @@ impl DocumentTransaction<'_> {
         // Read the clustered time interval once for all metadata groups,
         // retaining only candidate keys. A wrapped ObjectId seconds field
         // is disambiguated by the signed date in control.min.
-        if earliest <= latest {
+        if earliest <= latest && can_reopen(metadata, series) {
             let low = earliest.saturating_sub(series.span_ms() - 1);
             let (start, end) = time_bounds(metadata, low, latest)?;
             let mut error = None;
@@ -533,6 +554,28 @@ impl DocumentTransaction<'_> {
         }
         Ok(())
     }
+}
+
+fn can_reopen(metadata: &Collection, series: &Series) -> bool {
+    let min = format!("control.min.{}", series.time);
+    metadata.indexes.iter().any(|index| {
+        if index.build.is_some()
+            || index.spec.contains_key("partialFilterExpression")
+            || index.spec.get_bool("hidden") == Ok(true)
+        {
+            return false;
+        }
+        let Ok(fields) = index.spec.get_document("key") else {
+            return false;
+        };
+        let mut keys = fields.iter();
+        if series.meta.is_some() && !keys.next().is_some_and(|(k, _)| k == "meta") {
+            return false;
+        }
+        keys.next().is_some_and(|(k, dir)| {
+            k == min.as_str() && crate::key::numeric_i32(dir).ok().flatten() == Some(1)
+        })
+    })
 }
 
 fn time_bounds(metadata: &Collection, low: i64, high: i64) -> Result<(Vec<u8>, Vec<u8>)> {

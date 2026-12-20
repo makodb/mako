@@ -194,6 +194,9 @@ from timeseries_reads_cases import timeseries_reads_cases
 from timeseries_indexes_cases import timeseries_indexes_cases
 from timeseries_index_changes_cases import timeseries_index_changes_cases
 from timeseries_partial_indexes_cases import timeseries_partial_indexes_cases
+from timeseries_updates_cases import timeseries_updates_cases
+from timeseries_deletes_cases import timeseries_deletes_cases
+from timeseries_bulk_cases import timeseries_bulk_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -476,6 +479,9 @@ SUITES = {suite.__name__: suite for suite in (
     timeseries_indexes_cases,
     timeseries_index_changes_cases,
     timeseries_partial_indexes_cases,
+    timeseries_updates_cases,
+    timeseries_deletes_cases,
+    timeseries_bulk_cases,
     timeseries_interop_cases,
     timeseries_index_builds_cases,
     text_or_results_cases,

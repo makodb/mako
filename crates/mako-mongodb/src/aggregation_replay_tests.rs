@@ -175,6 +175,9 @@ const TIMESERIES_READS: &str = "timeseries_reads.hex";
 const TIMESERIES_INDEXES: &str = "timeseries_indexes.hex";
 const TIMESERIES_INDEX_CHANGES: &str = "timeseries_index_changes.hex";
 const TIMESERIES_PARTIAL_INDEXES: &str = "timeseries_partial_indexes.hex";
+const TIMESERIES_UPDATES: &str = "timeseries_updates.hex";
+const TIMESERIES_DELETES: &str = "timeseries_deletes.hex";
+const TIMESERIES_BULK: &str = "timeseries_bulk.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -550,7 +553,11 @@ fn observe_steps(
     mut reply: Document,
 ) -> Document {
     let db = command.get_str("$db").unwrap();
-    let name = command.get_str("find").unwrap();
+    let name = if command.contains_key("bulkWrite") {
+        "$cmd.bulkWrite"
+    } else {
+        command.get_str("find").unwrap()
+    };
     let id = reply
         .get_document("cursor")
         .ok()
@@ -907,6 +914,104 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn timeseries_concurrent_deletes_and_updates_survive_reopen() {
+    fn run(ctx: &mut Context, mut command: Document) -> Document {
+        command.insert("$db", "station");
+        let r = ctx.execute(&command, 1);
+        assert_eq!(r.get_f64("ok"), Ok(1.0), "{command:?}: {r:?}");
+        assert!(!r.contains_key("writeErrors"), "{command:?}: {r:?}");
+        r
+    }
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        let update = || {
+            doc! {"update":"series","updates":[{"q":{"site.k":"x"},"multi":true,
+            "u":{"$inc":{"site.v":1}}}]}
+        };
+        {
+            let engine = Engine::new(Store::open(directory.path()).unwrap());
+            let mut ctx = Context::new(Arc::clone(&engine)).unwrap();
+            run(
+                &mut ctx,
+                doc! {"create":"series","timeseries":{"timeField":"t","metaField":"site"}},
+            );
+            run(
+                &mut ctx,
+                doc! {"createIndexes":"series","indexes":[
+                {"key":{"i":1},"name":"i"},{"key":{"site.v":1},"name":"v"}]},
+            );
+            let docs = (0..80)
+                .map(|i| {
+                    doc! {"_id":i,"t":bson::DateTime::from_millis(i64::from(i)*10),
+                    "site":{"k":"x","v":0},"i":i}
+                })
+                .collect::<Vec<_>>();
+            let inserted = run(&mut ctx, doc! {"insert":"series","documents":docs});
+            assert_eq!(inserted.get_i32("n"), Ok(80));
+
+            // All four cursors initially address the same record. A stale
+            // rewrite must never resurrect a deletion or lose an increment.
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for w in 0..4 {
+                    let engine = Arc::clone(&engine);
+                    let start = &start;
+                    std::thread::Builder::new().stack_size(8*1024*1024)
+                        .spawn_scoped(scope,move ||{
+                            start.wait();
+                            let mut ctx=Context::new(engine).unwrap();
+                            if w<2 {
+                                for _ in 0..8 {
+                                    let result=run(&mut ctx,update());
+                                    assert!((60..=80).contains(&result.get_i32("n").unwrap()));
+                                    assert_eq!(result.get_i32("n"),result.get_i32("nModified"));
+                                }
+                            } else {
+                                for j in 0..10 {
+                                    let id=j*2+w-2;
+                                    let result=run(&mut ctx,doc! {"findAndModify":"series",
+                                        "query":{"i":id},"remove":true,"hint":"i","fields":{"_id":1}});
+                                    assert_eq!(result.get_document("value"),Ok(&doc!{"_id":id}));
+                                }
+                            }
+                        }).unwrap();
+                }
+            });
+        }
+        let mut ctx = Context::new(Engine::new(Store::open(directory.path()).unwrap())).unwrap();
+        let found = run(
+            &mut ctx,
+            doc! {"find":"series","filter":{"site.v":16},"hint":"v",
+            "projection":{"i":1,"_id":0},"sort":{"i":1}},
+        );
+        let rows = found
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        assert_eq!(
+            rows,
+            &(20..80)
+                .map(|i| Bson::Document(doc! {"i":i}))
+                .collect::<Vec<_>>()
+        );
+        let report = run(&mut ctx, doc! {"validate":"series","full":true});
+        assert_eq!(report.get_bool("valid"), Ok(true), "{report:?}");
+        for (_, count) in report.get_document("keysPerIndex").unwrap() {
+            assert_eq!(crate::key::numeric_i32(count).unwrap(), Some(1));
+        }
+        assert_eq!(run(&mut ctx, update()).get_i32("nModified"), Ok(60));
+        let removed = run(
+            &mut ctx,
+            doc! {"delete":"series","deletes":[{"q":{"site.v":17},"limit":0}]},
+        );
+        assert_eq!(removed.get_i32("n"), Ok(60));
+        let count = run(&mut ctx, doc! {"count":"system.buckets.series"});
+        assert_eq!(count.get_i32("n"), Ok(0));
+    });
 }
 
 #[test]
@@ -1310,6 +1415,53 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_bulk_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_BULK, 572));
+}
+
+#[test]
+fn timeseries_bulk_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TIMESERIES_BULK, 572);
+    });
+}
+
+#[test]
+fn timeseries_deletes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_DELETES, 1829));
+}
+
+#[test]
+fn timeseries_deletes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_DELETES,
+            1829,
+        );
+    });
+}
+
+#[test]
+fn timeseries_updates_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_UPDATES, 467));
+}
+
+#[test]
+fn timeseries_updates_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_UPDATES,
+            467,
         );
     });
 }

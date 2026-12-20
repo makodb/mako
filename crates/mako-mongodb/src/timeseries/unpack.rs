@@ -308,7 +308,7 @@ impl Unpack {
             span_ms: self.filter_span?,
             same_locale: crate::collation::matches_identifier(),
         };
-        let expression = filters.translate(&query.serialize_matcher().ok()?).ok()?;
+        let expression = filters.candidate(&query.serialize_matcher().ok()?);
         let mut predicate = Query::parse_partial(&expression).ok()?;
         predicate.optimize().ok()?;
         (!predicate.match_all()).then_some(predicate)

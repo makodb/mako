@@ -584,25 +584,17 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
         {
             match name.as_str() {
                 Some("$and") | Some("$or") | Some("$nor") => {
-                    let clauses = value
-                        .as_array()
-                        .filter(|values| !values.is_empty())
-                        .ok_or_else(|| {
-                            Error::bad_value(
-                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_) | ParseMode::Partial)
-                                {
-                                    format!("{name} argument must be a non-empty array")
-                                } else {
-                                    format!("{name} must be a nonempty array")
-                                },
-                            )
-                        })?;
+                    let clauses = value.as_array().ok_or_else(||
+                        Error::bad_value(format!("{name} argument must be an array")))?;
+                    if clauses.is_empty() {
+                        return Err(Error::bad_value(format!("{name} argument must be a non-empty array")));
+                    }
                     let children = clauses
                         .iter()
                         .map(|clause| {
                             parse_expression(
                                 clause.as_document().ok_or_else(|| {
-                                    Error::bad_value("logical clauses must be objects")
+                                    Error::bad_value(format!("{name} argument's entries must be objects"))
                                 })?,
                                 depth + 1,
                                 mode,
@@ -1312,7 +1304,11 @@ impl Condition {
             Self::Geo(_) => 19,
             Self::Near(_) => 21,
             Self::Types(_) => 20,
-            Self::Internal(op, _) => 47 + *op as u8,
+            Self::Internal(Comparison::Eq, _) => 47,
+            Self::Internal(Comparison::Gt, _) => 48,
+            Self::Internal(Comparison::Gte, _) => 49,
+            Self::Internal(Comparison::Lt, _) => 50,
+            Self::Internal(Comparison::Lte, _) => 51,
             _ => 0,
         }
     }

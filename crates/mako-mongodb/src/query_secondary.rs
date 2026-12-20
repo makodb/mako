@@ -385,7 +385,9 @@ struct Context<'a> {
 // encoding for every locale. Other clauses remain FETCH predicates.
 pub(super) fn independent(value: &Condition) -> bool {
     match value {
-        Condition::Compare(_, value) => !matches!(crate::compare::rank(value), 15 | 20 | 25),
+        Condition::Compare(_, value) | Condition::Internal(_, value) => {
+            !matches!(crate::compare::rank(value), 15 | 20 | 25)
+        }
         Condition::In(values) | Condition::And(values) => values.iter().all(independent),
         Condition::Not(child) => independent(child),
         Condition::Exists | Condition::Types(_) | Condition::Modulo(_) | Condition::Never => true,

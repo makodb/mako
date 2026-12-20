@@ -109,6 +109,26 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.equal(partial.n, 2);
         assert.deepEqual(partial.writeErrors.map(e => [e.index, e.code]), [[1, 2], [3, 2]]);
         assert.equal(await meter.countDocuments({_id: {$exists: false}}), 1);
+        const renamed = await meter.updateMany({sensor: 'alpha'}, {$set: {sensor: 'east'}});
+        assert.deepEqual([renamed.matchedCount, renamed.modifiedCount], [3, 3]);
+        const repeated = await meter.updateMany({sensor: 'east'}, {$set: {sensor: 'east'}});
+        assert.deepEqual([repeated.matchedCount, repeated.modifiedCount], [3, 0]);
+        await assert.rejects(meter.updateOne({sensor: 'east'}, {$set: {sensor: 'west'}}),
+            error => error.code === 72);
+        const removed = await meter.findOneAndDelete({at: instant(3)}, {projection: {sensor: 1, n: 1}});
+        assert.deepEqual(removed, {_id: 3, sensor: 'east', n: 12});
+        assert.equal((await meter.deleteOne({_id: 1, sensor: 'east'})).deletedCount, 1);
+        const batch = await meter.bulkWrite([
+            {insertOne: {document: sample(7, 'east', 35)}},
+            {updateMany: {filter: {sensor: 'east'}, update: {$set: {sensor: 'north'}}}},
+            {deleteMany: {filter: {sensor: 'beta'}}},
+        ]);
+        assert.deepEqual([batch.insertedCount, batch.matchedCount, batch.modifiedCount, batch.deletedCount],
+            [1, 2, 2, 1]);
+        assert.equal((await meter.deleteMany({sensor: {$exists: false}})).deletedCount, 2);
+        assert.equal(await meter.countDocuments({sensor: 'north'}), 2);
+        assert.equal((await meter.deleteMany({})).deletedCount, 2);
+        assert.equal(await db.collection(bucket).countDocuments(), 0);
         assert.equal(await meter.drop(), true);
         assert.equal(await catalog('meter'), null);
         assert.equal(await catalog(bucket), null);
@@ -123,11 +143,11 @@ for (const address of JSON.parse(process.argv[2])) {
         });
         assert.equal(await catalog(bucket), null);
         assert.equal((await stats()).timeseries, before.timeseries);
-        results.push([logical, initial, modified, views, ordered, summary, indexes]);
+        results.push([logical, initial, modified, views, ordered, summary, indexes, removed]);
     } finally {
         await db.dropDatabase();
         await client.close();
     }
 }
 assert.deepEqual(results[0], results[1]);
-console.log('Node time-series catalogs, indexes, measurements, late writes, reads and drop passed');
+console.log('Node time-series catalogs, indexes, measurements, updates, deletes and drop passed');

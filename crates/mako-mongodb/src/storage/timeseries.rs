@@ -8,6 +8,31 @@ pub(super) struct Bucket {
     pub(super) series: Series,
 }
 
+impl Store {
+    pub(crate) fn write_series(
+        &self,
+        worker: &mut Worker,
+        db: &str,
+        name: &str,
+    ) -> Result<Option<crate::timeseries::write::Target>> {
+        if !self.has_clustered.load(AtomicOrdering::Acquire) || name.starts_with("system.") {
+            return Ok(None);
+        }
+        self.read_transaction(worker, |tx| {
+            tx.logical_bucket(db, name)?
+                .map(|bucket| {
+                    Ok(crate::timeseries::write::Target {
+                        ordering: bucket.metadata.ordering()?,
+                        physical: format!("{PREFIX}{name}"),
+                        generation: bucket.metadata.generation,
+                        series: bucket.series,
+                    })
+                })
+                .transpose()
+        })
+    }
+}
+
 impl Bucket {
     pub(super) fn information(&self, name: &str) -> Document {
         let mut options = self.metadata.options.clone();

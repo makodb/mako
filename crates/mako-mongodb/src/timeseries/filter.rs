@@ -32,6 +32,38 @@ fn join(mut parts: Vec<Document>) -> Document {
 }
 
 impl Filter<'_> {
+    // Push down only necessary conditions. A conjunction can retain useful
+    // bounds even if another term has to run after unpacking. All branches
+    // of a disjunction must be translatable to restrict the scan.
+    pub(super) fn candidate(&self, input: &Document) -> Document {
+        if let Ok(terms) = input.get_array("$and") {
+            return join(
+                terms
+                    .iter()
+                    .filter_map(Bson::as_document)
+                    .map(|part| self.candidate(part))
+                    .filter(|part| !part.is_empty())
+                    .collect(),
+            );
+        }
+        if let Ok(spec) = input.get_document("$jsonSchema") {
+            if let Ok(required) = spec.get_array("required") {
+                return join(
+                    required
+                        .iter()
+                        .filter_map(Bson::as_string_bytes)
+                        .filter(|key| {
+                            !key.contains(&b'.') && !key.starts_with(b"$") && !key.is_empty()
+                        })
+                        .map(|key| self.candidate(&doc! {FieldName::from(key):{"$exists":true}}))
+                        .filter(|part| !part.is_empty())
+                        .collect(),
+                );
+            }
+        }
+        self.translate(input).unwrap_or_default()
+    }
+
     pub(super) fn metadata(&self, input: &Document) -> Option<Document> {
         let mut result = Document::new();
         for (name, condition) in input {

@@ -88,7 +88,7 @@ def capture_cursor_steps(address, client, database, cases):
                 assert not reply.get("writeErrors"), (item, reply)
             reply = execute(db, command)
             original = reply.get("cursor", {}).get("id", 0)
-            collection = command["find"]
+            collection = "$cmd.bulkWrite" if "bulkWrite" in command else command["find"]
             replies = []
             try:
                 for index in range(len(steps) + 1):

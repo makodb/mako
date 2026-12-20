@@ -1779,6 +1779,14 @@ impl Context {
         let request = crate::find_modify::Request::parse(command)?;
         crate::operation::set_deadline(request.deadline);
         self.engine.store.await_write_access()?;
+        if let Some(target) = self.engine.store.write_series(
+            &mut self.worker,
+            request.database,
+            request.collection,
+        )? {
+            let _default = target.ordering.enter();
+            return request.find_measurement(&self.engine.store, &mut self.worker, target);
+        }
         if request.upsert {
             self.engine.store.transaction(&mut self.worker, |tx| {
                 tx.create_collection(request.database, request.collection)
@@ -1851,6 +1859,11 @@ impl Context {
                     collection,
                     crate::operation_statement::ordinary(statement, true, multi, upsert),
                 )?;
+                if let Some((matched, modified)) =
+                    write.measurements(&self.engine.store, &mut self.worker, &context, false)?
+                {
+                    return Ok((matched, modified, None));
+                }
                 if upsert {
                     self.engine.store.transaction(&mut self.worker, |tx| {
                         tx.create_collection(database, collection)
@@ -1970,9 +1983,13 @@ impl Context {
                     collection,
                     crate::operation_statement::ordinary(statement, false, deletion.multi, false),
                 )?;
-                let mut prepared = request
-                    .write(deletion)
-                    .prepare(&self.engine.store, &context)?;
+                let write = request.write(deletion);
+                if let Some((removed, _)) =
+                    write.measurements(&self.engine.store, &mut self.worker, &context, false)?
+                {
+                    return Ok(removed);
+                }
+                let mut prepared = write.prepare(&self.engine.store, &context)?;
                 let plan = self
                     .engine
                     .store

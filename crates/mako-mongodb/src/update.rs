@@ -139,9 +139,16 @@ impl Update {
                 | Some("$addToSet") => (),
                 _ => return Err(parse_error(format!("Unknown modifier: {operator}. Expected a valid update modifier or pipeline-style update specified as an array"))),
             }
-            let fields = operand
-                .as_document()
-                .ok_or_else(|| parse_error("update modifier needs an object"))?;
+            let Some(fields) = operand.as_document() else {
+                let prefix = format!("Modifiers operate on fields but we found type {} instead. For example: {{$mod: {{<field>: ...}}}} not ",crate::command::bson_type_name(operand));
+                return Err(modifier_error(
+                    9,
+                    "FailedToParse",
+                    &prefix,
+                    operator,
+                    operand,
+                )?);
+            };
             for (name, value) in fields {
                 if operator == "$rename" {
                     let source = rename_source_path(name)?;
@@ -188,7 +195,18 @@ impl Update {
                         let identifier = &part.as_bytes()[2..part.len() - 1];
                         if !identifier.is_empty() {
                             if !filters.contains_key(identifier) {
-                                return Err(Error::bad_value("array identifier has no filter"));
+                                return Err(Error::from_bytes(
+                                    2,
+                                    "BadValue",
+                                    [
+                                        b"No array filter found for identifier '".as_slice(),
+                                        identifier,
+                                        b"' in path '",
+                                        name.as_bytes(),
+                                        b"'",
+                                    ]
+                                    .concat(),
+                                ));
                             }
                             used_filters.insert(bson::FieldName::from(identifier));
                         }
@@ -199,7 +217,14 @@ impl Update {
                     Some("$set") => Action::Set(value.clone()),
                     Some("$setOnInsert") => Action::SetOnInsert(value.clone()),
                     Some("$inc") | Some("$mul") => {
-                        arithmetic::validate(value)?;
+                        if arithmetic::validate(value).is_err() {
+                            let prefix = if operator == "$inc" {
+                                "Cannot increment with non-numeric argument: "
+                            } else {
+                                "Cannot multiply with non-numeric argument: "
+                            };
+                            return Err(modifier_error(14, "TypeMismatch", prefix, name, value)?);
+                        }
                         Action::Arithmetic(
                             if operator == "$inc" {
                                 Arithmetic::Add
@@ -869,6 +894,22 @@ fn validate_root(
         }
     }
     Ok(())
+}
+
+fn modifier_error(
+    code: i32,
+    kind: &'static str,
+    prefix: &str,
+    field: &bson::FieldName,
+    value: &Bson,
+) -> Result<Error> {
+    let mut message = prefix.as_bytes().to_vec();
+    message.push(b'{');
+    message.extend_from_slice(field.as_bytes());
+    message.extend_from_slice(b": ");
+    crate::bson_diagnostic::value(&mut message, value)?;
+    message.push(b'}');
+    Ok(Error::from_bytes(code, kind, message))
 }
 
 fn parse_error(message: impl Into<String>) -> Error {

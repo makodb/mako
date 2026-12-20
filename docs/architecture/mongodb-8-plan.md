@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs, compressed measurements, default, secondary and partial indexes and signed expiration windows have standalone coverage. Time-series mutations remain open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs, compressed measurements, indexes, expiration windows, metadata updates, measurement deletions and mixed writes have standalone coverage. Geospatial time-series queries and further bucket planning remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -3702,6 +3702,63 @@ Tree `8b79d22c5e5e2e84f90c3396527c2842d124a686` passed formatting, strict
 Clippy and 916 native tests. The same snapshot produced binary SHA-256
 `5d136190855cb3c4fa886335299049321cc90ef345cddb68b6b8673911f07b28`.
 It passed 331,174 comparisons in 281 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
+## Time-series updates, deletions and mixed writes
+
+The [8.0 time-series limits](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-limitations/)
+and the [update](https://www.mongodb.com/docs/v8.0/reference/command/update/),
+[delete](https://www.mongodb.com/docs/v8.0/reference/command/delete/) and
+[findAndModify](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/) commands
+guide these checks. Updates require a metadata field, a multi update
+and a modifier limited to metadata. The adapter checks source and
+destination paths, rewrites the predicate and modifier for the physical
+bucket, and counts measurements for both matched and modified totals.
+No-op changes and repeated commands retain the distinction.
+
+Deletes translate metadata and scalar filters to bucket candidates.
+Bounds on internal scalar comparisons use full BSON order. The original
+measurement filter still selects individual rows. Metadata-only multi
+deletes can remove complete buckets. Partial deletes retain the bucket
+identity and window, rebuild extrema and columns using collection
+ordering, and refresh index entries atomically. A conflicting writer
+causes a recheck of the selected record, its incarnation and original
+bytes. After a direct mutation a subsequent insert can search for an
+archived bucket if there is a usable ordered time index with the
+appropriate metadata prefix.
+
+The `findAndModify` remove path returns the projected preimage.
+An invalid hint can report a physical namespace for standalone commands
+and the logical namespace for `bulkWrite` and `findAndModify`.
+Continuation tests check the bulk cursor namespace, every reply batch,
+Stable API parameters, errors-only results, ordering and final contents
+across ordinary collections and both kinds of time-series collection.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `timeseries_updates` | 467 | `782487fb0c5ec9905017c019d857007811f4b611fac86de5ee00f86ae099ddd3` |
+| `timeseries_deletes` | 1,829 | `0658f9064be8bde0a1f30d36db4b88799d7c7305c73ecc0dab4cc8a0e0d202a2` |
+| `timeseries_bulk` | 572 | `7a2f6aa2f714fac942733d5f5444822da2cf1c11ab23216d0a841cd8bf920c76` |
+
+The in-memory run passed all 229,760 cases across 177 traces and 405
+groups using four workers in 396.11 seconds. SHA-256
+`4301dd79cda3bc78409313320ec723387b588b6bf9eeb29b85bf8cd9b112de21` passed
+48,717 live comparisons in 44 suites including shared Node operations.
+The durable contention test passed its first run and 24 repetitions.
+Two concurrent removers returned 20 preimages while two writers
+applied 16 metadata increments to the same bucket. After restart,
+all 60 survivors and the three indexes matched the expected state.
+
+Remaining work includes more complex positional modifiers, projections,
+geospatial filtering, malformed and closed buckets, catalog changes
+during writes, interruption and replication.
+
+Tree `7688274b4cec4ff46d98e461fbd451ec269917f0` passed formatting, strict
+Clippy and 923 native tests. The same snapshot produced binary SHA-256
+`cd148843ec6f7f6891e26f14b0fc3b6a269df51220b6305519cc75e6dc486ac7`.
+It passed 349,313 comparisons in 296 live suites against MongoDB
 8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.

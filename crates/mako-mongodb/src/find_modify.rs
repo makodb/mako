@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod explain;
 #[path = "find_modify_scan.rs"]
 mod scan;
+#[path = "find_modify_timeseries.rs"]
+mod timeseries;
 
 pub(crate) fn help() -> Document {
     doc! { "help": concat!(
@@ -66,6 +68,7 @@ pub(crate) struct Applied {
 
 /// Already-validated write fields share the atomic selector with findAndModify.
 /// Bulk requests validate their complete envelope before preparing any write.
+#[derive(Clone, Copy)]
 pub(crate) struct Write<'a> {
     pub database: &'a str,
     pub collection: &'a str,

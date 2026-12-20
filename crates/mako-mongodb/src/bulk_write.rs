@@ -296,17 +296,12 @@ impl Context {
                 inserted: None,
             });
         }
-        if operation.upsert {
-            self.engine.store.transaction(&mut self.worker, |tx| {
-                tx.create_collection(database, collection)
-            })?;
-        }
         let _default = self
             .engine
             .store
             .namespace_ordering(&mut self.worker, database, Some(collection))?
             .enter();
-        let mut prepared = crate::find_modify::Write {
+        let write = crate::find_modify::Write {
             database,
             collection,
             query: document.get_document("filter").unwrap(),
@@ -323,8 +318,22 @@ impl Context {
             bypass_timestamps: request.bypass_timestamps,
             bypass_validation: request.bypass_validation,
             deadline: request.deadline,
+        };
+        if let Some((count, modified)) =
+            write.measurements(&self.engine.store, &mut self.worker, context, true)?
+        {
+            return Ok(Outcome {
+                count,
+                modified,
+                inserted: None,
+            });
         }
-        .prepare(&self.engine.store, context)?;
+        if operation.upsert {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_collection(database, collection)
+            })?;
+        }
+        let mut prepared = write.prepare(&self.engine.store, context)?;
         let executor = if operation.kind == "update" {
             "Plan executor error during update"
         } else {

@@ -426,6 +426,11 @@ pub(super) fn secondary_index_condition(
                 Ok(None)
             }
             Condition::Not(child) if !null_equality(child) => Ok(None),
+            Condition::Internal(op, operand)
+                if op.accepts(0.cmp(&crate::compare::rank(operand))) =>
+            {
+                Ok(None)
+            }
             value => secondary_condition_inner(value, multikey),
         }
     }
@@ -459,6 +464,16 @@ pub(super) const TYPE_RANKS: &[(u8, i32)] = &[
 
 fn secondary_condition_inner(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
     match single(value) {
+        // A bucket comparison uses BSON order across types. Keep the
+        // residual for paths that encounter arrays or missing values.
+        Condition::Internal(op, operand) if !multikey => {
+            let mut range = ordered_comparison(*op, encode(operand)?);
+            let rank = crate::compare::rank(operand);
+            if op.accepts(0.cmp(&rank)) && !op.accepts(5.cmp(&rank)) {
+                range = range.union(Bounds::point(encode(&Bson::Null)?));
+            }
+            Ok(Some(range))
+        }
         Condition::Types(types) if !types.matches_code(4) => {
             let mut bounds = Bounds::empty();
             for &(code, rank) in TYPE_RANKS {

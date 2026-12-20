@@ -140,6 +140,17 @@ impl Prepared<'_> {
         cursor: &mut crate::write_scan::Cursor,
         upsert: bool,
     ) -> Result<Option<Applied>> {
+        self.update_counted(store, worker, cursor, upsert, |_| Ok(()))
+    }
+
+    pub(super) fn update_counted(
+        &mut self,
+        store: &Store,
+        worker: &mut Worker,
+        cursor: &mut crate::write_scan::Cursor,
+        upsert: bool,
+        mut count: impl FnMut(&Document) -> Result<()>,
+    ) -> Result<Option<Applied>> {
         let _collation = self.ordering.enter();
         loop {
             self.check_deadline()?;
@@ -195,6 +206,7 @@ impl Prepared<'_> {
                         return Ok(None);
                     }
                     if let Some((record, document)) = selected {
+                        count(&document)?;
                         let (applied, indexes_affected) = tx.update_scanned(
                             self.request.database,
                             self.request.collection,
