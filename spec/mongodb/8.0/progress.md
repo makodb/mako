@@ -152,6 +152,15 @@ only `nsInfo[].encryptionInformation` lacks a raw input witness. This
 does not establish size-based splitting, arbitrary hints, combined
 constant scopes or complete error precedence.
 
+Spec `7bd600086b66a24e` checks terminal `$out`, same- and cross-database
+replacement, empty results, failure atomicity, validation bypass, copied
+unique indexes, C cursor behavior and restart. Memory passed nine
+histories and 69 steps. Durable Mako passed ten histories and 80 steps.
+The independent 8.0.38 check passed ten histories and 80 steps.
+All 202 offline tests passed. The source audit now includes the output
+example with `let`. Of 157 selected examples, 132 have checked
+assertions and 25 target other versions.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

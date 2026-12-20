@@ -9,6 +9,7 @@ import json
 from mongo80.client import Client, example_call
 from mongo80.atomic_client import AtomicClient
 from mongo80.bulk_client import execute as execute_bulk
+from mongo80.output_client import execute as execute_output
 from mongo80.stable_client import API_KEYS, api_fields
 from mongo80.stream_image_client import image_plan, histories as image_histories
 from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
@@ -31,7 +32,8 @@ def version(text):
 
 def applicable(test):
     [gate] = test.get("runOnRequirements", [{}])
-    if set(gate) - {"minServerVersion", "maxServerVersion"}:
+    if (gate.get("serverless", "forbid") != "forbid"
+            or set(gate) - {"minServerVersion", "maxServerVersion", "serverless"}):
         raise ValueError("unmodeled driver version guard")
     return (version(gate.get("minServerVersion", "0")) <= (8, 0, 0)
             <= version(gate.get("maxServerVersion", "999")))
@@ -100,7 +102,21 @@ def audit(data, test, name):
     client.collection = initial["collectionName"]
     if initial["documents"]:
         client.insert(initial["documents"], many=True)
-    call = example_call(client, operation["name"], operation["arguments"])
+    args = operation["arguments"]
+    result_collection = client
+    if operation["name"] == "aggregate" and "$out" in args["pipeline"][-1]:
+        [destination] = other
+        if destination["databaseName"] != initial["databaseName"]:
+            raise ValueError("unreviewed database for output")
+        result_collection = Client("output")
+        result_collection.collection = destination["collectionName"]
+        result_collection.catalog.exists = True
+        call = execute_output(client, result_collection, args["pipeline"],
+                              **{k: v for k, v in args.items() if k != "pipeline"})
+        if not call.expect.fields["success"]:
+            raise ValueError("expected successful output")
+    else:
+        call = example_call(client, operation["name"], args)
     expected = call.expect.fields
     [group] = test["expectEvents"]
     started = [ev["commandStartedEvent"]["command"] for ev in group["events"]
@@ -113,8 +129,9 @@ def audit(data, test, name):
         checks.append("resultFields")
     if "outcome" in test:
         [outcome] = test["outcome"]
-        rows = [client.data[k] for k in sorted(client.data)]
-        if outcome["documents"] != rows:
+        rows = [result_collection.data[k] for k in sorted(result_collection.data)]
+        if (outcome["collectionName"] != result_collection.collection
+                or outcome["databaseName"] != initial["databaseName"] or outcome["documents"] != rows):
             raise ValueError(f"{name} final document state disagrees with driver definition")
         checks.append("finalDocuments")
     return checks
@@ -326,9 +343,6 @@ def extract(root):
             raise ValueError(f"unexpected global guard in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}
-            if suite == "aggregate-let" and index == 2:
-                yield {**record, "status": "open"}
-                continue
             if not applicable(test):
                 yield {**record, "status": "other-version"}
             else:

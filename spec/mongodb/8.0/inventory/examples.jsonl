@@ -19,7 +19,7 @@
 {"suite": "aggregate-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
 {"suite": "aggregate-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
 {"suite": "aggregate-let", "testIndex": 1, "status": "other-version"}
-{"suite": "aggregate-let", "testIndex": 2, "status": "open"}
+{"suite": "aggregate-let", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "aggregate-let", "testIndex": 3, "status": "other-version"}
 {"suite": "updateOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
 {"suite": "updateOne-let", "testIndex": 1, "status": "other-version"}

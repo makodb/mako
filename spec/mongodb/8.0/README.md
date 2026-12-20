@@ -163,6 +163,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cur
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collation
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern

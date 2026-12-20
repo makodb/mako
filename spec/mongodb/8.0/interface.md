@@ -445,6 +445,27 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### Writing aggregation results
+
+The [output model](mongo80/output.py) tracks distinct input and output
+namespaces. For a terminal [`$out`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/out/)
+evaluate the preceding stages, then construct an empty candidate with
+the destination index definitions and validator. Check the whole
+candidate before publishing it. A duplicate primary or unique secondary
+key, or a failed validation, leaves the destination unchanged. For an
+absent destination, listCollections must still find no collection.
+A successful empty output produces an existing empty collection.
+Read both namespaces after execution. Check a copied unique index by
+attempting a conflicting insert, including after reopening the store.
+These postconditions exercise failure atomicity. Concurrent visibility,
+self-output, time series and sharded destinations remain open.
+
+An output pipeline returns an empty result cursor. The [C driver](mongo80/output_client.py)
+suppresses a zero batch size for such a pipeline and preserves an
+explicit positive one. Drain it and check for a cursor error before
+reading the destination separately. The [published let example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/aggregate-let.json#L207-L293)
+constrains the started command and the output collection's contents.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a
