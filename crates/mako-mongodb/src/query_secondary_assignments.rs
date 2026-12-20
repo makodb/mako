@@ -220,6 +220,20 @@ impl Collector<'_> {
                 location.pop();
                 result
             }
+            // The scalar bound from an expression still requires FETCH.
+            // Use the general interval builder instead of treating this as
+            // a type-bracketed field predicate or an unbounded assignment.
+            Expression::Computed(expr) if !self.sparse && prefix.is_empty() => {
+                if let Some((path, _, _)) = expr.index_comparison() {
+                    let name = path.join_names(".");
+                    if let Some(i) = self.names.iter().position(|n| **n == name) {
+                        if self.paths[i].is_empty() && self.hashed != Some(i) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Ok(true)
+            }
             Expression::Or(_) | Expression::Always(false) => Ok(false),
             _ => Ok(true),
         }

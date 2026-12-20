@@ -51,6 +51,37 @@ impl Query {
         order_secondary_explain(&mut self.root, indexed);
     }
 
+    pub(crate) fn explain_index_filter(
+        &self,
+        plan: &crate::secondary_bounds::Plan,
+        counting: bool,
+    ) -> Result<Document> {
+        let mut filter = self.explain_ordered_filter()?;
+        if let Expression::Computed(expr) = &self.root {
+            if let Some((path, op, value)) = expr.index_comparison() {
+                // Removing a tight internal comparison during planning
+                // simplifies its parent. Inexact null bounds keep the
+                // conjunction until the final internal filter is removed.
+                let tight =
+                    !matches!(value, Bson::Null) || matches!(op, -1 | 2) || (op == 0 && counting);
+                let key = path.join_names(".");
+                if tight
+                    && plan
+                        .components
+                        .iter()
+                        .any(|c| c.name == key && c.logical != crate::index_bounds::Bounds::all())
+                {
+                    if let Ok(terms) = filter.get_array_mut("$and") {
+                        if let [Bson::Document(only)] = terms.as_mut_slice() {
+                            return Ok(std::mem::take(only));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(filter)
+    }
+
     pub fn explain_ordered_filter(&self) -> Result<Document> {
         let mut document = expression(&self.root)?;
         remove_rewrites(&mut document);

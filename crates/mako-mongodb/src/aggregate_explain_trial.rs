@@ -147,7 +147,7 @@ impl Pipeline {
                     &[0, 1],
                     output,
                     cardinality,
-                    self.native_group_count == 0 && !clustered,
+                    self.native_stage_count == 0 && !clustered,
                 )?;
                 if let Some(sort) = self.trial_sort() {
                     executor.order_choices(
@@ -320,8 +320,8 @@ impl Pipeline {
             top,
         };
         let parsed = query.explain_secondary_parsed()?;
-        if self.native_group_count != 0 {
-            return self.explain_groups(
+        if self.native_stage_count != 0 {
+            return self.explain_native(
                 tx,
                 ns,
                 request,

@@ -403,6 +403,30 @@ impl Context<'_> {
     ) -> Result<FieldBounds> {
         let prefix = prefix.as_ref();
         match value {
+            Expression::Computed(expr)
+                if self.same_order
+                    && !self.sparse
+                    && !self.hashed
+                    && prefix.is_empty()
+                    && scope.is_none()
+                    && self.arrays.is_some_and(BTreeSet::is_empty) =>
+            {
+                let Some((path, mut op, bound)) = expr.index_comparison() else {
+                    return Ok(FieldBounds::default());
+                };
+                if path.join_names(".") != *self.field {
+                    return Ok(FieldBounds::default());
+                }
+                // Missing fields share the null index key, but sort below
+                // null for $expr. FETCH still evaluates the original match.
+                if op == -2 && matches!(bound, bson::Bson::Null) {
+                    op = -1;
+                }
+                Ok(FieldBounds {
+                    bounds: Some(super::bounds::computed_comparison(op, &bound)?),
+                    scope: None,
+                })
+            }
             Expression::Field(parts, condition) => {
                 let path = if prefix.is_empty() {
                     parts.join_names(".")

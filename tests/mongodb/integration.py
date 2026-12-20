@@ -416,6 +416,10 @@ from explain_facets_cases import explain_facets_cases
 from explain_graph_lookup_cases import explain_graph_lookup_cases
 from explain_union_cases import explain_union_cases
 from join_pages_cases import join_pages_cases
+from explain_lookup_cases import explain_lookup_cases
+from explain_expression_indexes_cases import explain_expression_indexes_cases
+from explain_native_lookup_cases import explain_native_lookup_cases
+from lookup_join_results_cases import lookup_join_results_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1837,6 +1841,10 @@ def main():
                     explain_graph_lookup_checks = explain_graph_lookup_cases(addresses, client)
                     explain_union_checks = explain_union_cases(addresses, client)
                     join_pages_checks = join_pages_cases(addresses, client)
+                    explain_lookup_checks = explain_lookup_cases(addresses, client)
+                    explain_expression_indexes_checks = explain_expression_indexes_cases(addresses, client)
+                    explain_native_lookup_checks = explain_native_lookup_cases(addresses, client)
+                    lookup_join_results_checks = lookup_join_results_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2043,6 +2051,10 @@ def main():
                               "python_explain_graph_lookup_cases": explain_graph_lookup_checks,
                               "python_explain_union_cases": explain_union_checks,
                               "python_join_pages_cases": join_pages_checks,
+                              "python_explain_lookup_cases": explain_lookup_checks,
+                              "python_explain_expression_indexes_cases": explain_expression_indexes_checks,
+                              "python_explain_native_lookup_cases": explain_native_lookup_checks,
+                              "python_lookup_join_results_cases": lookup_join_results_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

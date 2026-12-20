@@ -264,6 +264,15 @@ fn collect_expression(
         Expression::Field(path, condition) if path.join_names(".").as_bytes() == field.as_ref() => {
             collect_condition(condition, values, hashed)?;
         }
+        Expression::Computed(expr) if !hashed => {
+            if let Some((path, _, bound)) = expr.index_comparison() {
+                if path.join_names(".").as_bytes() == field.as_ref() {
+                    values
+                        .entry(crate::ordered_key::encode(&bound)?)
+                        .or_insert(bound);
+                }
+            }
+        }
         _ => (),
     }
     Ok(())

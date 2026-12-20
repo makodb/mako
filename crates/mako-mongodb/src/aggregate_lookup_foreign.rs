@@ -170,7 +170,13 @@ impl Lookup {
                 .iter()
                 .map(|value| value.materialize(usize::MAX))
                 .collect::<Result<_>>()?;
-            let query = if values.len() == 1 {
+            let probes = self
+                .foreign_plan
+                .as_ref()
+                .and_then(|plan| plan.probes(&values));
+            // Repeated equality values admit the same point read as one
+            // value. Keep the original array for size validation above.
+            let query = if values[1..].iter().all(|value| value == &values[0]) {
                 Document::from_iter([(
                     foreign.clone(),
                     Bson::Document(doc! {"$eq":values[0].clone()}),
@@ -194,7 +200,7 @@ impl Lookup {
             };
             if let Some(plan) = &mut self.foreign_plan {
                 let query = crate::query::Query::parse(&query)?;
-                let matches = plan.execute(tx, database, &self.collection, &query)?;
+                let matches = plan.execute(tx, database, &self.collection, &query, probes)?;
                 return Ok(Foreign::rows(Value::array(matches)));
             }
             // The join predicate sees the projected view, before the user
@@ -297,6 +303,18 @@ impl Lookup {
         };
         let scan_trial = if self.documents.is_none() {
             pipeline.resolve_hint(tx, database, &self.collection, &hint, generation.is_some())?;
+            if generation.is_some() && !replaying {
+                if let Some(stats) = &mut self.explain {
+                    let clustered = tx.record_layout(database, &self.collection)?.1;
+                    pipeline.prepare_lookup_scan(clustered)?;
+                    stats.opened(&mut pipeline, clustered);
+                }
+                if let Some(keys) = pipeline.count_lookup_keys(tx, (database, &self.collection))? {
+                    if let Some(stats) = &mut self.explain {
+                        stats.keys += keys as i64;
+                    }
+                }
+            }
             pipeline.prepare_lookup_trial(tx, database, &self.collection, generation)?
         } else {
             false

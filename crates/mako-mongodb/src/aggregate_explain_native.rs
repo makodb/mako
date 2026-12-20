@@ -1,5 +1,4 @@
-//! Group stages that execute inside the query plan. Drain each blocking
-//! operator completely even when a later cursor consumer needs fewer rows.
+//! Stream the native query prefix through equality joins and blocking nodes.
 use super::*;
 use crate::aggregate::grouping::Grouping;
 
@@ -9,9 +8,10 @@ mod slots;
 enum Operator {
     Aggregate(Box<Grouping>),
     Count(bson::FieldName),
+    Lookup(Box<lookup::Lookup>),
 }
 
-struct Group {
+struct Node {
     op: Operator,
     spec: Document,
     input: u64,
@@ -19,8 +19,8 @@ struct Group {
     node: i32,
 }
 
-impl Group {
-    fn new(stage: Stage, execute: bool) -> Result<Self> {
+impl Node {
+    fn new(stage: Stage, execute: bool, db: &str) -> Result<Self> {
         let (op, mut spec) = match stage {
             Stage::Group(mut g) => {
                 if g.classic {
@@ -33,11 +33,15 @@ impl Group {
                 let spec = Grouping::describe_count(&field, None);
                 (Operator::Count(field), spec)
             }
-            _ => unreachable!("native grouping stage"),
+            Stage::Lookup(mut join) => {
+                let spec = join.native_plan(db, execute);
+                (Operator::Lookup(join), spec)
+            }
+            _ => unreachable!("native stage"),
         };
-        let Bson::Document(spec) = spec.remove("$group").unwrap() else {
-            unreachable!()
-        };
+        if let Some(Bson::Document(group)) = spec.remove("$group") {
+            spec = group;
+        }
         Ok(Self {
             op,
             spec,
@@ -47,16 +51,9 @@ impl Group {
         })
     }
 
-    fn push(&mut self, row: Option<Value>) -> Result<()> {
-        self.input += 1;
-        if let Operator::Aggregate(group) = &mut self.op {
-            group.push(row.unwrap_or_else(|| Value::object(Vec::new())))?;
-        }
-        Ok(())
-    }
-
     fn finish(&mut self, mut output: impl FnMut(Value) -> Result<()>) -> Result<()> {
         match &mut self.op {
+            Operator::Lookup(_) => (),
             Operator::Count(field) => {
                 if self.input > 0 {
                     output(Value::object(vec![(
@@ -79,7 +76,45 @@ impl Group {
 }
 
 impl Pipeline {
+    // Source planning resolves views. Only then can we extend the
+    // executable group prefix through one or more equality lookups.
+    pub(super) fn extend_native_prefix(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        db: &str,
+    ) -> Result<()> {
+        let start = self.source_end + self.native_stage_count;
+        if !matches!(self.stages.get(start),Some(Stage::Lookup(l)) if l.basic_query()) {
+            return Ok(());
+        }
+        for stage in &mut self.stages[start..] {
+            match stage {
+                Stage::Lookup(join) => {
+                    join.set_classic_keys(false);
+                    if !join.basic_query() {
+                        break;
+                    }
+                    join.prepare(tx, db)?;
+                    if !join.basic_query() {
+                        break;
+                    }
+                }
+                Stage::Group(group) if !group.requires_classic() => (),
+                Stage::Count { .. } => {
+                    self.native_stage_count += 1;
+                    break;
+                }
+                _ => break,
+            }
+            self.native_stage_count += 1;
+        }
+        Ok(())
+    }
+
     fn elide_projection(&mut self, plan: &Plan) -> bool {
+        if matches!(self.stages[self.source_end], Stage::Lookup(_)) {
+            return false;
+        }
         if self.source_projection.is_some() {
             return true;
         }
@@ -100,7 +135,7 @@ impl Pipeline {
             })
     }
 
-    pub(super) fn explain_groups(
+    pub(super) fn explain_native(
         mut self,
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
@@ -111,18 +146,20 @@ impl Pipeline {
     ) -> Result<Document> {
         let start = Instant::now();
         let execute = request.verbosity != Verbosity::QueryPlanner;
-        let count = self.native_group_count;
+        let count = self.native_stage_count;
         let end = self.source_end + count;
         let implicit = self.elide_projection(&plan);
-        let mut groups = self
+        let mut nodes = self
             .stages
             .drain(self.source_end..end)
-            .map(|s| Group::new(s, execute))
+            .map(|s| Node::new(s, execute, ns.0))
             .collect::<Result<Vec<_>>>()?;
         self.finish = self.finish.saturating_sub(count);
-        let logical = slots::logical(&plan, &mut groups, implicit);
+        let missing = matches!(plan.access, Access::Empty)
+            && tx.collection_scan_identity(ns.0, ns.1)?.is_none();
+        let logical = slots::logical(&plan, &mut nodes, implicit, missing);
         let mut tail = self.prepare_explain_stages(request, terminal)?;
-        let projected = match &groups.last().unwrap().op {
+        let projected = match &nodes.last().unwrap().op {
             Operator::Count(field) => Some(field.clone()),
             _ => None,
         };
@@ -134,11 +171,11 @@ impl Pipeline {
         let mut failure = None;
         if execute {
             failure = self
-                .run_groups(
+                .run_native(
                     tx,
                     ns,
                     (&mut plan, winner.as_mut()),
-                    &mut groups,
+                    &mut nodes,
                     &mut metrics,
                     residual,
                 )
@@ -149,13 +186,20 @@ impl Pipeline {
                 }
             }
         }
-        let rendered = slots::render(logical, &groups, &metrics, residual);
+        let rendered = slots::render(logical, &nodes, &metrics, residual);
         let mut reply = Response::plan(request, ns, Some(parsed), filtered, start, rendered.plan);
         reply.native_pipeline();
         if execute {
+            for node in &nodes {
+                if let Operator::Lookup(join) = &node.op {
+                    let (docs, keys, _) = join.native_stats();
+                    metrics.read.docs += docs;
+                    metrics.read.keys += keys;
+                }
+            }
             reply.execution(
                 &metrics.read,
-                groups.last().unwrap().returned,
+                nodes.last().unwrap().returned,
                 rendered.execution,
                 failure,
             );
@@ -180,17 +224,62 @@ impl Pipeline {
         ))
     }
 
-    fn run_groups(
+    // Only blocking operators suspend delivery. Once they finish,
+    // their rows continue at the next operator in the same pipeline.
+    fn deliver_native(
+        &mut self,
+        nodes: &mut [Node],
+        mut storage: Option<&mut DocumentTransaction<'_>>,
+        db: &str,
+        mut row: Option<Value>,
+        residual: bool,
+    ) -> Result<()> {
+        for node in nodes {
+            node.input += 1;
+            match &mut node.op {
+                Operator::Count(_) => return Ok(()),
+                Operator::Aggregate(group) => {
+                    return group.push(row.unwrap_or_else(|| Value::object(Vec::new())))
+                }
+                Operator::Lookup(join) => {
+                    let input = row.take().unwrap_or_else(|| Value::object(Vec::new()));
+                    let tx = storage
+                        .as_deref_mut()
+                        .expect("lookup needs the read transaction");
+                    row = join.measured(|join| join.apply(input, tx, db))?;
+                    if row.is_none() {
+                        return Ok(());
+                    }
+                    node.returned += 1;
+                }
+            }
+        }
+        if residual && self.needs_input() {
+            self.feed_explain(row, storage.map(|tx| (tx, db)))?;
+        }
+        Ok(())
+    }
+
+    fn run_native(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         (plan, winner): (&mut Plan, Option<&mut trial::Winner>),
-        groups: &mut [Group],
+        nodes: &mut [Node],
         metrics: &mut Metrics,
         residual: bool,
     ) -> Result<()> {
+        let mut nested = self.reads_foreign();
+        for node in nodes.iter_mut().filter(|node| node.node != 0) {
+            if let Operator::Lookup(join) = &mut node.op {
+                join.open_native(tx, ns.0)?;
+                nested = true;
+            }
+        }
         if let Some(winner) = winner {
-            winner.drain(tx, metrics, |_, row| groups[0].push(Some(row)))?;
+            winner.drain(tx, metrics, |tx, row| {
+                self.deliver_native(nodes, Some(tx), ns.0, Some(row), residual)
+            })?;
         } else {
             plan.source.prepare_point_seeks();
             if plan.limit == Some(0) && plan.skip != 0 {
@@ -202,7 +291,9 @@ impl Pipeline {
                 plan.run(tx, ns, metrics, false, |_, _| Ok(()))?;
                 metrics.returned = 0;
             } else {
-                plan.run(tx, ns, metrics, false, |_, row| groups[0].push(row))?;
+                plan.run(tx, ns, metrics, nested, |tx, row| {
+                    self.deliver_native(nodes, tx, ns.0, row, residual)
+                })?;
             }
         }
         // The native index seek counts reads separately from keys. In
@@ -214,16 +305,11 @@ impl Pipeline {
             // group sees the next physical record.
             metrics.read.docs = metrics.read.visited;
         }
-        for index in 1..groups.len() {
-            let (before, after) = groups.split_at_mut(index);
-            before[index - 1].finish(|row| after[0].push(Some(row)))?;
+        for index in 0..nodes.len() {
+            let (before, after) = nodes.split_at_mut(index + 1);
+            before[index]
+                .finish(|row| self.deliver_native(after, Some(tx), ns.0, Some(row), residual))?;
         }
-        groups.last_mut().unwrap().finish(|row| {
-            if residual && self.needs_input() {
-                self.feed_explain(Some(row), Some((tx, ns.0)))?;
-            }
-            Ok(())
-        })?;
         if residual {
             self.feed_explain(None, Some((tx, ns.0)))?;
         }

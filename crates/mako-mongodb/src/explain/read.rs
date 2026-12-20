@@ -324,6 +324,7 @@ impl Source {
         count: bool,
         plan: secondary_bounds::Plan,
     ) -> Result<Self> {
+        let counting = count;
         let fetch = !count || !query.count_secondary_exact(&plan, &index)?;
         let count = !fetch && plan.step_single();
         let filter = if fetch && !query.distinct_secondary_exact(&plan, &index)? {
@@ -332,7 +333,7 @@ impl Source {
             let mut residual = residual.secondary_residual(&plan)?;
             residual.simplify_explain_residual();
             residual.order_secondary_explain_filter(None);
-            residual.explain_ordered_filter()?
+            residual.explain_index_filter(&plan, counting)?
         } else {
             Document::new()
         };
@@ -450,6 +451,10 @@ impl Source {
 
     pub fn count_scan(&self) -> bool {
         matches!(&self.path, Path::Index(index) if index.count)
+    }
+
+    pub(crate) fn index_only(&self) -> bool {
+        matches!(&self.path,Path::Index(index) if !index.fetch && !index.materialize_key)
     }
 
     /// A pushed skip or limit can still use just the index entries, but

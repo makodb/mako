@@ -3,6 +3,11 @@
 use super::*;
 use std::collections::VecDeque;
 
+pub(super) enum LookupScan {
+    Identifier(Box<crate::index_scan::Scan>),
+    Clustered(Box<crate::clustered::scan::Range>),
+}
+
 const SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -180,6 +185,64 @@ impl Pipeline {
             None => value,
         };
         self.source_batch.push(value, self.source_materialized)
+    }
+
+    // A buffered source and a direct query share the same continuation,
+    // including work spent moving across disjoint identifier intervals.
+    pub(super) fn visit_source_rows(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        db: &str,
+        collection: &str,
+        mut consume: impl FnMut(&mut Self, &[u8], Document, Option<i64>) -> Result<bool>,
+    ) -> Result<bool> {
+        let reverse = self.source_order.reverse();
+        let mut read = self.lookup_scan.take();
+        if let Some(LookupScan::Identifier(scan)) = read.as_mut() {
+            use crate::index_scan::Step;
+            let before = scan.keys_examined;
+            let exhausted = loop {
+                match scan.work(tx, db, collection, reverse)? {
+                    Step::Eof => break true,
+                    Step::NeedTime => continue,
+                    Step::Advanced((key, record)) => {
+                        if let Some(doc) = tx.fetch_reference(&record)? {
+                            crate::explain::examined_document(false);
+                            if !consume(self, &key, doc, record.record_id())? {
+                                break false;
+                            }
+                        }
+                    }
+                }
+            };
+            crate::explain::examined_keys((scan.keys_examined - before) as i64);
+            self.lookup_scan = read;
+            return Ok(exhausted);
+        }
+        let after = self.after.clone();
+        let bounds = self.source_bounds.clone();
+        let mut branches = self.source_branches.take();
+        let mut crossed = false;
+        let result=tx.visit_records_after(
+            db,
+            collection,
+            after.as_deref(),
+            crate::storage::Scan{
+                order:self.source_order,
+                bounds:bounds.as_deref(),
+                branches:branches.as_mut(),
+            },
+            |key,doc,id|{
+                if matches!(read.as_ref(),Some(LookupScan::Clustered(range)) if range.past(key,reverse)){
+                    crossed=true;
+                    return Ok(false);
+                }
+                consume(self,key,doc,id)
+            },
+        );
+        self.lookup_scan = read;
+        self.source_branches = if self.source_done { None } else { branches };
+        Ok(result? || crossed)
     }
 
     pub(super) fn load_source(
@@ -398,7 +461,9 @@ impl Pipeline {
             return Ok(());
         }
         let point = match self.stages.first() {
-            Some(Stage::Match(query)) if self.source_end != 0 && !self.hinted => {
+            Some(Stage::Match(query))
+                if self.source_end != 0 && !self.hinted && self.lookup_scan.is_none() =>
+            {
                 query.point_id().cloned()
             }
             _ => None,
@@ -415,40 +480,26 @@ impl Pipeline {
             self.cutoff = None;
             return Ok(());
         }
-        let after = self.after.clone();
         let mut bytes = self.source_batch.charge(self.source_materialized);
-        let bounds = self.source_bounds.clone();
-        let mut branches = self.source_branches.take();
-        let result = tx.visit_records_after(
-            database,
-            collection,
-            after.as_deref(),
-            crate::storage::Scan {
-                order: self.source_order,
-                bounds: bounds.as_deref(),
-                branches: branches.as_mut(),
-            },
-            |key, document, record| {
-                if self.source_trial_work_limit.is_some() {
-                    self.source_trial_works += 1;
+        let exhausted =
+            self.visit_source_rows(tx, database, collection, |pipe, key, document, record| {
+                if pipe.source_trial_work_limit.is_some() {
+                    pipe.source_trial_works += 1;
                 }
                 let output =
-                    self.apply_range(self.collection_row(document, record)?, 0, self.source_end)?;
-                self.after = Some(key.to_vec());
+                    pipe.apply_range(pipe.collection_row(document, record)?, 0, pipe.source_end)?;
+                pipe.after = Some(key.to_vec());
                 if let Some(value) = output {
-                    bytes = bytes.saturating_add(self.push_source(value)?);
+                    bytes = bytes.saturating_add(pipe.push_source(value)?);
                 }
-                Ok(self.cutoff.is_none()
-                    && self
+                Ok(pipe.cutoff.is_none()
+                    && pipe
                         .source_trial_work_limit
-                        .is_none_or(|limit| self.source_trial_works < limit)
+                        .is_none_or(|limit| pipe.source_trial_works < limit)
                     && bytes <= SOURCE_BYTES
-                    && (self.source_batch_count == 0
-                        || self.source_batch.len() < self.source_batch_count))
-            },
-        );
-        self.source_branches = if self.source_done { None } else { branches };
-        let exhausted = result?;
+                    && (pipe.source_batch_count == 0
+                        || pipe.source_batch.len() < pipe.source_batch_count))
+            })?;
         if exhausted || self.cutoff.is_some() {
             self.close_source(self.source_end);
             // A source limit has finished loading its buffer. A later limit

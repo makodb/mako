@@ -206,20 +206,29 @@ impl Expression {
     }
 
     pub(crate) fn identifier_comparison(&self) -> Option<(i8, Bson)> {
+        self.index_comparison()
+            .and_then(|(path, code, value)| (path == ["_id"]).then_some((code, value)))
+    }
+
+    /// A comparison against a bound constant, including a $lookup variable
+    /// that has become constant for this execution of the foreign pipeline.
+    pub(crate) fn index_comparison(&self) -> Option<(&[bson::FieldName], i8, Bson)> {
         use comparison::Operator;
         let Self::Compare(operator, parts, _) = self else {
             return None;
         };
-        let (value, reversed) = match parts.as_ref() {
-            [Self::Field(path), Self::Constant(value)] if path.as_slice() == ["_id"] => {
-                (value, false)
-            }
-            [Self::Constant(value), Self::Field(path)] if path.as_slice() == ["_id"] => {
-                (value, true)
-            }
+        let (path, value, reversed) = match parts.as_ref() {
+            [Self::Field(path), Self::Constant(value)] => (path, value, false),
+            [Self::Constant(value), Self::Field(path)] => (path, value, true),
             _ => return None,
         };
-        if matches!(value.data(), Data::Array(_) | Data::Scalar(Bson::Undefined)) {
+        if path.is_empty()
+            || (path.name != "CURRENT" && path.name != "ROOT")
+            || matches!(
+                value.data(),
+                Data::Missing | Data::Array(_) | Data::Scalar(Bson::Undefined)
+            )
+        {
             return None;
         }
         let code = match operator {
@@ -235,7 +244,7 @@ impl Expression {
         let Ok(value) = value.materialize(crate::MAX_BSON_BYTES) else {
             return None;
         };
-        Some((if reversed { -code } else { code }, value))
+        Some((path, if reversed { -code } else { code }, value))
     }
 
     pub fn optimize(self) -> Result<Self> {

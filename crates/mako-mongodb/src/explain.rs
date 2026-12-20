@@ -381,9 +381,13 @@ pub(crate) fn examined_document(point: bool) {
 }
 
 pub(crate) fn examined_key() {
+    examined_keys(1);
+}
+
+pub(crate) fn examined_keys(n: i64) {
     COUNTERS.with(|slot| {
         if let Some(mut counters) = slot.get() {
-            counters.keys += 1;
+            counters.keys += n;
             slot.set(Some(counters));
         }
     });

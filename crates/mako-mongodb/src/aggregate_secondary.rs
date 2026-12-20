@@ -315,6 +315,7 @@ impl Secondary {
                 let Some((key, record)) = merge.next(tx, &self.index)? else {
                     return Ok(None);
                 };
+                crate::explain::examined_key();
                 if let Some(document) = tx.fetch_secondary_reference(&self.index, &key, &record)? {
                     let plan = &merge.branches().next().expect("nonempty merge").0.plan;
                     break (document, key, record.record_id(), plan);
@@ -322,13 +323,16 @@ impl Secondary {
             }
         } else {
             let scan = self.scan.as_mut().unwrap();
-            let Some((document, key, id)) =
-                crate::secondary_scan::next_entry(scan, &mut self.positions, tx, &self.index)?
-            else {
+            let before = scan.stats.keys;
+            let entry =
+                crate::secondary_scan::next_entry(scan, &mut self.positions, tx, &self.index)?;
+            crate::explain::examined_keys((scan.stats.keys - before) as i64);
+            let Some((document, key, id)) = entry else {
                 return Ok(None);
             };
             (document, key, id, &scan.plan)
         };
+        crate::explain::examined_document(false);
         let key = metadata
             .index_key
             .then(|| self.index.key_document(&document, &key, plan))
@@ -338,6 +342,115 @@ impl Secondary {
 }
 
 impl Pipeline {
+    /// An exact foreign count can consume index entries without fetching
+    /// their documents. The downstream $count still owns empty-input rules
+    /// and chooses the result's BSON number type.
+    pub(super) fn count_lookup_keys(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+    ) -> Result<Option<u64>> {
+        use crate::explain::read::{Source, Stats};
+        if self.source_end != 1
+            || self.source_done
+            || self.source_trial.is_some()
+            || self.source_branches.is_some()
+        {
+            return Ok(None);
+        }
+        let primary = self.lookup_access() == Some("_id_");
+        let [Stage::Match(query), Stage::Count { count, .. }, ..] = self.stages.as_mut_slice()
+        else {
+            return Ok(None);
+        };
+        let source = if let Some(secondary) = &self.secondary {
+            if secondary.has_trial() {
+                return Ok(None);
+            }
+            Source::secondary(query, secondary.index.clone(), true)?
+        } else if primary
+            && !tx.record_layout(ns.0, ns.1)?.1
+            && query.fast_point_id().is_none()
+            && query.canonical_point_id().is_none()
+        {
+            let Some(bounds) = query.identifier_bounds()? else {
+                return Ok(None);
+            };
+            Source::identifier(query, bounds, true)?
+        } else {
+            return Ok(None);
+        };
+        if !source.index_only() {
+            return Ok(None);
+        }
+        let mut stats = Stats::default();
+        source.visit(tx, ns, query, &mut stats, |_| Ok(true))?;
+        *count = stats.matched;
+        self.close_source(self.source_end);
+        Ok(Some(stats.keys))
+    }
+
+    // Clustered record scans read the interval between membership
+    // endpoints, stopping at the first record past the last match.
+    pub(super) fn prepare_lookup_scan(&mut self, clustered: bool) -> Result<()> {
+        let Some(Stage::Match(query)) = self.stages.first() else {
+            return Ok(());
+        };
+        if self.source_end == 0
+            || self.source_branches.is_some()
+            || self.source_sort.is_some()
+            || self.hinted
+            || self.secondary.is_some()
+            || self.source_trial.is_some()
+        {
+            return Ok(());
+        }
+        if !clustered {
+            if self.source_order.identifier() {
+                if let Some(bounds) = self
+                    .source_bounds
+                    .as_ref()
+                    .filter(|b| b.intervals.len() > 1)
+                {
+                    self.lookup_scan = Some(source::LookupScan::Identifier(Box::new(
+                        crate::index_scan::Scan::new(bounds.as_ref().clone()),
+                    )));
+                }
+            }
+            return Ok(());
+        }
+        let range = crate::clustered::scan::Range::from_parsed(&query.explain_document()?)?;
+        if range.bounded() {
+            let reverse = self.source_order.reverse();
+            self.source_order = ScanOrder::Identifier(reverse);
+            self.source_bounds = Some(Arc::new(range.seek(reverse)));
+            self.lookup_scan = Some(source::LookupScan::Clustered(Box::new(range)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn lookup_access(&self) -> Option<&str> {
+        if let Some(prefix) = &self.source_prefix {
+            return prefix.lookup_access();
+        }
+        if let Some(secondary) = &self.secondary {
+            return secondary.index.spec.get_str("name").ok();
+        }
+        if let Some(crate::distinct::seek::Cursor::Secondary { index, .. }) =
+            self.distinct.as_deref()
+        {
+            return index.spec.get_str("name").ok();
+        }
+        if self.index_for_stats([0; 12]).is_some()
+            || (self.source_end != 0
+                && !self.hinted
+                && matches!(self.stages.first(),Some(Stage::Match(q)) if q.point_id().is_some()))
+        {
+            return Some("_id_");
+        }
+        None
+    }
+
     pub(crate) fn index_for_stats(&self, identifier: [u8; 12]) -> Option<[u8; 12]> {
         if let Some(source) = &self.search {
             return source.index_id();

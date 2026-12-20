@@ -20,6 +20,19 @@ def execution(stage):
     # to the executing engine. Keep the physical group nodes and spills.
     groups = []
     output = {k: stage[k] for k in ("stage", "planNodeId", "nReturned")}
+    # The top physical join includes work from both inputs. A hash join
+    # also has a projection that supplies an empty array on a miss.
+    lookup = {}
+    if stage["stage"] in ("mkobj", "mkbson"):
+        join = stage["inputStage"]
+        if join["stage"] == "project":
+            join = join["inputStage"]
+        if join["stage"] in ("hash_lookup", "nlj") and join["planNodeId"] == stage["planNodeId"]:
+            fields = ("stage", "totalDocsExamined", "totalKeysExamined", "collectionScans",
+                      "collectionSeeks", "indexScans", "indexSeeks", "indexesUsed")
+            if join["stage"] == "hash_lookup":
+                fields += ("usedDisk", "spilledRecords", "spilledBytesApprox")
+            lookup["lookup"] = {k: join[k] for k in fields}
     while stage:
         assert isinstance(stage["stage"], str) and isinstance(stage["planNodeId"], int)
         assert stage["nReturned"] >= 0
@@ -29,7 +42,7 @@ def execution(stage):
             assert isinstance(stage["groupBySlots"], list)
             groups.append({k: stage[k] for k in ("planNodeId", "nReturned", "usedDisk", "spills", "spilledRecords")})
         stage = stage.get("inputStage")
-    return {**output, "groups": groups}
+    return {**output, "groups": groups, **lookup}
 
 
 def query(db, body, response, run):

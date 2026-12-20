@@ -10,6 +10,8 @@ use crate::{
 };
 use bson::{doc, Bson, Document, FieldName};
 
+#[path = "aggregate_lookup_explain.rs"]
+mod explain;
 #[path = "aggregate_lookup_foreign.rs"]
 mod foreign;
 #[path = "aggregate_lookup_plan.rs"]
@@ -20,6 +22,7 @@ mod stream;
 pub(super) struct Lookup {
     database: Option<String>,
     collection: String,
+    view_name: Option<String>,
     ordering: Option<crate::collation::Collation>,
     view_stages: usize,
     local: Option<Vec<FieldName>>,
@@ -42,6 +45,7 @@ pub(super) struct Lookup {
     unwind: Option<Box<super::unwind::Unwind>>,
     pending: Option<stream::Pending>,
     absorbed_match: Option<crate::query::Query>,
+    explain: Option<Box<explain::Metrics>>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -333,6 +337,7 @@ impl Lookup {
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
+            view_name: None,
             ordering: None,
             view_stages: 0,
             local,
@@ -355,6 +360,7 @@ impl Lookup {
             unwind: None,
             pending: None,
             absorbed_match: None,
+            explain: None,
         })
     }
 
@@ -445,7 +451,7 @@ impl Lookup {
                     }
                     *correlated |= dependencies.random;
                 }
-                self.collection = source;
+                self.view_name = Some(std::mem::replace(&mut self.collection, source));
                 self.pipeline = stages;
                 self.correlated = correlated;
                 self.cacheable =

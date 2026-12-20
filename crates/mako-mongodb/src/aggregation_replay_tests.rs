@@ -148,6 +148,10 @@ const EXPLAIN_FACETS: &str = "explain_facets.hex";
 const EXPLAIN_GRAPH_LOOKUP: &str = "explain_graph_lookup.hex";
 const EXPLAIN_UNION: &str = "explain_union.hex";
 const JOIN_PAGES: &str = "join_pages.hex";
+const EXPLAIN_LOOKUP: &str = "explain_lookup.hex";
+const EXPLAIN_EXPRESSION_INDEXES: &str = "explain_expression_indexes.hex";
+const EXPLAIN_NATIVE_LOOKUP: &str = "explain_native_lookup.hex";
+const LOOKUP_JOIN_RESULTS: &str = "lookup_join_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -181,6 +185,36 @@ fn native_execution(root: &Document) -> Bson {
     }
     let mut out = take(root, &["stage", "planNodeId", "nReturned"]);
     out.insert("groups", groups);
+    if matches!(root.get_str("stage"), Ok("mkobj" | "mkbson")) {
+        let mut join = root.get_document("inputStage").unwrap();
+        if join.get_str("stage") == Ok("project") {
+            join = join.get_document("inputStage").unwrap();
+        }
+        if matches!(join.get_str("stage"), Ok("nlj" | "hash_lookup"))
+            && join.get_i32("planNodeId") == root.get_i32("planNodeId")
+        {
+            let mut work = take(
+                join,
+                &[
+                    "stage",
+                    "totalDocsExamined",
+                    "totalKeysExamined",
+                    "collectionScans",
+                    "collectionSeeks",
+                    "indexScans",
+                    "indexSeeks",
+                    "indexesUsed",
+                ],
+            );
+            if join.get_str("stage") == Ok("hash_lookup") {
+                work.extend(take(
+                    join,
+                    &["usedDisk", "spilledRecords", "spilledBytesApprox"],
+                ));
+            }
+            out.insert("lookup", work);
+        }
+    }
     Bson::Document(out)
 }
 
@@ -1060,6 +1094,76 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn lookup_join_results_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), LOOKUP_JOIN_RESULTS, 648));
+}
+
+#[test]
+fn lookup_join_results_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            LOOKUP_JOIN_RESULTS,
+            648,
+        );
+    });
+}
+
+#[test]
+fn explain_native_lookup_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_NATIVE_LOOKUP, 3168));
+}
+
+#[test]
+fn explain_native_lookup_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_NATIVE_LOOKUP,
+            3168,
+        );
+    });
+}
+
+#[test]
+fn explain_expression_indexes_reference_in_memory() {
+    on_worker(|| {
+        replay(
+            Store::in_memory().unwrap(),
+            EXPLAIN_EXPRESSION_INDEXES,
+            2016,
+        )
+    });
+}
+
+#[test]
+fn explain_expression_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_EXPRESSION_INDEXES,
+            2016,
+        );
+    });
+}
+
+#[test]
+fn explain_lookup_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_LOOKUP, 4404));
+}
+
+#[test]
+fn explain_lookup_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_LOOKUP, 4404);
     });
 }
 

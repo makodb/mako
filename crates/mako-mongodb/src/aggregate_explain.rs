@@ -105,6 +105,16 @@ impl Pipeline {
         let started = Instant::now();
         let (db, name) = ns;
         let exists = tx.collection_scan_identity(db, name)?.is_some();
+        if self.source_prefix.as_ref().is_some_and(|p| p.native_nested) {
+            // A regular cursor buffers the joined prefix separately.
+            // Explain owns the complete plan and can stream its rows
+            // directly to the remaining stages.
+            let mut prefix = *self.source_prefix.take().unwrap();
+            prefix.stages.append(&mut self.stages);
+            prefix.native_nested = false;
+            prefix.native_query = false;
+            self = prefix;
+        }
         if self.search.is_some() || self.source_prefix.is_some() {
             return Err(Error::unsupported(
                 "explain for this aggregation source is not implemented",
@@ -125,6 +135,7 @@ impl Pipeline {
                     self.hint_diagnostic(Some(tx), attempted, db, name)
                 })
             })?;
+        self.extend_native_prefix(tx, db)?;
         let residual = request.nested || self.source_end < self.stages.len() || terminal.is_some();
         let filtered = choice.filtered;
         let clustered = tx.record_layout(db, name)?.1;
@@ -141,8 +152,8 @@ impl Pipeline {
         }
         let parsed = query.explain_secondary_parsed()?;
         let mut plan = self.explain_prefix(query, choice, exists, clustered, None)?;
-        if self.native_group_count != 0 && !matches!(plan.access, Access::Express { .. }) {
-            return self.explain_groups(
+        if self.native_stage_count != 0 && !matches!(plan.access, Access::Express { .. }) {
+            return self.explain_native(
                 tx,
                 ns,
                 request,
@@ -358,7 +369,7 @@ impl Pipeline {
         let mut sort_from_keys = false;
         if let Some(pattern) = sort.as_ref().and_then(|s| s.index_pattern()) {
             ordered = ordered || source.count_scan() || source.order_index(&query, pattern)?;
-            if !ordered && self.native_group_count != 0 && !matches!(access, Access::Express { .. })
+            if !ordered && self.native_stage_count != 0 && !matches!(access, Access::Express { .. })
             {
                 ordered = source.merge_order(&query, pattern)?;
                 sort_from_keys = !ordered && source.sort_from_keys(pattern);

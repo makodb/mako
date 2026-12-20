@@ -170,6 +170,10 @@ from explain_facets_cases import explain_facets_cases
 from explain_graph_lookup_cases import explain_graph_lookup_cases
 from explain_union_cases import explain_union_cases
 from join_pages_cases import join_pages_cases
+from explain_lookup_cases import explain_lookup_cases
+from explain_expression_indexes_cases import explain_expression_indexes_cases
+from explain_native_lookup_cases import explain_native_lookup_cases
+from lookup_join_results_cases import lookup_join_results_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -423,6 +427,10 @@ SUITES = {suite.__name__: suite for suite in (
     explain_graph_lookup_cases,
     explain_union_cases,
     join_pages_cases,
+    explain_lookup_cases,
+    explain_expression_indexes_cases,
+    explain_native_lookup_cases,
+    lookup_join_results_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

@@ -63,6 +63,7 @@ pub(crate) struct Tree<'borrow, 'worker> {
     read_only: bool,
     pattern: Option<crate::index_key::Pattern>,
     identifier_ordering: crate::collation::Collation,
+    clustered: bool,
 }
 
 const INVALID_INDEX: &str = "invalid ordered index";
@@ -166,6 +167,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             read_only,
             pattern: None,
             identifier_ordering: crate::collation::Collation::default(),
+            clustered: false,
         }
     }
 
@@ -177,6 +179,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     ) -> Result<Self> {
         let mut tree = Self::new(transaction, table, metadata.identifier, read_only);
         tree.identifier_ordering = metadata.ordering()?;
+        tree.clustered = metadata.clustered();
         Ok(tree)
     }
 
@@ -833,7 +836,9 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             reverse,
             true,
             |tree, key, entry, document| {
-                crate::explain::examined_key();
+                if !tree.clustered {
+                    crate::explain::examined_key();
+                }
                 if *skip != 0 {
                     *skip -= 1;
                     return Ok(true);

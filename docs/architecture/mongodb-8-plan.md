@@ -3166,6 +3166,85 @@ both ordinary and strict driver restart scenarios, 685 authorization
 checks, 15 authentication settings, 32 scripting checks and 31 TLS
 comparisons.
 
+## Foreign pipeline statistics and expression index bounds
+
+The classic [lookup stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/)
+now describes the foreign namespace, join fields, bindings, pipeline,
+coalesced unwind and any filter folded into the join. Execution counts
+foreign reads during plan selection and each subsequent pull. Reusing
+cached results adds no scan. Exact matches followed by a count can
+consume index keys alone. A plain join admits a preceding page limit
+or skip when that rewrite preserves the number of rows.
+
+A scalar ordered index can also constrain a field compared with a bound
+constant in `$expr`. This includes inverted comparisons and the
+per-row value supplied by a correlated lookup. The original expression
+remains available for the final match. Bounds account for missing
+fields in comparisons with null. The optimization avoids sparse and
+multikey indexes and requires matching collation. More work remains on
+compound comparisons, partial indexes, nested statistics, bounds for
+non-scalar values and the exact number of index seeks.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_lookup | 4,404 | `6c0ef6d507f358147e5487fb13ee37be3cc3c9c46df0934b22c7fa23c2014da7` |
+| explain_expression_indexes | 2,016 | `1f5d77a2af8a3f7f4ce20abb3930af0a2b5eb723a43c5ff509eb076ca917504c` |
+
+The incremental build with SHA-256
+`892ec584c0bf4d4b54a161104a6732efe62b19c674e1da97e3ed39167c287cc9`
+passed 37,435 live checks in 30 suites including Node.js. The in-memory
+adapter replayed 183,549 comparisons across 148 traces in 297 groups
+in 226.55 seconds.
+
+## Native equality joins
+
+An eligible [equality lookup](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/)
+can run inside a version 2 query plan alongside groups and other
+lookups. The plan identifies a missing foreign namespace, a hash
+join, a nested loop or an indexed loop. The logical stage shows the
+join fields, collection and selected index. The physical tree uses
+Mako slots and includes measured source and foreign work. A missing
+left namespace produces an EOF plan. With an existing left collection,
+a hash join reads the foreign input even if the left side returns no
+rows. Ordinary cursors still defer the snapshot across a zero-sized
+initial batch.
+
+The hash table stores one row per input document and indexes scalar
+keys under the active collation. It checks remaining document and
+array candidates with the full predicate and emits matches in input
+order. An indexed loop can seek separately for several local keys.
+Classic foreign scans count keys traversed between those points,
+including the first clustered record beyond a requested interval.
+The primary and secondary count paths can consume exact key matches
+without fetching rows.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_native_lookup | 3,168 | `3c8aef014b797dc448e91e270b4162fa3b1684959968c00e45e83e93e8aa9ff1` |
+| lookup_join_results | 648 | `7c262f9109fa86391dd8429932a013838d85df7e6ecb9945eaa7e68262d02dfd` |
+
+The result trace explicitly sorts the matched identifiers for
+multi-valued indexed probes and chained lookups. Two reference captures
+could return those keys in different orders. Other cases compare the
+unmodified order and all cursor batches. Remaining work includes
+multiple join cursors across catalog changes, combined multikey and
+collation eligibility, physical slot detail, memory pressure, spills
+and deeper view pipelines.
+
+The incremental build with SHA-256
+`9a0fd507fefda7842fc0fe365ed2034dab8a27a749322dbfd685d6539219980b`
+passed 27,138 live checks in 29 suites. In memory, 150 recorded
+traces comprising 187,365 comparisons passed in 311 groups in
+250.08 seconds.
+
+Tree `296ea3db7f81dc5aa511eb26f496b89fad09a414` passed formatting, strict
+Clippy and 858 native tests. The same snapshot produced binary SHA-256
+`abe83319d46cdd3cb10d9252ca92de4585393b2d78e709280852c4cb8d61090e`.
+It passed 231,568 comparisons in 199 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

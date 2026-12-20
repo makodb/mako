@@ -88,6 +88,7 @@ pub(crate) struct Pipeline {
     source_trial_work_limit: Option<usize>,
     source_trial_works: usize,
     lookup_trial_rows: Option<(source::SourceBatch, bool)>,
+    lookup_scan: Option<source::LookupScan>,
     secondary: Option<secondary::Secondary>,
     distinct: Option<Box<crate::distinct::seek::Cursor>>,
     secondary_hint: bool,
@@ -106,7 +107,7 @@ pub(crate) struct Pipeline {
     native_source_expressions: bool,
     // Eligibility before the point shortcut. A missing collection or
     // an explicit equality with a pushed projection may bypass it.
-    native_group_count: usize,
+    native_stage_count: usize,
     classic_group_input: Option<usize>,
     // For explain, count each row arriving at the next stage. This also
     // accounts for rows returned by a blocking stage or an unwind.
@@ -294,6 +295,27 @@ fn reorder(
                 index = index.saturating_sub(1);
                 continue;
             }
+        }
+        // A non-expanding join preserves cardinality. The cursor can
+        // consume skips and limits before reading any foreign collection.
+        if collection_source
+            && matches!(&stages[index],Stage::Lookup(l) if !l.unwinding())
+            && matches!(&stages[index + 1], Stage::Skip(_) | Stage::Limit(_))
+            && stages[..index].iter().all(|s| {
+                matches!(
+                    s,
+                    Stage::Match(_)
+                        | Stage::Skip(_)
+                        | Stage::Limit(_)
+                        | Stage::Transform(_)
+                        | Stage::Sort(_)
+                ) || matches!(s,Stage::Lookup(l) if !l.unwinding())
+            })
+        {
+            stages.swap(index, index + 1);
+            correlated.swap(index, index + 1);
+            index = index.saturating_sub(1);
+            continue;
         }
         if let (Stage::Unwind(unwind), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
             if (sort.top.is_none() || unwind.preserves())
@@ -1136,14 +1158,14 @@ impl Pipeline {
                 }
             }
         }
-        let mut native_group_count = 0;
+        let mut native_stage_count = 0;
         for stage in &stages[source_end..] {
             match stage {
-                Stage::Group(group) if !group.classic => native_group_count += 1,
+                Stage::Group(group) if !group.classic => native_stage_count += 1,
                 // The final projection ends the prefix. The count's
                 // internal group can still consume a preceding group.
-                Stage::Count { .. } if native_count || native_group_count != 0 => {
-                    native_group_count += 1;
+                Stage::Count { .. } if native_count || native_stage_count != 0 => {
+                    native_stage_count += 1;
                     break;
                 }
                 _ => break,
@@ -1320,6 +1342,7 @@ impl Pipeline {
             source_trial_work_limit: None,
             source_trial_works: 0,
             lookup_trial_rows: None,
+            lookup_scan: None,
             secondary: None,
             distinct: None,
             secondary_hint,
@@ -1335,7 +1358,7 @@ impl Pipeline {
             lookup_input_cache,
             group_replay,
             native_source_expressions: group_replay || native_count,
-            native_group_count,
+            native_stage_count,
             classic_group_input,
             explain_rows: None,
         };
@@ -1446,7 +1469,7 @@ impl Pipeline {
                     let (tx, _) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
                     })?;
-                    lookup.next_unwind(tx)?
+                    lookup.measured(|join| join.next_unwind(tx))?
                 }
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
@@ -1517,7 +1540,7 @@ impl Pipeline {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
                     })?;
-                    match lookup.apply(value, tx, database)? {
+                    match lookup.measured(|join| join.apply(value, tx, database))? {
                         Some(output) => value = output,
                         None => return Ok(None),
                     }
@@ -1920,34 +1943,15 @@ impl Pipeline {
             } else if generation.is_none() {
                 self.close_source(0);
             } else {
-                let after = self.after.clone();
-                let bounds = self.source_bounds.clone();
-                let mut branches = self.source_branches.take();
-                let result = tx.visit_records_after(
-                    database,
-                    collection,
-                    after.as_deref(),
-                    crate::storage::Scan {
-                        order: self.source_order,
-                        bounds: bounds.as_deref(),
-                        branches: branches.as_mut(),
-                    },
-                    |key, document, id| {
-                        let output = self.apply(self.collection_row(document, id)?, 0)?;
-                        self.after = Some(key.to_vec());
+                let exhausted =
+                    self.visit_source_rows(tx, database, collection, |pipe, key, document, id| {
+                        let output = pipe.apply(pipe.collection_row(document, id)?, 0)?;
+                        pipe.after = Some(key.to_vec());
                         if let Some(value) = output {
-                            self.emit(value, &mut batch)?;
+                            pipe.emit(value, &mut batch)?;
                         }
-                        if !self.query_plan {
-                            if let Some(cutoff) = self.cutoff {
-                                self.close_source(cutoff + 1);
-                            }
-                        }
-                        Ok(!batch.full() && self.pending.is_none() && self.cutoff.is_none())
-                    },
-                );
-                self.source_branches = if self.source_done { None } else { branches };
-                let exhausted = result?;
+                        Ok(!batch.full() && pipe.pending.is_none() && pipe.cutoff.is_none())
+                    })?;
                 // Do not ask for EOF after satisfying a batch. The reference
                 // keeps that cursor and its collection dependency until getMore.
                 if batch.full() || self.pending.is_some() {

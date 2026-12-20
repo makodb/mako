@@ -122,7 +122,9 @@
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
         "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open.",
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
-        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites."
+        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites.",
+        "Classic lookup explain measures selected foreign access, count scans, caching, bindings, coalesced unwind and absorbed matches. Nested statistics, partial index selection, complex cache lifetimes and exact work counters remain open.",
+        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -835,7 +837,21 @@
         "crates/mako-mongodb/tests/fixtures/explain_union.hex",
         "tests/mongodb/explain_union_cases.py",
         "crates/mako-mongodb/tests/fixtures/join_pages.hex",
-        "tests/mongodb/join_pages_cases.py"
+        "tests/mongodb/join_pages_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_lookup.hex",
+        "tests/mongodb/explain_lookup_cases.py",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup_table.rs",
+        "crates/mako-mongodb/src/aggregate_explain_join.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
+        "tests/mongodb/explain_native_lookup_cases.py",
+        "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
+        "tests/mongodb/lookup_join_results_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1690,7 +1706,8 @@
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
-        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit."
+        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1922,7 +1939,12 @@
         "tests/mongodb/explain_count_collations_cases.py",
         "crates/mako-mongodb/src/secondary_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
-        "tests/mongodb/explain_collation_bounds_cases.py"
+        "tests/mongodb/explain_collation_bounds_cases.py",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py"
       ]
     },
     "create": {
@@ -3496,7 +3518,24 @@
         "crates/mako-mongodb/tests/fixtures/explain_union.hex",
         "tests/mongodb/explain_union_cases.py",
         "crates/mako-mongodb/tests/fixtures/join_pages.hex",
-        "tests/mongodb/join_pages_cases.py"
+        "tests/mongodb/join_pages_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_explain.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_foreign.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_lookup.hex",
+        "tests/mongodb/explain_lookup_cases.py",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup_plan.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_table.rs",
+        "crates/mako-mongodb/src/aggregate_explain_join.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
+        "tests/mongodb/explain_native_lookup_cases.py",
+        "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
+        "tests/mongodb/lookup_join_results_cases.py"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -3525,7 +3564,10 @@
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
         "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
         "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
-        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites."
+        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites.",
+        "Classic lookup explain measures selected foreign access, count scans, caching, bindings, coalesced unwind and absorbed matches. Nested statistics, partial index selection, complex cache lifetimes and exact work counters remain open.",
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
+        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy."
       ]
     },
     "filemd5": {
@@ -3592,7 +3634,8 @@
         "Find and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
-        "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open."
+        "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4218,7 +4261,11 @@
         "tests/mongodb/explain_find_trials_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_find_sorts.hex",
         "tests/mongodb/explain_find_sorts_cases.py",
-        "tests/mongodb/explain_aggregate_sorts_cases.py"
+        "tests/mongodb/explain_aggregate_sorts_cases.py",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py"
       ]
     },
     "findAndModify": {
@@ -7484,7 +7531,8 @@
       "gaps": [
         "remaining expressions, command let variables and collation",
         "complete optimizer, index planning, BSON and error ordering audit",
-        "remaining indexed predicate plans and cursor concurrency"
+        "remaining indexed predicate plans and cursor concurrency",
+        "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison."
       ],
       "evidence": [
         "tests/mongodb/query_expression_cases.py",
@@ -7501,7 +7549,17 @@
         "tests/mongodb/find_error_plan_bounds_cases.py",
         "tests/mongodb/secondary_expression_trial_cases.py",
         "tests/mongodb/find_error_driver.mjs",
-        "tests/mongodb/find_error_observations_provenance.json"
+        "tests/mongodb/find_error_observations_provenance.json",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py"
       ]
     },
     "$geoIntersects": {
@@ -11841,7 +11899,19 @@
         "crates/mako-mongodb/src/explain/read.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
         "tests/mongodb/explain_group_trials_cases.py",
-        "tests/mongodb/text_explain_cases.py"
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_explain.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_foreign.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_plan.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_table.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/aggregate_explain_join.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
+        "tests/mongodb/explain_native_lookup_cases.py"
       ]
     },
     "$currentOp": {
@@ -12187,7 +12257,17 @@
         "crates/mako-mongodb/src/document_explain.rs",
         "crates/mako-mongodb/src/projection.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
-        "tests/mongodb/explain_point_projections_cases.py"
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_explain.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_foreign.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_plan.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_table.rs",
+        "crates/mako-mongodb/src/aggregate_explain_join.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
+        "tests/mongodb/explain_native_lookup_cases.py"
       ]
     },
     "$indexStats": {
@@ -12463,13 +12543,43 @@
         "crates/mako-mongodb/tests/fixtures/collation_view_reads.hex",
         "tests/mongodb/collation_view_reads_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_joins.hex",
-        "tests/mongodb/collation_joins_cases.py"
+        "tests/mongodb/collation_joins_cases.py",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregate_lookup_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_lookup.hex",
+        "tests/mongodb/explain_lookup_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_expression_indexes.hex",
+        "tests/mongodb/explain_expression_indexes_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup_table.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/aggregate_explain_slots.rs",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/aggregate_explain_join.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_native_lookup.hex",
+        "tests/mongodb/explain_native_lookup_cases.py",
+        "tests/mongodb/explain_groups_cases.py",
+        "crates/mako-mongodb/tests/fixtures/lookup_join_results.hex",
+        "tests/mongodb/lookup_join_results_cases.py"
       ],
       "gaps": [
         "Basic lookup has retained foreign snapshots, selected ordered/identifier scans and ordinary scans with foreign collection/index dependencies. Snapshot matching uses the ordinary matcher; hash-table execution, shared local-key matching, spilling and the physical storage threshold remain incomplete. Broader multikey/index-order/deadline audits, multiple-join extraction and outer selected-index retention after scan EOF remain open.",
         "Supported joined-subfield matches are absorbed after coalesced unwind without empty-result preservation or array-index output. Parsed matcher nodes preserve dependencies and cache placement. Broader optimizer, nested source lifetime, collation, resource/cancellation and alternate query-framework audits remain open.",
         "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
-        "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
         "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
         "Classic equality-key construction validates shared BSON sizes and planner diagnostics; basic versus classic key eligibility has initial coverage. Eligible basic joins still materialize local keys for matching. Exact threshold, depth, buffer, optimizer and resource boundaries remain incomplete.",
         "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented.",
@@ -12477,7 +12587,10 @@
         "Basic foreign sources missing at cursor preparation remain empty across later collection/index creation in the captured shapes. Existing collection/index dependency lifetimes, multiple joins and broader preparation/error-order interactions remain incomplete.",
         "Foreign unindexed unsorted scan trials have initial support. Full indexed/sorted/nested planning, cached-plan work growth and replanning, resource limits and lifecycle semantics remain unaudited.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Buffered lookup/unwind restores the foreign index inside getMore execution. Check further races with rebuilds, renames and foreign views."
+        "Buffered lookup/unwind restores the foreign index inside getMore execution. Check further races with rebuilds, renames and foreign views.",
+        "Classic lookup explain measures selected foreign access, count scans, caching, bindings, coalesced unwind and absorbed matches. Nested statistics, partial index selection, complex cache lifetimes and exact work counters remain open.",
+        "Native equality joins report foreign strategy, group and lookup order, returned rows, examined documents and keys, seeks and scans on selected paths. More work remains on mixed nested pipelines, foreign view planning, collation and multikey eligibility, candidate trials, slot details, interrupt handling and spill policy.",
+        "A bounded hash table indexes supported scalar values, preserving foreign order and checking candidates with the original matcher. Further tests should cover mixed numeric and recursive values, foreign index changes across chained joins, large key sets, memory accounting and spill behavior."
       ]
     },
     "$match": {

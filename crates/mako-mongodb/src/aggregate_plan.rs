@@ -162,6 +162,9 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
             if let Stage::GraphLookup(graph) = stage {
                 assigned.insert(graph.output_path()[0].clone());
             }
+            if let Stage::Lookup(join) = stage {
+                assigned.insert(join.output_path()[0].clone());
+            }
         }
         if matches!(
             stage,
@@ -225,10 +228,13 @@ fn stage_dependencies(stage: &mut Stage, dependencies: &mut Dependencies) -> boo
             unwind.dependencies(dependencies);
             false
         }
-        Stage::GeoNear(_) | Stage::Lookup(_) | Stage::LookupCache => {
+        Stage::Lookup(join) => {
+            join.dependencies(dependencies);
+            false
+        }
+        Stage::GeoNear(_) | Stage::LookupCache => {
             // A prefix cache must retain fields needed by later outer
             // bindings, including branches folded away for this row.
-            // Join dependency rewriting also requires the whole input.
             dependencies.whole = true;
             false
         }

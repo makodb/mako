@@ -262,7 +262,7 @@ impl Cursor {
         }
         residual.simplify_explain_residual();
         residual.order_secondary_explain_filter(bounded.then_some(indexed.as_slice()));
-        let filter = residual.explain_ordered_filter()?;
+        let filter = residual.explain_index_filter(&self.bounds, false)?;
         let skip_before_fetch = residual.match_all();
         let mut plan = if let Some(merge) = &self.merge {
             let mut stage = Stage::new(

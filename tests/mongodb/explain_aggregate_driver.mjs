@@ -156,6 +156,59 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(appended.stages[1].nReturned, 12);
             const stopped = await rows.aggregate([union, {$limit: 24}]).explain('executionStats');
             assert.deepEqual(stopped.stages[1].$unionWith.pipeline, []);
+            const correlated = {$lookup: {
+                from: 'events', let: {outer: '$k'}, as: 'matches',
+                pipeline: [{$match: {$expr: {$eq: ['$k', '$$outer']}}}],
+            }};
+            const indexed = await rows.aggregate([correlated]).explain('executionStats');
+            const foreign = indexed.stages[1];
+            assert.equal(foreign.nReturned, 24);
+            assert.equal(foreign.totalDocsExamined, 144);
+            assert.equal(foreign.totalKeysExamined, 144);
+            assert.equal(foreign.collectionScans, 0);
+            assert.deepEqual(foreign.indexesUsed, [name]);
+            const once = {$lookup: {from: 'events', pipeline: [{$limit: 4}], as: 'matches'}};
+            const cached = await rows.aggregate([once]).explain('executionStats');
+            assert.equal(cached.stages[1].totalDocsExamined, 4);
+            assert.equal(cached.stages[1].collectionScans, 1);
+            const selectedRows = await rows.aggregate([
+                correlated, {$project: {size: {$size: '$matches'}}},
+            ], {batchSize: 3}).toArray();
+            assert.equal(selectedRows.length, 24);
+            assert.ok(selectedRows.every(row => row.size === 6));
+            const equals = (from, localField = 'k') => ({
+                $lookup: {from, localField, foreignField: 'k', as: 'hits'},
+            });
+            for (const [target, allowDiskUse, strategy, docs, keys] of [
+                ['events', true, 'IndexedLoopJoin', 168, 144],
+                ['sink', true, 'HashJoin', 25, 0],
+                ['sink', false, 'NestedLoopJoin', 48, 0],
+                ['uncreated', true, 'NonExistentForeignCollection', 24, 0],
+            ]) {
+                const joined = await rows.aggregate([equals(target)], {allowDiskUse})
+                    .explain('executionStats');
+                const plan = joined.queryPlanner.winningPlan.queryPlan;
+                assert.equal(plan.stage, 'EQ_LOOKUP');
+                assert.equal(plan.strategy, strategy);
+                assert.equal(plan.foreignCollection, db.databaseName + '.' + target);
+                assert.equal(joined.executionStats.totalDocsExamined, docs);
+                assert.equal(joined.executionStats.totalKeysExamined, keys);
+                assert.equal(joined.executionStats.nReturned, 24);
+                const inner = joined.executionStats.executionStages.inputStage;
+                if (strategy === 'IndexedLoopJoin') {
+                    assert.equal(plan.indexName, name);
+                    assert.equal(inner.indexSeeks, 24);
+                    assert.deepEqual(inner.indexesUsed, [name]);
+                }
+                if (strategy === 'HashJoin') {
+                    assert.equal(inner.inputStage.stage, 'hash_lookup');
+                    assert.equal(inner.inputStage.collectionScans, 2);
+                }
+            }
+            const exactly = await rows.aggregate([equals('events'), {$limit: 7},
+                {$project: {ids: '$hits._id'}}], {batchSize: 2}).toArray();
+            assert.deepEqual(exactly.map(row => row.ids), Array.from({length: 7}, (_, i) =>
+                Array.from({length: 6}, (_, j) => Math.floor(i / 6) * 6 + j)));
             for (const [operator, direction, ids] of [
                 ['$first', 'forward', [0, 6, 12, 18]],
                 ['$last', 'backward', [23, 17, 11, 5]],

@@ -97,6 +97,7 @@ impl Pipeline {
                     "spilledDataStorageSize":sort.spilled_bytes});
                 }
                 Stage::Group(group) => group.describe_stats(desc),
+                Stage::Lookup(lookup) => lookup.describe_stats(desc),
                 Stage::Count { field, count } => {
                     *desc =
                         grouping::Grouping::describe_count(field, rows.as_ref().map(|_| *count));
@@ -293,6 +294,7 @@ impl Pipeline {
                 Document::new()
             }
             Stage::GraphLookup(graph)=>graph.describe()?,
+            Stage::Lookup(join)=>join.describe(request.verbosity!=Verbosity::QueryPlanner)?,
             Stage::Union(union)=>{
                 union.prepare_explain(unions.next())?;
                 Document::new()

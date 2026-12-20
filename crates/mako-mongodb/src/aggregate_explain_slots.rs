@@ -1,8 +1,11 @@
-//! Translate a Mako group plan into the version 2 explain envelope.
+//! Translate a native Mako query plan into the version 2 explain envelope.
 //! Logical node numbers are separate from the physical slots. The latter
 //! name Mako's input record, group key, accumulator states and result.
 use super::*;
 use std::fmt::Write;
+
+#[path = "aggregate_explain_join.rs"]
+mod join;
 
 pub(super) struct Rendered {
     pub(super) plan: Document,
@@ -51,10 +54,10 @@ fn scan_node(mut scan: Document, id: &mut i32) -> Document {
     node
 }
 
-pub(super) fn logical(plan: &Plan, groups: &mut [Group], implicit: bool) -> Document {
+pub(super) fn logical(plan: &Plan, nodes: &mut [Node], implicit: bool, missing: bool) -> Document {
     let mut id = 0;
     let mut node = scan_node(plan.render(None), &mut id);
-    if node.get_str("stage") == Ok("EOF") {
+    if missing {
         return node;
     }
     // A group consumes the scan fields directly when no intervening
@@ -73,10 +76,18 @@ pub(super) fn logical(plan: &Plan, groups: &mut [Group], implicit: bool) -> Docu
         };
         node = input;
     }
-    for group in groups {
+    for op in nodes {
         id += 1;
-        group.node = id;
-        node = doc! {"stage":"GROUP", "planNodeId":id,"inputStage":node};
+        op.node = id;
+        let mut parent = if matches!(op.op, Operator::Lookup(_)) {
+            let mut parent = doc! {"stage":"EQ_LOOKUP","planNodeId":id};
+            parent.extend(op.spec.clone());
+            parent
+        } else {
+            doc! {"stage":"GROUP","planNodeId":id}
+        };
+        parent.insert("inputStage", node);
+        node = parent;
     }
     node
 }
@@ -217,7 +228,7 @@ impl Slots {
         result
     }
 
-    fn group(&mut self, group: &Group, input: Document, residual: bool) -> Document {
+    fn group(&mut self, group: &Node, input: Document, residual: bool) -> Document {
         let id = group.node;
         let mut key_slots = Vec::new();
         let key = group.spec.get("_id").unwrap();
@@ -284,19 +295,24 @@ impl Slots {
 
 pub(super) fn render(
     logical: Document,
-    groups: &[Group],
+    nodes: &[Node],
     metrics: &Metrics,
     residual: bool,
 ) -> Rendered {
     let mut source = &logical;
-    while source.get_str("stage") == Ok("GROUP") {
+    while matches!(source.get_str("stage"), Ok("GROUP" | "EQ_LOOKUP")) {
         source = source.get_document("inputStage").unwrap();
     }
     let mut slots = Slots::default();
     let mut execution = slots.scan(source, metrics, &metrics.read);
-    if source.get_str("stage") != Ok("EOF") {
-        for group in groups {
-            execution = slots.group(group, execution, residual);
+    if nodes[0].node != 0 {
+        let mut totals = join::Totals::from_scan(source, &metrics.read);
+        for (i, node) in nodes.iter().enumerate() {
+            let materialize = residual || i + 1 < nodes.len();
+            execution = match node.op {
+                Operator::Lookup(_) => slots.join(node, execution, &mut totals, materialize),
+                _ => slots.group(node, execution, materialize),
+            };
         }
     } else {
         slots.allocate();
