@@ -159,6 +159,19 @@ then [invalidation](https://www.mongodb.com/docs/v8.0/reference/change-events/in
 Require closure. A drop's invalidate token fails with resumeAfter.
 With startAfter on a new stream, see the recreated collection.
 
+On an [expanded database watch](mongo80/stream_expanded.py), bind
+the named collection's immutable UUID from a full listCollections
+entry. Require this UUID on create, createIndexes, modify, dropIndexes
+and drop. Check index definitions and both sides of each visibility
+change. A second creation with the same name gets a fresh identity.
+With expansion false or omitted, only the two drop events survive
+this schedule. The database cursor remains live.
+
+The [8.0 create entry](https://www.mongodb.com/docs/v8.0/reference/change-events/create/)
+dates nsType to 8.0.5. The [driver type definition](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L122-L130)
+and its test use 8.1. For this family-wide 8.0 contract check the value
+collection if present. A patch-specific presence requirement stays open.
+
 The [transaction stream](mongo80/stream_transaction.py) interleaves
 an independent collection watch with two inserts in a transaction.
 The visible log stays unchanged between statements and after an abort.

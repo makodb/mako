@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from .predicate import equals, predicate
 from .query import fields, simple
-from .terms import Bag, Contains, Kind, Long, Number, fail, ok, require
+from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, fail, ok, require
 
 
 COMMANDS = {"create", "listCollections", "drop", "renameCollection", "collMod",
@@ -31,6 +31,8 @@ class Catalog:
     validator: dict | None = None
     action: str = "error"
     images: bool = False
+    generation: int = 0
+    identity: Ref | None = None
 
     def capture(self, cmd, rules):
         fields(cmd, [next(iter(cmd)), "changeStreamPreAndPostImages"])
@@ -136,10 +138,19 @@ class Catalog:
             visible = self.exists and cmd["filter"]["name"] == coll
             rows = [{"name": coll, "type": "collection"}] if visible else []
             if not cmd["nameOnly"]:
-                require(visible and self.images, "enabled image options on the named collection")
-                opts = Contains({"changeStreamPreAndPostImages": {"enabled": True}})
-                rows = [Contains({**rows[0], "options": opts, "info": Contains({"uuid": Kind.UUID})})]
-                rules.add("catalog.image_options")
+                require(visible, "describe a known collection")
+                rules.add("catalog.identity")
+                uid = self.identity
+                if uid is None:
+                    self.identity = Ref(f"collection_{db}_{coll}_{self.generation}")
+                    uid = Bind(self.identity.name, Kind.UUID, fresh=True)
+                opts = Kind.DOCUMENT
+                if self.images:
+                    opts = Contains({"changeStreamPreAndPostImages": {"enabled": True}})
+                    rules.add("catalog.image_options")
+                info = Contains({"uuid": uid, "readOnly": False})
+                rows = [Contains({**rows[0], "options": opts, "info": info,
+                                  "idIndex": Contains(primary()["_id_"])})]
             rules.add("catalog.collections")
             return ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": rows}))
         if name == "create":
@@ -171,6 +182,8 @@ class Catalog:
             self.validator = None
             self.action = "error"
             self.images = False
+            self.identity = None
+            self.generation += 1
             rules.add("catalog.drop" if name == "drop" else "catalog.drop_database")
             return ok()
         require(arg == coll, "wrong collection")

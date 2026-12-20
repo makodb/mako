@@ -89,7 +89,7 @@ class Stream:
     """A resume position denotes the next event, independent of the cursor id."""
 
     def __init__(self, name, lookup=False, *, scope="collection", database="contract",
-                 images=Images(), capture=False):
+                 images=Images(), capture=False, expanded=None):
         require(scope in ("collection", "database", "cluster"), "stream scope")
         self.model = Model("stream_" + name, "stream_" + name, database)
         self.scope = scope
@@ -101,6 +101,9 @@ class Stream:
         self.log = []
         self.lookup = lookup
         self.images = images
+        require(expanded is None or type(expanded) is bool and scope == "database",
+                "explicit event expansion on database watches")
+        self.expanded = expanded
         self.handle = None
         self.positions = {}
         self.invalidated = set()
@@ -140,6 +143,8 @@ class Stream:
 
     def _watch(self, options):
         stage = self.images.stage(self.lookup)
+        if self.expanded is not None:
+            stage["showExpandedEvents"] = self.expanded
         if self.scope == "cluster":
             stage["allChangesForCluster"] = True
         source = self.collection if self.scope == "collection" else 1
@@ -162,6 +167,8 @@ class Stream:
         rules = [*CURSOR, "aggregate.read", "aggregate.source"]
         if self.images != Images():
             rules.append("stream.images")
+        if self.expanded is not None:
+            rules.append("stream.expansion")
         rules.append("stream.watch" if self.scope == "collection" else "stream." + self.scope)
         self.index = len(self.log)
         if options:
@@ -200,6 +207,7 @@ class Stream:
         return token
 
     def next(self):
+        require(not self.expanded, "expanded watch uses catalog notices")
         req = self._request()
         require(self.index < len(self.log), "no pending change")
         entry = self.log[self.index]

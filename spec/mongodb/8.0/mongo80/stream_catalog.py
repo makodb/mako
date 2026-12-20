@@ -4,14 +4,8 @@ from .streams import CURSOR, WIRE, Stream, empty_batch
 from .terms import Bind, Contains, Kind, Long, Ref, Step, TimeFloor, fail, ok, require
 
 
-class CatalogStream(Stream):
-    def __init__(self, operation):
-        require(operation in ("drop", "rename", "dropDatabase"), "invalidating operation")
-        super().__init__(operation, scope="database" if operation == "dropDatabase" else "collection",
-                         database="catalog_watch_" + operation)
-        self.operation = operation
-
-    def _notice(self, name, rule, **details):
+class CatalogWatch(Stream):
+    def _notice(self, name, rule, *, absent=(), **details):
         terminal = name == "invalidate"
         req = self._request()
         if terminal:
@@ -22,7 +16,7 @@ class CatalogStream(Stream):
         lower = TimeFloor(self.clock) if self.clock else Kind.LOGICAL_TIME
         row = Contains({"operationType": name, "_id": Bind(token.name, Kind.TOKEN, fresh=True),
                         "clusterTime": Bind(time.name, lower), "wallTime": Kind.WALL_TIME, **details},
-                       ("documentKey", "updateDescription", "fullDocument", "lsid", "txnNumber"))
+                       ("documentKey", "updateDescription", "fullDocument", "lsid", "txnNumber", *absent))
         cursor = Contains({"id": Long(0) if terminal else self.handle, "ns": self.ns, "nextBatch": [row],
                            "postBatchResumeToken": Kind.TOKEN})
         self.model.steps.append(Step((*CURSOR, "stream.await", rule), req, ok(cursor=cursor),
@@ -33,6 +27,14 @@ class CatalogStream(Stream):
             self.positions[token] = self.index
             self.invalidated.add(token)
         return token
+
+
+class CatalogStream(CatalogWatch):
+    def __init__(self, operation):
+        require(operation in ("drop", "rename", "dropDatabase"), "invalidating operation")
+        super().__init__(operation, scope="database" if operation == "dropDatabase" else "collection",
+                         database="catalog_watch_" + operation)
+        self.operation = operation
 
     def invalidate(self):
         require(self.handle is not None and self.index == len(self.log), "drain earlier events first")

@@ -7,13 +7,37 @@ import sources
 from mongo80.stream_catalog import CatalogStream
 from mongo80.stream_transaction import TransactionStream
 from mongo80.streams import Change, Images, Stream, event
-from mongo80.terms import (Bind, CollectionOf, Contains, IfPresent, Kind, Long, Millis, NamespaceIn,
+from mongo80.terms import (Binary, Bind, CollectionOf, Contains, IfPresent, Kind, Long, Millis, NamespaceIn,
                            OneOf, Ref, Timestamp, Unsupported, Violation, check, resolve)
 import run
 import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_expanded_events_use_the_collection_lifetime_and_previous_options(self):
+        def notices(mode):
+            plan = run.selected("streams", "stream_expanded_" + str(mode))[-1]
+            return [s.expect.fields["cursor"].fields["nextBatch"][0] for s in plan.steps if s.pending]
+
+        for mode in (False, None):
+            ordinary = notices(mode)
+            self.assertEqual([n.fields["operationType"] for n in ordinary], ["drop", "drop"])
+            self.assertTrue(all("collectionUUID" in n.absent for n in ordinary))
+        rows = [n.fields for n in notices(True)]
+        self.assertEqual([n["operationType"] for n in rows], [
+            "create", "createIndexes", "modify", "modify", "dropIndexes", "drop", "create", "drop"])
+        first = rows[0]["collectionUUID"]
+        last = rows[-1]["collectionUUID"]
+        self.assertNotEqual(first, last)
+        self.assertEqual([n["collectionUUID"] for n in rows], [first] * 6 + [last] * 2)
+        with self.assertRaises(Violation):
+            check(last, Binary(b"a" * 16, 4), {last.name: Binary(b"b" * 16, 4)})
+        for row, old in zip(rows[2:4], (False, True)):
+            state = row["stateBeforeChange"].fields["indexOptions"]
+            check(state, {"hidden": old}, {})
+            with self.assertRaises(Violation):
+                check(state, {"hidden": not old}, {})
+
     def test_driver_image_examples_each_select_their_own_mode_and_outcome(self):
         plans = {p.name: p for p in run.selected("streams", None) if p.name.startswith("driver-stream_image_")}
         indexed = {row["history"] for row in sources.rows("examples") if

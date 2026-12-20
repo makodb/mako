@@ -262,6 +262,13 @@ generated histories. All 133 offline checks passed. Each target passed
 37 stream histories with 479 steps. There are 312 mandatory rules and
 113 published tests with selected assertions audited.
 
+Spec `45504b55e400099a` adds expanded catalog events and collection
+identity across index changes and recreation. All 134 offline checks
+passed. The complete memory run passed 243 histories with 2,147 mandatory
+steps. Durable Mako passed 245 with 2,155 steps. Independent 8.0.38
+validation passed 245 with 2,155 steps. Each run returned 3 for the
+open `api.required` source review. There are 320 mandatory rules.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
