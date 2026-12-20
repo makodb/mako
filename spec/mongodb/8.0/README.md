@@ -70,6 +70,7 @@ changes before committing. No command generates expected outcomes from a run.
 ```sh
 scripts/mongodb_container.sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --command update
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
@@ -78,6 +79,22 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
 For Rust formatting, Clippy and the production server build use `native`.
 The [tools](../../../tests/mongodb/contract/) keep the source extractor,
 model checks and target adapters separate.
+
+### Reading field coverage
+
+The [field ledger](mongo80/fields.py) distinguishes a command's main
+argument, request fields, result rows and unresolved entries. It uses
+the manual syntax to resolve nested shapes. For example, [update](https://www.mongodb.com/docs/v8.0/reference/command/update/)
+places `sort` inside each member of `updates`. The ledger records
+`updates[].sort`. An occurrence means an input supplied that path.
+This includes required fields and counts repeated array members. The
+offline gate checks supported type labels on positive requests. A single
+occurrence cannot establish defaults, limits, invalid forms or effects.
+
+`coverage --details` includes the complete field ledger, links from
+operator pages to rules and occurrences of known C parser keys. Some
+pages lack field tables. Some operators have multiple roles. A cited page
+can supply context without every operator on it having a witness.
 
 ## Checking a target
 

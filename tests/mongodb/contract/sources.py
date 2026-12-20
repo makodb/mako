@@ -112,6 +112,16 @@ def field_tables(page):
             continue
         indent = header[1]
         rows = {}
+        types = {}
+        def next_column(start):
+            for cell in lines[start+1:start+7]:
+                if cell.startswith(indent + "* - "):
+                    break
+                if cell.startswith(indent + "  - "):
+                    return cell.strip()[2:].strip().strip("\x60").lower()
+            return ""
+
+        has_types = next_column(i) == "type"
         for j in range(i + 1, len(lines)):
             line = lines[j]
             if line.strip() and not line.startswith(indent):
@@ -124,7 +134,11 @@ def field_tables(page):
             cell = re.sub(r"^:[\w-]+:", "", cell.lstrip("| ")).strip('\x60" ')
             token = re.fullmatch(r"([\w.$-]+)(?: <[^>]+>)?", cell)
             rows[str(j + 1)] = token[1] if token else None
-        tables.append({"line": i + 1, "rows": rows})
+            if has_types:
+                label = next_column(j)
+                if re.fullmatch(r"[a-z][a-z0-9, -]{0,39}", label):
+                    types[str(j + 1)] = label
+        tables.append({"line": i + 1, "rows": rows, **({"types": types} if types else {})})
     return tables
 
 
@@ -250,6 +264,7 @@ def summary():
         "indexNames": sum(bool(c["index"]) for c in commands),
         "removed": [c["command"] for c in commands if c["removed"]],
         "fieldTableRows": len(fields),
+        "fieldTypeLabels": sum(len(t.get("types", {})) for c in commands for t in c["tables"]),
         "unclassifiedCells": fields.count(None),
         "operatorPages": len(operators),
         "operatorDeclarations": sum(len(op["declarations"]) for op in operators),

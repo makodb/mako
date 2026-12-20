@@ -63,8 +63,8 @@ def execute(target, plans, deployment, report, adapter):
 
 
 def run(args):
-    plans = contract.compile_plans(args.suite)
     version = contract.contract_id()
+    plans = contract.compile_plans(args.suite)
     if args.case:
         plans = [h for h in plans if h.name == args.case]
     if not plans:

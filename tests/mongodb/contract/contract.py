@@ -3,6 +3,7 @@
 import ast
 from collections import Counter
 from dataclasses import fields, is_dataclass
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80.client import histories as client_histories
 from mongo80.terms import Bind, Ref
+import ledger
 
 
 def contract_id():
@@ -137,32 +139,48 @@ def isolated():
                 raise ValueError(f"external input or dynamic code in {path.name}")
 
 
-def compile_plans(suite="wire"):
+@cache
+def _suites():
     sources.verify_inventory()
     isolated()
     rules = rulebook()
     plans = histories()
     storage = list(storage_histories())
     validate(plans + storage, rules)
+    ledger.options(plans + storage)
     clients = list(client_histories())
     validate(clients, rules, "client")
     return {"wire": plans, "storage": storage, "client": clients,
-            "all": plans + clients + storage}[suite]
+            "all": plans + clients + storage}
 
 
-def coverage(details=False):
+def compile_plans(suite="wire"):
+    # Reuse immutable inputs only within this invocation. The runner checks
+    # the contract fingerprint again before publishing a verdict.
+    return _suites()[suite]
+
+
+def coverage(details=False, command=None):
     plans = compile_plans("all")
+    field_stats, entries = ledger.options(plans, command)
+    if command is not None:
+        return entries
+    operators = ledger.operator_sources(rulebook())
     steps = [step for plan in plans for step in plan.steps]
     usage = Counter(step.command for step in steps if "api" not in step.request)
     apis = sorted({step.request["api"] for step in steps if "api" in step.request})
     ids = Counter(key for step in steps for key in step.rules)
     commands = [row for row in sources.rows("commands") if not row["removed"]]
-    result = {"specSHA256": contract_id(), "inventory": sources.summary(),
+    result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
+              "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "generated": {"histories": len(plans), "steps": len(steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
+        result["fields"] = entries
+        result["operatorSources"] = operators
+        result["driverOptionOccurrences"] = ledger.driver_options(plans)
         result["witnessesByRule"] = dict(sorted(ids.items()))
         result["commandsWithoutHistory"] = sorted(row["command"] for row in commands
                                                    if row["command"] not in usage)
