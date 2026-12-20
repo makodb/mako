@@ -30,6 +30,15 @@ class Catalog:
     indexes: dict = field(default_factory=primary)
     validator: dict | None = None
     action: str = "error"
+    images: bool = False
+
+    def capture(self, cmd, rules):
+        fields(cmd, [next(iter(cmd)), "changeStreamPreAndPostImages"])
+        options = cmd["changeStreamPreAndPostImages"]
+        fields(options, ["enabled"])
+        require(type(options["enabled"]) is bool, "boolean image setting")
+        self.images = options["enabled"]
+        rules.add("catalog.images")
 
     def configure(self, request, rules):
         require(request.get("validationLevel", "strict") == "strict", "strict validators only")
@@ -123,19 +132,26 @@ class Catalog:
         if name == "listCollections":
             fields(cmd, [name, "filter", "nameOnly"])
             fields(cmd["filter"], ["name"])
-            require(arg == 1 and cmd["nameOnly"] is True, "filtered collection listing")
+            require(arg == 1 and type(cmd["nameOnly"]) is bool, "filtered collection listing")
             visible = self.exists and cmd["filter"]["name"] == coll
             rows = [{"name": coll, "type": "collection"}] if visible else []
+            if not cmd["nameOnly"]:
+                require(visible and self.images, "enabled image options on the named collection")
+                opts = Contains({"changeStreamPreAndPostImages": {"enabled": True}})
+                rows = [Contains({**rows[0], "options": opts, "info": Contains({"uuid": Kind.UUID})})]
+                rules.add("catalog.image_options")
             rules.add("catalog.collections")
             return ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": rows}))
         if name == "create":
-            fields(cmd, [name], ["validator", "validationLevel", "validationAction"])
+            fields(cmd, [name], ["validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages"])
             require(arg == coll, "wrong name")
             if self.exists:
-                require(len(cmd) == 1 and self.validator is None, "repeat identical create only")
+                require(len(cmd) == 1 and self.validator is None and not self.images, "repeat identical create only")
             self.exists = True
             rules.add("catalog.create")
-            if len(cmd) > 1:
+            if "changeStreamPreAndPostImages" in cmd:
+                self.capture(cmd, rules)
+            elif len(cmd) > 1:
                 self.configure(cmd, rules)
             return ok()
         require(self.exists, "operation requires an existing collection")
@@ -154,6 +170,7 @@ class Catalog:
             self.indexes = primary()
             self.validator = None
             self.action = "error"
+            self.images = False
             rules.add("catalog.drop" if name == "drop" else "catalog.drop_database")
             return ok()
         require(arg == coll, "wrong collection")
@@ -178,6 +195,9 @@ class Catalog:
             rules.add("catalog.drop_index")
             return ok()
         if name == "collMod":
+            if "changeStreamPreAndPostImages" in cmd:
+                self.capture(cmd, rules)
+                return ok()
             if "index" not in cmd:
                 fields(cmd, [name], ["validator", "validationAction", "validationLevel"])
                 require(len(cmd) > 1, "expected validation options")

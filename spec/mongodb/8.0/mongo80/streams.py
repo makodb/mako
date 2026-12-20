@@ -19,13 +19,36 @@ class Change:
     after: dict | None
     namespace: dict | None = None
     transaction: tuple[Ref, Long] | None = None
+    captured: bool = False
 
 
-def event(change, namespace, token, time, lookup=False, current=None):
+@dataclass(frozen=True)
+class Images:
+    before: str | None = None
+    after: str | None = None
+
+    def stage(self, lookup):
+        require(self.before in (None, "off", "whenAvailable", "required")
+                and self.after in (None, "default", "whenAvailable", "required")
+                and not (self.after and lookup), "image selection")
+        options = {}
+        if self.before:
+            options["fullDocumentBeforeChange"] = self.before
+        if self.after or lookup:
+            options["fullDocument"] = self.after or "updateLookup"
+        return options
+
+
+def event(change, namespace, token, time, lookup=False, current=None, images=Images()):
     """Check exact user data and delta fields, leaving other event metadata open."""
     body = {"_id": token, "ns": Contains(namespace), "documentKey": {"_id": change.key},
             "clusterTime": time, "wallTime": Kind.WALL_TIME}
-    absent = ("collectionUUID", "fullDocumentBeforeChange")
+    absent = ("collectionUUID",)
+    if change.operation != "insert" and images.before in ("whenAvailable", "required"):
+        require(change.captured or images.before == "whenAvailable", "missing required pre-image")
+        body["fullDocumentBeforeChange"] = change.before if change.captured else None
+    else:
+        absent = (*absent, "fullDocumentBeforeChange")
     if change.transaction:
         owner, number = change.transaction
         body.update(lsid=Contains({"id": owner}), txnNumber=number)
@@ -47,6 +70,9 @@ def event(change, namespace, token, time, lookup=False, current=None):
     fields = {**body, "operationType": op, "updateDescription": delta}
     if lookup:
         fields["fullDocument"] = deepcopy(current)
+    elif images.after in ("whenAvailable", "required"):
+        require(change.captured or images.after == "whenAvailable", "missing required post-image")
+        fields["fullDocument"] = change.after if change.captured else None
     else:
         absent = (*absent, "fullDocument")
     return OneOf((Contains(fields, absent), full))
@@ -62,7 +88,8 @@ def empty_batch(request):
 class Stream:
     """A resume position denotes the next event, independent of the cursor id."""
 
-    def __init__(self, name, lookup=False, *, scope="collection", database="contract"):
+    def __init__(self, name, lookup=False, *, scope="collection", database="contract",
+                 images=Images(), capture=False):
         require(scope in ("collection", "database", "cluster"), "stream scope")
         self.model = Model("stream_" + name, "stream_" + name, database)
         self.scope = scope
@@ -73,6 +100,7 @@ class Stream:
         self.ns = self.model.database + "." + self.collection
         self.log = []
         self.lookup = lookup
+        self.images = images
         self.handle = None
         self.positions = {}
         self.invalidated = set()
@@ -82,6 +110,8 @@ class Stream:
         self.serial = 0
         self.clock = None
         # Establish a real namespace before the initial watch.
+        if capture:
+            self.model.issue({"create": self.collection, "changeStreamPreAndPostImages": {"enabled": True}})
         majority(self.model, {"insert": self.collection, "documents": [{"_id": 0}]})
 
     def write(self, operation, key, value=None):
@@ -106,10 +136,10 @@ class Stream:
         majority(self.model, cmd)
         after = deepcopy(self.model.state.data.get(key))
         if before != after:
-            self.log.append(Change(operation, key, before, after))
+            self.log.append(Change(operation, key, before, after, captured=self.model.state.catalog.images))
 
     def _watch(self, options):
-        stage = {"fullDocument": "updateLookup"} if self.lookup else {}
+        stage = self.images.stage(self.lookup)
         if self.scope == "cluster":
             stage["allChangesForCluster"] = True
         source = self.collection if self.scope == "collection" else 1
@@ -130,6 +160,8 @@ class Stream:
     def open(self, **options):
         require(self.handle is None and len(options) <= 1, "one starting point on a new stream")
         rules = [*CURSOR, "aggregate.read", "aggregate.source"]
+        if self.images != Images():
+            rules.append("stream.images")
         rules.append("stream.watch" if self.scope == "collection" else "stream." + self.scope)
         self.index = len(self.log)
         if options:
@@ -174,6 +206,10 @@ class Stream:
         rules = [*CURSOR, "stream.await", "stream.data", "stream." + entry.operation]
         if entry.transaction:
             rules.append("stream.transaction")
+        if self.images.before in ("whenAvailable", "required") and entry.operation != "insert":
+            rules.append("stream.before")
+        if self.images.after in ("whenAvailable", "required") and entry.operation == "update":
+            rules.append("stream.after")
         if self.lookup and entry.operation == "update":
             rules.append("stream.lookup")
         if self.index in self.tokens:
@@ -189,7 +225,7 @@ class Stream:
             expected_time = Bind(time.name, TimeFloor(self.clock) if self.clock else Kind.LOGICAL_TIME)
         self.clock = time
         row = event(entry, entry.namespace or self.namespace, expected_id, expected_time,
-                    self.lookup, self.model.state.data.get(entry.key))
+                    self.lookup, self.model.state.data.get(entry.key), self.images)
         cursor = Contains({"id": self.handle, "ns": self.ns, "nextBatch": [row],
                            "postBatchResumeToken": Kind.TOKEN})
         self.model.steps.append(Step(tuple(rules), req, ok(cursor=cursor), pending=empty_batch(req)))

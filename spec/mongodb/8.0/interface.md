@@ -100,6 +100,18 @@ complete form. For updateLookup on a delta, evaluate the document against
 the majority state at lookup, including null after deletion. These cases
 use top-level scalar changes without sharding or concurrent writers.
 
+An [image watch](mongo80/stream_images.py) records the collection's
+capture setting at each write. When enabled, inspect the setting in
+listCollections. A subsequent collMod cannot provide a missing image
+retroactively. Under [whenAvailable](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/)
+require the exact point-in-time image or explicit null on an applicable
+change. Inserts have no pre-image. Deletes have no post-image. A
+replacement always provides its new value. Schedule two updates, a
+replacement and a deletion before reading the first event. A required
+pre-image missing at delete time fails delivery. Account for the
+cursor during cleanup, allowing the error itself to close it. These
+short histories exclude expiration and truncation of retained history.
+
 A [resume position](https://www.mongodb.com/docs/v8.0/changeStreams/#resume-a-change-stream)
 is local to this history and pipeline. Treat token bodies as opaque
 documents. Both resumeAfter and startAfter skip the named event. An

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import contract
 from mongo80.stream_catalog import CatalogStream
 from mongo80.stream_transaction import TransactionStream
-from mongo80.streams import Change, Stream, event
+from mongo80.streams import Change, Images, Stream, event
 from mongo80.terms import (Bind, CollectionOf, Contains, IfPresent, Kind, Long, Millis, NamespaceIn,
                            OneOf, Ref, Timestamp, Unsupported, Violation, check, resolve)
 import run
@@ -176,6 +176,46 @@ class StreamTests(unittest.TestCase):
                      "clusterTime": Timestamp(2**32 + 1), "wallTime": Millis(123)}
         self.change = Change("update", 1, {"_id": 1, "v": 4, "tag": "old"}, {"_id": 1, "v": 5})
         self.delta = {"updatedFields": {"v": 5}, "removedFields": ["tag"], "truncatedArrays": []}
+
+    def test_point_in_time_images_are_neither_later_values_nor_omitted_fields(self):
+        row = {**self.meta, "operationType": "update", "updateDescription": self.delta}
+        for captured in (False, True):
+            change = replace(self.change, captured=captured)
+            later = {"_id": 1, "v": 10}
+            images = Images("whenAvailable", "whenAvailable")
+            expected = event(change, self.ns, Kind.TOKEN, Kind.LOGICAL_TIME, False, later, images)
+            before = change.before if captured else None
+            after = change.after if captured else None
+            valid = {**row, "fullDocument": after, "fullDocumentBeforeChange": before}
+            check(expected, valid, {})
+            for key in ("fullDocument", "fullDocumentBeforeChange"):
+                for bad in ({k: v for k, v in valid.items() if k != key}, {**valid, key: later}):
+                    with self.assertRaises(Violation):
+                        check(expected, bad, {})
+        with self.assertRaises(Unsupported):
+            Images(after="required").stage(True)
+
+    def test_pre_image_capture_uses_the_setting_at_each_write(self):
+        plan = run.selected("streams", "stream_images_toggle")[-1]
+        rows = [s.expect.fields["cursor"].fields["nextBatch"][0] for s in plan.steps if s.pending]
+        first, second, removed = rows
+        self.assertIsNone(first.choices[0].fields["fullDocumentBeforeChange"])
+        self.assertEqual(second.choices[0].fields["fullDocumentBeforeChange"]["v"], 4)
+        self.assertEqual(second.choices[0].fields["fullDocument"]["v"], 6)
+        self.assertIsNone(removed.fields["fullDocumentBeforeChange"])
+
+    def test_required_image_fails_and_cursor_is_accounted_for(self):
+        plan = run.selected("streams", "stream_images_missing")[-1]
+        error = next(s for s in plan.steps if "stream.missing_image" in s.rules)
+        with self.assertRaises(Violation):
+            check(error.expect, {"ok": 1}, {})
+        cleanup = next(s for s in plan.steps if "stream.cleanup" in s.rules)
+        env = {error.request["getMore"].name: Long(11)}
+        for killed, lost in ((True, True), (False, False)):
+            with self.assertRaises(Violation):
+                check(cleanup.expect, {"ok": 1, "cursorsAlive": [], "cursorsUnknown": [],
+                                       "cursorsKilled": [Long(11)] if killed else [],
+                                       "cursorsNotFound": [Long(11)] if lost else []}, env)
 
     def test_exact_delta_or_complete_replacement(self):
         pattern = event(self.change, self.ns, Bind("id", Kind.TOKEN), Kind.LOGICAL_TIME)

@@ -252,6 +252,11 @@ metadata and resumption within a single commit. All 129 offline checks
 passed. Each target passed 22 stream histories with 289 steps. There are
 301 mandatory rules.
 
+Spec `0f5d6fc52d546514` adds write-time image capture, collection
+settings, delivery after later writes and a required pre-image failure.
+All 132 offline checks passed. Each target passed 27 stream histories
+with 369 steps. There are 308 mandatory rules and 94 witnessed options.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
