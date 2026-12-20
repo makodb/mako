@@ -50,6 +50,7 @@ class Kind(Enum):
     NONNEGATIVE = "nonnegative integer"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
+    UUID = "16-byte BSON UUID"
     DOCUMENT = "document"
     UNIT_DOUBLE = "double bounded by zero and one"
 
@@ -60,6 +61,8 @@ class Kind(Enum):
             return type(value) is str and len(value) > 0
         if self is Kind.OBJECT_ID:
             return type(value) is ObjectId and len(value.data) == 12
+        if self is Kind.UUID:
+            return type(value) is Binary and value.subtype == 4 and len(value.data) == 16
         if self is Kind.DOCUMENT:
             return type(value) is dict
         if self is Kind.LIVE_CURSOR:
@@ -74,6 +77,7 @@ class Kind(Enum):
 class Bind:
     name: str
     kind: Kind
+    fresh: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +129,8 @@ def _match(pattern, value, env, path):
         if pattern.name in env:
             raise Violation(f"{path} handle already bound {pattern.name}")
         _match(pattern.kind, value, env, path)
+        if pattern.fresh and value in env.values():
+            raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
     if type(pattern) is Kind:

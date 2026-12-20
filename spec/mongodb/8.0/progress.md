@@ -127,6 +127,10 @@ configuration and member status. Each target passed its separate setup
 history. All 76 offline checks passed, including rejection of a foreign
 host, a malformed election reply and a failed setup.
 
+Three session histories cover start, refresh, end, kill, mismatched
+continuations and selective termination. The setup and session cases
+passed 39 steps independently on each target. All 80 offline checks passed.
+
 Open work includes replicated concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 

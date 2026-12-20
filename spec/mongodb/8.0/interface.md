@@ -52,6 +52,25 @@ primary with the declared set, host list and session timeout before
 checking the configuration and [PRIMARY state](https://www.mongodb.com/docs/v8.0/reference/replica-states/).
 Only the complete setup permits further histories in this profile.
 
+## Session ownership
+
+Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)
+only on the configured replica set. The [session model](mongo80/sessions.py)
+tracks active and killed identifiers and a partial map from each live
+cursor to its session or to the absence of one. Starting a session binds a
+fresh 16-byte BSON UUID. Refresh and end take arrays of these identifiers.
+No passage of wall-clock time or immediate cleanup of expired sessions is
+assumed. Missing identifiers have no effect on the document data.
+
+For [getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/)
+the requested session must equal the original session, including absence.
+After a mismatch, request cleanup without assuming the cursor survived.
+[Killing a session](https://www.mongodb.com/docs/v8.0/reference/command/killSessions/)
+closes its associated cursors. Another session can finish its own cursor.
+A subsequent use of the killed identifier cannot revive a closed cursor.
+The histories exclude ownership under authentication, prepared transactions
+and clock-driven expiration.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
