@@ -4790,6 +4790,34 @@ The tagged-voter release with digest prefix `41e17c000252c0da` passed
 2,295,810 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 12:09 UTC on 2026-12-20.
 
+## One-millisecond metadata reads under load
+
+A release run observed MongoDB 8.0.38 timing out on a one-millisecond
+`buildInfo` call while Mako completed it. The live comparison now checks
+each endpoint against the exact bytes of either its ordinary success
+for the same command and database or the complete code 50 timeout. It
+keeps the original observations. Only the integer value 1 on these
+metadata requests to `admin` and `test` qualifies. Other deadlines, types
+and databases retain the previous comparison. The focused suite passed
+1,611 live checks. A negative test with an altered timeout code failed
+as required.
+
+The logical-time release with digest prefix `ace85b3a6a7e84fe` passed
+2,295,848 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 12:35 UTC on 2026-12-20. After the one-millisecond
+reference timeout, the rerun reused 235 completed groups and repeated
+the sequential phase against the original binary and assertions.
+
+Tree `1df302df87c2b421c093d158bb7837fbb2f1030c` passed formatting, strict
+Clippy and 1010 native tests. The same snapshot produced binary SHA-256
+`cd39e76b3804de0be20a9e885c2feac21afeb0473aae9d6a81123f9347e5ad91`.
+It passed 406,965 comparisons in 366 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The binary also passed 1,020 single-member, 279 three-member and 588
+config-shard router comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

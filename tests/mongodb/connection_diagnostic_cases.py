@@ -89,12 +89,33 @@ def normalize(encoded, reference):
 def observe(rows, reference): pass
 
 
+def validated_replies(rows, reference):
+    # A one-millisecond read can time out on either endpoint under load.
+    # Accept only an exact match to the corresponding no-deadline result
+    # or the complete MaxTimeMSExpired response. Keep the raw observations.
+    baseline = {tuple(r['case'][:2]): bytes.fromhex(r['reply']) for r in rows
+                if r['case'][2:] == ['metadata', '{}']}
+    expired = BSON.encode({'ok': 0.0, 'errmsg': 'operation exceeded time limit',
+                           'code': 50, 'codeName': 'MaxTimeMSExpired'})
+    for row in rows:
+        case = row['case']
+        reply = bytes.fromhex(row['reply'])
+        if len(case) == 4 and case[1] in ('admin', 'test') and case[2] == 'maxTimeMS':
+            deadline = BSON(bytes.fromhex(row['command'])).decode()['maxTimeMS']
+            if type(deadline) in (int, Int64) and deadline == 1:
+                ordinary = baseline[tuple(case[:2])]
+                assert BSON(ordinary).decode()['ok'] == 1
+                assert reply in (ordinary, expired), (case, reply.hex())
+                reply = ordinary
+        yield normalize(reply, reference)
+
+
 def connection_diagnostics(addresses, client):
     cases = list(requests()); expected = None
     for address in reversed(addresses):
         rows = [{'case':label,'command':command.hex(),'reply':wire_command(address,command).hex()} for label,command in cases]
         observe(rows, expected is None)
-        actual = [normalize(bytes.fromhex(row['reply']),expected is None) for row in rows]
+        actual = list(validated_replies(rows, expected is None))
         if expected is not None:
             differences = [(i,cases[i][0],actual[i],expected[i]) for i in range(len(cases)) if actual[i]!=expected[i]]
             assert not differences,differences[:20]

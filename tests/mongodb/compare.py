@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 
+from connection_diagnostic_cases import connection_diagnostics
 from live_comparisons import compare, node_driver, shared_node_drivers, worker_count
 from integration import (PARTITIONS, independent_suites, aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
                          coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
@@ -328,6 +329,7 @@ def node_write_reply(addresses, client):
 
 
 SUITES = {suite.__name__: suite for suite in (
+    connection_diagnostics,
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
     collection_stats, database_hash_cases, data_size, documents_source_cases,
     collection_stats_lifecycle, collection_stats_phases, database_stats,
