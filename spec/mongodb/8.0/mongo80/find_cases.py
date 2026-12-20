@@ -30,6 +30,18 @@ def histories():
     read_all(m)
     yield m.finish()
 
+    m = base("paged")
+    m.issue({"insert": m.collection, "documents": [
+        {"_id": 6, "v": 20}, {"_id": 7, "v": 50}, {"_id": 8, "v": 30}]})
+    cursor = m.issue({**read, "sort": {"v": 1, "_id": 1}, "hint": {"v": 1},
+                      "min": {"v": 20}, "max": {"v": 50}, "batchSize": 2})
+    cursor = m.issue({"getMore": cursor, "collection": m.collection, "batchSize": 2})
+    m.issue({"getMore": cursor, "collection": m.collection, "batchSize": 2})
+    cursor = m.issue({**read, "sort": {"_id": -1}, "hint": "_id_", "min": {"_id": 2},
+                      "max": {"_id": 8}, "filter": {"v": {"$gte": 30}}, "skip": 1, "batchSize": 2})
+    m.issue({"getMore": cursor, "collection": m.collection, "batchSize": 2})
+    yield m.finish()
+
     m = base("keys")
     m.issue({**read, "hint": "by_v", "returnKey": False})
     m.issue({**read, "hint": {"v": 1}, "min": {"v": 20}, "max": {"v": 50}, "returnKey": True})

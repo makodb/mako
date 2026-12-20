@@ -28,6 +28,12 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(empty, [{}] * 5)
         self.assertEqual(primary, [{"_id": i} for i in range(1, 6)])
 
+    def test_duplicate_boundaries_and_reverse_scan_continue_over_batches(self):
+        plan = next(p for p in find_cases.histories() if p.name == "options_paged")
+        pages = [s.expect.fields["cursor"].fields for s in plan.steps if "cursor" in s.expect.fields]
+        self.assertEqual([[d["_id"] for d in page.get("firstBatch", page.get("nextBatch"))]
+                          for page in pages], [[2, 6], [3, 8], [4], [5, 4], [3]])
+
     def test_opaque_unique_record_identity_persists_across_order_changes(self):
         first, subset, disabled, plain = batches("records")
         self.assertEqual(disabled, plain)
