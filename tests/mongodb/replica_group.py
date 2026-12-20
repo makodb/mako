@@ -13,6 +13,7 @@ import time
 from bson import Binary, BSON
 from pymongo import MongoClient, ReadPreference
 from pymongo.errors import AutoReconnect, OperationFailure
+from pymongo.read_preferences import Secondary
 
 from integration import client, process, wait_ready
 from retry_writes import send
@@ -251,12 +252,42 @@ def manual_elections(group):
     return checks
 
 
+def tags(group):
+    primary = group.primary()
+    address = group.hosts[primary]
+    config = send(address, {"replSetGetConfig": 1, "$db": "admin"})["config"]
+    for index, member in enumerate(config["members"]):
+        tags = {"dc": "east" if index == primary else "west", "rack": str(index)}
+        if index != primary:
+            tags["region"] = "cold"
+        member["tags"] = tags
+    config["version"] += 1
+    config["settings"]["getLastErrorModes"] = {
+        "dcPair": {"dc": 2}, "allRacks": {"rack": 3}, "impossible": {"dc": 3}, "remote": {"region": 1}}
+    result = send(address, {"replSetReconfig": config, "$db": "admin"})
+    assert result["ok"], result
+    for i, host in enumerate(group.hosts):
+        expected = config["members"][i]["tags"]
+        poll(lambda: send(host, {"hello": 1, "$db": "admin"}).get("tags") == expected)
+    with group.connect() as conn:
+        for i in group.children:
+            if i != primary:
+                preference = Secondary(tag_sets=[{"rack": str(i)}])
+                actual = conn.admin.command("hello", read_preference=preference)
+                assert actual["me"] == group.hosts[i] and actual["secondary"]
+    return [concern(group, primary, w, code) for w, code in [
+        ("dcPair", None), ("allRacks", None), ("remote", None), ("impossible", 100),
+        ({"dc": 2}, None), ({"dc": 3}, 100), ({"region": 1}, None), ({"missing": 1}, 4)]]
+
+
 def minority(group):
     leader = group.primary()
     address = group.hosts[leader]
     offline = [i for i in group.children if i != leader]
-    for i in offline:
-        group.kill(i)
+    group.kill(offline[0])
+    partial = [concern(group, leader, 'dcPair'), concern(group, leader, 'allRacks', 64),
+               concern(group, leader, {'rack': 3}, 64)]
+    group.kill(offline[1])
     poll(lambda: not send(address, {"hello": 1, "$db": "admin"})["isWritablePrimary"])
     denied = send(address, {"insert": "rows", "documents": [{"_id": 2}], "$db": "group"})
     assert denied["code"] == 10107, denied
@@ -268,7 +299,7 @@ def minority(group):
     # A rejected write must not become visible when the group is healthy.
     ack = concern(group, elected, 3)
     group.visible("rows", [{"_id": 1, "n": 1}])
-    return [denied["code"], ack]
+    return partial + [denied["code"], ack]
 
 
 def run(group, script):
@@ -319,6 +350,7 @@ def run(group, script):
         checks.append(concern(group, current, 3))
         checks.append(list(conn.group.rows.find()))
     checks += manual_elections(group)
+    checks += tags(group)
     checks += minority(group)
     return checks
 

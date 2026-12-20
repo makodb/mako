@@ -25,28 +25,40 @@ impl Member {
             })
     }
 
-    fn satisfies(&self, pattern: &Document) -> Result<bool> {
-        let tags = self
+    fn satisfies(&self, pattern: &Document, included: impl Fn(usize) -> bool) -> Result<bool> {
+        let voters = self
             .config
             .get_array("members")
-            .ok()
-            .and_then(|m| m.first()?.as_document()?.get_document("tags").ok())
-            .ok_or_else(invalid_state)?;
+            .map_err(|_| invalid_state())?;
         let mut satisfied = true;
         for (key, count) in pattern {
-            if !tags.contains_key(key) {
+            let mut known = false;
+            let mut values = std::collections::BTreeSet::new();
+            for (index, voter) in voters.iter().enumerate() {
+                let tags = voter
+                    .as_document()
+                    .and_then(|d| d.get_document("tags").ok())
+                    .ok_or_else(invalid_state)?;
+                if let Some(value) = tags.get(key).and_then(Bson::as_str) {
+                    known = true;
+                    if included(index) {
+                        values.insert(value);
+                    }
+                }
+            }
+            if !known {
                 return Err(Error::new(
                     4,
                     "NoSuchKey",
                     format!("No replica set tag key {key} in config"),
                 ));
             }
-            satisfied &= count.as_i32().is_some_and(|n| n <= 1);
+            satisfied &= count.as_i32().is_some_and(|n| n <= values.len() as i32);
         }
         Ok(satisfied)
     }
 
-    pub(super) fn check_write(&self, w: &Bson) -> Result<()> {
+    fn check_write<'a>(&'a self, w: &'a Bson) -> Result<Option<&'a Document>> {
         let mode = match w {
             Bson::Int32(n) if *n > 1 => {
                 let voters = self
@@ -57,12 +69,12 @@ impl Member {
                 if *n as usize > voters {
                     return Err(insufficient("Not enough data-bearing nodes"));
                 }
-                return Ok(());
+                return Ok(None);
             }
-            Bson::Int32(_) => return Ok(()),
+            Bson::Int32(_) => return Ok(None),
             Bson::Document(pattern) => {
-                if self.satisfies(pattern)? {
-                    return Ok(());
+                if self.satisfies(pattern, |_| true)? {
+                    return Ok(Some(pattern));
                 }
                 let parts = pattern
                     .iter()
@@ -70,10 +82,11 @@ impl Member {
                     .collect::<Vec<_>>();
                 format!("{{{}}}", parts.join(", "))
             }
-            Bson::String(name) if name == "majority" => return Ok(()),
+            Bson::String(name) if name == "majority" => return Ok(None),
             Bson::String(name) => {
-                if self.satisfies(self.pattern(name)?)? {
-                    return Ok(());
+                let pattern = self.pattern(name)?;
+                if self.satisfies(pattern, |_| true)? {
+                    return Ok(Some(pattern));
                 }
                 format!(r#""{name}""#)
             }
@@ -121,7 +134,7 @@ impl Node {
             Bson::String(name) if matches!(name.as_str(), "majority" | "votingMembers") => (),
             Bson::String(name) => {
                 let primary = self.concern_config()?;
-                if !primary.satisfies(primary.pattern(name)?)? {
+                if !primary.satisfies(primary.pattern(name)?, |_| true)? {
                     return Err(quorum_error("Commit quorum cannot be satisfied with the current replica set configuration"));
                 }
             }
@@ -140,17 +153,19 @@ impl Node {
         member: &Member,
         concern: &Document,
     ) -> Result<()> {
-        member.check_write(&concern["w"])?;
+        let pattern = member.check_write(&concern["w"])?;
         let Some(group) = store.group() else {
             return Ok(());
         };
-        let Ok(required) = concern.get_i32("w") else {
-            return Ok(());
-        };
-        if required <= (self.voters() / 2 + 1) as i32 {
+        let required = concern.get_i32("w").unwrap_or_default();
+        if let Some(pattern) = pattern {
+            if member.satisfies(pattern, |i| i == self.local_index())? {
+                return Ok(());
+            }
+        } else if required <= (self.voters() / 2 + 1) as i32 {
             return Ok(());
         }
-        // A numeric w above majority must wait for additional durable peers.
+        // Named or numeric concerns may require additional durable peers.
         // Keep the request's own position across unrelated concurrent writes.
         let target = POSITION
             .get()
@@ -178,7 +193,14 @@ impl Node {
                 ));
             }
             let peers = group.peers(remaining.min(Duration::from_millis(200)))?;
-            if peers.iter().filter(|p| p.applied.index >= target).count() + 1 >= required as usize {
+            let applied = peers.iter().filter(|p| p.applied.index >= target);
+            let ready = match pattern {
+                Some(pattern) => member.satisfies(pattern, |i| {
+                    i == self.local_index() || applied.clone().any(|p| usize::from(p.node) == i)
+                })?,
+                None => applied.count() + 1 >= required as usize,
+            };
+            if ready {
                 return Ok(());
             }
             std::thread::sleep(remaining.min(Duration::from_millis(20)));

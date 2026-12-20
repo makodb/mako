@@ -4489,6 +4489,21 @@ Build `19a3cc1a` passed strict Clippy, 66 three-voter and 1,007
 single-voter comparisons. The native election test checks that a
 deferred voter stays out of the race until it is eligible again.
 
+## Selecting tagged voters and acknowledging writes
+
+Tag validation considers the whole configuration, including keys
+absent on the primary. Numeric, named and ad hoc write concerns count
+distinct values on voters that reached the request's applied position.
+The three-member test uses PyMongo to target each secondary by rack.
+It checks a mode satisfiable only by a secondary, impossible tag
+patterns and timeouts after losing a voter.
+
+Build `dc4bcf04` passed 77 group and 1,007 single-member comparisons,
+19 focused native tests and strict Clippy. The Raft host passed 24
+tests and the in-memory run replayed 239,466 checks in 185 traces in
+6 minutes 34 seconds. Delayed replicas and concurrent changes to tag
+membership remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

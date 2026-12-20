@@ -331,11 +331,17 @@ impl Node {
                 "new and old configurations differ in replica set ID",
             ));
         }
-        let settings = settings(
-            input,
-            id,
-            member.get_document("tags").expect("normalized member"),
-        )?;
+        let mut known_tags = Document::new();
+        for voter in &voters {
+            for key in voter
+                .get_document("tags")
+                .expect("normalized member")
+                .keys()
+            {
+                known_tags.insert(key.clone(), true);
+            }
+        }
+        let settings = settings(input, id, &known_tags)?;
         let journal = boolean(
             input,
             "ReplSetConfig",
