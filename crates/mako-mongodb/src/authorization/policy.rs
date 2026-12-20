@@ -150,11 +150,13 @@ impl Access {
             "killOp" => self.cluster("killop"),
             "isdbgrid" if crate::router::active() => true,
             "listShards" | "listshards" => self.cluster("listShards"),
-            "enableSharding" | "enablesharding" => {
-                self.cluster("enableSharding") || self.database(coll, "enableSharding")
-            }
+            "enableSharding" | "enablesharding" => self.database(coll, "enableSharding"),
             "getDatabaseVersion" => self.database(coll, name),
-            "split" | "mergeChunks" | "mergeAllChunksOnShard" | "clearJumboFlag"
+            "split"
+            | "mergeChunks"
+            | "mergeAllChunksOnShard"
+            | "clearJumboFlag"
+            | "configureCollectionBalancing"
                 if crate::router::active() =>
             {
                 let action = if name == "clearJumboFlag" {
@@ -165,7 +167,7 @@ impl Access {
                 coll.split_once('.')
                     .is_some_and(|(db, c)| self.requirement(db, c, action))
             }
-            "shardCollection" | "shardcollection" => coll
+            "shardCollection" | "shardcollection" | "balancerCollectionStatus" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "enableSharding")),
             "refineCollectionShardKey" => coll
@@ -176,12 +178,18 @@ impl Access {
                 |(db, c)| self.requirement(db, c, name),
             ),
             "balancerStatus" => self.ns("config", "settings", "find"),
-            "addShardToZone" | "removeShardFromZone" => self.ns("config", "shards", "update"),
-            "updateZoneKeyRange" => {
-                self.ns("config", "tags", "update") && self.ns("config", "tags", "remove")
+            "addShardToZone" | "removeShardFromZone" => {
+                self.cluster("enableSharding")
+                    || (self.ns("config", "shards", "update")
+                        && (name == "addShardToZone" || self.ns("config", "tags", "find")))
             }
-            "balancerCollectionStatus" => self.ns("config", "collections", "find"),
-            "configureCollectionBalancing" => self.ns("config", "collections", "update"),
+            "updateZoneKeyRange" => {
+                self.cluster("enableSharding")
+                    || (self.ns("config", "shards", "find")
+                        && ["find", "update", "remove"]
+                            .iter()
+                            .all(|action| self.ns("config", "tags", action)))
+            }
             "setAllowMigrations" | "moveChunk" | "movechunk" | "moveRange" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "moveChunk")),

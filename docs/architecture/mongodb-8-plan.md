@@ -4863,6 +4863,27 @@ The three-voter replication release with digest prefix `093b440fa83af64b` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 13:31 UTC on 2026-12-20.
 
+## Router privileges
+
+The [privilege actions](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/)
+for managing a zone allow a cluster grant or the corresponding grants on
+catalog collections. Removing a zone from a shard requires reading tags
+when using the catalog grants. Updating a range requires reading shards,
+reading tags and updating and removing tags. Checking collection status
+requires enableSharding on the target. Configuring balancing requires
+splitChunk. Ordinary catalog access cannot bypass storage protections.
+
+The router suite starts a disposable authenticated mongod and mongos
+with a private keyfile, then checks the same accounts against Mako on
+loopback. The build with digest prefix `5231c549` passed strict Clippy,
+12 native authorization tests and 1,645 router comparisons including
+650 authorization checks. Changes to grants while requests are running
+and remote shard authentication need further validation.
+
+The embedded router release with digest prefix `826f581f2460b979` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 14:01 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

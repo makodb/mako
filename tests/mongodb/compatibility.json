@@ -98,10 +98,12 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
-        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and role checks need broader coverage."
+        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and changes to privileges during execution need broader coverage."
       ]
     },
     "aggregate": {
@@ -1170,7 +1172,9 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard persists chunk size, auto-merging, migration and defragmentation settings. Progress details, chunk size estimates, migration admission, alternate owners and cancellation during work need validation."
@@ -1194,7 +1198,9 @@
         "crates/mako-mongodb/src/storage/routing/zone.rs",
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The primary config shard schedules zone splits, history-aware auto-merges and local defragmentation, with snapshot validation and backup-lock checks. Cross-shard redistribution, exact phase timing, scheduling windows and round counters remain open."
@@ -1218,7 +1224,9 @@
         "crates/mako-mongodb/src/storage/routing/zone.rs",
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The primary config shard schedules zone splits, history-aware auto-merges and local defragmentation, with snapshot validation and backup-lock checks. Cross-shard redistribution, exact phase timing, scheduling windows and round counters remain open."
@@ -1242,7 +1250,9 @@
         "crates/mako-mongodb/src/storage/routing/zone.rs",
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The primary config shard schedules zone splits, history-aware auto-merges and local defragmentation, with snapshot validation and backup-lock checks. Cross-shard redistribution, exact phase timing, scheduling windows and round counters remain open."
@@ -1499,7 +1509,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The single-shard router checks database and target names. Copying data, coordinating a switch, cleanup and failover need additional data shards."
@@ -1548,7 +1560,9 @@
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
@@ -2019,7 +2033,9 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard persists chunk size, auto-merging, migration and defragmentation settings. Progress details, chunk size estimates, migration admission, alternate owners and cancellation during work need validation."
@@ -4116,7 +4132,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard supports automatic and explicit primary assignment with database versions. Moving a primary requires another data shard. Cross-shard migration, metadata propagation and broader validation remain open."
@@ -5576,7 +5594,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -5717,7 +5737,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Database UUID, timestamp, version and primary are checked on the config shard. Cache propagation, nonlocal shards and privileges remain open."
@@ -5826,7 +5848,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -5850,7 +5874,9 @@
         "crates/mako-mongodb/src/router/chunk.rs",
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded router reads the initial chunk version, epoch, creation time and complete bounds. Remote cache refresh, independent shard versions and topology changes remain open.",
@@ -6898,7 +6924,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The separate mongos listener discovers the local config server and data shard. It reads the authoritative catalog directly. External membership, cache invalidation across routers, privileges and option precedence remain open."
@@ -7032,7 +7060,9 @@
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Chunk merging checks the history and transaction windows, ownership and a batch limit. Distributed merging, external operators, failover during migration and additional time limits need validation."
@@ -7050,7 +7080,9 @@
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -7066,7 +7098,9 @@
         "crates/mako-mongodb/tests/fixtures/router_commands.hex",
         "crates/mako-mongodb/src/router/placement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_moves.py"
+        "tests/mongodb/router_moves.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The config shard validates placement, shard keys, range requests and concerns when the existing owner is the destination. Transfer, range deletion, recipient durability, distributed locks, majority retries and timeline behavior remain open."
@@ -7081,7 +7115,9 @@
         "crates/mako-mongodb/tests/fixtures/router_commands.hex",
         "crates/mako-mongodb/src/router/placement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_moves.py"
+        "tests/mongodb/router_moves.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The router parses the target and rejects a move until a second shard exists. Cross-shard copying, concurrent writes, cancellation, recovery and cleanup remain open."
@@ -7099,7 +7135,9 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard supports automatic and explicit primary assignment with database versions. Moving a primary requires another data shard. Cross-shard migration, metadata propagation and broader validation remain open."
@@ -7114,7 +7152,9 @@
         "crates/mako-mongodb/tests/fixtures/router_commands.hex",
         "crates/mako-mongodb/src/router/placement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_moves.py"
+        "tests/mongodb/router_moves.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The config shard validates placement, shard keys, range requests and concerns when the existing owner is the destination. Transfer, range deletion, recipient durability, distributed locks, majority retries and timeline behavior remain open."
@@ -7330,7 +7370,9 @@
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded router advances the newest chunk version while validating index eligibility. Refinement extends ranges and preserves ownership. Multi-shard coordination, writes during DDL, index selection diagnostics, time-series and zone edge cases remain open."
@@ -7472,7 +7514,9 @@
         "crates/mako-mongodb/tests/fixtures/router_commands.hex",
         "crates/mako-mongodb/src/router/placement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_moves.py"
+        "tests/mongodb/router_moves.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The router resolves the config shard by host or id and requires the dedicated-config transition. Removing external shards, enforcing constraints during draining, zone reassignment and metadata cleanup remain open."
@@ -7491,10 +7535,12 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
-        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and role checks need broader coverage."
+        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and changes to privileges during execution need broader coverage."
       ]
     },
     "renameCollection": {
@@ -8135,7 +8181,9 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard persists chunk size, auto-merging, migration and defragmentation settings. Progress details, chunk size estimates, migration admission, alternate owners and cancellation during work need validation."
@@ -8323,7 +8371,9 @@
         "crates/mako-mongodb/src/storage/routing/zone.rs",
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The embedded config shard persists range, compound, hashed and time-series placement, including initial ranges for empty zoned collections. Multiple shards, online index changes, cross-router retries, presplitting distribution and validation precedence need work."
@@ -8388,7 +8438,9 @@
         "crates/mako-mongodb/src/storage/routing/chunks.rs",
         "crates/mako-mongodb/src/storage/routing/refine.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_chunks.py"
+        "tests/mongodb/router_chunks.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
         "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
@@ -9057,10 +9109,12 @@
         "crates/mako-mongodb/src/storage/routing/balancing.rs",
         "crates/mako-mongodb/src/storage/routing/round.rs",
         "crates/mako-mongodb/src/router/tests.rs",
-        "tests/mongodb/router_zones.py"
+        "tests/mongodb/router_zones.py",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/router_security.py"
       ],
       "gaps": [
-        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and role checks need broader coverage."
+        "The embedded config shard persists membership and ranges, checks overlaps and preserves active zones. Multiple owners, concurrent migrations, combination with resharding, time-series boundaries and changes to privileges during execution need broader coverage."
       ]
     },
     "usersInfo": {

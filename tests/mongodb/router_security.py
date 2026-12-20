@@ -1,0 +1,94 @@
+"""Authenticated mongos and router checks with isolated users and roles."""
+import secrets
+
+from pymongo import MongoClient
+from pymongo.errors import OperationFailure
+
+from retry_writes import send
+
+
+def run(anonymous, address):
+    password = secrets.token_urlsafe(24)
+    initial = send(address, {"createUser": "manager", "pwd": password, "roles": ["root"], "$db": "admin"})
+    assert initial["ok"] and not initial.get("writeConcernError"), initial.get("code")
+    checks = []
+
+    def connect(user):
+        return MongoClient(address, username=user, password=password, authSource="admin",
+                           authMechanism="SCRAM-SHA-256", maxPoolSize=1, serverSelectionTimeoutMS=20000)
+
+    ns = "shop.secure"
+    commands = [
+        {"listShards": 1}, {"getShardMap": 1}, {"getDatabaseVersion": "shop"},
+        {"getShardVersion": ns}, {"balancerStatus": 1}, {"balancerCollectionStatus": ns},
+        {"configureCollectionBalancing": ns, "chunkSize": 2}, {"setAllowMigrations": ns, "allowMigrations": True},
+        {"shardCollection": ns, "key": {"x": 1}}, {"split": ns, "middle": {"x": 10}},
+        {"mergeChunks": ns, "bounds": [{"x": 5}, {"x": 8}]},
+        {"mergeAllChunksOnShard": ns, "shard": "config"}, {"clearJumboFlag": ns, "find": {"x": 1}},
+        {"refineCollectionShardKey": ns, "key": {"x": 1}},
+        {"moveRange": ns, "toShard": "config", "min": {"x": 1}},
+        {"moveChunk": ns, "to": "config", "find": {"x": 1}},
+        {"moveCollection": ns, "toShard": "config"}, {"removeShard": "absent"},
+        {"addShardToZone": "config", "zone": "west"}, {"removeShardFromZone": "config", "zone": "east"},
+        {"updateZoneKeyRange": ns, "min": {"x": 1}, "max": {"x": 2}, "zone": None},
+        {"flushRouterConfig": ns}, {"balancerStop": 1}, {"enableSharding": "shop"},
+        {"movePrimary": "shop", "to": "config"}, {"changePrimary": "shop", "to": "config"},
+    ]
+
+    def exercise(user, conn):
+        for query in commands:
+            try:
+                reply = conn.admin.command(query, check=False)
+                result = (reply["ok"], reply.get("code"))
+            except OperationFailure as exc:
+                result = (0, exc.code)
+            if user == "anonymous":
+                assert result == (0, 13), (query, result)
+            if user == "manager":
+                assert result[1] != 13, (query, result)
+            checks.append((user, next(iter(query)), result))
+
+    with connect("manager") as root:
+        admin = root.admin
+        if not admin.command("listShards")["shards"]:
+            admin.command("transitionFromDedicatedConfigServer")
+        admin.command("balancerStop")
+        admin.command({"shardCollection": ns, "key": {"x": 1}})
+        exercise("anonymous", anonymous)
+        exercise("manager", root)
+
+        def check_role(name):
+            admin.command({"createUser": name, "pwd": password, "roles": [name]})
+            with connect(name) as visitor:
+                exercise(name, visitor)
+
+        for role in ("clusterManager", "clusterMonitor", "clusterAdmin", "readWriteAnyDatabase", "backup", "restore"):
+            check_role(role)
+
+        def custom(name, *grants):
+            privileges = []
+            for target, actions in grants:
+                if target == "cluster":
+                    resource = {"cluster": True}
+                else:
+                    db, coll = target.split(".", 1)
+                    resource = {"db": db, "collection": coll}
+                privileges.append({"resource": resource, "actions": actions.split()})
+            admin.command({"createRole": name, "roles": [], "privileges": privileges})
+            check_role(name)
+
+        for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk",
+                       "clearJumboFlag", "refineCollectionShardKey", "getShardVersion"):
+            custom("ns_" + action, (ns, action))
+        custom("otherCollection", ("shop.other", "moveChunk splitChunk enableSharding"))
+        custom("database", ("shop.", "enableSharding moveChunk getDatabaseVersion"))
+        custom("clusterEnable", ("cluster", "enableSharding"))
+        custom("clusterRead", ("cluster", "listShards getShardMap"))
+        custom("collectionRows", ("config.collections", "find update"))
+        custom("shardRows", ("config.shards", "update"))
+        custom("memberships", ("config.shards", "update"), ("config.tags", "find"))
+        custom("tagRows", ("config.tags", "find update remove"))
+        custom("ranges", ("config.shards", "find"), ("config.tags", "find update remove"))
+        custom("settings", ("config.settings", "find update"))
+        assert root.shop.secure.count_documents({}) == 0
+    return checks

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import secrets
 
 from bson import Binary, ObjectId, Timestamp
 from pymongo import MongoClient
@@ -14,6 +15,7 @@ from pymongo import MongoClient
 import router_chunks
 import router_zones
 import router_moves
+import router_security
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -23,7 +25,7 @@ SET = "mako-cfg"
 
 
 @contextmanager
-def deployment(paths, root, binary, log, endpoints, fresh, digests):
+def deployment(paths, root, binary, log, endpoints, fresh, digests, secure=False):
     member, address = endpoints
     root.mkdir(exist_ok=True)
     with ExitStack() as stack:
@@ -36,6 +38,17 @@ def deployment(paths, root, binary, log, endpoints, fresh, digests):
             return ["--bind_ip", "127.0.0.1", "--port", bind.split(":")[1], "--nounixsocket"]
 
         common = ["--dbpath", str(root), "--replSet", SET, "--oplogSize", "64"]
+        internal = []
+        if secure:
+            if binary:
+                common += ["--auth"]
+            else:
+                key = root / "cluster.key"
+                if fresh:
+                    with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
+                        out.write(secrets.token_hex(54))
+                internal = ["--keyFile", str(key)]
+                common += internal
         if binary:
             node = start(binary, [*common, "--bind", member, "--makoRouter", address], member)
             with open(f"/proc/{node.pid}/exe", "rb") as f:
@@ -49,15 +62,16 @@ def deployment(paths, root, binary, log, endpoints, fresh, digests):
                 "_id": SET, "configsvr": True, "members": [{"_id": 0, "host": member}]}})
         poll(lambda: direct.admin.command("hello").get("isWritablePrimary"))
         assert direct.admin.command("hello")["configsvr"] == 2
-        assert direct.admin.command("replSetGetConfig")["config"]["configsvr"]
+        if not secure:
+            assert direct.admin.command("replSetGetConfig")["config"]["configsvr"]
         if not binary:
             start(Path(paths["mongod"]).with_name("mongos"),
-                  [*flags(address), "--configdb", f"{SET}/{member}"], address)
+                  [*flags(address), *internal, "--configdb", f"{SET}/{member}"], address)
         conn = stack.enter_context(MongoClient(f"mongodb://{address}/",
                                    serverSelectionTimeoutMS=20000, socketTimeoutMS=30000))
         conn.admin.command("ping")
         assert conn.topology_description.topology_type_name == "Sharded"
-        if not binary:
+        if not binary and not secure:
             assert direct.server_info()["version"] == conn.server_info()["version"] == "8.0.38"
         yield direct, conn
 
@@ -267,16 +281,25 @@ def main():
         script.write_bytes(Path(__file__).with_suffix(".mjs").read_bytes())
         digests = set()
         outcomes = []
+        auth_counts = set()
         for name, binary in [("reference", None), ("mako", target / "debug/mako-mongodb")]:
             with (results / (name + ".log")).open("w") as log:
                 outcomes.append(run(paths, root / name, binary, log, script, digests))
+            endpoints = addresses(2)
+            with (results / (name + "-auth.log")).open("w") as log:
+                with deployment(paths, root / (name + "-auth"), binary, log, endpoints,
+                                True, digests, secure=True) as (_, conn):
+                    auth = router_security.run(conn, endpoints[1])
+                    auth_counts.add(len(auth))
+                    outcomes[-1].extend(auth)
         expected, actual = outcomes
         assert len(expected) == len(actual)
         for i, (e, a) in enumerate(zip(expected, actual)):
             assert a == e, (i, e, a)
         digest, = digests
+        count, = auth_counts
         summary = {"router_comparisons": len(expected), "binary_sha256": digest,
-                   "node_cycles": 2, "config_shard": True, "durable_restart": True}
+                   "auth_comparisons": count, "node_cycles": 2, "config_shard": True, "durable_restart": True}
         record.write_text(json.dumps(summary) + "\n")
         print(json.dumps(summary))
 
