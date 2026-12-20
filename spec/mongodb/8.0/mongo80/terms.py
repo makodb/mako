@@ -61,6 +61,8 @@ class Kind(Enum):
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
     INT64 = "int64"
+    WALL_TIME = "BSON datetime"
+    TOKEN = "nonempty resume token document"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
@@ -69,6 +71,10 @@ class Kind(Enum):
     UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
+        if self is Kind.WALL_TIME:
+            return type(value) is Millis and type(value.value) is int and -(2**63) <= value.value < 2**63
+        if self is Kind.TOKEN:
+            return type(value) is dict and bool(value)
         if self is Kind.LOGICAL_TIME:
             return type(value) is Timestamp and value.value > 0
         if self is Kind.BINARY:
@@ -139,6 +145,12 @@ class Contains:
 
 
 @dataclass(frozen=True)
+class OneOf:
+    """Exactly one of the complete alternatives must match."""
+    choices: tuple[Contains, ...]
+
+
+@dataclass(frozen=True)
 class Labels:
     """An open set of string labels with mandatory and forbidden members."""
     required: tuple[str, ...]
@@ -192,6 +204,19 @@ def _match(pattern, value, env, path):
     if type(pattern) is Kind:
         if pattern.accepts(value):
             return
+    elif type(pattern) is OneOf:
+        matches, failures = [], []
+        for candidate in pattern.choices:
+            trial = dict(env)
+            try:
+                _match(candidate, value, trial, path)
+                matches.append(trial)
+            except Violation as error:
+                failures.append(str(error))
+        if len(matches) != 1:
+            raise Violation(f"{path} expected one alternative, matched {len(matches)} {failures}")
+        env.update(matches[0])
+        return
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)
         if type(value) in types and value == pattern.value:

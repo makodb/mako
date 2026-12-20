@@ -91,10 +91,12 @@ def exchange(connection, number, step, env):
                     raise Violation(f"{error} (command error {value['code']!r})") from error
                 raise
             try:
-                check(step.pending, value, {})
+                check(step.pending, value, dict(env))
             except Violation:
                 raise error from None
             if time.monotonic() >= deadline:
+                if step.command == "getMore":
+                    raise TimeoutError("no matching change event within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
             time.sleep(0.05)
     if step.review:

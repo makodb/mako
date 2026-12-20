@@ -222,9 +222,14 @@ passed. The complete memory run passed its 1,612 mandatory steps, the
 durable run passed 1,620 and independent 8.0.38 validation passed 1,620.
 All three retain the `api.required` review and exit with status 3.
 
+Spec `37737ec23a22856d` adds seven raw collection stream histories.
+All 118 offline checks passed. Each target passed 100 stream steps,
+including setup, data events, read positions and exclusivity. There are
+279 mandatory rules, 93 witnessed option paths and 79 cited operator pages.
+
 Open work includes replicated concerns, causal waits,
-session ownership with authentication, transaction failures, change
-streams, security and deployments with multiple members or a router.
+session ownership with authentication, transaction failures, broader
+change streams, security and deployments with multiple members or a router.
 
 ## 5. Release audit
 

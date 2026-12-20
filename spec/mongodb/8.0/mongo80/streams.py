@@ -1,0 +1,244 @@
+"""A committed change log and one collection stream on a single voter."""
+
+from copy import deepcopy
+from dataclasses import dataclass, replace
+
+from .model import Model
+from .snapshot import majority
+from .terms import Bind, Contains, Kind, OneOf, Ref, Step, TimeFloor, fail, ok, require
+
+WIRE = ("wire.frame", "wire.body")
+CURSOR = (*WIRE, "cursor.reply", "stream.batch")
+
+
+@dataclass(frozen=True)
+class Change:
+    operation: str
+    key: int
+    before: dict | None
+    after: dict | None
+
+
+def event(change, namespace, token, time, lookup=False, current=None):
+    """Check exact user data and delta fields, leaving other event metadata open."""
+    body = {"_id": token, "ns": Contains(namespace), "documentKey": {"_id": change.key},
+            "clusterTime": time, "wallTime": Kind.WALL_TIME}
+    absent = ("lsid", "txnNumber", "collectionUUID", "fullDocumentBeforeChange")
+    op = change.operation
+    if op == "delete":
+        return Contains({**body, "operationType": op}, (*absent, "updateDescription", "fullDocument"))
+    require(op in ("insert", "replace", "update"), "modeled stream event")
+    full = Contains({**body, "operationType": "insert" if op == "insert" else "replace",
+                     "fullDocument": change.after}, (*absent, "updateDescription"))
+    if op != "update":
+        return full
+    before, after = change.before, change.after
+    updated = {k: value for k, value in after.items() if k not in before or before[k] != value}
+    removed = [k for k in before if k not in after]
+    require(len(removed) <= 1 and (removed or updated), "single removal or field change")
+    delta = Contains({"updatedFields": updated, "removedFields": removed, "truncatedArrays": []})
+    fields = {**body, "operationType": op, "updateDescription": delta}
+    if lookup:
+        fields["fullDocument"] = deepcopy(current)
+    else:
+        absent = (*absent, "fullDocument")
+    return OneOf((Contains(fields, absent), full))
+
+
+def empty_batch(request):
+    ns = request["$db"] + "." + request["collection"]
+    return ok(cursor=Contains({"id": request["getMore"], "ns": ns, "nextBatch": [],
+                               "postBatchResumeToken": Kind.TOKEN}))
+
+
+class Stream:
+    """A resume position denotes the next event, independent of the cursor id."""
+
+    def __init__(self, name, lookup=False):
+        self.model = Model("stream_" + name, "stream_" + name)
+        self.collection = self.model.collection
+        self.namespace = {"db": self.model.database, "coll": self.collection}
+        self.ns = self.model.database + "." + self.collection
+        self.log = []
+        self.lookup = lookup
+        self.handle = None
+        self.positions = {}
+        self.times = {}
+        self.index = 0
+        self.tokens = {}
+        self.serial = 0
+        self.clock = None
+        # Establish a real namespace before the initial watch.
+        majority(self.model, {"insert": self.collection, "documents": [{"_id": 0}]})
+
+    def write(self, operation, key, value=None):
+        require(type(key) is int and key > 0, "explicit positive _id")
+        c = self.collection
+        before = deepcopy(self.model.state.data.get(key))
+        if operation == "insert":
+            require(type(value) is dict and "_id" not in value, "document body")
+            cmd = {"insert": c, "documents": [{"_id": key, **value}]}
+        elif operation == "delete":
+            require(value is None, "no delete value")
+            cmd = {"delete": c, "deletes": [{"q": {"_id": key}, "limit": 1}]}
+        else:
+            require(operation in ("update", "replace") and type(value) is dict and value,
+                    "update specification")
+            require((operation == "update") == next(iter(value)).startswith("$"), "update kind")
+            if operation == "update":
+                require(set(value) <= {"$inc", "$set", "$unset"}
+                        and all("." not in k for fields in value.values() for k in fields),
+                        "top-level changes only")
+            cmd = {"update": c, "updates": [{"q": {"_id": key}, "u": value}]}
+        majority(self.model, cmd)
+        after = deepcopy(self.model.state.data.get(key))
+        if before != after:
+            self.log.append(Change(operation, key, before, after))
+
+    def _watch(self, options):
+        stage = {"fullDocument": "updateLookup"} if self.lookup else {}
+        return {"aggregate": self.collection, "pipeline": [{"$changeStream": {**stage, **options}}],
+                "cursor": {"batchSize": 0}, "$db": self.model.database}
+
+    def open(self, **options):
+        require(self.handle is None and len(options) <= 1, "one starting point on a new stream")
+        rules = [*CURSOR, "stream.watch", "aggregate.read"]
+        self.index = len(self.log)
+        if options:
+            key, ref = next(iter(options.items()))
+            require(key in ("resumeAfter", "startAfter", "startAtOperationTime"), "unknown resume mode")
+            positions = self.times if key == "startAtOperationTime" else self.positions
+            require(type(ref) is Ref and ref in positions, "unknown stream position")
+            self.index = positions[ref]
+            rules.append("stream.at_time" if key == "startAtOperationTime" else "stream.resume")
+        self.clock = None
+        self.serial += 1
+        self.handle = Ref("streamCursor" + str(self.serial))
+        cursor = Contains({"id": Bind(self.handle.name, Kind.LIVE_CURSOR), "ns": self.ns,
+                           "firstBatch": [], "postBatchResumeToken": Kind.TOKEN})
+        self.model.steps.append(Step(tuple(rules), self._watch(options), ok(cursor=cursor)))
+
+    def _request(self):
+        require(self.handle is not None, "open a stream before reading it")
+        return {"getMore": self.handle, "collection": self.collection, "batchSize": 1,
+                "maxTimeMS": 100, "$db": self.model.database}
+
+    def empty(self):
+        require(self.index == len(self.log), "there are still events to consume")
+        req = self._request()
+        token = Ref("batch" + str(len(self.model.steps)))
+        self.positions[token] = self.index
+        cursor = Contains({"id": self.handle, "ns": self.ns, "nextBatch": [],
+                           "postBatchResumeToken": Bind(token.name, Kind.TOKEN)})
+        self.model.steps.append(Step((*CURSOR, "stream.empty"), req, ok(cursor=cursor)))
+        return token
+
+    def next(self):
+        req = self._request()
+        require(self.index < len(self.log), "no pending change")
+        entry = self.log[self.index]
+        rules = [*CURSOR, "stream.await", "stream.data", "stream." + entry.operation]
+        if self.lookup and entry.operation == "update":
+            rules.append("stream.lookup")
+        if self.index in self.tokens:
+            token, time = self.tokens[self.index]
+            expected_id, expected_time = token, time
+        else:
+            token = Ref("event" + str(self.index))
+            time = Ref("time" + str(self.index))
+            self.tokens[self.index] = token, time
+            self.positions[token] = self.index + 1
+            self.times[time] = self.index
+            expected_id = Bind(token.name, Kind.TOKEN, fresh=True)
+            expected_time = Bind(time.name, TimeFloor(self.clock) if self.clock else Kind.LOGICAL_TIME)
+        self.clock = time
+        row = event(entry, self.namespace, expected_id, expected_time,
+                    self.lookup, self.model.state.data.get(entry.key))
+        cursor = Contains({"id": self.handle, "ns": self.ns, "nextBatch": [row],
+                           "postBatchResumeToken": Kind.TOKEN})
+        self.model.steps.append(Step(tuple(rules), req, ok(cursor=cursor), pending=empty_batch(req)))
+        self.index += 1
+        return token, time
+
+    def close(self):
+        require(self.handle is not None, "no live stream")
+        req = {"killCursors": self.collection, "cursors": [self.handle], "$db": self.model.database}
+        reply = ok(cursorsKilled=[self.handle], cursorsNotFound=[], cursorsAlive=[], cursorsUnknown=[])
+        self.model.steps.append(Step((*WIRE, "cursor.kill"), req, reply))
+        self.handle = None
+
+    def invalid(self, token, time):
+        require(token in self.positions and time in self.times, "known resume inputs")
+        for options in ({"resumeAfter": token, "startAfter": token},
+                        {"resumeAfter": token, "startAtOperationTime": time},
+                        {"startAfter": token, "startAtOperationTime": time}):
+            self.model.steps.append(Step((*WIRE, "stream.exclusive"), self._watch(options), fail()))
+
+    def finish(self):
+        require(self.handle is None, "close stream before finishing")
+        self.model.issue({"find": self.collection, "sort": {"_id": 1}})
+        return replace(self.model.finish(), profile="replica")
+
+
+def histories():
+    for lookup in (False, True):
+        m = Stream("data_" + str(lookup), lookup)
+        m.open()
+        m.empty()
+        m.write("insert", 1, {"v": 1, "tag": "old", "unchanged": "x" * 96})
+        m.next()
+        m.write("update", 1, {"$inc": {"v": 3}, "$unset": {"tag": ""}})
+        m.next()
+        m.write("replace", 1, {"new": 9})
+        m.next()
+        m.write("delete", 1)
+        m.next()
+        m.write("delete", 1)
+        m.write("insert", 2, {"v": 7})
+        m.write("insert", 2, {"v": 8})
+        m.next()
+        m.empty()
+        m.close()
+        yield m.finish()
+
+    m = Stream("lookup_deleted", True)
+    m.open()
+    m.write("insert", 1, {"v": 7, "untouched": "x" * 80})
+    m.next()
+    m.write("update", 1, {"$set": {"v": 9}})
+    m.write("delete", 1)
+    m.next()
+    m.next()
+    m.empty()
+    m.close()
+    yield m.finish()
+
+    for key in ("resumeAfter", "startAfter", "startAtOperationTime"):
+        m = Stream(key)
+        m.open()
+        m.write("insert", 1, {"v": 8})
+        token, time = m.next()
+        m.close()
+        m.write("insert", 2, {"v": 10})
+        m.open(**{key: time if key == "startAtOperationTime" else token})
+        if key == "startAtOperationTime":
+            m.next()
+        m.next()
+        m.empty()
+        m.close()
+        if key == "resumeAfter":
+            m.invalid(token, time)
+        yield m.finish()
+
+    m = Stream("batch_resume")
+    m.open()
+    m.write("insert", 1, {"v": 1})
+    m.next()
+    checkpoint = m.empty()
+    m.close()
+    m.write("delete", 1)
+    m.open(resumeAfter=checkpoint)
+    m.next()
+    m.empty()
+    m.close()
+    yield m.finish()

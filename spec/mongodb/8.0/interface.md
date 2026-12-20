@@ -81,6 +81,32 @@ across operations. Retryable writes are disabled for these histories.
 Enabling both snapshot and causal consistency or issuing an unacknowledged
 write in an explicit session fails before an application command is sent.
 
+## Collection change streams
+
+The [change log](mongo80/streams.py) on one voting member records each
+committed data change. It excludes rejected inserts and unmatched deletes.
+Open a collection stream with [the first pipeline stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/)
+and a zero initial batch. A continuation requests one event. Only a
+successful empty batch with the same cursor, namespace and a valid
+post-batch token can trigger another wait. A 30-second harness deadline
+bounds the wait. When checking for absence of changes, require an empty
+batch directly. Close every live cursor and check final collection data.
+
+Require [event](https://www.mongodb.com/docs/v8.0/reference/change-events/)
+identity, wall time, logical time, namespace, key and operation-specific
+fields. The [change stream specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L88-L97)
+allows a delta or a replacement for a field update. Check exactly one
+complete form. For updateLookup on a delta, evaluate the document against
+the majority state at lookup, including null after deletion. These cases
+use top-level scalar changes without sharding or concurrent writers.
+
+A [resume position](https://www.mongodb.com/docs/v8.0/changeStreams/#resume-a-change-stream)
+is local to this history and pipeline. Treat token bodies as opaque
+documents. Both resumeAfter and startAfter skip the named event. An
+empty batch token acknowledges the scanned position. A start time
+includes the event at that time and preserves its identity. Reject
+pairwise combinations of starting points.
+
 ## Causal consistency
 
 The [causal model](mongo80/causal.py) tracks operation and cluster time
@@ -242,6 +268,7 @@ sort and pipeline inputs is preserved.
 | `Ref(x)` | The value equals the binding of x including its BSON type. |
 | `TimeFloor(x)` | Positive BSON timestamp at or after the previously bound logical time x. |
 | `IfPresent(P)` | An optional field or final array element. If present, its value satisfies P. |
+| `OneOf(P)` | Exactly one whole alternative matches. Each arm exposes the same set of handle obligations in the same order. |
 
 The [wire rules](rules.json) use a single-response OP_MSG profile. All
 integers in the frame are little-endian. The declared length must equal

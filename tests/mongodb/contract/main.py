@@ -32,7 +32,7 @@ def main():
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "aggregate", "client",
                                           "storage", "stable", "concern", "replica", "sessions",
-                                          "transactions", "retry", "snapshot", "causal", "all"],
+                                          "transactions", "retry", "snapshot", "causal", "streams", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")

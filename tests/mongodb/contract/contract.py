@@ -22,9 +22,9 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client
+from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, streams
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
-from mongo80.terms import Bind, IfPresent, Ref
+from mongo80.terms import Bind, IfPresent, OneOf, Ref
 import ledger
 
 
@@ -39,7 +39,12 @@ def contract_id():
 
 
 def handles(pattern):
-    if isinstance(pattern, Bind):
+    if isinstance(pattern, OneOf):
+        variants = [list(handles(choice)) for choice in pattern.choices]
+        if len(variants) < 2 or any(row != variants[0] for row in variants[1:]):
+            raise ValueError("alternatives require the same handle contract")
+        yield from variants[0]
+    elif isinstance(pattern, Bind):
         yield from handles(pattern.kind)
         yield pattern
     elif isinstance(pattern, Ref):
@@ -145,10 +150,17 @@ def validate(plans, rules, layer="wire"):
         drops = 0
         for step in plan.steps:
             if layer == "wire":
-                if step.pending and (plan.name != replica.BOOTSTRAP or plan.profile != "replica"
-                                     or step.command != "hello" or list(handles(step.pending))
-                                     or step.review or step.flags or step.reopen_before):
-                    raise ValueError(f"invalid primary wait in {plan.name}")
+                if step.pending or "stream.await" in step.rules:
+                    wait = (plan.profile == "replica" and not step.review and not step.flags
+                            and not step.reopen_before and not step.sequence)
+                    if "stream.await" in step.rules:
+                        if (not wait or step.command != "getMore" or not step.pending
+                                or type(step.request["getMore"]) is not Ref
+                                or step.pending != streams.empty_batch(step.request)):
+                            raise ValueError(f"invalid stream wait in {plan.name}")
+                    elif (not wait or plan.name != replica.BOOTSTRAP or step.command != "hello"
+                          or list(handles(step.pending))):
+                        raise ValueError(f"invalid primary wait in {plan.name}")
                 if silent and step.reopen_before:
                     raise ValueError(f"{plan.name} unobserved silent writes before reopen")
                 silent = step.expect is None
@@ -226,7 +238,8 @@ def _suites():
     retry_wire = list(retry.histories())
     snapshot_wire = list(snapshot.histories())
     causal_wire = list(causal.histories())
-    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire]
+    events = list(streams.histories())
+    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     plans = histories() + catalog + bulk + aggregate + stable + concern + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
@@ -255,6 +268,7 @@ def _suites():
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,
+            "streams": events,
             "all": plans + clients + storage}
 
 

@@ -1,0 +1,103 @@
+from dataclasses import replace
+import unittest
+from unittest.mock import patch
+
+import contract
+from mongo80.streams import Change, Stream, event
+from mongo80.terms import (Bind, Contains, Kind, Long, Millis, OneOf, Ref, Timestamp,
+                           Unsupported, Violation, check)
+import run
+import wire
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        self.ns = {"db": "contract", "coll": "items"}
+        self.meta = {"_id": {"opaque": 1}, "ns": self.ns, "documentKey": {"_id": 1},
+                     "clusterTime": Timestamp(2**32 + 1), "wallTime": Millis(123)}
+        self.change = Change("update", 1, {"_id": 1, "v": 4, "tag": "old"}, {"_id": 1, "v": 5})
+        self.delta = {"updatedFields": {"v": 5}, "removedFields": ["tag"], "truncatedArrays": []}
+
+    def test_exact_delta_or_complete_replacement(self):
+        pattern = event(self.change, self.ns, Bind("id", Kind.TOKEN), Kind.LOGICAL_TIME)
+        update = {**self.meta, "operationType": "update", "updateDescription": self.delta}
+        full = {**self.meta, "operationType": "replace", "fullDocument": self.change.after}
+        for valid in (update, full):
+            env = {}
+            check(pattern, valid, env)
+            self.assertEqual(env, {"id": {"opaque": 1}})
+        for bad in ({**full, "fullDocument": self.change.before},
+                    {**update, "updateDescription": {**self.delta, "removedFields": []}},
+                    {**update, "fullDocument": self.change.after}, {**update, "wallTime": Timestamp(1)},
+                    {**update, "collectionUUID": 1}, {**full, "txnNumber": Long(1)},
+                    {**update, "_id": {}}, {**update, "documentKey": {"_id": 2}}):
+            env = {}
+            with self.assertRaises(Violation):
+                check(pattern, bad, env)
+            self.assertFalse(env)
+
+    def test_lookup_after_deletion_must_return_null(self):
+        pattern = event(self.change, self.ns, Kind.TOKEN, Kind.LOGICAL_TIME, True, None)
+        row = {**self.meta, "operationType": "update", "updateDescription": self.delta}
+        check(pattern, {**row, "fullDocument": None}, {})
+        for bad in (row, {**row, "fullDocument": self.change.after}):
+            with self.assertRaises(Violation):
+                check(pattern, bad, {})
+
+    def test_alternatives_cannot_diverge_on_bindings_or_overlap(self):
+        one = Contains({"id": Bind("x", Kind.TOKEN)})
+        with self.assertRaisesRegex(ValueError, "same handle contract"):
+            list(contract.handles(OneOf((one, Contains({})))))
+        env = {}
+        with self.assertRaises(Violation):
+            check(OneOf((one, one)), {"id": {"v": 1}}, env)
+        self.assertFalse(env)
+
+    def test_resume_and_start_time_have_different_boundaries(self):
+        m = Stream("boundary")
+        with self.assertRaises(Unsupported):
+            m.open(resumeAfter=Ref("unknown"))
+        m.open()
+        m.write("insert", 1, {"v": 4})
+        token, time = m.next()
+        m.close()
+        with self.assertRaises(Unsupported):
+            m.open(resumeAfter=token, startAfter=token)
+        m.write("insert", 2, {"v": 8})
+        m.open(startAtOperationTime=time)
+        self.assertEqual(m.next(), (token, time))
+        m.close()
+        m.open(resumeAfter=token)
+        second, _ = m.next()
+        self.assertNotEqual(second, token)
+        self.assertEqual(m.index, 2)
+        row = m.model.steps[-1].expect.fields["cursor"].fields["nextBatch"][0]
+        with self.assertRaises(Violation):
+            check(row.fields["_id"], self.meta["_id"], {token.name: self.meta["_id"]})
+        m.close()
+        m.finish()
+
+    def test_wait_repeats_only_empty_batches_on_this_stream(self):
+        plan = run.selected("streams", "stream_resumeAfter")[-1]
+        step = next(s for s in plan.steps if s.pending)
+        c = step.request["collection"]
+        env = {step.request["getMore"].name: Long(72)}
+        cursor = {"ns": "contract." + c, "nextBatch": [], "id": Long(72), "postBatchResumeToken": {"p": 1}}
+        row = {**self.meta, "operationType": "insert", "ns": {"db": "contract", "coll": c},
+               "fullDocument": {"_id": 1, "v": 8}}
+        pending = {"ok": 1, "cursor": cursor}
+        ready = {"ok": 1, "cursor": {**cursor, "nextBatch": [row]}}
+        for bad in ({"ok": 0}, {"ok": 1, "cursor": {**cursor, "id": Long(0)}},
+                    {"ok": 1, "cursor": {**cursor, "nextBatch": [self.meta]}}):
+            with patch.object(wire, "observe", side_effect=[bad, ready]) as seen, self.assertRaises(Violation):
+                wire.exchange(None, 1, step, env)
+            seen.assert_called_once()
+        with patch.object(wire, "observe", side_effect=[pending, ready]) as seen, patch.object(wire.time, "sleep"):
+            wire.exchange(None, 1, step, env)
+            self.assertEqual(seen.call_count, 2)
+        with patch.object(wire, "observe", return_value=pending), patch.object(
+                wire.time, "monotonic", side_effect=[0, 31]), self.assertRaises(TimeoutError):
+            wire.exchange(None, 1, step, {step.request["getMore"].name: Long(72)})
+        bad = replace(plan, steps=tuple(replace(s, pending=Contains({})) if s.pending else s for s in plan.steps))
+        with self.assertRaisesRegex(ValueError, "invalid stream wait"):
+            contract.validate([bad], contract.rulebook())
