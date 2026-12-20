@@ -321,6 +321,11 @@ histories with 47 steps. Initial Mako validation failed three histories
 at `settings.read` and `settings.write` for logLevel and notablescan.
 There are 354 mandatory rules and 47 partial commands.
 
+After Mako change `9446bfece` the memory profile passed five settings
+histories with 43 steps and durable Mako passed six with 47. Six focused
+Rust tests, formatting and Clippy passed. The tested scan policy covers
+ordinary find planning. The log level has a bounded, engine-local value.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs
