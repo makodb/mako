@@ -16,7 +16,7 @@ class Cursor(ExplicitCursor):
 
     def create(self):
         opts = {"capped": True, "size": 65536}
-        self.record("database_create_collection", "client.capped", {"success": True},
+        self.record("database_create_collection", "client.capped", {"success": True, "name": self.collection},
                     args={"collection": self.collection, "opts": opts},
                     started=event({"create": self.collection, **opts}))
 

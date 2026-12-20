@@ -7,21 +7,7 @@
 bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
                    const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
-    if (!strcmp(api, "mongoc_database_create_collection")) {
-        bson_t opts;
-        bson_error_t error = {0};
-        subdoc(req, "opts", &opts);
-        mongoc_database_t *db = mongoc_client_get_database(client, "contract");
-        mongoc_collection_t *coll = mongoc_database_create_collection(db, text(req, "collection"), &opts, &error);
-        BSON_APPEND_BOOL(out, "success", coll != NULL);
-        if (coll) {
-            mongoc_collection_destroy(coll);
-        } else {
-            BSON_APPEND_UTF8(out, "error", error.message);
-        }
-        mongoc_database_destroy(db);
-        bson_destroy(&opts);
-    } else if (!strcmp(api, "mongoc_collection_find_with_opts") && bson_has_field(req, "keepCursor")) {
+    if (!strcmp(api, "mongoc_collection_find_with_opts") && bson_has_field(req, "keepCursor")) {
         if (*cursor) {
             exit(2);
         }

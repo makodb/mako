@@ -167,6 +167,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite out
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite crud-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite views
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern
@@ -206,7 +207,8 @@ Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
 open reviews for [Stable API](progress.md#4-sessions-and-deployments),
 [hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation)
-and [merge actions](progress.md#merge-action-combinations).
+[merge actions](progress.md#merge-action-combinations) and
+[standard views](progress.md#standard-views).
 For a direct source conflict with no documented alternative, a
 `mandatoryReview` keeps the original rule in the required set. Its
 failure returns 1. A run that passes the rule still returns 3 while

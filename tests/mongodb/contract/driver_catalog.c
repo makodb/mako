@@ -74,12 +74,21 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         *ok = mongoc_collection_drop_with_opts(coll, opts, error);
     } else if (!strcmp(api, "mongoc_database_find_collections_with_opts") ||
                !strcmp(api, "mongoc_database_get_collection_names_with_opts") ||
+               !strcmp(api, "mongoc_database_create_collection") ||
                !strcmp(api, "mongoc_database_has_collection")) {
         mongoc_database_t *db = mongoc_client_get_database(client, "contract");
         if (!strcmp(api, "mongoc_database_find_collections_with_opts")) {
             *ok = drain(mongoc_database_find_collections_with_opts(db, opts), output, error);
         } else if (!strcmp(api, "mongoc_database_get_collection_names_with_opts")) {
             *ok = name_result(mongoc_database_get_collection_names_with_opts(db, opts, error), output);
+        } else if (!strcmp(api, "mongoc_database_create_collection")) {
+            mongoc_collection_t *created =
+                mongoc_database_create_collection(db, text(req, "collection"), opts, error);
+            *ok = created != NULL;
+            if (created) {
+                BSON_APPEND_UTF8(output, "name", mongoc_collection_get_name(created));
+                mongoc_collection_destroy(created);
+            }
         } else {
             /* Exercise the documented clearing of a caller-provided error. */
             error->domain = 1;

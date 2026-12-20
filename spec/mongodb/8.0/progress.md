@@ -226,6 +226,40 @@ still names the namespace. Memory passed ten histories and 83 steps.
 Durable Mako passed eleven and 97. The independent MongoDB 8.0.38
 check passed eleven and 97.
 
+### Standard views
+
+The first source check at `70175e38a2185596` exposed two questions.
+The no-limit prediction failed in two histories, and the natural sort
+prediction failed once. Preserve both predicates independently in
+isolated cases. Neither observation determines a Mako implementation
+change. Run `--suite views --case views_unbounded` or
+`--suite views --case views_natural` on a single target.
+
+**Open source review for `view.single_accept`.** The [7.3 behavior
+note](https://www.mongodb.com/docs/v8.0/reference/command/find/#find-cursor-behavior-on-views)
+says that a view find with `singleBatch` true and batch size one must
+not leave an open cursor. The prediction that it must also succeed
+without a limit did not validate on 8.0.38. The mandatory predicate
+forbids a cursor on rejection and requires the first row and id zero
+on success. With an explicit limit of one, require success both with
+batch size one and with the [findOne command shape](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L927-L938).
+
+**Open source review for `view.natural`.** The [views extract](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/extracts-views.yaml#L1-L3)
+prohibits a natural sort. The [published restrictions](https://www.mongodb.com/docs/v8.0/reference/limits/#views)
+omit this extract. The specific rejection prediction did not validate
+on 8.0.38. Preserve it under review and require complete membership
+with no assumed ordering on a successful read.
+
+At `b19818db90e3a73c` all 234 offline tests passed. Re-extraction
+verified 673 documents and the pinned C driver. Memory passed nine
+histories and 123 steps. Durable Mako passed ten histories and 148
+steps. The independent MongoDB 8.0.38 run passed ten histories and 148
+steps. Each returned 3 for the two open view reviews. These histories
+include view chains, current source reads, definition changes, blocked
+outputs, collation, arrays, C handle and error results, and restart.
+After consolidating the driver creation helper, each target also passed
+the six tailable cursor histories and 118 steps.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

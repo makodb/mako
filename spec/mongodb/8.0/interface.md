@@ -800,6 +800,38 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Standard views
+
+The [view catalog](mongo80/views.py) stores a source name, a pipeline
+and a comparison setting for each view. On a read, resolve an acyclic
+chain of at most four views down to the current base documents. Apply
+each pipeline from the base outward, then the caller's query. The
+[manual](https://www.mongodb.com/docs/v8.0/core/views/create-view/#aggregation-optimizations)
+allows internal optimization. Check only the observable composition.
+This domain preserves distinct integer identifiers. A successful
+`collMod` replaces the stored source and pipeline, including for future
+reads through a dependent view. Dropping a leaf view leaves the source
+intact. Full listings expose the source, pipeline and read-only status.
+Check reads and catalog membership after a durable restart.
+
+An omitted view collation uses binary comparison even over a collection
+with a non-simple default. A view over a view must have the same
+collation, and reads cannot override it. A forbidden output stage
+prevents publication, including inside the tested nested pipelines.
+Reject renaming and the specified positional and array projections.
+For a valid single write to a view, require an error and unchanged
+source data. A command supporting indexed statement errors can signal
+failure there with zero affected rows. Do not constrain the specific
+error identity. `findAndModify` must fail at command scope.
+
+For [distinct](https://www.mongodb.com/docs/v8.0/reference/command/distinct/#arrays-in-collections-and-views)
+traverse the requested path before collecting distinct scalar values.
+Each explicit numeric position selects an array element. Expand a
+terminal array by one level. The modeled paths must be present and end
+in integers, strings or arrays of these values. These rules apply to
+ordinary collections and standard views. See the two [view source
+questions](progress.md#standard-views) for cursor and sorting limits.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed
@@ -1010,10 +1042,11 @@ mandatory. Clustered and complex plans remain open.
 
 The wire ceiling is fixed to 25. Size limits are required to be positive
 in the standalone handshake. The model uses small documents below every
-size boundary, literal scalar filters, int32 arithmetic without overflow
-and ordinary collections. It does not yet specify capacity boundaries,
-collation, numeric promotion, malformed requests, all nested array paths,
-concurrent visibility, topology changes or every error priority. Rules
+size boundary and a finite expression language, with int32 arithmetic
+without overflow. It does not yet specify capacity boundaries, general
+locale comparison, numeric promotion, all malformed requests, arbitrary
+nested array paths, general concurrent visibility, topology changes or
+every error priority. Rules
 for one option do not imply coverage of another. Every command with a
 witness remains **partial**. See `coverage --details` for the current
 inventory. Use profile and option review before extending a domain guard.

@@ -25,7 +25,7 @@ from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
-from mongo80 import catalog_client, catalog_options, crud_cases
+from mongo80 import catalog_client, catalog_options, crud_cases, view_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -280,6 +280,9 @@ def _suites():
     index_quorum = catalog_options.quorum()
     index_reopen = catalog_options.hidden(reopen=True)
     catalog.extend(index_cases)
+    views = list(view_cases.histories())
+    view_reopen = view_cases.lifecycle(reopen=True)
+    catalog.extend(views)
     capped_wire = list(capped.histories())
     tail_wire = list(tail.histories())
     capped_wire.extend(tail_wire)
@@ -324,6 +327,7 @@ def _suites():
     plans.extend(crud_wire)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
+    storage.append(view_reopen)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -365,6 +369,8 @@ def _suites():
     clients.extend(crud_clients)
     catalog_clients = list(stable_client.ordinary(catalog_client.histories()))
     clients.extend(catalog_clients)
+    view_clients = list(stable_client.ordinary(view_cases.clients()))
+    clients.extend(view_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -387,6 +393,7 @@ def _suites():
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,
             "index-options": index_cases + [index_quorum, index_reopen] + catalog_clients,
+            "views": views + [view_reopen] + view_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

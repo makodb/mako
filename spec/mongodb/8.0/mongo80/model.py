@@ -241,12 +241,7 @@ class Model:
                 count = max(0, len(rows) - nat(request.get("skip", 0)))
                 limit = nat(request.get("limit", 0))
                 return ok(n=Number(min(count, limit) if limit else count, True)), None
-            key = simple(request["key"])
-            require(not mode or all(type(row.get(key)) is int for row in rows),
-                    "collated distinct projects integer keys")
-            require(all(type(row.get(key)) in (str, int) for row in rows),
-                    "distinct requires present scalar keys")
-            return ok(values=Bag(list(dict.fromkeys(row[key] for row in rows)))), None
+            return ok(values=Bag(query.distinct(rows, request["key"], mode, rules))), None
         require(False, f"unmodeled command {command}")
 
     def _index_page(self, state, members, size, rules, previous=None, old_handle=None):

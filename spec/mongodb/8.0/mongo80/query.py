@@ -1,7 +1,7 @@
 """Finite, deterministic sublanguage for selection, ordering and projection."""
 
 from . import collation
-from .predicate import predicate
+from .predicate import members, path_values, predicate
 from .terms import require
 
 
@@ -27,6 +27,23 @@ def literal(value):
     require(type(value) in (int, str, bool) and
             (type(value) is not int or -(2**31) <= value < 2**31), "expected int32, text or bool")
     return value
+
+
+def distinct(rows, key, mode, rules):
+    require(type(key) is str, "a field path")
+    parts = [simple(part) for part in key.split(".")]
+    require(all(not p.isdecimal() or p.isascii() and len(p) <= 6 and str(int(p)) == p for p in parts),
+            "ordinary array offsets")
+    values = [path_values(row, parts) for row in rows]
+    require(all(values), "present distinct fields")
+    if len(parts) > 1:
+        rules.add("query.path")
+    if any(type(v) is list for group in values for v in group) or any(p.isdecimal() for p in parts):
+        rules.add("read.distinct_array")
+    items = [v for group in values for v in members(group)]
+    require(not mode or all(type(v) is int for v in items), "collated distinct projects integer keys")
+    require(all(type(v) in (str, int) for v in items), "scalar distinct values")
+    return list(dict.fromkeys(items))
 
 
 def order(rows, spec, rules, mode=None, *, allow_unique=False):
