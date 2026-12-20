@@ -4165,6 +4165,34 @@ open. The same binary passed 491 replica comparisons twice, 30,130
 standalone comparisons in 51 suites, ten native replica tests, strict
 Clippy and 239,466 memory comparisons in 351.46 seconds.
 
+## Nonblocking collection statistics under contention
+
+The previous release run saw a namespace-only row for a missing collection
+when a different database held the catalog gate. Nonblocking aggregation
+sources now check the committed catalog snapshot before returning limited
+statistics. An absent storage source returns NamespaceNotFound while a
+busy existing collection can still return only its namespace. The separate
+collStats command keeps its own nonblocking reply. Tests hold the gate
+on both storage backends. Both native statistics tests and 3,093 live
+comparisons in six suites passed.
+
+The earlier release tree `0abe9281` completed its same-binary rerun on
+2026-12-20 at 07:57 UTC. The saved release digest starts with
+`a67d2eaf41fc45c7`. All 235 completed groups were reused. The remaining
+integration phase and report passed. The run counted 2,294,082 Python
+checks and 110 Node scenarios across 107 scripts. The preceding
+contention failure is covered separately by the collection statistics
+regression on both stores.
+
+Tree `749df52b3c964bbeace2770468f71f6b8f9746f8` passed formatting, strict
+Clippy and 959 native tests. The same snapshot produced binary SHA-256
+`1e5014d4110eca6ef1d7337da92c8a1aaa66fcfcf35193436f7b6b14f1444ff9`.
+It passed 383,801 comparisons in 331 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The same binary passed 491 single-member comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

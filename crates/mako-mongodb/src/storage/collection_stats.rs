@@ -14,11 +14,17 @@ impl Store {
         request.check_deadline()?;
         let guard = loop {
             match self.gate.try_lock() {
-                Ok(guard) => break guard,
+                Ok(guard) => break Some(guard),
                 Err(TryLockError::Poisoned(_)) => {
                     return Err(Error::new(1, "InternalError", "document store is poisoned"))
                 }
                 Err(TryLockError::WouldBlock) => {
+                    // This gate spans all databases. Resolve an aggregation
+                    // source against a committed catalog snapshot even if
+                    // unrelated work prevents sampling its counters.
+                    if !request.wait_for_lock && !matches!(request.detail, Detail::Command) {
+                        break None;
+                    }
                     // The reference returns only the namespace if it cannot
                     // acquire its collection lock within the requested interval.
                     if !request.wait_for_lock || request.check_deadline().is_err() {
@@ -37,7 +43,7 @@ impl Store {
         &self,
         transaction: &mut Transaction<'_>,
         request: &Request,
-        guard: std::sync::MutexGuard<'_, BTreeSet<String>>,
+        guard: Option<std::sync::MutexGuard<'_, BTreeSet<String>>>,
     ) -> Result<Document> {
         request.check_deadline()?;
         // Read namespaces permit dollar signs. Use their validated bytes rather
@@ -107,6 +113,9 @@ impl Store {
                 "storageSize": 0, "totalSize": 0, "nindexes": 0, "totalIndexSize": 0,
                 "indexDetails": {}, "indexSizes": {}, "scaleFactor": request.scale, "ok": 1.0},
             );
+        };
+        let Some(guard) = guard else {
+            return Ok(doc! {"ns":ns,"ok":1.0});
         };
         // Capture the generation and its counters at the same commit as
         // the native snapshot. Release the gate before scanning records.
@@ -307,6 +316,32 @@ mod tests {
 
     fn request(scale: i32) -> Request {
         Request::parse(&doc! {"collStats": "rows", "$db": "stats", "scale": scale}).unwrap()
+    }
+
+    #[test]
+    fn nonblocking_stage_reports_absent_namespace_under_catalog_contention() {
+        let dir = tempfile::tempdir().unwrap();
+        for store in [
+            Store::in_memory().unwrap(),
+            Store::open(dir.path()).unwrap(),
+        ] {
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.create_collection("stats", "rows"))
+                .unwrap();
+            let _held = store.gate.lock().unwrap();
+            let mut stage = request(1);
+            stage.detail = Detail::Storage;
+            stage.wait_for_lock = false;
+            assert_eq!(
+                store.collection_stats(&mut worker, &stage).unwrap(),
+                doc! {"ns":"stats.rows","ok":1.0}
+            );
+            stage.collection = "missing".into();
+            let error = store.collection_stats(&mut worker, &stage).unwrap_err();
+            assert_eq!(error.code, 26);
+            assert_eq!(error.message,b"Unable to retrieve storageStats in $collStats stage :: caused by :: Collection [stats.missing] not found.");
+        }
     }
 
     #[test]
