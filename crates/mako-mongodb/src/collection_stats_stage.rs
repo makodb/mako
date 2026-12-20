@@ -134,35 +134,46 @@ impl Stage {
             "host": crate::operation::registry()?.host(),
             "localTime": bson::DateTime::now(),
         };
-        if self.count || self.storage_scale.is_some() {
-            let request = Request {
-                database: database.into(),
-                collection: collection.into(),
-                scale: self.storage_scale.unwrap_or(1),
-                wait_for_lock: self.wait_for_lock,
-                help: false,
-                deadline: None,
-                detail: if self.storage_scale.is_some() {
-                    Detail::Storage
-                } else {
-                    Detail::Count
-                },
-            };
-            let mut stats = store.collection_stats(worker, &request)?;
-            if !self.wait_for_lock && !stats.contains_key("count") {
-                return Value::from_document(row);
-            }
-            let count = stats.get("count").cloned().ok_or_else(|| {
-                Error::new(1, "InternalError", "collection statistics missing count")
-            })?;
-            if self.storage_scale.is_some() {
-                stats.remove("ns");
-                stats.remove("ok");
-                row.insert("storageStats", stats);
-            }
-            if self.count {
-                row.insert("count", count);
-            }
+        let request = Request {
+            database: database.into(),
+            collection: collection.into(),
+            scale: self.storage_scale.unwrap_or(1),
+            wait_for_lock: self.wait_for_lock,
+            help: false,
+            deadline: None,
+            detail: if self.storage_scale.is_some() {
+                Detail::Storage
+            } else if self.count {
+                Detail::Count
+            } else {
+                Detail::Namespace
+            },
+        };
+        let mut stats = store.collection_stats(worker, &request)?;
+        if let Some(ns) = stats.remove("ns") {
+            row.insert("ns", ns);
+        }
+        if matches!(request.detail, Detail::Namespace) {
+            return Value::from_document(row);
+        }
+        let count = stats
+            .get("count")
+            .or_else(|| stats.get_document("timeseries").ok()?.get("bucketCount"))
+            .cloned();
+        if !self.wait_for_lock && count.is_none() {
+            return Value::from_document(row);
+        }
+        if self.storage_scale.is_some() {
+            stats.remove("ok");
+            row.insert("storageStats", stats);
+        }
+        if self.count {
+            row.insert(
+                "count",
+                count.ok_or_else(|| {
+                    Error::new(1, "InternalError", "collection statistics missing count")
+                })?,
+            );
         }
         Value::from_document(row)
     }

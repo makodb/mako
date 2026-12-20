@@ -201,6 +201,7 @@ from timeseries_geo_indexes_cases import timeseries_geo_indexes_cases
 from timeseries_geo_near_cases import timeseries_geo_near_cases
 from timeseries_geo_reads_cases import timeseries_geo_reads_cases
 from timeseries_counts_cases import timeseries_counts_cases
+from timeseries_stats_cases import timeseries_stats_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -490,6 +491,7 @@ SUITES = {suite.__name__: suite for suite in (
     timeseries_geo_near_cases,
     timeseries_geo_reads_cases,
     timeseries_counts_cases,
+    timeseries_stats_cases,
     timeseries_interop_cases,
     timeseries_index_builds_cases,
     text_or_results_cases,

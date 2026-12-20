@@ -1596,6 +1596,16 @@ follow the same SST accounting as `dbStats`; `indexDetails` is empty and there
 is no WiredTiger diagnostic output. Specialized collections and the full
 concurrency/operational audit remain pending.
 
+For time-series collections, `collStats` returns the requested namespace
+and a `timeseries` document with the physical bucket name, bucket count
+and average size when populated. The `$collStats` storage and count options
+report the bucket namespace and count. `countDocuments()` counts individual
+measurements. Bucket activity is local to the running server and resets on
+restart or collection replacement. Only committed batches publish the
+insertion, update, rollover and reopening counters. More mixed batches,
+cache pressure and concurrent writes need comparison.
+Run `bash scripts/test_mongodb.sh compare timeseries_stats_cases node_timeseries`.
+
 `dataSize` and `datasize` accept a full target namespace, independently of the
 command database. They report stored BSON byte counts and object counts over
 whole collections or inclusive-minimum/exclusive-maximum index ranges. Ordinary

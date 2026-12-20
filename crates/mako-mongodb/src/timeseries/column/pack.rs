@@ -28,13 +28,15 @@ fn word(input: &[Option<u64>]) -> (u64, usize) {
 }
 
 pub(super) fn write(mut input: &[Option<u64>], scale: u8, output: &mut Vec<u8>) {
-    let mut previous = None;
+    // A literal initializes the delta stream to zero. It can be followed
+    // immediately by an RLE word. A leading skip still needs a packed word.
+    let mut previous = Some(0);
     while !input.is_empty() {
         let header = output.len();
         output.push(scale);
         for n in 0..16 {
             output[header] = scale | n;
-            let repeated = if input.len() >= 120 && previous == Some(input[0]) {
+            let repeated = if input.len() >= 120 && previous == input[0] {
                 input
                     .iter()
                     .take(1920)
@@ -50,7 +52,7 @@ pub(super) fn write(mut input: &[Option<u64>], scale: u8, output: &mut Vec<u8>) 
                 word(input)
             };
             output.extend_from_slice(&block.to_le_bytes());
-            previous = Some(input[consumed - 1]);
+            previous = input[consumed - 1];
             input = &input[consumed..];
             if input.is_empty() {
                 break;

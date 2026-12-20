@@ -162,19 +162,32 @@ impl Store {
         collection: &str,
         epoch: [u8; 12],
     ) -> Result<()> {
+        if let Some(view) = self.view_snapshot(transaction, database, collection, epoch)? {
+            return Err(view.read_only_error(database));
+        }
+        Ok(())
+    }
+
+    pub(super) fn view_snapshot(
+        &self,
+        transaction: &mut Transaction<'_>,
+        database: &str,
+        collection: &str,
+        epoch: [u8; 12],
+    ) -> Result<Option<Definition>> {
         if collection == "system.views" {
-            return Ok(());
+            return Ok(None);
         }
         let mut catalog = vec![0];
         catalog.extend(database.as_bytes());
         catalog.push(0);
         catalog.extend(b"system.views");
         let Some(bytes) = transaction.get_read_only(self.table, &catalog)? else {
-            return Ok(());
+            return Ok(None);
         };
         let metadata = Collection::decode(&bytes)?;
         if metadata.database_epoch != epoch {
-            return Ok(());
+            return Ok(None);
         }
         let id = Bson::String(format!("{database}.{collection}"));
         let encoded = encode_id(&id)?;
@@ -213,11 +226,9 @@ impl Store {
                 return Err(error);
             }
         }
-        if let Some(bytes) = found {
-            let view = Definition::decode(database, &decode_document(&bytes)?)?;
-            return Err(view.read_only_error(database));
-        }
-        Ok(())
+        found
+            .map(|bytes| Definition::decode(database, &decode_document(&bytes)?))
+            .transpose()
     }
 }
 

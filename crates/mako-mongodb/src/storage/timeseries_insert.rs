@@ -1,6 +1,10 @@
 //! Time-series writes use the same collection, validation, index maintenance,
 //! and commit boundary as ordinary writes to the physical bucket namespace.
-use super::{timeseries::Bucket, *};
+use super::{
+    timeseries::Bucket,
+    timeseries_activity::{Activity, Registry},
+    *,
+};
 use crate::timeseries::{
     bucket::{meta_key, Measurement, Open, MAX_ROWS},
     Series, PREFIX,
@@ -34,16 +38,40 @@ struct Pointer {
     id: ObjectId,
 }
 
+#[derive(Clone, Default)]
+struct Slot {
+    open: Option<Pointer>,
+    archived: BTreeMap<i64, ObjectId>,
+}
+
+const DIRECTORY_LIMIT: usize = 16_384;
+
 #[derive(Default)]
-pub(super) struct Directory(HashMap<SeriesKey, Pointer>);
+pub(super) struct Directory {
+    pointers: HashMap<SeriesKey, Slot>,
+    archived: usize,
+    pub(super) activity: Registry,
+}
 
 impl Directory {
-    fn committed(&mut self, result: &mut InsertResult) {
-        for (key, pointer) in result.pointers.drain(..) {
-            if self.0.len() >= 16384 {
-                self.0.clear();
+    fn committed(&mut self, db: &str, name: &str, result: &mut InsertResult) {
+        if let Some(((generation, _), _)) = result.pointers.first() {
+            self.activity
+                .publish(db, name, *generation, result.activity);
+        }
+        for (key, mut slot) in result.pointers.drain(..) {
+            if let Some(old) = self.pointers.remove(&key) {
+                self.archived -= old.archived.len();
             }
-            self.0.insert(key, pointer);
+            while slot.archived.len() >= DIRECTORY_LIMIT {
+                slot.archived.pop_first();
+            }
+            if self.pointers.len() + self.archived + slot.archived.len() >= DIRECTORY_LIMIT {
+                self.pointers.clear();
+                self.archived = 0;
+            }
+            self.archived += slot.archived.len();
+            self.pointers.insert(key, slot);
         }
     }
 }
@@ -52,10 +80,29 @@ impl Directory {
 pub(crate) struct InsertResult {
     pub(crate) inserted: i64,
     pub(crate) errors: Vec<(usize, Error)>,
-    pointers: Vec<(SeriesKey, Pointer)>,
+    pointers: Vec<(SeriesKey, Slot)>,
+    activity: Activity,
 }
 
 impl Store {
+    pub(super) fn retire_bucket_stats(&self, changes: &[crate::plan_cache::Invalidation]) {
+        use crate::plan_cache::Invalidation;
+        for change in changes {
+            let (db, name) = match change {
+                Invalidation::Database(db) => (db, None),
+                Invalidation::Drop(db, physical) if physical.starts_with(PREFIX) => {
+                    (db, physical.strip_prefix(PREFIX))
+                }
+                _ => continue,
+            };
+            let mut directory = self.open_buckets.lock().unwrap_or_else(|e| e.into_inner());
+            match name {
+                Some(name) => directory.activity.drop_collection(db, name),
+                None => directory.activity.drop_database(db),
+            }
+        }
+    }
+
     // Called under the transaction gate. An external rewrite removes this
     // bucket from the active set. Further inserts may reopen it via an index.
     pub(crate) fn forget_bucket(&self, generation: [u8; 12], bucket: &Document) -> Result<()> {
@@ -67,12 +114,14 @@ impl Store {
             .open_buckets
             .lock()
             .unwrap_or_else(|err| err.into_inner());
-        if directory
-            .0
-            .get(&key)
-            .is_some_and(|p| bucket.get_object_id("_id") == Ok(p.id))
-        {
-            directory.0.remove(&key);
+        if let Some(slot) = directory.pointers.get_mut(&key) {
+            let id = bucket.get_object_id("_id");
+            if slot.open.is_some_and(|p| id == Ok(p.id)) {
+                slot.open = None;
+            }
+            let before = slot.archived.len();
+            slot.archived.retain(|_, entry| id != Ok(*entry));
+            directory.archived -= before - slot.archived.len();
         }
         Ok(())
     }
@@ -107,7 +156,7 @@ impl Store {
         // Once commit starts the result can be uncertain. Only a batch rolled
         // back by a write error can safely retry individual measurements.
         if let Ok(Some(batch)) = &mut result {
-            directory.committed(batch);
+            directory.committed(db, name, batch);
         }
         let Err(error) = result else {
             return result;
@@ -167,7 +216,7 @@ impl Store {
                 saved.errors.extend(report.errors);
                 Ok(saved)
             })?;
-            directory.committed(&mut result);
+            directory.committed(db, name, &mut result);
             return Ok(Some(result));
         }
         let mut report = InsertResult::default();
@@ -198,7 +247,7 @@ impl Store {
             });
             match result {
                 Ok(mut single) => {
-                    directory.committed(&mut single);
+                    directory.committed(db, name, &mut single);
                     report.inserted += 1;
                 }
                 Err(e) if !executing || matches!(e.code, 1 | 50 | 11600 | 11601) => return Err(e),
@@ -256,6 +305,13 @@ enum Action<'a> {
     Check(&'a mut Check),
 }
 
+struct Batch<'a> {
+    action: Action<'a>,
+    activity: Activity,
+    indexed: bool,
+    base: u64,
+}
+
 struct Pending {
     bucket: Open,
     original: Option<(Vec<u8>, Document)>,
@@ -266,7 +322,7 @@ struct Pending {
 struct Group {
     rows: Vec<(usize, Measurement)>,
     existing: BTreeMap<i64, Vec<u8>>,
-    pointer: Option<Pointer>,
+    slot: Slot,
     key: SeriesKey,
 }
 
@@ -296,7 +352,7 @@ impl DocumentTransaction<'_> {
         name: &str,
         bucket: &Bucket,
         docs: &[&Document],
-        mut action: Action<'_>,
+        action: Action<'_>,
         directory: &Directory,
     ) -> Result<InsertResult> {
         let ordered = matches!(action, Action::Insert { ordered: true });
@@ -317,16 +373,13 @@ impl DocumentTransaction<'_> {
                         let key = (metadata.generation, Sha256::digest(key).into());
                         groups.push(Group {
                             key,
-                            pointer: directory.0.get(&key).copied(),
+                            slot: directory.pointers.get(&key).cloned().unwrap_or_default(),
                             ..Group::default()
                         });
                         groups.len() - 1
                     });
                     let group = &mut groups[at];
-                    if group
-                        .pointer
-                        .is_none_or(|p| value.time < p.start && series.meta.is_some())
-                    {
+                    if group.slot.open.is_none_or(|p| value.time < p.start) {
                         earliest = earliest.min(value.time);
                         latest = latest.max(value.time);
                     }
@@ -347,7 +400,8 @@ impl DocumentTransaction<'_> {
         // Read the clustered time interval once for all metadata groups,
         // retaining only candidate keys. A wrapped ObjectId seconds field
         // is disambiguated by the signed date in control.min.
-        if earliest <= latest && can_reopen(metadata, series) {
+        let indexed = can_reopen(metadata, series);
+        if earliest <= latest && indexed {
             let low = earliest.saturating_sub(series.span_ms() - 1);
             let (start, end) = time_bounds(metadata, low, latest)?;
             let mut error = None;
@@ -372,10 +426,7 @@ impl DocumentTransaction<'_> {
                             return Ok(());
                         }
                         let group = &mut groups[index];
-                        if group
-                            .pointer
-                            .is_some_and(|p| time >= p.start || series.meta.is_none())
-                        {
+                        if group.slot.open.is_some_and(|p| time >= p.start) {
                             return Ok(());
                         }
                         // The most recent bucket at a given start supersedes one
@@ -400,8 +451,23 @@ impl DocumentTransaction<'_> {
         }
         let physical = format!("{PREFIX}{name}");
         let base = NEXT_BUCKET.fetch_add(docs.len() as u64, Ordering::Relaxed);
+        let mut batch = Batch {
+            action,
+            indexed,
+            base,
+            activity: directory
+                .activity
+                .lookup(db, name, metadata.generation)
+                .unwrap_or_default(),
+        };
         for mut group in groups {
-            if let Some(p) = group.pointer {
+            for p in group.slot.open.into_iter().chain(
+                group
+                    .slot
+                    .archived
+                    .iter()
+                    .map(|(&start, &id)| Pointer { start, id }),
+            ) {
                 let key = document_key(
                     &metadata.id,
                     &record_address::address(metadata, &Bson::ObjectId(p.id))?,
@@ -409,9 +475,14 @@ impl DocumentTransaction<'_> {
                 group.existing.insert(p.start, key);
             }
             let key = group.key;
-            let preferred = self.append_group(db, &physical, series, group, base, &mut action)?;
+            if !directory.pointers.contains_key(&key) {
+                batch.activity.active += 1;
+            }
+            let preferred = self.append_group(db, &physical, series, group, &mut batch)?;
             report.pointers.push((key, preferred));
         }
+        batch.activity.committed += report.inserted;
+        report.activity = batch.activity;
         Ok(report)
     }
 
@@ -421,18 +492,20 @@ impl DocumentTransaction<'_> {
         name: &str,
         series: &Series,
         group: Group,
-        base: u64,
-        action: &mut Action<'_>,
-    ) -> Result<Pointer> {
+        batch: &mut Batch<'_>,
+    ) -> Result<Slot> {
         let Group {
             rows,
             mut existing,
-            pointer,
+            mut slot,
             ..
         } = group;
+        let pointer = slot.open;
         let mut pending = BTreeMap::<i64, Pending>::new();
         let mut active = None;
         for (position, row) in rows {
+            let mut previous = active.or_else(|| pointer.map(|p| p.start));
+            let mut rollover = false;
             let earliest = row.time.saturating_sub(series.span_ms() - 1);
             let covers = |start: &i64| *start >= earliest && *start <= row.time;
             let mut selected = active.filter(covers).or_else(|| {
@@ -443,6 +516,7 @@ impl DocumentTransaction<'_> {
             });
             if selected.is_none() {
                 if let Some((&time, _)) = existing.range(earliest..=row.time).next_back() {
+                    let preferred = pointer.is_some_and(|p| p.start == time);
                     let key = existing.remove(&time).unwrap();
                     let bytes = if key.is_empty() {
                         None
@@ -463,7 +537,20 @@ impl DocumentTransaction<'_> {
                         } else {
                             None
                         } {
-                            if open.start == time && open.accepts(&row) {
+                            if let Some(reason) = open.close_reason(&row) {
+                                batch.activity.closed(reason);
+                                rollover = true;
+                            } else if open.start == time {
+                                if !preferred {
+                                    if slot.archived.remove(&time).is_some() {
+                                        batch.activity.fetched += 1;
+                                        batch.activity.active -= i64::from(previous.is_some());
+                                    } else {
+                                        batch.activity.queried += 1;
+                                    }
+                                    batch.activity.reopened += 1;
+                                    batch.activity.replaced += i64::from(previous.is_some());
+                                }
                                 pending.insert(
                                     time,
                                     Pending {
@@ -474,13 +561,29 @@ impl DocumentTransaction<'_> {
                                 );
                                 selected = Some(time);
                             }
+                        } else if preferred {
+                            if original
+                                .get_document("control")
+                                .ok()
+                                .and_then(|c| c.get_i32("count").ok())
+                                .is_some_and(|n| n >= MAX_ROWS as i32)
+                            {
+                                batch.activity.count += 1;
+                                rollover = true;
+                            } else {
+                                previous = None;
+                            }
                         }
+                    } else if preferred {
+                        previous = None;
                     }
                 }
             }
             if let Some(t) = selected {
-                if !pending[&t].bucket.accepts(&row) {
-                    self.store_bucket(db, name, series, pending.remove(&t).unwrap(), action)?;
+                if let Some(reason) = pending[&t].bucket.close_reason(&row) {
+                    batch.activity.closed(reason);
+                    rollover = true;
+                    self.store_bucket(db, name, series, pending.remove(&t).unwrap(), batch)?;
                     selected = None;
                 }
             }
@@ -488,45 +591,59 @@ impl DocumentTransaction<'_> {
             // After a schema change a newly rounded interval can coincide
             // with another pending bucket. Finish that bucket separately.
             if selected.is_none() {
+                if !rollover {
+                    match previous {
+                        Some(t) if row.time < t => {
+                            if let Some(id) = pending
+                                .get(&t)
+                                .map(|entry| entry.bucket.id)
+                                .or_else(|| pointer.filter(|p| p.start == t).map(|p| p.id))
+                            {
+                                slot.archived.insert(t, id);
+                            }
+                            batch.activity.backwards += 1;
+                            batch.activity.active += 1;
+                            batch.activity.query_failed += i64::from(batch.indexed);
+                        }
+                        Some(_) => batch.activity.forward += 1,
+                        None => {
+                            batch.activity.opened += 1;
+                            batch.activity.query_failed += i64::from(batch.indexed);
+                        }
+                    }
+                }
                 if let Some(previous) = pending.remove(&time) {
-                    self.store_bucket(db, name, series, previous, action)?;
+                    self.store_bucket(db, name, series, previous, batch)?;
                 }
             }
             let entry = pending.entry(time).or_insert_with(|| Pending {
                 bucket: Open::empty(
                     time,
                     row.meta.clone(),
-                    bucket_id(time, base.wrapping_add(position as u64)),
+                    bucket_id(time, batch.base.wrapping_add(position as u64)),
                 ),
                 original: None,
                 positions: Vec::new(),
             });
-            if matches!(action, Action::Check(_)) {
+            if matches!(batch.action, Action::Check(_)) {
                 entry.positions.push(position);
+            }
+            if entry.bucket.crosses_target(&row) {
+                batch.activity.large += 1;
             }
             entry.bucket.push(series, row)?;
             active = Some(time);
         }
-        let (&start, last) = pending
-            .last_key_value()
-            .expect("nonempty measurement group");
-        let mut preferred = Pointer {
+        let start = active.expect("nonempty measurement group");
+        slot.open = Some(Pointer {
             start,
-            id: last.bucket.id,
-        };
-        if let Some(previous) =
-            pointer.filter(|p| p.start > start && existing.contains_key(&p.start))
-        {
-            // A newly opened older interval leaves the current interval
-            // available. Reopening an archived bucket replaces it.
-            if last.original.is_none() {
-                preferred = previous;
-            }
-        }
+            id: pending[&start].bucket.id,
+        });
+        slot.archived.remove(&start);
         for entry in pending.into_values() {
-            self.store_bucket(db, name, series, entry, action)?;
+            self.store_bucket(db, name, series, entry, batch)?;
         }
-        Ok(preferred)
+        Ok(slot)
     }
 
     fn store_bucket(
@@ -535,12 +652,24 @@ impl DocumentTransaction<'_> {
         name: &str,
         series: &Series,
         entry: Pending,
-        action: &mut Action<'_>,
+        batch: &mut Batch<'_>,
     ) -> Result<()> {
         crate::session_cache::check_interrupt()?;
         let document = entry.bucket.finish(series)?;
-        match action {
-            Action::Insert { .. } => self.save_bucket(db, name, document, entry.original),
+        match &mut batch.action {
+            Action::Insert { .. } => {
+                if let Some((_, original)) = &entry.original {
+                    batch.activity.updates += 1;
+                    let version =
+                        |d: &Document| d.get_document("control").ok()?.get_i32("version").ok();
+                    if version(original) == Some(2) && version(&document) == Some(3) {
+                        batch.activity.unsorted += 1;
+                    }
+                } else {
+                    batch.activity.inserts += 1;
+                }
+                self.save_bucket(db, name, document, entry.original)
+            }
             Action::Check(check) => check.inspect(&document, &entry.positions),
         }
     }
@@ -672,6 +801,21 @@ mod tests {
             .read_transaction(&mut worker, |tx| tx.scan(db, physical, None, 10))
             .unwrap();
         assert_eq!(before.len(), 1);
+        let request =
+            crate::collection_stats::Request::parse(&doc! {"collStats":name,"$db":db}).unwrap();
+        let stats = |store: &Store, worker: &mut Worker| {
+            store
+                .collection_stats(worker, &request)
+                .unwrap()
+                .remove("timeseries")
+                .unwrap()
+                .as_document()
+                .unwrap()
+                .clone()
+        };
+        let before_stats = stats(&store, &mut worker);
+        assert_eq!(before_stats.get_i32("numMeasurementsCommitted"), Ok(160));
+        assert_eq!(before_stats.get_i32("numBucketInserts"), Ok(1));
         let abort: Result<()> = store.transaction(&mut worker, |tx| {
             let bucket = tx.logical_bucket(db, name)?.unwrap();
             let docs = [
@@ -696,6 +840,7 @@ mod tests {
             .read_transaction(&mut worker, |tx| tx.scan(db, physical, None, 10))
             .unwrap();
         assert_eq!(before, saved);
+        assert_eq!(before_stats, stats(&store, &mut worker));
         let mut rows = Rows::new(saved[0].1.clone(), "at", Some("device")).unwrap();
         let mut seen = Vec::new();
         while let Some(row) = rows.next().unwrap() {
@@ -742,5 +887,25 @@ mod tests {
                 );
             }
         }
+        let counters = stats(&store, &mut worker);
+        assert_eq!(counters.get_i32("numMeasurementsCommitted"), Ok(168));
+        assert_eq!(counters.get_i32("numBucketInserts"), Ok(5));
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let cold = stats(&store, &mut worker);
+        assert_eq!(cold.get_i32("bucketCount"), Ok(5));
+        assert_eq!(cold.get("avgBucketSize"), counters.get("avgBucketSize"));
+        assert!(!cold.contains_key("numMeasurementsCommitted"));
+        let result = store
+            .insert_measurements(&mut worker, db, name, &[&measurement(161)], true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.inserted, 1);
+        let warm = stats(&store, &mut worker);
+        assert_eq!(warm.get_i32("bucketCount"), Ok(5));
+        assert_eq!(warm.get_i32("numMeasurementsCommitted"), Ok(1));
+        assert_eq!(warm.get_i32("numBucketsReopened"), Ok(1));
     }
 }

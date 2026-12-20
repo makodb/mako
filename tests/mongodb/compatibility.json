@@ -1611,14 +1611,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collstats/",
       "gaps": [
         "authorization, sessions, replication/sharding state and distributed statistics",
-        "views, time series and other specialized collections, server-owned metadata",
+        "additional view and time-series combinations and other specialized collections, server-owned metadata",
         "remaining generic/internal options, raw BSON namespaces and complete validation-order audit",
         "complete concurrent index-build, lock contention, interruption, large-collection and resource audit",
         "storageSize and indexSizes are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables excluded",
         "engine-specific wiredTiger output is absent and indexDetails is empty; verbose/numericOnly apply only to optional engine custom statistics",
         "immutable SSTs reserve no reusable space per namespace; freeStorageSize is zero",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
-        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
+        "Logical and physical time-series statistics cover bucket counts and bytes, committed activity, scaled storage, index names, rollovers and archived intervals. More cache pressure, mixed batches, recovery, malformed buckets and server-wide counters need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/collection_stats.rs",
@@ -1657,7 +1658,17 @@
         "crates/mako-mongodb/tests/fixtures/clustered_metrics.hex",
         "tests/mongodb/clustered_metrics_cases.py",
         "tests/mongodb/database_hash_cases.py",
-        "tests/mongodb/database_stats_cases.py"
+        "tests/mongodb/database_stats_cases.py",
+        "crates/mako-mongodb/src/collection_stats_stage.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/storage/timeseries_activity.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
+        "tests/mongodb/timeseries_stats_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "commitReshardCollection": {
@@ -2681,12 +2692,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/datasize/",
       "gaps": [
         "authorization, sessions, replication/sharding and distributed range statistics",
-        "views, time series and other specialized collections and index families, nonbinary collation",
+        "additional view and time-series combinations and other specialized collections and index families, nonbinary collation",
         "remaining generic/internal options, raw BSON namespaces and complete validation-order/error-context audit",
         "full concurrent index-build/drop, interruption, legacy-catalog, large-data and resource audit",
         "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan",
         "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
-        "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage."
+        "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage.",
+        "Time-series lock errors and unbounded physical bucket size reports have reference cases. Additional range shapes and estimates remain open."
       ],
       "evidence": [
         "crates/mako-mongodb/src/data_size.rs",
@@ -2723,7 +2735,17 @@
         "tests/mongodb/database_hash_cases.py",
         "tests/mongodb/collection_stats_cases.py",
         "tests/mongodb/database_stats_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/collection_stats.rs",
+        "crates/mako-mongodb/src/collection_stats_stage.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/storage/timeseries_activity.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
+        "tests/mongodb/timeseries_stats_cases.py"
       ]
     },
     "dbHash": {
@@ -5349,7 +5371,8 @@
         "Indexed array errors use bucket order for unordered batches. Interleaved failures involving validation, other plugins or concurrent index builds need further testing.",
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
         "After a logical deletion, cold bucket searches require a candidate index. More recovery, cache pressure, direct bucket writes and index removal scenarios need tests.",
-        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing."
+        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
+        "Time-series inserts include bounded archive hints, indexed reopening, schema and count rollovers, and long constant column runs. More mixed rollover orders, concurrent DDL and cache pressure need comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5555,7 +5578,16 @@
         "crates/mako-mongodb/src/timeseries/unpack.rs",
         "crates/mako-mongodb/src/storage/validate.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
-        "tests/mongodb/timeseries_geo_indexes_cases.py"
+        "tests/mongodb/timeseries_geo_indexes_cases.py",
+        "crates/mako-mongodb/src/collection_stats.rs",
+        "crates/mako-mongodb/src/collection_stats_stage.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/storage/timeseries_activity.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
+        "tests/mongodb/timeseries_stats_cases.py",
+        "tests/mongodb/collection_stats_cases.py",
+        "tests/mongodb/clustered_metrics_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -12830,13 +12862,27 @@
         "tests/mongodb/clustered_driver.mjs",
         "tests/mongodb/explain_sources_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_sources.hex",
-        "crates/mako-mongodb/src/document_input.rs"
+        "crates/mako-mongodb/src/document_input.rs",
+        "crates/mako-mongodb/src/collection_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/storage/timeseries_activity.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/column/pack.rs",
+        "crates/mako-mongodb/src/timeseries/column/tests.rs",
+        "crates/mako-mongodb/src/timeseries/bucket.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
+        "tests/mongodb/timeseries_stats_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/collection_stats_cases.py",
+        "tests/mongodb/clustered_metrics_cases.py"
       ],
       "gaps": [
         "Latency histograms and query execution counters are unsupported.",
         "Count scans a snapshot. Physical size fields report native storage usage. Engine-specific statistics, lock contention, view and catalog races still need coverage.",
-        "Nested sources, full option and raw BSON validation, time series, cancellation and distributed behavior.",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Nested sources, full option and raw BSON validation, advanced time-series counters, cancellation and distributed behavior.",
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "Logical and physical time-series statistics cover bucket counts and bytes, committed activity, scaled storage, index names, rollovers and archived intervals. More cache pressure, mixed batches, recovery, malformed buckets and server-wide counters need comparison."
       ]
     },
     "$count": {

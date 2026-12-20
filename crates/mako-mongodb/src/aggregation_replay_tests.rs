@@ -182,6 +182,7 @@ const TIMESERIES_GEO_INDEXES: &str = "timeseries_geo_indexes.hex";
 const TIMESERIES_GEO_NEAR: &str = "timeseries_geo_near.hex";
 const TIMESERIES_GEO_READS: &str = "timeseries_geo_reads.hex";
 const TIMESERIES_COUNTS: &str = "timeseries_counts.hex";
+const TIMESERIES_STATS: &str = "timeseries_stats.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -1419,6 +1420,23 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_stats_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_STATS, 1972));
+}
+
+#[test]
+fn timeseries_stats_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_STATS,
+            1972,
         );
     });
 }

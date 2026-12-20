@@ -65,6 +65,7 @@ mod sessions;
 #[cfg(test)]
 mod snapshot_read;
 mod timeseries;
+mod timeseries_activity;
 mod timeseries_insert;
 pub(crate) mod ttl;
 mod validate;
@@ -298,6 +299,7 @@ impl Store {
             (result, cache_invalidations, database_changes)
         };
         if !cache_invalidations.is_empty() {
+            self.retire_bucket_stats(&cache_invalidations);
             let mut cache = self
                 .plan_cache
                 .lock()

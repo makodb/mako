@@ -34,6 +34,22 @@ impl Store {
 }
 
 impl Bucket {
+    pub(super) fn from_view(view: &Definition, metadata: Collection) -> Result<Option<Self>> {
+        if view.source.strip_prefix(PREFIX) != Some(view.name.as_str()) {
+            return Ok(None);
+        }
+        let Some(options) = metadata.options.get("timeseries") else {
+            return Ok(None);
+        };
+        let series = Series::parse(options)?;
+        if view.pipeline != series.view(&view.name, metadata.collation()).pipeline
+            || view.collation.as_ref() != metadata.collation()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self { metadata, series }))
+    }
+
     pub(super) fn information(&self, name: &str) -> Document {
         let mut options = self.metadata.options.clone();
         options.remove("validator");
@@ -68,16 +84,7 @@ impl DocumentTransaction<'_> {
         let Some(metadata) = self.catalog_entry(db, &view.source)? else {
             return Ok(None);
         };
-        let Some(options) = metadata.options.get("timeseries") else {
-            return Ok(None);
-        };
-        let series = Series::parse(options)?;
-        if view.pipeline != series.view(&view.name, metadata.collation()).pipeline
-            || view.collation.as_ref() != metadata.collation()
-        {
-            return Ok(None);
-        }
-        Ok(Some(Bucket { metadata, series }))
+        Bucket::from_view(view, metadata)
     }
 
     pub(crate) fn is_timeseries_view(&mut self, db: &str, view: &Definition) -> Result<bool> {

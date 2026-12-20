@@ -14,6 +14,7 @@ pub(crate) use stage::Stage;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Detail {
+    Namespace,
     Command,
     Storage,
     Count,

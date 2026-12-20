@@ -29,8 +29,7 @@ impl Store {
             }
         };
         let mut transaction = worker.begin_snapshot_read()?;
-        drop(guard);
-        let result = self.read_collection_stats(&mut transaction, request);
+        let result = self.read_collection_stats(&mut transaction, request, guard);
         finish_snapshot_read(transaction, result)
     }
 
@@ -38,6 +37,7 @@ impl Store {
         &self,
         transaction: &mut Transaction<'_>,
         request: &Request,
+        guard: std::sync::MutexGuard<'_, BTreeSet<String>>,
     ) -> Result<Document> {
         request.check_deadline()?;
         // Read namespaces permit dollar signs. Use their validated bytes rather
@@ -45,7 +45,6 @@ impl Store {
         let mut key = vec![0];
         key.extend(request.database.as_bytes());
         key.push(0);
-        key.extend(request.collection.as_bytes());
         let mut epoch_key = vec![3];
         epoch_key.extend(request.database.as_bytes());
         let epoch: [u8; 12] = match transaction.get_read_only(self.table, &epoch_key)? {
@@ -54,12 +53,41 @@ impl Store {
                 Error::new(1, "InternalError", "invalid database generation record")
             })?,
         };
-        self.reject_view_snapshot(transaction, &request.database, &request.collection, epoch)?;
+        let view =
+            self.view_snapshot(transaction, &request.database, &request.collection, epoch)?;
+        let name = view
+            .as_ref()
+            .map_or(request.collection.as_str(), |v| v.source.as_str());
+        key.extend(name.as_bytes());
         let metadata = transaction
             .get_read_only(self.table, &key)?
             .map(|bytes| Collection::decode(&bytes))
-            .transpose()?;
-        let Some(metadata) = metadata.filter(|metadata| metadata.database_epoch == epoch) else {
+            .transpose()?
+            .filter(|metadata| metadata.database_epoch == epoch);
+        let metadata = if let Some(view) = &view {
+            match metadata
+                .map(|m| timeseries::Bucket::from_view(view, m))
+                .transpose()?
+                .flatten()
+            {
+                Some(bucket) => Some(bucket.metadata),
+                None if matches!(request.detail, Detail::Namespace) => {
+                    return Ok(doc! {"ns":request.namespace()})
+                }
+                None => return Err(view.read_only_error(&request.database)),
+            }
+        } else {
+            metadata
+        };
+        let ns = if matches!(request.detail, Detail::Command) {
+            request.namespace()
+        } else {
+            format!("{}.{name}", request.database)
+        };
+        if matches!(request.detail, Detail::Namespace) {
+            return Ok(doc! {"ns":ns});
+        }
+        let Some(metadata) = metadata else {
             if !matches!(request.detail, Detail::Command) {
                 let field = if matches!(request.detail, Detail::Storage) {
                     "storageStats"
@@ -77,6 +105,19 @@ impl Store {
                 "indexDetails": {}, "indexSizes": {}, "scaleFactor": request.scale, "ok": 1.0},
             );
         };
+        // Capture the generation and its counters at the same commit as
+        // the native snapshot. Release the gate before scanning records.
+        let logical = name
+            .strip_prefix(crate::timeseries::PREFIX)
+            .filter(|_| metadata.options.contains_key("timeseries"));
+        let activity = logical.and_then(|name| {
+            self.open_buckets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .activity
+                .lookup(&request.database, name, metadata.generation)
+        });
+        drop(guard);
         let mut count = 0_u64;
         let mut size = 0_u64;
         let mut failure = None;
@@ -104,13 +145,25 @@ impl Store {
             return Err(error);
         }
         if matches!(request.detail, Detail::Count) {
-            return Ok(doc! {"count": number(count)?});
+            return Ok(doc! {"ns":ns,"count": number(count)?});
         }
         let usage = self.database.disk_usage(self.table)?;
         let scale = request.scale as u64;
-        let mut result = doc! {"ns": request.namespace(), "size": number(size / scale)?, "count": number(count)?};
-        if let Some(average) = size.checked_div(count) {
-            result.insert("avgObjSize", number(average)?);
+        let mut result = doc! {"ns": ns, "size": number(size / scale)?};
+        if logical.is_some() {
+            let mut series = doc! {"bucketsNs":format!("{}.{name}",request.database),"bucketCount":number(count)?};
+            if let Some(average) = size.checked_div(count) {
+                series.insert("avgBucketSize", number(average)?);
+            }
+            if let Some(activity) = activity {
+                series.extend(activity.describe());
+            }
+            result.insert("timeseries", series);
+        } else {
+            result.insert("count", number(count)?);
+            if let Some(average) = size.checked_div(count) {
+                result.insert("avgObjSize", number(average)?);
+            }
         }
         result.insert("numOrphanDocs", 0);
         let mut storage = ranges(
@@ -146,7 +199,8 @@ impl Store {
         result.insert(
             "nindexes",
             number(
-                metadata.index_count(&request.collection) as u64 + u64::from(metadata.clustered()),
+                metadata.index_count(name) as u64
+                    + u64::from(metadata.clustered() && logical.is_none()),
             )?,
         );
         result.insert("indexDetails", Document::new());

@@ -23,6 +23,22 @@ fn check(binary: Binary, values: &[Option<Bson>]) {
     assert!(col.finished());
 }
 
+#[test]
+fn zero_delta_run_can_follow_a_literal_but_missing_values_need_a_seed() {
+    let one = Bson::Int32(1);
+    let constant = encode(&[Some(&one); 121]).unwrap();
+    assert_eq!(constant, raw("100001000000800f0000000000000000"));
+    check(constant, &vec![Some(one.clone()); 121]);
+    let mut sparse = [None; 121];
+    sparse[120] = Some(&one);
+    let column = encode(&sparse).unwrap();
+    assert_eq!(
+        column,
+        raw("81f1fffffffffffffff1ffffffffffffff10000100000000")
+    );
+    check(column, &sparse.map(|v| v.cloned()));
+}
+
 fn round_trip(input: &[Option<Bson>]) {
     let borrowed: Vec<_> = input.iter().map(Option::as_ref).collect();
     check(encode(&borrowed).unwrap(), input);

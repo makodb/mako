@@ -3823,6 +3823,46 @@ The full driver matrix for the earlier write snapshot
 passed 2,285,897 Python comparisons, 107 shared Node scripts and 110
 Node scenarios in about 100 minutes on December 20, 2026.
 
+## Time-series storage and bucket activity
+
+The [collStats command](https://www.mongodb.com/docs/v8.0/reference/command/collStats/)
+and [aggregation stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collStats/)
+read bucket counts, compressed sizes, average bucket bytes and physical
+indexes. Snapshot selection verifies the paired view, source, collation
+and generation before reading the bucket collection. A concurrent drop
+retires the generation's activity. Per-batch changes to the catalog counters
+become visible only on commit. The command reports the logical namespace.
+The stage reports physical counts, including with count and storage
+requested together. Byte totals use the requested scale, while the
+average bucket size stays in bytes.
+
+Insertions track open and archived intervals, schema changes, sizes, count
+limits, backward timestamps, ordered and unordered commits, and indexed
+reopening. A bounded directory keeps bucket identifiers for eligible late
+appends. Long runs of a repeated literal now seed zero-delta encoding.
+A separate regression checks a run of missing values before a new value.
+
+The reference trace recorded the same 1,972 cases twice. It covers
+time-only and metadata collections, explicit physical lookups, backward
+and mixed-schema writes, hidden indexes, rollover, reopening, deletion,
+recreation and scaling. For `waitForLock: false`, a namespace-only busy
+reply can occur. The live test retries only that exact shape. A durable
+four-writer test checks the first 160 measurements, aborts a bucket
+rewrite and verifies unchanged data and counters. It reaches 168
+measurements in five buckets, closes the store and verifies the physical
+totals after reopening. A subsequent append reopens one bucket with fresh
+process counters.
+
+Binary SHA-256
+`278e46cf46a96a261cca6f3bed6a12a029213736eac6f75dae87907049c69ef4`
+passed 24,076 comparisons across 26 suites with MongoDB 8.0.38, including
+Node time-series operations. The four-worker in-memory replay passed
+236,545 cases in 182 traces and 410 groups in 343.48 seconds.
+
+Remaining checks include cache pressure and eviction, mixed rollover
+order across batches, storage-engine-specific bytes, concurrent catalog
+changes, bucket corruption, server-wide statistics and recovery.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

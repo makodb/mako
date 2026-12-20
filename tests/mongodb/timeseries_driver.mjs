@@ -148,6 +148,20 @@ for (const address of JSON.parse(process.argv[2])) {
         const sphere = await locations.createIndex({p: '2dsphere'}, {name: 'earth'});
         await locations.insertMany([place(1, 2), place(3, 0), place(4, 4)]);
         await locations.insertOne(place(2, -1));
+        const locationStats = await db.command({collStats: 'locations'});
+        assert.equal(locationStats.ns, db.databaseName + '.locations');
+        const activity = locationStats.timeseries;
+        assert.equal(activity.bucketsNs, db.databaseName + '.system.buckets.locations');
+        assert.equal(activity.bucketCount, 1);
+        assert.equal(activity.avgBucketSize, locationStats.size);
+        assert.equal(activity.numMeasurementsCommitted, 4);
+        assert.equal(activity.numCompressedBucketsConvertedToUnsorted, 1);
+        const storage = await locations.aggregate([
+            {$collStats: {count: {}, storageStats: {scale: 1024}}},
+        ]).next();
+        assert.equal(storage.ns, activity.bucketsNs);
+        assert.equal(storage.count, activity.bucketCount);
+        assert.deepEqual(storage.storageStats.timeseries, activity);
         const proximity = [{$geoNear: {key: 'p', near: point(0), spherical: true,
             distanceField: 'meters', minDistance: 10, maxDistance: 300000}},
         {$project: {_id: 1, meters: {$round: ['$meters', 3]}}}];
@@ -172,4 +186,4 @@ for (const address of JSON.parse(process.argv[2])) {
     }
 }
 assert.deepEqual(results[0], results[1]);
-console.log('Node time-series catalogs, indexes, measurements, updates, deletes, geospatial scans and drop passed');
+console.log('Node time-series catalogs, indexes, measurements, updates, deletes, geospatial scans, statistics and drop passed');

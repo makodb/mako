@@ -14,6 +14,12 @@ pub(crate) const MAX_ROWS: usize = 1000;
 const TARGET_BYTES: usize = 125 * 1024;
 const MIN_ROWS: usize = 10;
 
+pub(crate) enum Close {
+    Count,
+    Size,
+    Schema,
+}
+
 fn canonical(value: &Bson) -> Bson {
     match value {
         Bson::Document(doc) => {
@@ -209,11 +215,23 @@ impl Open {
         }))
     }
 
-    pub(crate) fn accepts(&self, next: &Measurement) -> bool {
+    pub(crate) fn close_reason(&self, next: &Measurement) -> Option<Close> {
         let bytes = self.bytes + next.bytes;
-        self.rows.len() < MAX_ROWS
-            && (bytes <= TARGET_BYTES || (self.rows.len() < MIN_ROWS && bytes < MAX_BSON_BYTES))
-            && same_schema(&self.min, &next.row)
+        if self.rows.len() >= MAX_ROWS {
+            Some(Close::Count)
+        } else if bytes > TARGET_BYTES && (self.rows.len() >= MIN_ROWS || bytes >= MAX_BSON_BYTES) {
+            Some(Close::Size)
+        } else if !same_schema(&self.min, &next.row) {
+            Some(Close::Schema)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn crosses_target(&self, next: &Measurement) -> bool {
+        !self.rows.is_empty()
+            && self.bytes <= TARGET_BYTES
+            && self.bytes + next.bytes > TARGET_BYTES
     }
 
     pub(crate) fn push(&mut self, series: &Series, next: Measurement) -> Result<()> {

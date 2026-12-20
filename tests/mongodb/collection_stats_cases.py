@@ -10,7 +10,17 @@ def observe(rows, reference): pass
 
 def summary(reply):
     if not reply.get('ok') or 'ns' not in reply:return canonical(reply)
-    for key in ['size','count','numOrphanDocs','nindexes','scaleFactor']:
+    if 'timeseries' in reply:
+        series = reply['timeseries']
+        assert 'count' not in reply and 'avgObjSize' not in reply
+        assert type(series['bucketCount']) in (int,Int64) and series['bucketCount'] >= 0
+        assert ('avgBucketSize' in series) == (series['bucketCount'] != 0)
+        if series['bucketCount'] and reply['scaleFactor'] == 1:
+            assert series['avgBucketSize'] == reply['size'] // series['bucketCount']
+        assert reply['nindexes'] == len(reply['indexSizes'])
+    else:
+        assert type(reply['count']) in (int,Int64) and reply['count'] >= 0
+    for key in ['size','numOrphanDocs','nindexes','scaleFactor']:
         assert type(reply[key]) in [int,Int64] and reply[key]>=0,(key,dict(reply))
     for key in PHYSICAL:
         if key in reply: assert type(reply[key]) in [int,Int64] and reply[key]>=0,(key,dict(reply))
