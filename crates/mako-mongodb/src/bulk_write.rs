@@ -335,6 +335,13 @@ impl Context {
         }
         let (database, collection) = request.namespaces[operation.namespace];
         crate::profiler::writable(database, collection)?;
+        if self.worker.transaction_number().is_some()
+            && self.engine.store.read_transaction(&mut self.worker, |tx| {
+                tx.check_transaction_write(database, collection, operation.kind)
+            })?
+        {
+            return Err(Error::new(263,"OperationNotSupportedInTransaction",format!("Collection '{database}.{collection}' is a capped collection. Writes in transactions are not allowed on capped collections.")));
+        }
         let document = operation.document;
         let _phase = crate::operation::PhaseScope::enter(
             "bulkWrite",

@@ -18,6 +18,7 @@ from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
 import retry_writes
+import transactions
 
 SET = "mako-rs"
 
@@ -214,6 +215,11 @@ def run(paths, binary, log, directory, node_script):
         checks, before = discovery(conn, address, 1)
         results += checks
         results += driver_checks(paths, address, "start", node_script)
+        results += transactions.statements(conn, address)
+        results += transactions.driver(address, SET)
+        results += transactions.cursors(conn, address)
+        results += transactions.snapshots(conn, address)
+        results += transactions.recover(conn, address, False)
         results += retry_writes.driver(address, SET)
         results += retry_writes.ordinary(address, SET)
         results += retry_writes.concurrent(conn, address)
@@ -233,6 +239,7 @@ def run(paths, binary, log, directory, node_script):
         assert conn.admin.command("ping")["operationTime"] > last
         results += driver_checks(paths, address, "restart", node_script)
         results += retry_writes.recovery(conn, address, session_id, True)
+        results += transactions.recover(conn, address, True)
     return results, digest
 
 

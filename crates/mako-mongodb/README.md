@@ -38,9 +38,33 @@ another connection, include new statements or follow a server restart.
 The current profile retains history beyond session expiry and has a
 32 MiB native limit including keys, indexes, a reply and session records.
 Cross-command statement reuse and complete error precedence need more work.
+In the single-member profile, an explicit session can start a multi-command
+transaction and commit or abort it from another connection. The server
+pins a native snapshot, stages data and index changes and rechecks
+conflicts at publication. A write conflict carries the driver's
+`TransientTransactionError` label. Retrying a committed write transaction
+after restart returns its decision. Uncommitted writes are discarded.
+The default transaction lifetime is 60 seconds.
+
+```python
+with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs") as client:
+    with client.start_session() as session:
+        with session.start_transaction():
+            client.shop.orders.insert_one({"item": "book"}, session=session)
+            client.shop.totals.update_one(
+                {"_id": "book"}, {"$inc": {"count": 1}}, upsert=True, session=session
+            )
+```
+
+Snapshot reads use up to 1,024 recent committed positions for five minutes.
+An open cursor retains its own position. Historical lookups can return
+`SnapshotTooOld` after eviction or restart. Concurrent writes to shared
+index pages or allocation counters can cause additional write conflicts.
+Prepared and distributed transactions, complete option and validation
+coverage and automatic failover remain open.
 Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
-configuration, concurrent retries, lost replies and restart checks against
-MongoDB 8.0.38.
+configuration, concurrent retries, lost replies, snapshot cursors,
+transaction callback retries and restart checks against MongoDB 8.0.38.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

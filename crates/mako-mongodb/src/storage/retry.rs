@@ -18,13 +18,17 @@ fn corrupt() -> Error {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn last_transaction(&mut self, id: &Id) -> Result<Option<i64>> {
+    pub(crate) fn last_transaction(&mut self, id: &Id) -> Result<Option<(i64, bool)>> {
         self.inner
             .get(self.table, &key(id, None)?)?
             .map(|bytes| {
-                decode_document(bytes)?
-                    .get_i64("txnNum")
-                    .map_err(|_| corrupt())
+                let saved = decode_document(bytes)?;
+                let n = saved.get_i64("txnNum").map_err(|_| corrupt())?;
+                match saved.get("state") {
+                    None => Ok((n, false)),
+                    Some(Bson::String(s)) if s == "committed" => Ok((n, true)),
+                    _ => Err(corrupt()),
+                }
             })
             .transpose()
     }

@@ -86,7 +86,16 @@ impl Context {
             )
             .response()
         } else if node.initialized() && command.contains_key("txnNumber") {
-            self.run_numbered(node, command, name)
+            self.run_numbered(node, command, name, raw, sequences, connection)
+                .unwrap_or_else(|err| err.response())
+        } else if node.initialized()
+            && matches!(
+                name,
+                "find" | "distinct" | "aggregate" | "getMore" | "count"
+            )
+            && (name == "getMore" || command.contains_key("readConcern"))
+        {
+            self.member_read(command, name, raw, sequences, connection)
                 .unwrap_or_else(|err| err.response())
         } else {
             let mut reply = self.run_command(command, raw, sequences, connection);
@@ -98,8 +107,103 @@ impl Context {
             reply
         };
         if node.initialized() {
-            node.append_times(&mut reply, write && !local);
+            if command.get_bool("autocommit") == Ok(false) {
+                super::transaction::label(&mut reply);
+            }
+            node.append_times(
+                &mut reply,
+                write && !local && !command.contains_key("autocommit"),
+            );
         }
         reply
+    }
+}
+
+impl Context {
+    fn member_read(
+        &mut self,
+        command: &Document,
+        name: &str,
+        raw: Option<&[u8]>,
+        sequences: bool,
+        connection: i64,
+    ) -> Result<Document> {
+        let engine = Arc::clone(&self.engine);
+        let store = &engine.store;
+        let node = store.replica.get().expect("replica set member");
+        let mut report_time = true;
+        let point = if name == "getMore" {
+            let key = command.get_i64("getMore").ok();
+            let registry = engine
+                .cursors
+                .lock()
+                .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+            let pinned = key.and_then(|id| registry.active.get(&id)?.diagnostic.point.clone());
+            drop(registry);
+            if pinned.is_none()
+                && command
+                    .get_document("readConcern")
+                    .is_ok_and(|r| r.get_str("level") == Ok("snapshot"))
+            {
+                // No timestamp is reported for a continuation of an
+                // ordinary cursor, even if this call requests a snapshot.
+                report_time = false;
+                let requested = command
+                    .get_document("readConcern")
+                    .unwrap()
+                    .get_timestamp("atClusterTime")
+                    .ok();
+                Some(store.read_point(&mut self.worker, requested)?)
+            } else {
+                pinned
+            }
+        } else if let Ok(concern) = command.get_document("readConcern") {
+            crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(
+                concern,
+            ))?;
+            if let Ok(after) = concern.get_timestamp("afterClusterTime") {
+                node.check_time("afterClusterTime", after)?;
+            }
+            if let Some(after) = concern
+                .get_document("afterOpTime")
+                .ok()
+                .and_then(|doc| doc.get_timestamp("ts").ok())
+            {
+                node.check_time("afterOpTime", after)?;
+            }
+            if name != "count" && concern.get_str("level") == Ok("snapshot") {
+                Some(store.read_point(
+                    &mut self.worker,
+                    concern.get_timestamp("atClusterTime").ok(),
+                )?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let Some(point) = point else {
+            return Ok(self.run_command(command, raw, sequences, connection));
+        };
+        let at = point.at;
+        let _session = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
+        self.worker.attach_batch(store.batch_at(point));
+        let mut reply = self.run_attached(command, raw, sequences, connection);
+        let batch = self.worker.take_batch();
+        if reply.get_f64("ok") == Ok(1.0) {
+            // An aggregation may write to a different collection via $out or
+            // $merge. Publish those writes after validating the destination.
+            if batch.changed() {
+                store.commit_batch(&mut self.worker, batch, |_| Ok(()))?;
+            }
+            if let Ok(cursor) = reply.get_document_mut("cursor") {
+                if report_time {
+                    cursor.insert("atClusterTime", at);
+                }
+            } else if name == "distinct" {
+                reply.insert("atClusterTime", at);
+            }
+        }
+        Ok(reply)
     }
 }

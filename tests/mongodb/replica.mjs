@@ -38,7 +38,44 @@ try {
     }
     const values = await rows.find().sort({_id: 1}).batchSize(1).toArray();
     assert.deepEqual(values, [{_id: 1, n: 10}, {_id: 2, n: 21}]);
-    console.log(JSON.stringify(values));
+    const changes = db.collection('node_txn');
+    if (cycle === 'start') {
+        await changes.insertMany([{_id: 1, n: 5}, {_id: 2, n: 10}]);
+        await client.withSession(async session => {
+            let calls = 0;
+            await session.withTransaction(async () => {
+                assert.ok(++calls <= 2);
+                const prior = await changes.findOne({_id: 1}, {session});
+                if (calls === 1) {
+                    assert.equal(prior.n, 5);
+                    await changes.updateOne({_id: 1}, {$inc: {n: 2}});
+                } else {
+                    assert.equal(prior.n, 7);
+                }
+                await changes.updateOne({_id: 1}, {$inc: {n: 3}}, {session});
+                await changes.insertOne({_id: 3, n: 6}, {session});
+                assert.equal(await changes.findOne({_id: 3}), null);
+                const inside = await changes.find({}, {session}).sort({_id: 1}).batchSize(1).toArray();
+                assert.deepEqual(inside.map(r => r.n), [10, 10, 6]);
+            }, {readConcern: {level: 'snapshot'}, writeConcern: {w: 'majority'}});
+            assert.equal(calls, 2);
+            session.startTransaction();
+            assert.equal((await changes.deleteMany({}, {session})).deletedCount, 3);
+            assert.equal(await changes.countDocuments({}, {session}), 0);
+            await session.abortTransaction();
+            assert.equal(await changes.countDocuments({}, {session}), 3);
+        });
+        await client.withSession({snapshot: true}, async session => {
+            const first = await changes.findOne({_id: 3}, {session});
+            await changes.updateOne({_id: 3}, {$inc: {n: 4}});
+            assert.deepEqual(await changes.findOne({_id: 3}, {session}), first);
+            const batch = await changes.find({}, {session}).sort({_id: 1}).batchSize(1).toArray();
+            assert.deepEqual(batch.map(r => r.n), [10, 10, 6]);
+        });
+    }
+    const after = await changes.find().sort({_id: 1}).toArray();
+    assert.deepEqual(after.map(r => r.n), [10, 10, 10]);
+    console.log(JSON.stringify({values, after}));
 } finally {
     await client.close();
 }

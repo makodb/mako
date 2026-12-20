@@ -42,6 +42,7 @@ mod database_list;
 mod database_stats;
 mod deletion;
 mod find_modify;
+pub(crate) mod history;
 pub(crate) mod list_catalog;
 pub(crate) mod validate_metadata;
 pub(crate) use deletion::DeleteCursor;
@@ -261,7 +262,14 @@ impl Store {
         open_databases: &mut std::sync::MutexGuard<'_, BTreeSet<String>>,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let (result, cache_invalidations, database_changes, capped_changes, index_changes) = {
+        let (
+            result,
+            cache_invalidations,
+            database_changes,
+            capped_changes,
+            index_changes,
+            progress,
+        ) = {
             let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
@@ -309,17 +317,19 @@ impl Store {
                 ..
             } = transaction;
             inner.commit()?;
-            if let Some((node, at)) = progress {
-                node.committed(at);
-            }
             (
                 result,
                 cache_invalidations,
                 database_changes,
                 capped_changes,
                 index_changes,
+                progress,
             )
         };
+        if let Some((node, at)) = progress {
+            node.history.remember(worker.capture_point(at).ok());
+            node.committed(at);
+        }
         if let Some(batch) = &mut worker.1 {
             batch.cache_invalidations.extend(cache_invalidations);
             batch.capped_changes.extend(capped_changes);

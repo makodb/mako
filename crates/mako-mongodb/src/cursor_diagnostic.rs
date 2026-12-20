@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(crate) struct Diagnostic {
+    pub(crate) transaction: Option<i64>,
+    pub(crate) point: Option<crate::storage::history::Point>,
     pub owner: Option<crate::authorization::access::Owner>,
     catalog: crate::authorization::access::Catalog,
     created: DateTime,
@@ -26,6 +28,8 @@ impl Diagnostic {
     pub fn new(command: &Document) -> Self {
         let now = DateTime::now();
         Self {
+            transaction: None,
+            point: None,
             owner: crate::authorization::access::owner(),
             catalog: crate::authorization::access::Catalog::capture(),
             created: now,

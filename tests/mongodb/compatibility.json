@@ -27,8 +27,8 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aborttransaction/",
       "gaps": [
-        "replicated transaction commit/abort, recovery and distributed semantics",
-        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited"
+        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -48,7 +48,15 @@
         "tests/mongodb/transaction_generic_cases.py",
         "tests/mongodb/transaction_generic_edge_cases.py",
         "tests/mongodb/transaction_generic_wire_cases.py",
-        "tests/mongodb/transaction_generic_observations_provenance.json"
+        "tests/mongodb/transaction_generic_observations_provenance.json",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "abortUnshardCollection": {
@@ -96,7 +104,6 @@
         "automatic sorted scans support a single eligible ordinary, sparse or partial index and suffix merges; captured ordinary, sparse and partial multikey sort trials support cache reuse and replanning; competing identifier and multiple-index trials and broader cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 mismatches recorded at the index-modify checkpoint, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
@@ -135,7 +142,9 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open.",
         "Standalone time-series $out covers atomic publication and destination conflicts. Recovery across crash boundaries, unusual targets, authentication combinations, larger files and distributed writes remain open.",
-        "Time-series expansion tracks extended bucket starts and uses clustered time bounds where safe. Additional sort, group, projection, subpipeline and alternate index combinations are open."
+        "Time-series expansion tracks extended bucket starts and uses clustered time bounds where safe. Additional sort, group, projection, subpipeline and alternate index combinations are open.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -971,7 +980,15 @@
         "crates/mako-mongodb/src/aggregate_explain_clustered_or.rs",
         "crates/mako-mongodb/src/storage/timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/explain_timeseries.hex",
-        "tests/mongodb/explain_timeseries_cases.py"
+        "tests/mongodb/explain_timeseries_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "analyzeShardKey": {
@@ -1151,7 +1168,8 @@
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -1327,7 +1345,10 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/retry_writes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "tests/mongodb/transactions.py"
       ]
     },
     "checkMetadataConsistency": {
@@ -1703,8 +1724,8 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/committransaction/",
       "gaps": [
-        "replicated transaction commit/abort, recovery and distributed semantics",
-        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited"
+        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -1724,7 +1745,15 @@
         "tests/mongodb/transaction_generic_cases.py",
         "tests/mongodb/transaction_generic_edge_cases.py",
         "tests/mongodb/transaction_generic_wire_cases.py",
-        "tests/mongodb/transaction_generic_observations_provenance.json"
+        "tests/mongodb/transaction_generic_observations_provenance.json",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "compact": {
@@ -2223,7 +2252,8 @@
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
         "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
-        "Partial time-series TTL indexes use the metadata filter and the complete bucket window. Monitor behavior during concurrent schema changes needs additional testing."
+        "Partial time-series TTL indexes use the metadata filter and the complete bucket window. Monitor behavior during concurrent schema changes needs additional testing.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2342,7 +2372,15 @@
         "crates/mako-mongodb/src/storage/index_drop.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
         "tests/mongodb/timeseries_indexes_cases.py",
-        "tests/mongodb/timeseries_index_builds_cases.py"
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "createIndexes": {
@@ -2366,7 +2404,8 @@
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests.",
-        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing."
+        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -2600,7 +2639,15 @@
         "tests/mongodb/timeseries_partial_indexes_cases.py",
         "crates/mako-mongodb/src/geo/bucket.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
-        "tests/mongodb/timeseries_geo_indexes_cases.py"
+        "tests/mongodb/timeseries_geo_indexes_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "createRole": {
@@ -2867,7 +2914,8 @@
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3083,7 +3131,10 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/retry_writes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "tests/mongodb/transactions.py"
       ]
     },
     "distinct": {
@@ -3094,7 +3145,6 @@
         "remaining collation behavior, remaining view options and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
         "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
@@ -3107,7 +3157,9 @@
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
-        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
+        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -3340,7 +3392,15 @@
         "crates/mako-mongodb/src/aggregate.rs",
         "crates/mako-mongodb/src/aggregate_plan.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
-        "tests/mongodb/timeseries_unpack_cases.py"
+        "tests/mongodb/timeseries_unpack_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "drop": {
@@ -4128,7 +4188,6 @@
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS and remaining deadline, cancellation and resource cases",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
@@ -4158,7 +4217,9 @@
         "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
         "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Time-series reads apply metadata and conservative bucket filters, with whole-bucket checks and residual event matching. Verify additional collation, mixed-schema, boundary, plan cache and concurrent cursor cases."
+        "Time-series reads apply metadata and conservative bucket filters, with whole-bucket checks and residual event matching. Verify additional collation, mixed-schema, boundary, plan cache and concurrent cursor cases.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4856,7 +4917,15 @@
         "crates/mako-mongodb/src/aggregate_explain_clustered_or.rs",
         "crates/mako-mongodb/src/storage/timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/explain_timeseries.hex",
-        "tests/mongodb/explain_timeseries_cases.py"
+        "tests/mongodb/explain_timeseries_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "findAndModify": {
@@ -4879,7 +4948,8 @@
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -5093,7 +5163,10 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/retry_writes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "tests/mongodb/transactions.py"
       ]
     },
     "flushRouterConfig": {
@@ -5439,7 +5512,8 @@
         "After a logical deletion, cold bucket searches require a candidate index. More recovery, cache pressure, direct bucket writes and index removal scenarios need tests.",
         "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
         "Time-series inserts include bounded archive hints, indexed reopening, schema and count rollovers, and long constant column runs. More mixed rollover orders, concurrent DDL and cache pressure need comparison.",
-        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5662,7 +5736,10 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/retry_writes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "tests/mongodb/transactions.py"
       ]
     },
     "invalidateUserCache": {
@@ -5823,11 +5900,20 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ],
       "gaps": [
         "complete authenticated identity binding and distributed kills and complete validation audit",
-        "complete cancellation coverage, blocking I/O and resource/concurrency audit"
+        "complete cancellation coverage, blocking I/O and resource/concurrency audit",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ]
     },
     "listCollections": {
@@ -7419,13 +7505,22 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ],
       "gaps": [
         "complete authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
+        "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
       ]
     },
     "top": {
@@ -7505,7 +7600,8 @@
         "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series multi updates check the metadata path and count the measurements affected by each bucket modifier. More complex array filters, concurrent index builds and mixed failure cases need testing.",
-        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -7925,7 +8021,10 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/retry_writes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "tests/mongodb/transactions.py"
       ]
     },
     "updateRole": {
@@ -8140,9 +8239,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getMore/",
       "status": "partial",
       "gaps": [
-        "replicated transaction cursor ownership and complete session-ownership audit",
         "remaining command fields and parser validation",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
         "The internal $listCatalog stage has reference coverage for named collections and global reads. Storage-specific catalog fields, concurrent changes, additional system namespaces and version-specific behavior remain open.",
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
@@ -8150,7 +8247,9 @@
         "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
         "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification.",
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
-        "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison."
+        "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison.",
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8313,7 +8412,15 @@
         "crates/mako-mongodb/src/geo/near/scan.rs",
         "crates/mako-mongodb/src/geo/stage.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_near.hex",
-        "tests/mongodb/timeseries_geo_near_cases.py"
+        "tests/mongodb/timeseries_geo_near_cases.py",
+        "crates/mako-mongodb/src/document_transaction.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/history.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/transactions.py",
+        "tests/mongodb/replica.mjs"
       ]
     }
   },
@@ -12761,7 +12868,7 @@
     "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
-    "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json.",
+    "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. The single-member profile supports session negotiation with PyMongo and Node.js. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Single-member retry, transaction and causal read tests cover successful commands and selected failures. Additional authentication binding, history expiration, distributed sessions and cancellation, validation, resource and concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json.",
     "The live-operation checkpoint adds 1,110 registered comparisons, including 987 exact parser replies, 18 cancellations and collectionless pipeline/cursor/deadline/truncation tests. Its 254 Rust tests, 10,204 session checks, 10,662 aggregation/group/sort checks and 64 Node scenarios pass. The full run on dda2ef38a failed statement_scans descending-index partial-write state after 67 completed checks with all 1,755 inputs unchanged; the isolated command and 672-case matrix pass, so the full-run failure remains unresolved. Expected full totals are 1,205,146 Python checks including safety checks and 64 Node scenarios, not a full-suite pass.",
     "Internal record generations and new legacy locators use a durable 96-bit sequence committed with inserted records. Counter wrap no longer changes equal-key partial-write order. Upgrade preserves existing identities; older executables must not write upgraded stores. Eight native regressions, 192 fresh/upgrade restart comparisons, the existing write matrices and 64 Node scenarios pass. Only 96 fresh restart cases are newly registered; no full-suite pass or general MongoDB equal-key ordering guarantee is claimed. See tests/mongodb/record_sequence_observations_provenance.json.",
     "Snappy/zlib/Zstandard OP_COMPRESSED transport and connection-local negotiation pass 1786 new comparisons, 273 Rust tests, 2303 targeted Python checks, 10204 session checks and 68 Node scenarios. A 606-case corrupted-payload corpus retains 119 uncompressed BSON/parser mismatches; transport equivalence is checked but those cases are excluded from passing API counts. Compression configuration/metrics and complete protocol/resource/concurrency audits remain open. See tests/mongodb/compression_observations_provenance.json and compression_parser_gaps.json.",

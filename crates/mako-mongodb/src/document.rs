@@ -34,6 +34,8 @@ mod replica;
 mod retry;
 #[path = "document_tailable.rs"]
 mod tailable;
+#[path = "document_transaction.rs"]
+mod transaction;
 #[path = "document_views.rs"]
 mod views;
 
@@ -717,13 +719,25 @@ impl Engine {
     }
 
     pub(crate) fn maintain_sessions(&self, shutdown: &AtomicBool) -> Result<()> {
-        if self.parameters.sessions.disable_refresh {
+        let disabled = self.parameters.sessions.disable_refresh;
+        if disabled && self.store.replica.get().is_none() {
             return Ok(());
         }
         let mut worker = self.store.attach_worker()?;
         let mut next = Instant::now();
+        let mut reap = next;
         while !shutdown.load(Ordering::Acquire) {
             let started = Instant::now();
+            if started >= reap {
+                if let Some(node) = self.store.replica.get() {
+                    node.participants.reap()?;
+                }
+                reap = started + Duration::from_secs(1);
+            }
+            if disabled {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
             if started >= next {
                 next = started + self.parameters.sessions.refresh_interval;
                 if let Err(error) = self.refresh_sessions(&mut worker, None, Some(shutdown)) {
@@ -782,6 +796,10 @@ impl Engine {
                     .collect())
             },
         )?;
+        if let Some(node) = self.store.replica.get() {
+            node.participants
+                .interrupt(|id| refreshed.killed.contains(id))?;
+        }
         self.cursors
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
@@ -1271,6 +1289,9 @@ impl Context {
             "endSessions" => self.engine.sessions.end(request.ids)?,
             "killSessions" | "killAllSessions" | "killAllSessionsByPattern" => {
                 self.engine.sessions.interrupt(|id| request.kills(id))?;
+                if let Some(node) = self.engine.store.replica.get() {
+                    node.participants.interrupt(|id| request.kills(id))?;
+                }
                 self.engine
                     .cursors
                     .lock()
@@ -3571,6 +3592,10 @@ impl Context {
     }
 
     fn register_cursor(&mut self, mut cursor: Cursor, returned: usize, more: bool) -> Result<i64> {
+        cursor.diagnostic.transaction = self.worker.transaction_number();
+        if cursor.diagnostic.transaction.is_none() {
+            cursor.diagnostic.point = self.worker.point();
+        }
         cursor.diagnostic.returned(returned);
         if more {
             let mut cursors = self
@@ -3765,6 +3790,11 @@ impl Context {
             cursor.session.as_ref(),
             crate::session::Metadata::parse(command)?.id.as_ref(),
             id,
+        )?;
+        transaction::check_cursor(
+            id,
+            cursor.diagnostic.transaction,
+            self.worker.transaction_number(),
         )?;
         if cursor.database != database || cursor.collection != collection {
             return Err(Error::new(

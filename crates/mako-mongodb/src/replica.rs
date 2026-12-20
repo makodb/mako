@@ -52,6 +52,7 @@ pub(crate) struct Node {
     changed: Condvar,
     applied: AtomicU64,
     pub(crate) participants: participant::Registry,
+    pub(crate) history: crate::storage::history::History,
 }
 
 #[derive(Default)]
@@ -135,6 +136,7 @@ impl Node {
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
             participants: participant::Registry::default(),
+            history: crate::storage::history::History::default(),
         };
         let mut worker = store.attach_worker()?;
         let saved = store.transaction(&mut worker, |tx| {
@@ -196,7 +198,15 @@ impl Node {
             Ordering::AcqRel,
         );
     }
-    fn last(&self) -> Timestamp {
+    pub(crate) fn check_time(&self, field: &str, requested: Timestamp) -> Result<()> {
+        let current = self.last();
+        if requested > current {
+            return Err(Error::new(72,"InvalidOptions",format!("readConcern {field} value must not be greater than the current clusterTime. Requested clusterTime: {{ ts: Timestamp({}, {}) }}; current clusterTime: {{ ts: Timestamp({}, {}) }}",requested.time,requested.increment,current.time,current.increment)));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn last(&self) -> Timestamp {
         let ts = self.applied.load(Ordering::Acquire);
         Timestamp {
             time: (ts >> 32) as u32,

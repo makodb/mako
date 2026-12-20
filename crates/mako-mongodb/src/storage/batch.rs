@@ -5,6 +5,8 @@
 use super::*;
 
 pub(crate) struct Pending {
+    pub(crate) number: Option<i64>,
+    pub(super) point: Option<history::Point>,
     pub(super) view: backend::View,
     pub(super) cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     pub(super) capped_changes: BTreeSet<[u8; 12]>,
@@ -14,6 +16,18 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    pub(super) fn new(view: backend::View) -> Box<Self> {
+        Box::new(Self {
+            number: None,
+            point: None,
+            view,
+            cache_invalidations: Vec::new(),
+            capped_changes: BTreeSet::new(),
+            index_changes: Vec::new(),
+            database_changes: BTreeMap::new(),
+            buckets: Vec::new(),
+        })
+    }
     pub(crate) fn changed(&self) -> bool {
         self.view
             .writes
@@ -23,6 +37,10 @@ impl Pending {
 }
 
 impl Worker {
+    pub(crate) fn transaction_number(&self) -> Option<i64> {
+        self.1.as_ref().and_then(|pending| pending.number)
+    }
+
     pub(crate) fn attach_batch(&mut self, pending: Box<Pending>) {
         assert!(self.1.is_none(), "cannot nest document batches");
         self.1 = Some(pending);
@@ -33,7 +51,47 @@ impl Worker {
     }
 }
 
+impl DocumentTransaction<'_> {
+    pub(crate) fn check_transaction_write(
+        &mut self,
+        db: &str,
+        coll: &str,
+        kind: &str,
+    ) -> Result<bool> {
+        if self.logical_bucket(db, coll)?.is_some() {
+            let verb = match kind {
+                "insert" => "insert into",
+                "delete" => "delete from",
+                _ => "update",
+            };
+            return Err(Error::new(263,"OperationNotSupportedInTransaction",format!("time-series {kind} failed: {db}.{coll} :: caused by :: Cannot {verb} a time-series collection in a multi-document transaction: {db}.{coll}")));
+        }
+        Ok(self.catalog_entry(db, coll)?.is_some_and(|c| c.capped()))
+    }
+}
+
 impl Store {
+    pub(crate) fn existed_before(
+        &self,
+        worker: &mut Worker,
+        pending: &Pending,
+        db: &str,
+        coll: &str,
+    ) -> Result<bool> {
+        self.database.check_worker(worker)?;
+        let mut tx = worker.begin_snapshot_read()?;
+        tx.replace_read_snapshot(Some(pending.view.snapshot.clone()))?;
+        let key = catalog_key(db, coll)?;
+        let current = if let Some(bytes) = tx.get_read_only(self.table, &key)? {
+            let metadata = Collection::decode(&bytes)?;
+            let epoch = tx.get_read_only(self.table, &database_key(db)?)?;
+            metadata.database_epoch.as_slice() == epoch.as_deref().unwrap_or(&[0; 12])
+        } else {
+            false
+        };
+        tx.complete_read_only()?;
+        Ok(current)
+    }
     pub(crate) fn begin_batch(&self, worker: &mut Worker) -> Result<Box<Pending>> {
         self.database.check_worker(worker)?;
         if worker.1.is_some() {
@@ -43,14 +101,7 @@ impl Store {
         let mut tx = worker.begin_snapshot_read()?;
         let view = backend::View::new(self.table, tx.capture_read_snapshot()?, tx.position());
         tx.complete_read_only()?;
-        Ok(Box::new(Pending {
-            view,
-            cache_invalidations: Vec::new(),
-            capped_changes: BTreeSet::new(),
-            index_changes: Vec::new(),
-            database_changes: BTreeMap::new(),
-            buckets: Vec::new(),
-        }))
+        Ok(Pending::new(view))
     }
 
     // Check the write set against the current state under the publication
@@ -85,6 +136,12 @@ impl Store {
         }
         tx.complete_read_only()?;
         Ok(())
+    }
+
+    pub(crate) fn validate_batch(&self, worker: &mut Worker, pending: &Pending) -> Result<()> {
+        self.database.check_worker(worker)?;
+        let _gate = self.lock_catalog()?;
+        self.check_batch(worker, &pending.view)
     }
 
     pub(crate) fn commit_batch<T>(

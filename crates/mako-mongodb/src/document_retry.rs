@@ -93,6 +93,9 @@ impl Context {
         node: &Node,
         command: &Document,
         name: &str,
+        raw: Option<&[u8]>,
+        sequences: bool,
+        connection: i64,
     ) -> Result<Document> {
         let _session = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
@@ -100,10 +103,19 @@ impl Context {
         validate_api(command)?;
         crate::session::routing(command)?;
         let (id, number) = metadata.member(name)?;
-        if command.contains_key("autocommit") {
-            return Err(Error::unsupported(
-                "Multi-document transactions are not supported",
-            ));
+        if command.get_bool("autocommit") == Ok(false) {
+            return self.transaction_command(
+                Attempt {
+                    id,
+                    number,
+                    term: node.term()?,
+                },
+                command,
+                name,
+                raw,
+                sequences,
+                connection,
+            );
         }
         if command.contains_key("txnRetryCounter") {
             return Err(invalid(

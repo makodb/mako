@@ -10,16 +10,26 @@ use crate::{
 use bson::{doc, Bson, Document};
 
 pub(crate) fn execute(command: &Document, name: &str) -> Result<Document> {
-    execute_ordered(&Fields::borrowed(command), name)
+    execute_ordered(&Fields::borrowed(command), name, false)
 }
 
 pub(crate) fn execute_raw(bytes: &[u8], name: &str) -> Result<Document> {
     let raw = bson::RawDocument::from_bytes(bytes)
         .map_err(|error| Error::bad_value(error.to_string()))?;
-    execute_ordered(&Fields::raw(raw)?, name)
+    execute_ordered(&Fields::raw(raw)?, name, false)
 }
 
-fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
+pub(crate) fn member(command: &Document, raw: Option<&[u8]>, name: &str) -> Result<Document> {
+    if let Some(bytes) = raw {
+        let raw = bson::RawDocument::from_bytes(bytes)
+            .map_err(|error| Error::bad_value(error.to_string()))?;
+        execute_ordered(&Fields::raw(raw)?, name, true)
+    } else {
+        execute_ordered(&Fields::borrowed(command), name, true)
+    }
+}
+
+fn execute_ordered(fields: &Fields<'_>, name: &str, member: bool) -> Result<Document> {
     let request = crate::request_metadata::parse(fields)?;
     crate::request_metadata::api(&request.command)?;
     if let Some(field) = fields
@@ -84,7 +94,11 @@ fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
             _ => (),
         }
     }
-    request.session.validate(name)?;
+    if member {
+        request.session.member(name)?;
+    } else {
+        request.session.validate(name)?;
+    }
     let database = &request.database;
     crate::request_metadata::validate_database(database)?;
     if crate::distinct::help_requested(&request.command)? {
@@ -110,6 +124,9 @@ fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
         crate::write_concern::parse_field(field)?;
     }
     read_metadata::check_deadline(deadline)?;
+    if member {
+        return Ok(doc! {"ok":1.0});
+    }
     Err(Error::new(
         125,
         "CommandFailed",

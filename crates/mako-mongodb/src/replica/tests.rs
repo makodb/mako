@@ -202,3 +202,214 @@ fn simultaneous_retries_publish_once_in_memory() {
     assert_eq!(replies.iter().filter(|r| r.1).count(), 7);
     assert!(replies.iter().all(|r| r.0 == replies[0].0));
 }
+
+fn transaction(ctx: &mut Context, id: &Document, n: i64, mut q: Document, start: bool) -> Document {
+    q.insert("autocommit", false);
+    if start {
+        q.insert("startTransaction", true);
+    }
+    request(ctx, id, n, q)
+}
+
+#[test]
+fn snapshot_cursor_outlives_history_eviction_on_both_backends() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine.clone()).unwrap();
+        let before = ctx.execute(
+            &doc! {"insert":"c","documents":[{"_id":1},{"_id":2}],"$db":"data"},
+            1,
+        );
+        let at = before.get_timestamp("operationTime").unwrap();
+        let query = doc! {"find":"c","batchSize":1,"readConcern":{"level":"snapshot","atClusterTime":at},"$db":"data"};
+        let first = ctx.execute(&query, 1);
+        let cursor = first.get_document("cursor").unwrap();
+        let id = cursor.get_i64("id").unwrap();
+        assert_ne!(id, 0);
+        assert_eq!(cursor.get_timestamp("atClusterTime"), Ok(at));
+        drop(ctx);
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let mut w = store.attach_worker().unwrap();
+                    for i in 0..1025 {
+                        store
+                            .transaction(&mut w, |tx| {
+                                let old = tx.get("data", "c", &2.into())?;
+                                tx.find_modify_selected(
+                                    "data",
+                                    "c",
+                                    old,
+                                    Some(crate::update::Applied {
+                                        document: doc! {"_id":2,"n":i},
+                                        modified: true,
+                                    }),
+                                    false,
+                                    false,
+                                )?;
+                                Ok(())
+                            })
+                            .unwrap();
+                    }
+                })
+                .join()
+                .unwrap()
+        });
+        let mut ctx = Context::new(engine).unwrap();
+        let too_old = ctx.execute(&query, 2);
+        assert_eq!(too_old.get_i32("code"), Ok(239));
+        let more = ctx.execute(&doc! {"getMore":id,"collection":"c","$db":"data"}, 2);
+        let cursor = more.get_document("cursor").unwrap();
+        assert_eq!(cursor.get_timestamp("atClusterTime"), Ok(at));
+        assert_eq!(
+            cursor.get_array("nextBatch").unwrap(),
+            &[Bson::Document(doc! {"_id":2})]
+        );
+    }
+}
+
+#[test]
+fn transaction_crosses_connections_and_retries_commit_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let id = crate::session::Id::new().to_client();
+    let commit = doc! {"commitTransaction":1,"$db":"admin","writeConcern":{"w":"majority"}};
+    {
+        let engine = primary(Store::open(root.path()).unwrap());
+        let mut first = Context::new(engine.clone()).unwrap();
+        let position = run(&mut first, doc! {"ping":1})
+            .get_timestamp("operationTime")
+            .unwrap();
+        let write = transaction(
+            &mut first,
+            &id,
+            1,
+            doc! {"insert":"a","documents":[{"_id":1}],"readConcern":{"level":"snapshot"}},
+            true,
+        );
+        assert_eq!(write.get_i32("n"), Ok(1), "{write:?}");
+        assert_eq!(write.get_timestamp("operationTime"), Ok(position));
+        drop(first);
+        let mut second = Context::new(engine.clone()).unwrap();
+        let visible = second.execute(&doc! {"find":"a","$db":"data"}, 2);
+        assert!(visible
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap()
+            .is_empty());
+        let read = transaction(&mut second, &id, 1, doc! {"find":"a"}, false);
+        assert_eq!(
+            read.get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap()
+                .len(),
+            1
+        );
+        let write = transaction(
+            &mut second,
+            &id,
+            1,
+            doc! {"insert":"b","documents":[{"_id":2}],"$db":"other"},
+            false,
+        );
+        assert_eq!(write.get_i32("n"), Ok(1));
+        let committed = transaction(&mut second, &id, 1, commit.clone(), false);
+        assert_eq!(committed.get_f64("ok"), Ok(1.0), "{committed:?}");
+        assert!(committed.get_timestamp("operationTime").unwrap() > position);
+        let uncommitted = crate::session::Id::new().to_client();
+        let write = transaction(
+            &mut second,
+            &uncommitted,
+            1,
+            doc! {"insert":"b","documents":[{"_id":3}],"$db":"other"},
+            true,
+        );
+        assert_eq!(write.get_i32("n"), Ok(1));
+    }
+    let store = Store::open(root.path()).unwrap();
+    let engine = primary(store.clone());
+    let mut ctx = Context::new(engine).unwrap();
+    let time = store.cluster_time();
+    let replay = transaction(&mut ctx, &id, 1, commit, false);
+    assert_eq!(replay.get_f64("ok"), Ok(1.0), "{replay:?}");
+    assert_eq!(store.cluster_time(), time);
+    let abort = transaction(
+        &mut ctx,
+        &id,
+        1,
+        doc! {"abortTransaction":1,"$db":"admin"},
+        false,
+    );
+    assert_eq!(abort.get_i32("code"), Ok(256));
+    let retry = request(
+        &mut ctx,
+        &id,
+        1,
+        doc! {"insert":"a","documents":[{"_id":2}]},
+    );
+    assert_eq!(retry.get_i32("code"), Ok(217));
+    drop(ctx);
+    let mut w = store.attach_worker().unwrap();
+    store
+        .read_transaction(&mut w, |tx| {
+            assert!(tx.get("data", "a", &1.into())?.is_some());
+            assert!(tx.get("other", "b", &2.into())?.is_some());
+            assert!(tx.get("other", "b", &3.into())?.is_none());
+            assert_eq!(
+                tx.scan("config", "transactions", None, 2)?[0]
+                    .1
+                    .get_str("state"),
+                Ok("committed")
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn kill_sessions_ends_idle_transaction_and_preserves_earlier_commits() {
+    let engine = primary(Store::in_memory().unwrap());
+    let mut ctx = Context::new(engine).unwrap();
+    let id = crate::session::Id::new().to_client();
+    let first = request(
+        &mut ctx,
+        &id,
+        1,
+        doc! {"insert":"c","documents":[{"_id":1}]},
+    );
+    assert_eq!(first.get_i32("n"), Ok(1));
+    let insert = transaction(
+        &mut ctx,
+        &id,
+        2,
+        doc! {"insert":"c","documents":[{"_id":2}]},
+        true,
+    );
+    assert_eq!(insert.get_i32("n"), Ok(1));
+    run(&mut ctx, doc! {"killSessions":[id.clone()]});
+    let commit = transaction(
+        &mut ctx,
+        &id,
+        2,
+        doc! {"commitTransaction":1,"$db":"admin"},
+        false,
+    );
+    assert_eq!(commit.get_i32("code"), Ok(251), "{commit:?}");
+    assert_eq!(
+        commit.get_array("errorLabels").unwrap(),
+        &[Bson::String("TransientTransactionError".to_owned())]
+    );
+    let rows = ctx.execute(&doc! {"find":"c","$db":"data"}, 3);
+    assert_eq!(
+        rows.get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap(),
+        &[Bson::Document(doc! {"_id":1})]
+    );
+}

@@ -12,7 +12,23 @@ pub(crate) struct Registry {
 
 pub(crate) struct Participant {
     highest: Option<i64>,
+    state: State,
     touched: Instant,
+}
+
+enum State {
+    Retryable,
+    Open(Open),
+    Committed,
+    Aborted,
+    CoordinatorFailed,
+}
+
+pub(crate) struct Open {
+    pub(crate) pending: Box<crate::storage::batch::Pending>,
+    pub(crate) level: String,
+    started: Instant,
+    api: crate::command::ApiParameters,
 }
 
 #[derive(Clone, Copy)]
@@ -32,9 +48,38 @@ impl Registry {
         Ok(Arc::clone(entries.entry(id.clone()).or_insert_with(|| {
             Arc::new(Mutex::new(Participant {
                 highest: None,
+                state: State::Retryable,
                 touched: Instant::now(),
             }))
         })))
+    }
+
+    pub(crate) fn reap(&self) -> Result<()> {
+        let entries = self.entries.lock().map_err(|_| poisoned())?;
+        for p in entries.values() {
+            if let Ok(mut p) = p.try_lock() {
+                p.expire();
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn interrupt(&self, selected: impl Fn(&Id) -> bool) -> Result<()> {
+        let affected = self
+            .entries
+            .lock()
+            .map_err(|_| poisoned())?
+            .iter()
+            .filter(|(id, _)| selected(id))
+            .map(|(_, entry)| Arc::clone(entry))
+            .collect::<Vec<_>>();
+        for entry in affected {
+            let mut participant = Participant::checkout(&entry)?;
+            if matches!(participant.state, State::Open(_)) {
+                participant.state = State::Aborted;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn expire(&self, timeout: Duration) -> Result<()> {
@@ -68,6 +113,30 @@ impl Participant {
         }
     }
 
+    fn expire(&mut self) {
+        if matches!(&self.state,State::Open(active) if active.started.elapsed()>=Duration::from_secs(60))
+        {
+            self.state = State::Aborted;
+        }
+    }
+
+    fn load(&mut self, store: &Store, worker: &mut Worker, id: &Id) -> Result<()> {
+        if self.highest.is_none() {
+            if let Some((number, committed)) =
+                store.read_transaction(worker, |tx| tx.last_transaction(id))?
+            {
+                self.highest = Some(number);
+                self.state = if committed {
+                    State::Committed
+                } else {
+                    State::Retryable
+                };
+            }
+        }
+        self.expire();
+        Ok(())
+    }
+
     pub(crate) fn start_write(
         &mut self,
         store: &Store,
@@ -75,13 +144,116 @@ impl Participant {
         attempt: Attempt<'_>,
     ) -> Result<()> {
         let Attempt { id, number, .. } = attempt;
-        if self.highest.is_none() {
-            self.highest = store.read_transaction(worker, |tx| tx.last_transaction(id))?;
-        }
+        self.load(store, worker, id)?;
         if let Some(old) = self.highest.filter(|old| *old > number) {
-            return Err(Error::new(225,"TransactionTooOld",format!("Retryable write with txnNumber {number} is prohibited on session {id} because a newer retryable write with txnNumber {old} has already started on this session.")));
+            let kind = if matches!(self.state, State::Retryable) {
+                "retryable write"
+            } else {
+                "transaction"
+            };
+            return Err(Error::new(225,"TransactionTooOld",format!("Retryable write with txnNumber {number} is prohibited on session {id} because a newer {kind} with txnNumber {old} has already started on this session.")));
+        }
+        if self.highest == Some(number) && !matches!(self.state, State::Retryable) {
+            return Err(Error::new(
+                217,
+                "IncompleteTransactionHistory",
+                "Cannot retry a retryable write that has been converted into a transaction",
+            ));
         }
         self.highest = Some(number);
+        self.state = State::Retryable;
         Ok(())
+    }
+
+    /// While checked out, the default result of a dropped command is abort.
+    /// Only a successful statement hands its snapshot back to the session.
+    /// A repeated commit is the one successful transition with no snapshot.
+    pub(crate) fn transaction(
+        &mut self,
+        store: &Store,
+        worker: &mut Worker,
+        attempt: Attempt<'_>,
+        name: &str,
+        command: &Document,
+        start: bool,
+    ) -> Result<Option<Open>> {
+        let Attempt { id, number, .. } = attempt;
+        self.load(store, worker, id)?;
+        let active = self.highest.unwrap_or(-1);
+        if number < active {
+            let newer = if matches!(self.state, State::Retryable) {
+                format!("retryable write with txnNumber {active}")
+            } else {
+                format!("transaction with txnNumberAndRetryCounter {{ txnNumber: {active}, txnRetryCounter: 0 }}")
+            };
+            return Err(Error::new(225,"TransactionTooOld",format!("Cannot start transaction with {{ txnNumber: {number} }} on session {id} because a newer {newer} has already started on this session.")));
+        }
+        let api = crate::command::ApiParameters::from_validated(command);
+        if let State::Open(current) = &self.state {
+            if api != current.api {
+                return Err(Error::new(347,"APIMismatchError",format!("API parameter mismatch: {name} used params {api}, the transaction's first command used {}",current.api)));
+            }
+        }
+        if start {
+            if active == number {
+                return Err(Error::new(117,"ConflictingOperationInProgress","Only servers in a sharded cluster can start a new transaction at the active transaction number"));
+            }
+            self.highest = Some(number);
+            self.state = State::Aborted;
+            let level = command
+                .get_document("readConcern")
+                .ok()
+                .and_then(|c| c.get_str("level").ok())
+                .unwrap_or("local")
+                .to_owned();
+            let mut pending = store.begin_batch(worker)?;
+            pending.number = Some(number);
+            return Ok(Some(Open {
+                pending,
+                level,
+                started: Instant::now(),
+                api,
+            }));
+        }
+        if active != number || matches!(self.state, State::Retryable) {
+            return Err(Error::new(251,"NoSuchTransaction",format!("Given transaction number {number} on session {id} using txnRetryCounter 0 does not match any in-progress transactions. The active transaction number is {active}")));
+        }
+        match self.state {
+            State::Committed if name == "commitTransaction" => Ok(None),
+            State::Committed => Err(Error::new(
+                256,
+                "TransactionCommitted",
+                format!("Transaction with {{ txnNumber: {number} }} has been committed."),
+            )),
+            State::CoordinatorFailed => Err(Error::new(
+                251,
+                "NoSuchTransaction",
+                format!("Transaction with {{ txnNumber: {number}, txnRetryCounter: 0 }} has been aborted because an earlier command in this transaction failed."),
+            )),
+            State::Aborted => Err(Error::new(
+                251,
+                "NoSuchTransaction",
+                format!("Transaction with {{ txnNumber: {number} }} has been aborted."),
+            )),
+            State::Open(_) => {
+                let State::Open(open) = std::mem::replace(&mut self.state, State::Aborted) else {
+                    unreachable!()
+                };
+                Ok(Some(open))
+            }
+            State::Retryable => unreachable!(),
+        }
+    }
+
+    pub(crate) fn retain(&mut self, open: Open) {
+        self.state = State::Open(open);
+    }
+
+    pub(crate) fn committed(&mut self) {
+        self.state = State::Committed;
+    }
+
+    pub(crate) fn coordinator_failed(&mut self) {
+        self.state = State::CoordinatorFailed;
     }
 }

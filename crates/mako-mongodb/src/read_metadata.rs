@@ -520,6 +520,15 @@ fn concern_ordered(
         }
         return Err(Error::from_bytes(72, "InvalidOptions", message));
     }
+    if crate::replica::active()
+        && collection
+        && (matches!(name, "find" | "aggregate" | "distinct" | "count")
+            || (name == "getMore" && effective_level == "snapshot" && after.is_none()))
+    {
+        // The member dispatcher verifies causal bounds and pins any
+        // requested historical view before command execution.
+        return Ok(());
+    }
     if (abort || collection) && effective_level == "snapshot" {
         return Err(Error::new(
             123,

@@ -1,0 +1,390 @@
+//! Transaction admission precedes checkout. A checked-out statement is
+//! executed through the ordinary command path with one retained storage view.
+//! Only commit publishes the writes and the durable transaction decision.
+use super::*;
+use crate::replica::participant::{Attempt, Participant};
+use crate::request_fields::Fields;
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(72, "InvalidOptions", message)
+}
+fn unsupported(message: impl Into<String>) -> Error {
+    Error::new(263, "OperationNotSupportedInTransaction", message)
+}
+
+pub(super) fn label(reply: &mut Document) {
+    if matches!(
+        reply.get_i32("code"),
+        Ok(112 | 244 | 246 | 251 | 239 | 10107 | 11602 | 91)
+    ) {
+        reply.insert("errorLabels", vec!["TransientTransactionError"]);
+    }
+}
+
+pub(super) fn check_cursor(id: i64, original: Option<i64>, current: Option<i64>) -> Result<()> {
+    match (original,current){
+        (None,Some(n))=>Err(Error::new(50739,"Location50739",format!("Cannot run getMore on cursor {id}, which was not created in a transaction, in transaction {n}"))),
+        (Some(n),None)=>Err(Error::new(50740,"Location50740",format!("Cannot run getMore on cursor {id}, which was created in transaction {n}, without a txnNumber"))),
+        (Some(n),Some(m)) if n!=m=>Err(Error::new(50741,"Location50741",format!("Cannot run getMore on cursor {id}, which was created in transaction {n}, in transaction {m}"))),
+        _=>Ok(())
+    }
+}
+
+fn namespace(db: &str, collection: Option<&str>) -> Result<()> {
+    if db == "local" {
+        return Err(unsupported(
+            "Cannot run command against the 'local' database in a transaction.",
+        ));
+    }
+    if db == "config" {
+        return Err(unsupported(
+            "Cannot run command against the config database in a transaction.",
+        ));
+    }
+    if let Some(
+        name @ ("system.views" | "system.profile" | "system.users" | "system.roles"
+        | "system.version"),
+    ) = collection
+    {
+        return Err(unsupported(format!(
+            "Cannot run command against the '{db}.{name}' collection in a transaction."
+        )));
+    }
+    Ok(())
+}
+
+fn admission(command: &Document, name: &str, control: bool) -> Result<bool> {
+    let start = command.get_bool("startTransaction").ok();
+    let resume = command.get_bool("startOrContinueTransaction").ok();
+    if start == Some(false) {
+        return Err(invalid("Specifying startTransaction=false is not allowed."));
+    }
+    if resume == Some(false) {
+        return Err(invalid(
+            "Specifying startOrContinueTransaction=false is not allowed.",
+        ));
+    }
+    if start.is_some() && resume.is_some() {
+        return Err(invalid(
+            "Cannot specify both startTransaction and startOrContinueTransaction",
+        ));
+    }
+    let start = start.is_some() || resume.is_some();
+    if let Ok(counter) = command.get_i32("txnRetryCounter") {
+        return Err(invalid(if counter < 0 {
+            "txnRetryCounter cannot be negative"
+        } else {
+            "txnRetryCounter is only supported in sharded clusters"
+        }));
+    }
+    if start && control {
+        return Err(unsupported(if name == "commitTransaction" {
+            "Cannot start a transaction with a commit"
+        } else {
+            "Cannot start a transaction with an abort"
+        }));
+    }
+    if start && name == "killCursors" {
+        return Err(unsupported(
+            "Cannot run killCursors as the first operation in a multi-document transaction.",
+        ));
+    }
+    if !control
+        && !matches!(
+            name,
+            "find"
+                | "aggregate"
+                | "distinct"
+                | "getMore"
+                | "killCursors"
+                | "insert"
+                | "update"
+                | "delete"
+                | "findAndModify"
+                | "findandmodify"
+                | "bulkWrite"
+                | "create"
+                | "createIndexes"
+        )
+    {
+        if !crate::command_catalog::contains(name.as_bytes()) {
+            return Err(Error::new(
+                59,
+                "CommandNotFound",
+                format!("no such command: '{name}'"),
+            ));
+        }
+        let extra = if name == "count" {
+            " Please see http://dochub.mongodb.org/core/transaction-count for a recommended alternative."
+        } else {
+            ""
+        };
+        return Err(unsupported(format!(
+            "Cannot run '{name}' in a multi-document transaction.{extra}"
+        )));
+    }
+    let db = string(command, "$db")?;
+    if name == "aggregate" {
+        if let Ok(values) = command.get_array("pipeline") {
+            crate::pipeline_stage::validate_envelope(values)?;
+        }
+    }
+    namespace(db, command.values().next().and_then(Bson::as_str))?;
+    if name == "bulkWrite" {
+        if let Ok(namespaces) = command.get_array("nsInfo") {
+            for info in namespaces {
+                if let Some((db, coll)) = info
+                    .as_document()
+                    .and_then(|v| v.get_str("ns").ok())
+                    .and_then(|v| v.split_once('.'))
+                {
+                    namespace(db, Some(coll))?;
+                }
+            }
+        }
+    }
+    if command.contains_key("writeConcern") && !control {
+        if matches!(name, "find" | "getMore" | "distinct" | "killCursors") {
+            return Err(invalid("Command does not support writeConcern"));
+        }
+        return Err(invalid(
+            "writeConcern is not allowed within a multi-statement transaction",
+        ));
+    }
+    if let Ok(concern) = command.get_document("readConcern") {
+        crate::read_metadata::default_concern(&Fields::borrowed(concern))?;
+        if !start && !concern.is_empty() {
+            return Err(invalid(
+                "Only the first command in a transaction may specify a readConcern",
+            ));
+        }
+        if matches!(concern.get_str("level"), Ok("linearizable" | "available")) {
+            return Err(invalid("The readConcern level must be either 'local' (default), 'majority' or 'snapshot' in order to run in a transaction"));
+        }
+    }
+    Ok(start)
+}
+
+fn stages(command: &Document) -> Result<()> {
+    if let Ok(pipeline) = command.get_array("pipeline") {
+        for stage in pipeline {
+            let Some(name) = stage
+                .as_document()
+                .and_then(|s| s.keys().next())
+                .and_then(|s| s.as_str())
+            else {
+                continue;
+            };
+            match name {
+                "$out" | "$merge" => {
+                    return Err(unsupported(format!(
+                        "{name} cannot be used in a transaction"
+                    )))
+                }
+                "$changeStream" | "$collStats" | "$indexStats" | "$planCacheStats"
+                | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$listCatalog"
+                | "$queryStats" | "$search" | "$searchMeta" | "$vectorSearch" => {
+                    return Err(unsupported(format!(
+                        "Stage not supported inside of a multi-document transaction: {name}"
+                    )))
+                }
+                _ => (),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn clean_statement(command: &Document, name: &str) -> Document {
+    let mut clean = command.clone();
+    for key in [
+        "txnNumber",
+        "autocommit",
+        "startTransaction",
+        "startOrContinueTransaction",
+        "coordinator",
+        "readConcern",
+        "stmtId",
+        "stmtIds",
+        "$clusterTime",
+    ] {
+        clean.remove(key);
+    }
+    // A transaction ends on the first write error even in an unordered batch.
+    if matches!(name, "insert" | "update" | "delete" | "bulkWrite")
+        && clean.get_bool("ordered") == Ok(false)
+    {
+        clean.insert("ordered", true);
+    }
+    clean
+}
+
+fn succeeded(reply: &Document) -> bool {
+    (reply.get_f64("ok") == Ok(1.0) || reply.get_i32("ok") == Ok(1))
+        && !reply.contains_key("writeErrors")
+        && reply.get_i32("nErrors").unwrap_or(0) == 0
+}
+
+impl Context {
+    pub(super) fn transaction_command(
+        &mut self,
+        attempt: Attempt<'_>,
+        command: &Document,
+        name: &str,
+        raw: Option<&[u8]>,
+        sequences: bool,
+        connection: i64,
+    ) -> Result<Document> {
+        let engine = Arc::clone(&self.engine);
+        let store = &engine.store;
+        let node = store.replica.get().expect("replica set member");
+        let control = matches!(name, "abortTransaction" | "commitTransaction");
+        let start = admission(command, name, control)?;
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+        if control {
+            let parsed = crate::transaction_command::member(command, raw, name)?;
+            if parsed.contains_key("help") {
+                return Ok(parsed);
+            }
+        }
+        let entry = node.participants.get(attempt.id)?;
+        let mut owner = Participant::checkout(&entry)?;
+        let Some(mut active) =
+            owner.transaction(store, &mut self.worker, attempt, name, command, start)?
+        else {
+            return Ok(doc! {"ok":1.0});
+        };
+        if command.get_bool("coordinator") == Ok(true) {
+            owner.coordinator_failed();
+            return Err(Error::new(
+                10107,
+                "NotWritablePrimary",
+                "Transaction coordinator is not a primary",
+            ));
+        }
+        if name == "abortTransaction" {
+            return Ok(doc! {"ok":1.0});
+        }
+        if name == "commitTransaction" {
+            if command.get_timestamp("commitTimestamp").is_ok() {
+                return Err(invalid(
+                    "commitTransaction cannot provide commitTimestamp to unprepared transaction.",
+                ));
+            }
+            if active.pending.changed() {
+                store.commit_batch(&mut self.worker, active.pending, |tx| {
+                    tx.save_transaction(attempt, Some("committed"))
+                })?;
+            }
+            owner.committed();
+            return Ok(doc! {"ok":1.0});
+        }
+        if let Ok(concern) = command.get_document("readConcern") {
+            if let Ok(at) = concern.get_timestamp("atClusterTime") {
+                let point = store.read_point(&mut self.worker, Some(at))?;
+                active.pending = store.batch_at(point);
+                active.pending.number = Some(attempt.number);
+            }
+            if let Ok(after) = concern.get_timestamp("afterClusterTime") {
+                node.check_time("afterClusterTime", after)?;
+            }
+        }
+        if matches!(name, "create" | "createIndexes") {
+            if active.level != "local" {
+                return Err(invalid(format!("Command {name} does not support this transaction's {{ readConcern: {{ level: \"{}\", provenance: \"clientSupplied\" }} }} :: caused by :: read concern not supported",active.level)));
+            }
+            if name == "create" && command.contains_key("viewOn") {
+                return Err(unsupported(
+                    "Cannot create a view in a multi-document transaction.",
+                ));
+            }
+            if name == "create" && command.contains_key("timeseries") {
+                return Err(unsupported(
+                    "Cannot create a time-series collection in a multi-document transaction.",
+                ));
+            }
+            let db = string(command, "$db")?;
+            let coll = string(command, name)?;
+            if store.existed_before(&mut self.worker, &active.pending, db, coll)? {
+                if name == "create" {
+                    return Err(Error::new(
+                        48,
+                        "NamespaceExists",
+                        format!("Collection {db}.{coll} already exists."),
+                    ));
+                }
+                return Err(unsupported(format!("Cannot create new indexes on existing collection {db}.{coll} in a multi-document transaction.")));
+            }
+        }
+        if name == "find" && command.get_bool("tailable") == Ok(true) {
+            return Err(invalid(
+                "It is illegal to open a tailable cursor in a transaction",
+            ));
+        }
+        if name == "aggregate" {
+            stages(command)?;
+        }
+        let clean = clean_statement(command, name);
+        self.worker.attach_batch(active.pending);
+        let result = self.run_statement(&clean, name, sequences, connection);
+        active.pending = self.worker.take_batch();
+        let mut reply = result?;
+        if succeeded(&reply) {
+            if name == "createIndexes" {
+                reply.insert("createdCollectionAutomatically", true);
+                reply.insert("commitQuorum", "votingMembers");
+            }
+            if active.pending.changed()
+                && matches!(
+                    name,
+                    "insert"
+                        | "update"
+                        | "delete"
+                        | "findAndModify"
+                        | "findandmodify"
+                        | "bulkWrite"
+                        | "create"
+                        | "createIndexes"
+                )
+            {
+                store.validate_batch(&mut self.worker, &active.pending).map_err(|err|{
+                    if err.code==112 {
+                        Error::new(112,"WriteConflict","Caused by :: Write conflict during plan execution and yielding is disabled. :: Please retry your operation or multi-document transaction.")
+                    }else{err}
+                })?;
+            }
+            owner.retain(active);
+        }
+        Ok(reply)
+    }
+
+    fn run_statement(
+        &mut self,
+        command: &Document,
+        name: &str,
+        sequences: bool,
+        connection: i64,
+    ) -> Result<Document> {
+        if matches!(
+            name,
+            "insert" | "update" | "delete" | "findAndModify" | "findandmodify"
+        ) {
+            let db = string(command, "$db")?;
+            let coll = string(command, name)?;
+            if self.engine.store.read_transaction(&mut self.worker, |tx| {
+                tx.check_transaction_write(db, coll, name)
+            })? {
+                let error=unsupported(format!("Collection '{db}.{coll}' is a capped collection. Writes in transactions are not allowed on capped collections."));
+                if matches!(name, "insert" | "update" | "delete") {
+                    return write_response(
+                        0,
+                        vec![write_error(0, error, 0)],
+                        (name == "update").then_some((0, Vec::new())),
+                    );
+                }
+                return Err(error);
+            }
+        }
+        Ok(self.run_attached(command, None, sequences, connection))
+    }
+}

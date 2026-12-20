@@ -136,6 +136,11 @@ impl Node {
         if stamp.time == 0 {
             return;
         }
+        if reply.get_i32("code") == Ok(10107) {
+            if let Ok(state) = self.lock() {
+                reply.insert("topologyVersion", self.version(&state));
+            }
+        }
         if write
             && !reply.contains_key("opTime")
             && (reply.get_f64("ok") == Ok(1.0) || reply.get_i32("ok") == Ok(1))

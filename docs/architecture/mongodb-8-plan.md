@@ -49,7 +49,7 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Local CRUD, count and distinct reads, collection lifecycle, database drops, default collations, grouped inserts, failed insert RecordIds and long identifier keys have differential or persistence tests. Remaining gaps include command options, namespaces, interruption and concurrency. |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local sessions support cursor ownership and interruption. One member stores retryable statement decisions with data, indexes and operation time. Multi-command transactions, replicated elections, history expiry and additional concern semantics remain open. |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retryable writes, multi-command transactions, historical reads and commit recovery. Distributed transactions, prepared states, broader conflict and timeout semantics and peer replication remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voting member supports configuration, discovery and restart with stored terms. Local metrics, profiling, checksums, maintenance and standalone applyOps have differential coverage. Replication, failover, router execution and resumable change streams remain open. |
@@ -4063,6 +4063,41 @@ It passed 379,597 comparisons in 323 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 The same binary passed 138 single-member comparisons.
+
+## Transactions and snapshot reads on one member
+
+A session checkout owns the transaction until a command finishes. Further
+commands can use another connection. A retained read snapshot and a sorted
+overlay expose staged writes and hide deletions to the same session. Other
+readers keep seeing committed data. Commit checks the modified keys and
+collection generations, rebases collection revisions and publishes the
+writes, index changes, session decision and operation time in one native
+transaction. Conflicting writes produce a transient transaction error.
+An error, explicit abort, session cancellation or superseding transaction
+discards the overlay. Repeated commits of a durable write decision work
+after restart. Open transactions do not survive a restart.
+
+Snapshot reads also work outside transactions. A bounded history retains
+up to 1,024 recent positions for five minutes by default. A cursor or an
+open transaction can keep its own position alive beyond that ring.
+Older requests can receive SnapshotTooOld and timestamps ahead of the
+member receive InvalidOptions. Transactions including index and session
+writes share the native 32 MiB limit. Shared index pages and allocation
+keys can still cause conflicts between writes to different records.
+
+PyMongo and Node exercised transaction helpers, retry after a conflict,
+snapshot sessions, cursor ownership, metadata validation, and lost commit
+replies. Eight native tests passed on the fast path, including overlay
+ordering and long snapshots across 1,025 updates. The binary passed 276
+single-member comparisons and 24,649 standalone comparisons in 38 suites.
+The memory backend replay passed all 239,466 comparisons in 185 traces
+and 417 groups on four workers in 350.49 seconds.
+
+The remaining areas include distributed transactions, prepare and recovery,
+arbitrary point-in-time history, exact conflict granularity, and more
+command-specific validation. See [snapshot read concern](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/),
+[transaction operations](https://www.mongodb.com/docs/v8.0/core/transactions-operations/) and the
+[commit command](https://www.mongodb.com/docs/v8.0/reference/command/commitTransaction/).
 
 ## References
 
