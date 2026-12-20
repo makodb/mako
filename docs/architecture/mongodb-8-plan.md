@@ -49,7 +49,7 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Local CRUD, count and distinct reads, collection lifecycle, database drops, default collations, grouped inserts, failed insert RecordIds and long identifier keys have differential or persistence tests. Remaining gaps include command options, namespaces, interruption and concurrency. |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local sessions support cursor ownership and interruption. One member stores retryable statement decisions with data, indexes and operation time. Multi-command transactions, replicated elections, history expiry and additional concern semantics remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voting member supports configuration, discovery and restart with stored terms. Local metrics, profiling, checksums, maintenance and standalone applyOps have differential coverage. Replication, failover, router execution and resumable change streams remain open. |
@@ -4014,6 +4014,55 @@ authentication, more replica configuration options and exhaust monitoring
 still need work at this checkpoint. See the MongoDB 8.0 documentation on
 [replica set configuration](https://www.mongodb.com/docs/v8.0/reference/replica-configuration/)
 and [hello](https://www.mongodb.com/docs/v8.0/reference/command/hello/).
+
+## Single-member retryable writes
+
+The single voter implements the [retryable writes contract](https://www.mongodb.com/docs/v8.0/core/retryable-writes/)
+for acknowledged inserts, single updates and deletes, findAndModify and
+MongoDB 8.0 bulkWrite. A session checkout serializes attempts even across
+independent connections. The high water mark includes newer attempts with
+no matching document or with write errors. Each actual mutation, its
+statement result, the durable session decision, the config.transactions
+row and the operation time share one native transaction. A second
+statement can proceed after an earlier one committed or a client lost its
+reply. Default and explicit statement numbers are tested, including
+partial replay, unordered errors and upsert identifiers.
+
+Native snapshot leases can move between workers. The transaction-local
+write set merges inserts, replacements and tombstones into forward and
+reverse scans. Each storage operation has its own rollback boundary.
+Commit rechecks the affected rows, record incarnations and catalog keys
+against current storage. It stamps revisions at publication and delays
+index, capped, time-series and plan-cache effects until apply succeeds.
+The memory and durable tests include detached snapshots, abort during the
+last metadata write, namespace replacement and concurrent updates.
+
+Nine focused native tests passed. The reference and Mako single-member
+runs passed 138 comparisons. Both PyMongo and Node.js command listeners
+observed numbered requests with driver defaults. Sixteen concurrent
+requests for the same increment caused one change and 15 replays.
+A client discarded a findAndModify reply, independently modified the row,
+and verified the first image and current row before and after a restart.
+The binary with SHA-256
+`0ba724d22056f00df47fbcb4b20257f8ade87cad0ff8407d1e13e5aae74bf7f6`
+passed 22,847 standalone comparisons in 32 live suites. The four-worker
+memory replay passed 239,466 cases from 185 traces in 417 groups in
+345.59 seconds.
+
+Open work includes history expiration, complete statement-ID and parser
+diagnostics, cross-command reuse, oversized results, repeated failed
+acknowledgments, crash injection, mixed write concern and authentication
+scenarios and failover. The current native command bound is 32 MiB with
+indexes and the saved reply included.
+
+Tree `35d056149a1c7071f65bde9c5b35e1854f980c6b` passed formatting, strict
+Clippy and 953 native tests. The same snapshot produced binary SHA-256
+`76e28184fb41e187035fe9a292644ac5f60f646b5b15a95d04430a803ce5f377`.
+It passed 379,597 comparisons in 323 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The same binary passed 138 single-member comparisons.
 
 ## References
 

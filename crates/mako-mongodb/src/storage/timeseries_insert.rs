@@ -74,7 +74,23 @@ impl Directory {
         }
     }
 
-    fn committed(&mut self, db: &str, name: &str, result: &mut InsertResult) {
+    fn publish(&mut self, worker: &mut Worker, db: &str, name: &str, result: &mut InsertResult) {
+        if let Some(pending) = &mut worker.1 {
+            pending.buckets.push((
+                db.to_owned(),
+                name.to_owned(),
+                InsertResult {
+                    pointers: std::mem::take(&mut result.pointers),
+                    activity: result.activity,
+                    ..InsertResult::default()
+                },
+            ));
+        } else {
+            self.committed(db, name, result);
+        }
+    }
+
+    pub(super) fn committed(&mut self, db: &str, name: &str, result: &mut InsertResult) {
         if let Some(((generation, _), _)) = result.pointers.first() {
             self.activity
                 .publish(db, name, *generation, result.activity);
@@ -176,7 +192,7 @@ impl Store {
         // Once commit starts the result can be uncertain. Only a batch rolled
         // back by a write error can safely retry individual measurements.
         if let Ok(Some(batch)) = &mut result {
-            directory.committed(db, name, batch);
+            directory.publish(worker, db, name, batch);
         }
         let Err(error) = result else {
             return result;
@@ -236,7 +252,7 @@ impl Store {
                 saved.errors.extend(report.errors);
                 Ok(saved)
             })?;
-            directory.committed(db, name, &mut result);
+            directory.publish(worker, db, name, &mut result);
             return Ok(Some(result));
         }
         let mut report = InsertResult::default();
@@ -267,7 +283,7 @@ impl Store {
             });
             match result {
                 Ok(mut single) => {
-                    directory.committed(db, name, &mut single);
+                    directory.publish(worker, db, name, &mut single);
                     report.inserted += 1;
                 }
                 Err(e) if !executing || matches!(e.code, 1 | 50 | 11600 | 11601) => return Err(e),

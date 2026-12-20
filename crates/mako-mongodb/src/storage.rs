@@ -27,6 +27,7 @@ pub use backend::Worker;
 use backend::{Database, Transaction};
 
 pub(crate) mod backup;
+pub(crate) mod batch;
 mod capped;
 pub(crate) use capped::TailInfo;
 pub(crate) mod capped_conversion;
@@ -61,6 +62,7 @@ mod profiler;
 mod record_address;
 mod record_sequence;
 pub(crate) mod reindex;
+mod retry;
 mod sessions;
 #[cfg(test)]
 mod snapshot_read;
@@ -259,9 +261,11 @@ impl Store {
         open_databases: &mut std::sync::MutexGuard<'_, BTreeSet<String>>,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let (result, cache_invalidations, database_changes) = {
+        let (result, cache_invalidations, database_changes, capped_changes, index_changes) = {
+            let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
+                reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
                 plan_cache: Arc::clone(&self.plan_cache),
@@ -287,7 +291,7 @@ impl Store {
                 transaction.inner.rollback();
                 return Err(error);
             }
-            let progress = if transaction.inner.logical_write {
+            let progress = if !staged && transaction.inner.logical_write {
                 self.replica
                     .get()
                     .filter(|node| node.initialized())
@@ -308,11 +312,24 @@ impl Store {
             if let Some((node, at)) = progress {
                 node.committed(at);
             }
-            self.capped_events
-                .committed(&capped_changes, !cache_invalidations.is_empty());
-            self.index_usage.publish(index_changes);
-            (result, cache_invalidations, database_changes)
+            (
+                result,
+                cache_invalidations,
+                database_changes,
+                capped_changes,
+                index_changes,
+            )
         };
+        if let Some(batch) = &mut worker.1 {
+            batch.cache_invalidations.extend(cache_invalidations);
+            batch.capped_changes.extend(capped_changes);
+            batch.index_changes.extend(index_changes);
+            batch.database_changes.extend(database_changes);
+            return Ok(result);
+        }
+        self.capped_events
+            .committed(&capped_changes, !cache_invalidations.is_empty());
+        self.index_usage.publish(index_changes);
         if !cache_invalidations.is_empty() {
             self.retire_bucket_stats(&cache_invalidations);
             let mut cache = self
@@ -375,6 +392,7 @@ impl Store {
         let (result, opened) = {
             let mut transaction = DocumentTransaction {
                 inner,
+                reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
                 plan_cache: Arc::clone(&self.plan_cache),
@@ -413,7 +431,7 @@ impl Store {
         };
         // A first read after restart remembers the opened database. Do not
         // resurrect runtime presence if dropDatabase committed during the read.
-        if !opened.is_empty() {
+        if !opened.is_empty() && worker.1.is_none() {
             let mut open = self.lock_catalog()?;
             let mut current = worker.begin_snapshot_read()?;
             let mut names = Vec::new();
@@ -455,6 +473,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
+    reserved_time: Option<bson::Timestamp>,
     table: u64,
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
@@ -476,12 +495,16 @@ impl DocumentTransaction<'_> {
     const REPLICA_TIME: &'static [u8] = b"\x10opTime";
 
     pub(crate) fn advance_replica_time(&mut self) -> Result<bson::Timestamp> {
+        if let Some(at) = self.reserved_time {
+            return Ok(at);
+        }
         let at = self.clock.timestamp()?;
         self.inner.put(
             self.table,
             Self::REPLICA_TIME,
             &crate::codec::encode(&doc! {"ts":at})?,
         )?;
+        self.reserved_time = Some(at);
         Ok(at)
     }
 

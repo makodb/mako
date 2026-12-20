@@ -348,7 +348,7 @@ impl Metadata {
         Ok(())
     }
 
-    pub fn validate(&self, name: &str) -> Result<()> {
+    fn attach(&self, name: &str) -> Result<()> {
         if let Some(id) = &self.id {
             crate::authorization::access::check_session(id.uid())?;
         }
@@ -405,6 +405,43 @@ impl Metadata {
                 "Transaction number requires a session ID to also be specified",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn member(&self, name: &str) -> Result<(&Id, i64)> {
+        self.attach(name)?;
+        let id = self.id.as_ref().ok_or_else(|| {
+            invalid("Transaction number requires a session ID to also be specified")
+        })?;
+        let number = self
+            .txn_number
+            .ok_or_else(|| invalid("Missing transaction number"))?;
+        if number < 0 {
+            return Err(invalid("Transaction number cannot be negative"));
+        }
+        if self.autocommit == Some(true) {
+            return Err(invalid("Specifying autocommit=true is not allowed."));
+        }
+        if self.autocommit.is_none() {
+            self.validate_start()?;
+        }
+        if id.is_child() {
+            return Err(Error::unsupported(
+                "Internal transaction sessions are not supported",
+            ));
+        }
+        Ok((id, number))
+    }
+
+    pub fn validate(&self, name: &str) -> Result<()> {
+        self.attach(name)?;
+        if matches!(
+            name,
+            "killSessions" | "killAllSessions" | "killAllSessionsByPattern"
+        ) && self.id.is_some()
+        {
+            return Ok(());
+        }
         if self.txn_number.is_some() {
             // This endpoint is a standalone. Never accept transaction metadata
             // as an ordinary write, which could silently duplicate mutations.
@@ -419,6 +456,10 @@ impl Metadata {
                 "'autocommit' field requires a transaction number to also be specified",
             ));
         }
+        self.validate_start()
+    }
+
+    fn validate_start(&self) -> Result<()> {
         if self.start.is_some() {
             return Err(invalid(
                 "'startTransaction' field requires 'autocommit' field to also be specified",

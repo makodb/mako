@@ -24,16 +24,23 @@ with MongoClient("mongodb://127.0.0.1:27018/?directConnection=true") as client:
     client.admin.command({"replSetInitiate": {"_id": "rs", "members": [
         {"_id": 0, "host": "127.0.0.1:27018"}
     ]}})
-with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs&retryWrites=false") as client:
+with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs") as client:
     print(client.admin.command("hello")["primary"])
 ```
 
 The configuration, election term and applied time survive a restart. The
 single-member profile cannot replicate to peers or provide failover.
 Multi-member configurations and forced reconfiguration are rejected.
-Retryable writes and transactions remain under development.
+Driver retryable writes are enabled for acknowledged inserts, single-row
+updates and deletes, `findAndModify` and `bulkWrite`. Mako commits each
+changed statement and its saved reply together. A retry can arrive on
+another connection, include new statements or follow a server restart.
+The current profile retains history beyond session expiry and has a
+32 MiB native limit including keys, indexes, a reply and session records.
+Cross-command statement reuse and complete error precedence need more work.
 Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
-configuration, writes and restart checks against MongoDB 8.0.38.
+configuration, concurrent retries, lost replies and restart checks against
+MongoDB 8.0.38.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

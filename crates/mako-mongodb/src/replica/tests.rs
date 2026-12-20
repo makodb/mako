@@ -113,3 +113,92 @@ fn invalid_configuration_does_not_publish_a_replica_set() {
         Ok(94)
     );
 }
+
+fn primary(store: Arc<Store>) -> Arc<Engine> {
+    let engine = open(store, 27018).unwrap();
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    if run(&mut ctx, doc! {"hello":1}).get_bool("isWritablePrimary") != Ok(true) {
+        run(&mut ctx, doc! {"replSetInitiate":1});
+    }
+    engine
+}
+
+fn request(ctx: &mut Context, id: &Document, n: i64, mut command: Document) -> Document {
+    command.insert("lsid", id.clone());
+    command.insert("txnNumber", n);
+    if !command.contains_key("$db") {
+        command.insert("$db", "data");
+    }
+    ctx.execute(&command, 1)
+}
+
+#[test]
+fn retry_is_per_session_and_statement_across_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = crate::session::Id::new().to_client();
+    let change = doc! {"findAndModify":"c","query":{"_id":1},"update":{"$inc":{"n":1}},"new":true,"stmtId":9};
+    {
+        let mut ctx = Context::new(primary(Store::open(dir.path()).unwrap())).unwrap();
+        let insert = doc! {"insert":"c","documents":[{"_id":1,"n":0},{"_id":2}],"stmtId":17};
+        assert_eq!(request(&mut ctx, &id, 1, insert).get_i32("n"), Ok(2));
+        let retry = request(
+            &mut ctx,
+            &id,
+            1,
+            doc! {"insert":"c","documents":[{"_id":2},{"_id":3}],"stmtIds":[18,22]},
+        );
+        assert_eq!(retry.get_i32("n"), Ok(2));
+        assert_eq!(
+            retry.get_array("retriedStmtIds").unwrap(),
+            &[Bson::Int32(18)]
+        );
+        let before = request(&mut ctx, &id, 2, change.clone());
+        assert_eq!(before.get_document("value").unwrap().get_i32("n"), Ok(1));
+        let other = crate::session::Id::new().to_client();
+        let after = request(&mut ctx, &other, 2, change.clone());
+        assert_eq!(after.get_document("value").unwrap().get_i32("n"), Ok(2));
+    }
+    let store = Store::open(dir.path()).unwrap();
+    let mut ctx = Context::new(primary(store.clone())).unwrap();
+    let position = store.cluster_time();
+    let replay = request(&mut ctx, &id, 2, change.clone());
+    assert_eq!(replay.get_i32("retriedStmtId"), Ok(9));
+    assert_eq!(replay.get_document("value").unwrap().get_i32("n"), Ok(1));
+    assert_eq!(store.cluster_time(), position);
+    let stale = request(&mut ctx, &id, 1, change);
+    assert_eq!(stale.get_i32("code"), Ok(225));
+    let actual = ctx.execute(&doc! {"find":"c","filter":{"_id":1},"$db":"data"}, 1);
+    assert_eq!(
+        actual["cursor"]
+            .as_document()
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap(),
+        &[Bson::Document(doc! {"_id":1,"n":2})]
+    );
+}
+
+#[test]
+fn simultaneous_retries_publish_once_in_memory() {
+    let engine = primary(Store::in_memory().unwrap());
+    let id = crate::session::Id::new().to_client();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let threads=(0..8).map(|n|{
+        let engine=engine.clone();
+        let barrier=barrier.clone();
+        let id=id.clone();
+        std::thread::spawn(move||{
+            let mut ctx=Context::new(engine).unwrap();
+            barrier.wait();
+            let reply=request(&mut ctx,&id,1,doc!{"update":"rows","updates":[{"q":{"_id":n},"u":{"$inc":{"n":1}},"upsert":true}]});
+            assert_eq!(reply.get_i32("n"),Ok(1),"{reply:?}");
+            (reply.get_array("upserted").unwrap().clone(),reply.contains_key("retriedStmtIds"))
+        })
+    }).collect::<Vec<_>>();
+    let replies = threads
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies.iter().filter(|r| r.1).count(), 7);
+    assert!(replies.iter().all(|r| r.0 == replies[0].0));
+}

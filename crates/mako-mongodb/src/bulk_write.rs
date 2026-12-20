@@ -1,6 +1,10 @@
 //! Multi-namespace writes execute eagerly; their cursor owns only result BSON.
 use super::*;
 use crate::catalog::SnapshotWriter;
+use crate::replica::{
+    participant::{Attempt, Participant},
+    Node,
+};
 
 #[path = "bulk_write_parse.rs"]
 mod parse;
@@ -20,6 +24,24 @@ struct Outcome {
     count: i64,
     modified: i64,
     inserted: Option<Bson>,
+}
+
+impl Outcome {
+    fn saved(self) -> Document {
+        let mut row = doc! {"count":self.count,"modified":self.modified};
+        if let Some(id) = self.inserted {
+            row.insert("inserted", id);
+        }
+        row
+    }
+    fn recover(mut row: Document) -> Result<Self> {
+        let invalid = || Error::new(1, "InternalError", "invalid bulk write statement history");
+        Ok(Self {
+            count: row.get_i64("count").map_err(|_| invalid())?,
+            modified: row.get_i64("modified").map_err(|_| invalid())?,
+            inserted: row.remove("inserted"),
+        })
+    }
 }
 
 struct Replies {
@@ -95,6 +117,14 @@ fn count(value: i64) -> Bson {
 
 impl Context {
     pub(super) fn bulk_write(&mut self, command: &Document) -> Result<Document> {
+        self.bulk_write_with_retry(command, None)
+    }
+
+    pub(super) fn bulk_write_with_retry(
+        &mut self,
+        command: &Document,
+        retry: Option<(&Node, Attempt<'_>, &Document)>,
+    ) -> Result<Document> {
         let request = Request::parse(command)?;
         if request.help {
             return Ok(
@@ -115,6 +145,18 @@ impl Context {
             )?;
         }
         crate::operation::set_deadline(request.deadline);
+        let entry;
+        let mut owner;
+        let statements = if let Some((node, attempt, original)) = retry {
+            let statements =
+                super::retry::statement_ids(original, "bulkWrite", request.operations.len())?;
+            entry = node.participants.get(attempt.id)?;
+            owner = Participant::checkout(&entry)?;
+            owner.start_write(&self.engine.store, &mut self.worker, attempt)?;
+            Some((attempt, statements))
+        } else {
+            None
+        };
         self.engine.store.await_write_access()?;
         let context = self.engine.store.expression_context();
         let mut replies = Replies {
@@ -123,7 +165,44 @@ impl Context {
             errors_only: request.errors_only,
         };
         let mut inserts: Option<std::ops::Range<usize>> = None;
+        let mut retried = Vec::new();
         for (index, operation) in request.operations.iter().enumerate() {
+            if let Some((attempt, ids)) = &statements {
+                if replies.stop_at_limit(index)? {
+                    break;
+                }
+                let (database, collection) = request.namespaces[operation.namespace];
+                let _timer = crate::server_admin::WriteTimer::start(database, collection);
+                let outcome = if operation.multi {
+                    Err(Error::new(
+                        72,
+                        "InvalidOptions",
+                        "Cannot use retryable writes with multi=true",
+                    ))
+                } else if database == "local" {
+                    Err(super::retry::local_error(collection))
+                } else {
+                    let kind = match operation.kind {
+                        "insert" => "bulkWrite.insert",
+                        "delete" => "bulkWrite.delete",
+                        _ => "bulkWrite.update",
+                    };
+                    self.retry_statement(*attempt, ids[index], kind, |ctx| {
+                        ctx.bulk_operation(&request, operation, &context)
+                            .map(Outcome::saved)
+                    })
+                    .and_then(|(row, replay)| {
+                        if replay {
+                            retried.push(ids[index]);
+                        }
+                        Outcome::recover(row)
+                    })
+                };
+                if replies.append(index, operation.kind, outcome)? && request.ordered {
+                    break;
+                }
+                continue;
+            }
             if operation.kind == "insert" {
                 if replies.stop_at_limit(index)? {
                     break;
@@ -184,7 +263,7 @@ impl Context {
         };
         let (batch, more) = self.page(&mut cursor, request.batch_size)?;
         let id = self.register_cursor(cursor, batch.len(), more)?;
-        Ok(doc! {
+        let mut reply = doc! {
             "cursor": {"id":id, "firstBatch":batch, "ns":"admin.$cmd.bulkWrite"},
             "nErrors": count(summary.errors as i64),
             "nInserted": count(summary.inserted),
@@ -193,7 +272,11 @@ impl Context {
             "nUpserted": count(summary.upserted),
             "nDeleted": count(summary.deleted),
             "ok": 1.0,
-        })
+        };
+        if !retried.is_empty() {
+            reply.insert("retriedStmtIds", retried);
+        }
+        Ok(reply)
     }
 
     fn flush_bulk_inserts(

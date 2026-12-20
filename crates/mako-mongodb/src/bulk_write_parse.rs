@@ -134,6 +134,7 @@ impl<'a> Request<'a> {
                 | Some("comment")
                 | Some("help")
                 | Some("maxTimeMS") => (),
+                Some("$clusterTime") if crate::replica::active() => (),
                 field if field.is_some_and(|field| crate::session::FIELDS.contains(&field)) => (),
                 Some("ops") | Some("nsInfo") => {
                     if absent(value) {

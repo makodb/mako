@@ -30,6 +30,8 @@ mod merge;
 mod out;
 #[path = "document_replica.rs"]
 mod replica;
+#[path = "document_retry.rs"]
+mod retry;
 #[path = "document_tailable.rs"]
 mod tailable;
 #[path = "document_views.rs"]
@@ -744,6 +746,11 @@ impl Engine {
         deadline: Option<Instant>,
         shutdown: Option<&AtomicBool>,
     ) -> Result<()> {
+        if let Some(node) = self.store.replica.get() {
+            node.participants.expire(Duration::from_secs(
+                self.parameters.sessions.timeout_minutes.max(1) as u64 * 60,
+            ))?;
+        }
         let refreshed = self.sessions.refresh(
             &self.store,
             worker,
@@ -864,6 +871,16 @@ impl Context {
         connection_id: i64,
     ) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
+        self.run_attached(command, raw, has_document_sequences, connection_id)
+    }
+
+    fn run_attached(
+        &mut self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        has_document_sequences: bool,
+        connection_id: i64,
+    ) -> Document {
         let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
         let name = match command::command_name(command) {
             Ok(name) => name,

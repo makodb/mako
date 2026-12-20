@@ -85,6 +85,9 @@ impl Context {
                 "replica set configuration must be changed with replica set commands",
             )
             .response()
+        } else if node.initialized() && command.contains_key("txnNumber") {
+            self.run_numbered(node, command, name)
+                .unwrap_or_else(|err| err.response())
         } else {
             let mut reply = self.run_command(command, raw, sequences, connection);
             if matches!(name, "hello" | "isMaster" | "ismaster") && reply.get_f64("ok") == Ok(1.0) {

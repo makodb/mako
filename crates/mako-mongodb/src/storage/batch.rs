@@ -1,0 +1,363 @@
+//! Atomic publication across a sequence of document operations.
+//! The session owns only a retained snapshot, pending keys and deferred
+//! effects. The gate and the native write transaction are acquired afresh
+//! at publication, so a disconnected client can never leave them locked.
+use super::*;
+
+pub(crate) struct Pending {
+    pub(super) view: backend::View,
+    pub(super) cache_invalidations: Vec<crate::plan_cache::Invalidation>,
+    pub(super) capped_changes: BTreeSet<[u8; 12]>,
+    pub(super) index_changes: Vec<index_stats::Change>,
+    pub(super) database_changes: BTreeMap<String, bool>,
+    pub(super) buckets: Vec<(String, String, timeseries_insert::InsertResult)>,
+}
+
+impl Pending {
+    pub(crate) fn changed(&self) -> bool {
+        self.view
+            .writes
+            .keys()
+            .any(|key| matches!(key.first(), Some(0 | 1 | 3 | 14 | 15)))
+    }
+}
+
+impl Worker {
+    pub(crate) fn attach_batch(&mut self, pending: Box<Pending>) {
+        assert!(self.1.is_none(), "cannot nest document batches");
+        self.1 = Some(pending);
+    }
+
+    pub(crate) fn take_batch(&mut self) -> Box<Pending> {
+        self.1.take().expect("document batch must be attached")
+    }
+}
+
+impl Store {
+    pub(crate) fn begin_batch(&self, worker: &mut Worker) -> Result<Box<Pending>> {
+        self.database.check_worker(worker)?;
+        if worker.1.is_some() {
+            return Err(Error::new(1, "InternalError", "nested document batch"));
+        }
+        let _gate = self.lock_catalog()?;
+        let mut tx = worker.begin_snapshot_read()?;
+        let view = backend::View::new(self.table, tx.capture_read_snapshot()?, tx.position());
+        tx.complete_read_only()?;
+        Ok(Box::new(Pending {
+            view,
+            cache_invalidations: Vec::new(),
+            capped_changes: BTreeSet::new(),
+            index_changes: Vec::new(),
+            database_changes: BTreeMap::new(),
+            buckets: Vec::new(),
+        }))
+    }
+
+    // Check the write set against the current state under the publication
+    // gate. Reads of unrelated documents are allowed to go stale under
+    // snapshot isolation. Changes to catalog identities must never turn a
+    // commit into writes to a dropped generation or an incomplete index.
+    fn check_batch(&self, worker: &mut Worker, view: &backend::View) -> Result<()> {
+        let mut tx = worker.begin_snapshot_read()?;
+        tx.replace_read_snapshot(Some(view.snapshot.clone()))?;
+        if !view.writes.is_empty() && tx.position() != view.position {
+            for key in view.writes.keys().chain(&view.catalogs) {
+                crate::session_cache::check_interrupt()?;
+                // Each collection's revision is a publication stamp. Two
+                // updates of different rows can share a starting revision.
+                if key.first() == Some(&COLLECTION_REVISION_KIND) {
+                    continue;
+                }
+                if key.first() == Some(&1) {
+                    let generation = record_generation_key(key)?;
+                    if tx.get(self.table, &generation)?
+                        != tx.get_read_only(self.table, &generation)?
+                    {
+                        tx.rollback();
+                        return Err(sto_rocksdb::Error::Conflict.into());
+                    }
+                }
+                if tx.get(self.table, key)? != tx.get_read_only(self.table, key)? {
+                    tx.rollback();
+                    return Err(sto_rocksdb::Error::Conflict.into());
+                }
+            }
+        }
+        tx.complete_read_only()?;
+        Ok(())
+    }
+
+    pub(crate) fn commit_batch<T>(
+        &self,
+        worker: &mut Worker,
+        pending: Box<Pending>,
+        finish: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.database.check_worker(worker)?;
+        if worker.1.is_some() {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "document batch still attached",
+            ));
+        }
+        let mut gate = self.lock_gate()?;
+        self.check_batch(worker, &pending.view)?;
+        let pending = *pending;
+        let buckets = pending.buckets;
+        let result = self.transaction_under_gate(worker, &mut gate, move |tx| {
+            for (key, value) in pending.view.writes {
+                crate::session_cache::check_interrupt()?;
+                match value {
+                    Some(_) if key.first() == Some(&COLLECTION_REVISION_KIND) => {
+                        tx.inner
+                            .put(tx.table, &key, &tx.inner.position().index.to_le_bytes())?
+                    }
+                    Some(value) => tx.inner.put(tx.table, &key, &value)?,
+                    None => tx.inner.delete(tx.table, &key)?,
+                }
+            }
+            tx.cache_invalidations = pending.cache_invalidations;
+            tx.capped_changes = pending.capped_changes;
+            tx.index_changes = pending.index_changes;
+            tx.database_changes = pending.database_changes;
+            finish(tx)
+        })?;
+        if !buckets.is_empty() {
+            let mut directory = self
+                .open_buckets
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            for (db, name, mut batch) in buckets {
+                directory.committed(&db, &name, &mut batch);
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn both(test: impl Fn(&Arc<Store>, &mut Worker) -> Result<()>) {
+        let dir = tempfile::tempdir().unwrap();
+        for store in [
+            Store::in_memory().unwrap(),
+            Store::open(dir.path()).unwrap(),
+        ] {
+            let mut worker = store.attach_worker().unwrap();
+            test(&store, &mut worker).unwrap();
+        }
+    }
+
+    fn ids(store: &Store, w: &mut Worker) -> Result<Vec<i32>> {
+        store.read_transaction(w, |t| {
+            Ok(t.scan("db", "rows", None, 20)?
+                .into_iter()
+                .map(|(_, d)| d.get_i32("_id").unwrap())
+                .collect())
+        })
+    }
+
+    #[test]
+    fn publish_across_threads_and_abort_at_final_write() {
+        both(|store, w| {
+            let before = store.database.applied()?;
+            let p = store.begin_batch(w)?;
+            w.attach_batch(p);
+            store.transaction(w, |t| t.insert("db", "rows", &doc! {"_id":1}))?;
+            let failed = store.transaction(w, |t| {
+                t.insert("db", "rows", &doc! {"_id":2})?;
+                t.insert("db", "rows", &doc! {"_id":1})
+            });
+            assert_eq!(failed.unwrap_err().code, 11000);
+            assert_eq!(ids(store, w)?, [1]);
+            let p = w.take_batch();
+            assert!(ids(store, w)?.is_empty());
+            assert_eq!(store.database.applied()?, before);
+            std::thread::scope(|s| {
+                s.spawn(move || -> Result<()> {
+                    let mut other = store.attach_worker()?;
+                    other.attach_batch(p);
+                    assert_eq!(ids(store, &mut other)?, [1]);
+                    store.transaction(&mut other, |t| t.insert("db", "rows", &doc! {"_id":2}))?;
+                    let p = other.take_batch();
+                    store
+                        .commit_batch(&mut other, p, |t| t.insert("db", "log", &doc! {"_id":1}))?;
+                    Ok(())
+                })
+                .join()
+                .unwrap()
+            })?;
+            assert_eq!(store.database.applied()?.index, before.index + 1);
+            assert_eq!(ids(store, w)?, [1, 2]);
+            let p = store.begin_batch(w)?;
+            w.attach_batch(p);
+            store.transaction(w, |t| t.insert("db", "rows", &doc! {"_id":3}))?;
+            let p = w.take_batch();
+            let failed = store.commit_batch(w, p, |t| t.insert("db", "log", &doc! {"_id":1}));
+            assert_eq!(failed.unwrap_err().code, 11000);
+            assert_eq!(store.database.applied()?.index, before.index + 1);
+            assert_eq!(ids(store, w)?, [1, 2]);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn snapshot_conflicts_and_catalog_replacement() {
+        both(|store, w| {
+            store.transaction(w, |t| t.insert("db", "rows", &doc! {"_id":1}))?;
+            for drop in [false, true] {
+                let p = store.begin_batch(w)?;
+                w.attach_batch(p);
+                let original = ids(store, w)?;
+                store.transaction(w, |t| t.insert("db", "rows", &doc! {"_id":3}))?;
+                let p = w.take_batch();
+                store.transaction(w, |t| {
+                    if drop {
+                        t.drop_collection("db", "rows")?;
+                    }
+                    t.insert("db", "rows", &doc! {"_id":if drop{4}else{3}})
+                })?;
+                w.attach_batch(p);
+                let mut expected = original;
+                expected.push(3);
+                assert_eq!(ids(store, w)?, expected);
+                let p = w.take_batch();
+                assert_eq!(store.commit_batch(w, p, |_| Ok(())).unwrap_err().code, 112);
+                assert_eq!(ids(store, w)?, if drop { vec![4] } else { vec![1, 3] });
+                if !drop {
+                    store.transaction(w, |t| {
+                        t.drop_collection("db", "rows")?;
+                        t.insert("db", "rows", &doc! {"_id":1})
+                    })?;
+                }
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn disjoint_updates_commit_and_reinserted_rows_conflict() {
+        both(|store, w| {
+            store.transaction(w, |t| {
+                for id in [1, 2] {
+                    t.insert("db", "rows", &doc! {"_id":id,"n":0})?;
+                }
+                Ok(())
+            })?;
+            let update = |w: &mut Worker, id: i32| -> Result<()> {
+                store.transaction(w, |t| {
+                    let old = t.get("db", "rows", &id.into())?.unwrap();
+                    t.find_modify_selected(
+                        "db",
+                        "rows",
+                        Some(old),
+                        Some(crate::update::Applied {
+                            document: doc! {"_id":id,"n":1},
+                            modified: true,
+                        }),
+                        false,
+                        false,
+                    )?;
+                    Ok(())
+                })
+            };
+            let p = store.begin_batch(w)?;
+            w.attach_batch(p);
+            update(w, 1)?;
+            let p = w.take_batch();
+            update(w, 2)?;
+            store.commit_batch(w, p, |_| Ok(()))?;
+            let p = store.begin_batch(w)?;
+            w.attach_batch(p);
+            for id in [1, 2] {
+                assert_eq!(
+                    store
+                        .read_transaction(w, |t| t.get("db", "rows", &id.into()))?
+                        .unwrap()["n"],
+                    Bson::Int32(1)
+                );
+            }
+            update(w, 1)?;
+            let p = w.take_batch();
+            store.transaction(w, |t| {
+                t.delete("db", "rows", &1.into())?;
+                t.insert("db", "rows", &doc! {"_id":1,"n":1})
+            })?;
+            assert_eq!(store.commit_batch(w, p, |_| Ok(())).unwrap_err().code, 112);
+            Ok(())
+        });
+    }
+    #[test]
+    fn merge_ranges_both_directions_bounded_and_early_stop() {
+        both(|store, w| {
+            let table = store.table;
+            store.transaction(w, |t| {
+                for b in [2, 3, 5, 7, 9] {
+                    t.inner.put(table, &[55, b], &[b])?;
+                }
+                Ok(())
+            })?;
+            let p = store.begin_batch(w)?;
+            w.attach_batch(p);
+            store.transaction(w, |t| {
+                for b in [1, 3, 4, 7, 10] {
+                    t.inner.put(table, &[55, b], &[b + 10])?;
+                }
+                t.inner.delete(table, &[55, 2])?;
+                t.inner.delete(table, &[55, 5])?;
+                Ok(())
+            })?;
+            store.transaction(w, |t| {
+                t.inner.delete(table, &[55, 4])?;
+                t.inner.put(table, &[55, 7], &[27])?;
+                t.inner.insert(table, &[55, 5], &[25])?;
+                t.inner.put(table, &[55, 8], &[28])?;
+                let expected = [
+                    (1, 11),
+                    (3, 13),
+                    (5, 25),
+                    (7, 27),
+                    (8, 28),
+                    (9, 9),
+                    (10, 20),
+                ];
+                for reverse in [false, true] {
+                    for start in 0..=11 {
+                        for end in start..=11 {
+                            for limit in [1, 3, 10] {
+                                let mut want = expected
+                                    .iter()
+                                    .copied()
+                                    .filter(|(b, _)| *b >= start && *b < end)
+                                    .collect::<Vec<_>>();
+                                if reverse {
+                                    want.reverse();
+                                }
+                                want.truncate(limit);
+                                let mut got = Vec::new();
+                                t.inner.visit_read_only(
+                                    table,
+                                    &[55, start],
+                                    Some(&[55, end]),
+                                    reverse,
+                                    |k, v| {
+                                        got.push((k[1], v[0]));
+                                        got.len() < limit
+                                    },
+                                )?;
+                                assert_eq!(got, want);
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+            let p = w.take_batch();
+            store.commit_batch(w, p, |_| Ok(()))?;
+            Ok(())
+        });
+    }
+}

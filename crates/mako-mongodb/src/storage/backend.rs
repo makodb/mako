@@ -6,6 +6,8 @@ use sto_rocksdb::{BlockLayout, Command, Error, Position, RequestId, Result};
 
 #[cfg(any(test, feature = "test-memory"))]
 mod memory;
+mod overlay;
+pub(super) use overlay::View;
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +20,7 @@ pub(crate) enum Database {
     Memory(Arc<memory::Memory>),
 }
 
-pub struct Worker(WorkerKind);
+pub struct Worker(WorkerKind, pub(super) Option<Box<super::batch::Pending>>);
 
 enum WorkerKind {
     Rocks {
@@ -31,6 +33,7 @@ enum WorkerKind {
 
 pub(crate) struct Transaction<'worker> {
     inner: TransactionKind<'worker>,
+    overlay: Option<Box<overlay::Overlay<'worker>>>,
     pub(super) logical_write: bool,
     failed: bool,
 }
@@ -102,14 +105,17 @@ impl Database {
     }
 
     pub(super) fn attach_worker(&self) -> Result<Worker> {
-        Ok(Worker(match self {
-            Self::Rocks(database) => WorkerKind::Rocks {
-                database: Arc::clone(database),
-                worker: database.attach_worker()?,
+        Ok(Worker(
+            match self {
+                Self::Rocks(database) => WorkerKind::Rocks {
+                    database: Arc::clone(database),
+                    worker: database.attach_worker()?,
+                },
+                #[cfg(any(test, feature = "test-memory"))]
+                Self::Memory(database) => WorkerKind::Memory(database.attach_worker()?),
             },
-            #[cfg(any(test, feature = "test-memory"))]
-            Self::Memory(database) => WorkerKind::Memory(database.attach_worker()?),
-        }))
+            None,
+        ))
     }
 
     pub(super) fn check_worker(&self, worker: &Worker) -> Result<()> {
@@ -219,6 +225,11 @@ impl Worker {
     }
 
     fn begin_mode(&mut self, read_only: bool) -> Result<Transaction<'_>> {
+        let overlay = self
+            .1
+            .as_mut()
+            .map(|pending| Box::new(overlay::Overlay::new(&mut pending.view, read_only)));
+        let read_only = read_only || overlay.is_some();
         let inner = match &mut self.0 {
             WorkerKind::Rocks { database, worker } => TransactionKind::Rocks {
                 database,
@@ -231,11 +242,16 @@ impl Worker {
             #[cfg(any(test, feature = "test-memory"))]
             WorkerKind::Memory(worker) => TransactionKind::Memory(worker.begin(read_only)?),
         };
-        Ok(Transaction {
+        let mut tx = Transaction {
             inner,
+            overlay,
             logical_write: false,
             failed: false,
-        })
+        };
+        if let Some(overlay) = &tx.overlay {
+            tx.replace_read_snapshot(Some(overlay.base.snapshot.clone()))?;
+        }
+        Ok(tx)
     }
 }
 
@@ -253,6 +269,9 @@ macro_rules! dispatch {
 
 impl Transaction<'_> {
     pub(crate) fn position(&self) -> Position {
+        if let Some(overlay) = &self.overlay {
+            return overlay.base.position;
+        }
         match &self.inner {
             TransactionKind::Rocks { transaction, .. } => transaction.position(),
             #[cfg(any(test, feature = "test-memory"))]
@@ -261,9 +280,22 @@ impl Transaction<'_> {
     }
 
     pub(crate) fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if self.overlay.is_some() {
+            return self.get_read_only(table, key);
+        }
         dispatch!(self, get, table, key)
     }
     pub(crate) fn get_read_only(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if let Some(overlay) = &mut self.overlay {
+            match overlay.get(table, key) {
+                Ok(Some(value)) => return Ok(value),
+                Ok(None) => (),
+                Err(e) => {
+                    self.failed = true;
+                    return Err(e);
+                }
+            }
+        }
         dispatch!(self, get_read_only, table, key)
     }
     // Catalog and document records, database epochs and the private
@@ -276,14 +308,31 @@ impl Transaction<'_> {
 
     pub(crate) fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
         self.note_write(key);
+        if let Some(overlay) = &mut self.overlay {
+            let result = overlay.write(table, key, Some(value));
+            self.failed |= result.is_err();
+            return result;
+        }
         dispatch!(self, put, table, key, value)
     }
     pub(crate) fn insert(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
         self.note_write(key);
+        if self.overlay.is_some() {
+            if self.get(table, key)?.is_some() {
+                self.failed = true;
+                return Err(Error::AlreadyExists);
+            }
+            return self.put(table, key, value);
+        }
         dispatch!(self, insert, table, key, value)
     }
     pub(crate) fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
         self.note_write(key);
+        if let Some(overlay) = &mut self.overlay {
+            let result = overlay.write(table, key, None);
+            self.failed |= result.is_err();
+            return result;
+        }
         dispatch!(self, delete, table, key)
     }
     pub(crate) fn scan(
@@ -293,6 +342,26 @@ impl Transaction<'_> {
         end: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        if self.overlay.is_some() {
+            let mut rows = Vec::new();
+            let mut bytes = 0;
+            self.visit_read_only(table, start, end, false, |key, value| {
+                if rows.len() >= limit {
+                    return false;
+                }
+                bytes += key.len() + value.len();
+                if bytes > sto_rocksdb::MAX_COMMAND_BYTES {
+                    return false;
+                }
+                rows.push((key.to_vec(), value.to_vec()));
+                rows.len() < limit
+            })?;
+            if bytes > sto_rocksdb::MAX_COMMAND_BYTES {
+                self.failed = true;
+                return Err(Error::TooLarge);
+            }
+            return Ok(rows);
+        }
         dispatch!(self, scan, table, start, end, limit)
     }
     pub(crate) fn visit_read_only(
@@ -303,6 +372,13 @@ impl Transaction<'_> {
         reverse: bool,
         visitor: impl FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
+        if let Some(overlay) = &self.overlay {
+            let result = overlay.visit(table, start, end, reverse, visitor, |visit| {
+                dispatch!(self, visit_read_only, table, start, end, reverse, visit)
+            });
+            self.failed |= result.is_err();
+            return result;
+        }
         dispatch!(self, visit_read_only, table, start, end, reverse, visitor)
     }
 
@@ -376,6 +452,7 @@ impl Transaction<'_> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
+        let read_only = read_only || self.overlay.is_some();
         match self.inner {
             TransactionKind::Rocks {
                 database,
@@ -400,10 +477,14 @@ impl Transaction<'_> {
                     }
                     prepared.complete_applied()?;
                 }
-                Ok(())
+                Ok::<(), Error>(())
             }
             #[cfg(any(test, feature = "test-memory"))]
             TransactionKind::Memory(transaction) => transaction.commit(read_only),
+        }?;
+        if let Some(overlay) = self.overlay {
+            overlay.apply();
         }
+        Ok(())
     }
 }

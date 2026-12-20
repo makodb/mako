@@ -1144,14 +1144,14 @@
         "collection UUIDs, encryption and other namespace metadata options",
         "remaining query and update operators, remaining collation interactions and index families",
         "schema validation, concern variants and command option combinations",
-        "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
         "Time-series inserts cover missing and repeated identifiers, unordered errors, late appends, metadata grouping, bounded bucket scans and interoperable BSON Columns. Large-document rollover, archive eviction, compression choices and concurrent catalog changes need more comparisons.",
         "Time-series multi updates check the metadata path and count the measurements affected by each bucket modifier. More complex array filters, concurrent index builds and mixed failure cases need testing.",
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
-        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison."
+        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -1319,7 +1319,15 @@
         "crates/mako-mongodb/src/query_diagnostic.rs",
         "crates/mako-mongodb/src/geo/bounds.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_reads.hex",
-        "tests/mongodb/timeseries_geo_reads_cases.py"
+        "tests/mongodb/timeseries_geo_reads_cases.py",
+        "crates/mako-mongodb/src/document_retry.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/backend/overlay.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/retry_writes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "checkMetadataConsistency": {
@@ -2858,7 +2866,8 @@
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
-        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison."
+        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3066,7 +3075,15 @@
         "crates/mako-mongodb/src/query_explain.rs",
         "crates/mako-mongodb/src/geo/bounds.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_reads.hex",
-        "tests/mongodb/timeseries_geo_reads_cases.py"
+        "tests/mongodb/timeseries_geo_reads_cases.py",
+        "crates/mako-mongodb/src/document_retry.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/backend/overlay.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/retry_writes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "distinct": {
@@ -4851,7 +4868,6 @@
         "other index families and remaining collation interactions",
         "remaining query, update and projection operators",
         "schema validation, document validation bypass and write concern variants",
-        "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
@@ -4862,7 +4878,8 @@
         "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series deletes include metadata-only removal, partial bucket rewrites, preimages, secondary bounds and conflict retries. More projections, mixed data types, closed buckets and competing index choices need comparison.",
-        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison."
+        "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -5068,7 +5085,15 @@
         "crates/mako-mongodb/src/query_explain.rs",
         "crates/mako-mongodb/src/geo/bounds.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_reads.hex",
-        "tests/mongodb/timeseries_geo_reads_cases.py"
+        "tests/mongodb/timeseries_geo_reads_cases.py",
+        "crates/mako-mongodb/src/document_retry.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/backend/overlay.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/retry_writes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "flushRouterConfig": {
@@ -5413,7 +5438,8 @@
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
         "After a logical deletion, cold bucket searches require a candidate index. More recovery, cache pressure, direct bucket writes and index removal scenarios need tests.",
         "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
-        "Time-series inserts include bounded archive hints, indexed reopening, schema and count rollovers, and long constant column runs. More mixed rollover orders, concurrent DDL and cache pressure need comparison."
+        "Time-series inserts include bounded archive hints, indexed reopening, schema and count rollovers, and long constant column runs. More mixed rollover orders, concurrent DDL and cache pressure need comparison.",
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5628,7 +5654,15 @@
         "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
         "tests/mongodb/timeseries_stats_cases.py",
         "tests/mongodb/collection_stats_cases.py",
-        "tests/mongodb/clustered_metrics_cases.py"
+        "tests/mongodb/clustered_metrics_cases.py",
+        "crates/mako-mongodb/src/document_retry.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/backend/overlay.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/retry_writes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "invalidateUserCache": {
@@ -7457,7 +7491,6 @@
         "remaining collation interactions, remaining command options, and complete let/constants, sort/hint validation and resource audit",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
-        "sessions, retryable writes, transactions and replicated write concerns",
         "exact array-expression memory accounting for object caches and opaque BSON types",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
         "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open",
@@ -7471,7 +7504,8 @@
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
         "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
-        "Time-series multi updates check the metadata path and count the measurements affected by each bucket modifier. More complex array filters, concurrent index builds and mixed failure cases need testing."
+        "Time-series multi updates check the metadata path and count the measurements affected by each bucket modifier. More complex array filters, concurrent index builds and mixed failure cases need testing.",
+        "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -7883,7 +7917,15 @@
         "crates/mako-mongodb/src/storage/timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_updates.hex",
         "tests/mongodb/timeseries_updates_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/document_retry.rs",
+        "crates/mako-mongodb/src/replica/participant.rs",
+        "crates/mako-mongodb/src/storage/batch.rs",
+        "crates/mako-mongodb/src/storage/backend/overlay.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/retry_writes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "updateRole": {

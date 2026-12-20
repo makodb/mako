@@ -16,6 +16,7 @@ use std::{
 };
 mod config;
 mod discovery;
+pub(crate) mod participant;
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,7 @@ pub(crate) struct Node {
     topology: Mutex<Topology>,
     changed: Condvar,
     applied: AtomicU64,
+    pub(crate) participants: participant::Registry,
 }
 
 #[derive(Default)]
@@ -132,6 +134,7 @@ impl Node {
             topology: Mutex::default(),
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
+            participants: participant::Registry::default(),
         };
         let mut worker = store.attach_worker()?;
         let saved = store.transaction(&mut worker, |tx| {
@@ -177,6 +180,15 @@ impl Node {
 
     pub(crate) fn initialized(&self) -> bool {
         self.applied.load(Ordering::Acquire) != 0
+    }
+    pub(crate) fn term(&self) -> Result<i64> {
+        Ok(i64::from(
+            self.lock()?
+                .primary
+                .as_ref()
+                .ok_or_else(uninitialized)?
+                .term,
+        ))
     }
     pub(crate) fn committed(&self, at: Timestamp) {
         self.applied.fetch_max(

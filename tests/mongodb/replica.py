@@ -12,11 +12,12 @@ import subprocess
 import tempfile
 import time
 
-from bson import Int64, ObjectId, Timestamp
+from bson import Binary, Int64, ObjectId, Timestamp
 from pymongo import MongoClient
 from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
+import retry_writes
 
 SET = "mako-rs"
 
@@ -207,11 +208,16 @@ def run(paths, binary, log, directory, node_script):
         reservation.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{reservation.getsockname()[1]}"
     directory.mkdir()
+    session_id = Binary(bytes.fromhex("6aff32ecf8554e4d98d4968323f50ee6"), 4)
     with member(paths, binary, directory, address, log) as (conn, digest):
         results = initial(conn, address, bool(binary))
         checks, before = discovery(conn, address, 1)
         results += checks
         results += driver_checks(paths, address, "start", node_script)
+        results += retry_writes.driver(address, SET)
+        results += retry_writes.ordinary(address, SET)
+        results += retry_writes.concurrent(conn, address)
+        results += retry_writes.recovery(conn, address, session_id, False)
         results += reconfigure(conn.admin, address)
         last = conn.admin.command("ping")["operationTime"]
         if binary:
@@ -226,6 +232,7 @@ def run(paths, binary, log, directory, node_script):
         assert after[2] != before[2] and after[3] > before[3]
         assert conn.admin.command("ping")["operationTime"] > last
         results += driver_checks(paths, address, "restart", node_script)
+        results += retry_writes.recovery(conn, address, session_id, True)
     return results, digest
 
 
