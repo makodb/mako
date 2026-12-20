@@ -130,13 +130,17 @@ impl<'a> Response<'a> {
         elapsed: i64,
     ) -> Document {
         stages.insert(0, source);
+        Self::annotate_stages(&mut stages, counts, elapsed);
+        doc! {"explainVersion":"1","stages":stages,"command":&request.command,"ok":1.0}
+    }
+
+    pub(crate) fn annotate_stages(stages: &mut [Document], counts: Option<&[i64]>, elapsed: i64) {
         if let Some(rows) = counts {
             for (i, stage) in stages.iter_mut().enumerate() {
                 stage.insert("nReturned", rows.get(i).copied().unwrap_or(0));
                 stage.insert("executionTimeMillisEstimate", elapsed);
             }
         }
-        doc! {"explainVersion":"1","stages":stages,"command":&request.command,"ok":1.0}
     }
 
     pub fn finish_as(mut self, command: &Document) -> Document {
@@ -156,6 +160,9 @@ pub(crate) enum Verbosity {
 pub(crate) struct Request {
     pub command: Document,
     pub verbosity: Verbosity,
+    // A subpipeline retains its cursor stage even when the query executor
+    // can absorb every stage in that pipeline.
+    pub nested: bool,
     pub help: bool,
     pub deadline: Option<std::time::Instant>,
     pub metadata: Document,
@@ -247,6 +254,7 @@ impl Request {
         let mut request = Self {
             command: nested.clone(),
             verbosity,
+            nested: false,
             help,
             deadline: None,
             metadata: metadata.command,

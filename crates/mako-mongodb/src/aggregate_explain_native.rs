@@ -126,7 +126,7 @@ impl Pipeline {
             Operator::Count(field) => Some(field.clone()),
             _ => None,
         };
-        let residual = projected.is_some() || !tail.is_empty();
+        let residual = request.nested || projected.is_some() || !tail.is_empty();
         if residual {
             plan.source.cursor_access(tx, ns)?;
         }
@@ -167,7 +167,7 @@ impl Pipeline {
             reply.optimized_pipeline();
             return Ok(reply.finish());
         }
-        self.finish_descriptions(&mut tail);
+        self.finish_descriptions(&mut tail, request, Some((tx, ns.0)))?;
         if let Some(field) = projected {
             let mut rows = self.explain_rows.take().map(Vec::from);
             Self::count_projection(&mut tail, &mut rows, 0, &field);
@@ -190,7 +190,7 @@ impl Pipeline {
         residual: bool,
     ) -> Result<()> {
         if let Some(winner) = winner {
-            winner.drain(tx, metrics, |row| groups[0].push(Some(row)))?;
+            winner.drain(tx, metrics, |_, row| groups[0].push(Some(row)))?;
         } else {
             plan.source.prepare_point_seeks();
             if plan.limit == Some(0) && plan.skip != 0 {
@@ -199,10 +199,10 @@ impl Pipeline {
                 plan.limit = Some(plan.skip);
                 plan.skip = 0;
                 plan.skip_keys = 0;
-                plan.run(tx, ns, metrics, |_| Ok(()))?;
+                plan.run(tx, ns, metrics, false, |_, _| Ok(()))?;
                 metrics.returned = 0;
             } else {
-                plan.run(tx, ns, metrics, |row| groups[0].push(row))?;
+                plan.run(tx, ns, metrics, false, |_, row| groups[0].push(row))?;
             }
         }
         // The native index seek counts reads separately from keys. In
@@ -220,12 +220,12 @@ impl Pipeline {
         }
         groups.last_mut().unwrap().finish(|row| {
             if residual && self.needs_input() {
-                self.feed_explain(Some(row))?;
+                self.feed_explain(Some(row), Some((tx, ns.0)))?;
             }
             Ok(())
         })?;
         if residual {
-            self.feed_explain(None)?;
+            self.feed_explain(None, Some((tx, ns.0)))?;
         }
         Ok(())
     }

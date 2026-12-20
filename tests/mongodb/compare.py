@@ -166,6 +166,10 @@ from explain_find_natural_cases import explain_find_natural_cases
 from explain_find_trials_cases import explain_find_trials_cases
 from explain_find_sorts_cases import explain_find_sorts_cases
 from explain_count_collations_cases import explain_count_collations_cases
+from explain_facets_cases import explain_facets_cases
+from explain_graph_lookup_cases import explain_graph_lookup_cases
+from explain_union_cases import explain_union_cases
+from join_pages_cases import join_pages_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -415,6 +419,10 @@ SUITES = {suite.__name__: suite for suite in (
     explain_find_trials_cases,
     explain_find_sorts_cases,
     explain_count_collations_cases,
+    explain_facets_cases,
+    explain_graph_lookup_cases,
+    explain_union_cases,
+    join_pages_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

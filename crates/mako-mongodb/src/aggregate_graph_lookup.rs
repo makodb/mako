@@ -9,7 +9,7 @@ use crate::{
     command::bson_type_name,
     expression::{Dependencies, Expression},
 };
-use bson::{doc, FieldName};
+use bson::{doc, FieldName, FieldPath};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct GraphLookup {
@@ -204,6 +204,39 @@ impl GraphLookup {
             context: context.subpipeline()?.without_local_tracking(),
             allow_disk,
         })
+    }
+
+    pub(super) fn output_path(&self) -> &[FieldName] {
+        &self.output
+    }
+
+    pub(super) fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        self.start.dependencies(dependencies);
+        dependencies.random |= self.random_filter;
+        if self.output.len() > 1 {
+            dependencies.insert(&self.output[..1]);
+        }
+    }
+
+    pub(super) fn describe(&self) -> Result<Document> {
+        let path = |p: &[FieldName]| Bson::from_string_bytes(p.join_names(".").as_bytes().to_vec());
+        let mut spec = doc! {
+            "from": &self.collection,
+            "as": path(&self.output),
+            "connectToField": path(&self.incoming_path),
+            "connectFromField": path(&self.outgoing),
+            "startWith": self.start.serialize_for_plan()?.materialize(crate::expression::MAX_RESULT_BYTES)?,
+        };
+        if let Some(depth) = &self.depth {
+            spec.insert("depthField", path(depth));
+        }
+        if self.max_depth != i64::MAX {
+            spec.insert("maxDepth", self.max_depth);
+        }
+        if let Some(restriction) = &self.restriction {
+            spec.insert("restrictSearchWithMatch", restriction.clone());
+        }
+        Ok(doc! {"$graphLookup":spec})
     }
 
     pub(super) fn uses_random(&mut self) -> bool {

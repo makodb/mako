@@ -2213,6 +2213,7 @@ impl Context {
             command: command.clone(),
             metadata: Document::new(),
             verbosity: crate::explain::Verbosity::QueryPlanner,
+            nested: false,
             help: false,
             deadline,
         });

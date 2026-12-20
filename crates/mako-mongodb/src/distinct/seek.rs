@@ -177,6 +177,8 @@ impl Cursor {
     }
 }
 
+type Output<'a> = dyn FnMut(&mut DocumentTransaction<'_>, bson::Document) -> Result<()> + 'a;
+
 pub(crate) struct Distinct {
     pub transform: Option<bson::Document>,
     pub fields: bson::Document,
@@ -231,7 +233,7 @@ impl Distinct {
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         stats: &mut crate::explain::read::Stats,
-        mut output: Option<&mut dyn FnMut(bson::Document) -> Result<()>>,
+        mut output: Option<&mut Output<'_>>,
     ) -> Result<()> {
         while let Some(record) = self.scan.next(tx, ns)? {
             // Mako's ordered keys preserve comparison order but not the
@@ -242,7 +244,7 @@ impl Distinct {
                     continue;
                 };
                 if let Some(send) = &mut output {
-                    send(document)?;
+                    send(tx, document)?;
                 }
                 stats.docs += u64::from(self.fetch);
             }

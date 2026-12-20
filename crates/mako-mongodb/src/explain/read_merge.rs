@@ -76,7 +76,11 @@ impl MergeSource {
         indexed: &Indexed,
         stats: &mut Stats,
         skip: u64,
-        mut output: impl FnMut(&mut Stats, Option<Document>) -> Result<bool>,
+        mut output: impl FnMut(
+            &mut DocumentTransaction<'_>,
+            &mut Stats,
+            Option<Document>,
+        ) -> Result<bool>,
     ) -> Result<()> {
         let (key, plan) = indexed.secondary.as_ref().unwrap();
         let mut merge = Merge::plan(key, plan, &self.order).expect("validated merge");
@@ -93,7 +97,7 @@ impl MergeSource {
             } else {
                 None
             };
-            if !output(stats, row)? {
+            if !output(tx, stats, row)? {
                 break;
             }
         }

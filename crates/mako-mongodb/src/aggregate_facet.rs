@@ -6,7 +6,8 @@ use crate::{
     expression_value::Value,
     storage::DocumentTransaction,
 };
-use bson::FieldName;
+use bson::{doc, Document, FieldName};
+use std::time::{Duration, Instant};
 
 #[path = "aggregate_facet_parse.rs"]
 mod parse;
@@ -18,8 +19,14 @@ pub(super) struct Branch {
     name: FieldName,
     parsed: Vec<Stage>,
     pipeline: Option<Box<Pipeline>>,
+    explain: Option<Box<BranchExplain>>,
     rows: Vec<Value>,
     done: bool,
+}
+
+struct BranchExplain {
+    stages: Vec<Document>,
+    elapsed: Duration,
 }
 
 pub(super) struct Facet {
@@ -33,6 +40,72 @@ pub(super) struct Facet {
 }
 
 impl Facet {
+    pub(super) fn reads_foreign(&self) -> bool {
+        self.branches
+            .iter()
+            .any(|branch| branch.pipeline.as_ref().is_some_and(|p| p.reads_foreign()))
+    }
+
+    pub(super) fn contains_sample(&self) -> bool {
+        self.branches.iter().any(|branch| {
+            let stages = branch
+                .pipeline
+                .as_ref()
+                .map_or(&branch.parsed, |p| &p.stages);
+            stages.iter().any(|s| matches!(s, Stage::Sample(_)))
+        })
+    }
+
+    pub(super) fn prepare_explain(
+        &mut self,
+        request: &crate::explain::Request,
+        original: Option<&Document>,
+    ) -> Result<()> {
+        for branch in &mut self.branches {
+            let stages = original
+                .and_then(|f| f.get_array(&branch.name).ok())
+                .map_or(&[][..], |a| a.as_slice());
+            let pipeline = branch.pipeline.as_mut().expect("optimized facet branch");
+            branch.explain = Some(Box::new(BranchExplain {
+                stages: pipeline.describe_pipeline(request, stages)?,
+                elapsed: Duration::ZERO,
+            }));
+            if request.verbosity != crate::explain::Verbosity::QueryPlanner {
+                pipeline.explain_rows = Some(vec![0; pipeline.stages.len() + 1].into_boxed_slice());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn explain_result(
+        &mut self,
+        request: &crate::explain::Request,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<Document> {
+        let mut facets = Document::new();
+        for branch in &mut self.branches {
+            let pipeline = branch.pipeline.as_mut().expect("optimized facet branch");
+            let mut result = branch.explain.take().expect("prepared facet explain");
+            pipeline.finish_descriptions(
+                &mut result.stages,
+                request,
+                storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+            )?;
+            // The consumer reports only the rows pulled by this branch.
+            // Another branch can exhaust the entire shared input.
+            result
+                .stages
+                .insert(0, doc! {"$internalFacetTeeConsumer":{}});
+            crate::explain::Response::annotate_stages(
+                &mut result.stages,
+                pipeline.explain_rows.as_deref(),
+                result.elapsed.as_millis() as i64,
+            );
+            facets.insert(&branch.name, result.stages);
+        }
+        Ok(doc! {"$facet":facets})
+    }
+
     pub(super) fn optimize(&mut self) -> Result<()> {
         for branch in &mut self.branches {
             if branch.pipeline.is_none() {
@@ -98,6 +171,7 @@ impl Facet {
                 continue;
             }
             let mut position = 0;
+            let started = branch.explain.as_ref().map(|_| Instant::now());
             while !branch.done {
                 crate::session_cache::check_interrupt()?;
                 let (rows, more, paused) = branch.pipeline.as_mut().unwrap().page_facet_values(
@@ -134,6 +208,9 @@ impl Facet {
                     break;
                 }
             }
+            if let (Some(metrics), Some(started)) = (&mut branch.explain, started) {
+                metrics.elapsed += started.elapsed();
+            }
             if branch.done {
                 self.resume = (index + 1) % self.branches.len();
             }
@@ -160,7 +237,9 @@ impl Facet {
     pub(super) fn clear(&mut self) {
         self.input.clear();
         self.output = None;
-        self.branches.clear();
+        // A downstream limit may close the producer before its metrics
+        // have been serialized. Retain only branches with a pending explain.
+        self.branches.retain(|b| b.explain.is_some());
         self.done = true;
     }
 }

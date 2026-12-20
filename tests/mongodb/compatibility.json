@@ -121,7 +121,8 @@
         "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
         "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open.",
-        "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing."
+        "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
+        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -825,7 +826,16 @@
         "tests/mongodb/explain_clustered_trials_cases.py",
         "crates/mako-mongodb/src/secondary_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
-        "tests/mongodb/explain_collation_bounds_cases.py"
+        "tests/mongodb/explain_collation_bounds_cases.py",
+        "crates/mako-mongodb/src/aggregate_facet.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_facets.hex",
+        "tests/mongodb/explain_facets_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_graph_lookup.hex",
+        "tests/mongodb/explain_graph_lookup_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_union.hex",
+        "tests/mongodb/explain_union_cases.py",
+        "crates/mako-mongodb/tests/fixtures/join_pages.hex",
+        "tests/mongodb/join_pages_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -3474,7 +3484,19 @@
         "crates/mako-mongodb/tests/fixtures/explain_find_sorts.hex",
         "tests/mongodb/explain_find_sorts_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_count_collations.hex",
-        "tests/mongodb/explain_count_collations_cases.py"
+        "tests/mongodb/explain_count_collations_cases.py",
+        "crates/mako-mongodb/src/aggregate_facet.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_facets.hex",
+        "tests/mongodb/explain_facets_cases.py",
+        "crates/mako-mongodb/src/aggregate_graph_lookup.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_graph_lookup.hex",
+        "tests/mongodb/explain_graph_lookup_cases.py",
+        "crates/mako-mongodb/src/aggregate_union.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_union.hex",
+        "tests/mongodb/explain_union_cases.py",
+        "crates/mako-mongodb/tests/fixtures/join_pages.hex",
+        "tests/mongodb/join_pages_cases.py"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -3502,7 +3524,8 @@
         "Both mapReduce spellings support read-only explain with scripted stages, authorization and selected output options. Remaining cases include views, sharding, script failures, spills, finalizer interactions and exact stage metrics.",
         "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
         "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
-        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit."
+        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
+        "Facet branches, graph traversal and lazy union plans have reference coverage. Further work includes joins, additional sources, interrupt and spill paths, exact intermediate memory estimates, deep nesting and view rewrites."
       ]
     },
     "filemd5": {
@@ -7348,7 +7371,9 @@
         "tests/mongodb/clustered_reads_cases.py",
         "tests/mongodb/clustered_driver.mjs",
         "crates/mako-mongodb/tests/fixtures/clustered_tailable.hex",
-        "tests/mongodb/clustered_tailable_cases.py"
+        "tests/mongodb/clustered_tailable_cases.py",
+        "crates/mako-mongodb/src/aggregate_lookup_foreign.rs",
+        "tests/mongodb/lookup_unwind_pin_cases.py"
       ]
     }
   },
@@ -11966,12 +11991,18 @@
         "crates/mako-mongodb/tests/fixtures/collation_view_reads.hex",
         "tests/mongodb/collation_view_reads_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_joins.hex",
-        "tests/mongodb/collation_joins_cases.py"
+        "tests/mongodb/collation_joins_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_facets.hex",
+        "tests/mongodb/explain_facets_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ],
       "gaps": [
         "Complete raw-BSON and competing-error validation, including forbidden-stage standalone operand/namespace validation, remains unaudited.",
         "Full optimizer, collation, indexed source, cancellation, memory, cursor/catalog lifetime and distributed execution auditing remains open.",
-        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing."
+        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
+        "Branch explain covers consumer counts, stages, aliases and selected memory counters. Additional spills, interruption paths, nested foreign plans and concurrent catalog changes need comparison."
       ]
     },
     "$fill": {
@@ -12043,12 +12074,26 @@
         "crates/mako-mongodb/tests/fixtures/collation_view_reads.hex",
         "tests/mongodb/collation_view_reads_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_joins.hex",
-        "tests/mongodb/collation_joins_cases.py"
+        "tests/mongodb/collation_joins_cases.py",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/explain/read_merge.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_graph_lookup.hex",
+        "tests/mongodb/explain_graph_lookup_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/tests/fixtures/join_pages.hex",
+        "tests/mongodb/join_pages_cases.py"
       ],
       "gaps": [
         "Cache eviction, precise memory accounting, large frontiers and index selection need more coverage.",
-        "Unwind fusion, optimizer and explain behavior, raw BSON validation, cancellation, concurrent DDL, mixed-locale graph caches and distributed traversal remain open.",
-        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing."
+        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
+        "Explain covers selected traversals, restriction filters and adjacent unwind with depth and index fields. Further optimizer rewrites, raw BSON validation, cancellation, concurrent DDL, mixed-locale graph caches and distributed traversal remain open."
       ]
     },
     "$group": {
@@ -12431,7 +12476,8 @@
         "Initial clause-level bound-variable tracking, constant $documents prefix caching and independent match movement across lookup are supported. Broader optimizer interactions, nested scope/resource boundaries and cancellation audits remain incomplete.",
         "Basic foreign sources missing at cursor preparation remain empty across later collection/index creation in the captured shapes. Existing collection/index dependency lifetimes, multiple joins and broader preparation/error-order interactions remain incomplete.",
         "Foreign unindexed unsorted scan trials have initial support. Full indexed/sorted/nested planning, cached-plan work growth and replanning, resource limits and lifecycle semantics remain unaudited.",
-        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing."
+        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
+        "Buffered lookup/unwind restores the foreign index inside getMore execution. Check further races with rebuilds, renames and foreign views."
       ]
     },
     "$match": {
@@ -13103,13 +13149,24 @@
         "crates/mako-mongodb/tests/fixtures/collation_view_reads.hex",
         "tests/mongodb/collation_view_reads_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_joins.hex",
-        "tests/mongodb/collation_joins_cases.py"
+        "tests/mongodb/collation_joins_cases.py",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/query_paths.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_union.hex",
+        "tests/mongodb/explain_union_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/join_pages.hex",
+        "tests/mongodb/join_pages_cases.py"
       ],
       "gaps": [
         "Remaining branch stages, validation order, raw BSON, optimizer rewrites and explain.",
         "Audit nested view expansion, mixed locale and index combinations, index selection, cancellation, memory limits and catalog changes across long cursors.",
         "Transactions, authorization, distributed collections and additional collectionless sources.",
-        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing."
+        "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
+        "Explain reports independent plans and counts for opened branches. Additional stage movement, view prefixes, correlated pipelines, replay of nondeterministic expressions and nested error precedence remain open."
       ]
     },
     "$unset": {

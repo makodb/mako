@@ -144,6 +144,10 @@ const EXPLAIN_FIND_NATURAL: &str = "explain_find_natural.hex";
 const EXPLAIN_FIND_TRIALS: &str = "explain_find_trials.hex";
 const EXPLAIN_FIND_SORTS: &str = "explain_find_sorts.hex";
 const EXPLAIN_COUNT_COLLATIONS: &str = "explain_count_collations.hex";
+const EXPLAIN_FACETS: &str = "explain_facets.hex";
+const EXPLAIN_GRAPH_LOOKUP: &str = "explain_graph_lookup.hex";
+const EXPLAIN_UNION: &str = "explain_union.hex";
+const JOIN_PAGES: &str = "join_pages.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -467,6 +471,46 @@ fn normalize_metrics(context: &mut Context, command: &Document, reply: &mut Docu
     }
 }
 
+fn normalize_explain_stage(stage: &mut Document) {
+    if let Ok(union) = stage.get_document_mut("$unionWith") {
+        for nested in union.get_array_mut("pipeline").unwrap() {
+            normalize_explain_stage(nested.as_document_mut().unwrap());
+        }
+    }
+    if let Ok(facet) = stage.get_document_mut("$facet") {
+        for (_, branch) in facet.iter_mut() {
+            for nested in branch.as_array_mut().unwrap() {
+                normalize_explain_stage(nested.as_document_mut().unwrap());
+            }
+        }
+    }
+    if let Ok(cursor) = stage.get_document_mut("$cursor") {
+        *cursor = explain_result(cursor);
+    }
+    stage.remove("executionTimeMillisEstimate");
+    if stage.contains_key("$sort") && stage.contains_key("nReturned") {
+        stage.remove("totalDataSizeSortedBytesEstimate");
+        stage.remove("spilledDataStorageSize");
+    }
+    if stage.contains_key("$group") && stage.contains_key("nReturned") {
+        let usage = stage
+            .get_document("maxAccumulatorMemoryUsageBytes")
+            .unwrap();
+        assert!(usage.keys().eq(stage
+            .get_document("$group")
+            .unwrap()
+            .keys()
+            .filter(|k| *k != "_id")));
+        assert!(usage.values().all(|v| v.as_i64().is_some_and(|n| n >= 0)));
+        assert_eq!(
+            stage.get_i64("totalOutputDataSizeBytes").unwrap() > 0,
+            stage.get_i64("nReturned").unwrap() > 0
+        );
+        stage.remove("maxAccumulatorMemoryUsageBytes");
+        stage.remove("totalOutputDataSizeBytes");
+    }
+}
+
 fn observe(context: &mut Context, row: &Document) -> Document {
     if let Ok(frame) = row.get_binary_generic("frame") {
         return observe_frame(context, frame);
@@ -491,38 +535,10 @@ fn observe(context: &mut Context, row: &Document) -> Document {
             (reply.get_array("stages"), reply.get_document("command"))
         {
             if matches!(reply.get_str("explainVersion"), Ok("1" | "2")) {
-                let normalized = stages
-                    .iter()
-                    .map(|v| {
-                        let mut stage = v.as_document().unwrap().clone();
-                        if let Ok(cursor) = stage.get_document_mut("$cursor") {
-                            *cursor = explain_result(cursor);
-                        }
-                        stage.remove("executionTimeMillisEstimate");
-                        if stage.contains_key("$sort") {
-                            stage.remove("totalDataSizeSortedBytesEstimate");
-                            stage.remove("spilledDataStorageSize");
-                        }
-                        if stage.contains_key("$group") && stage.contains_key("nReturned") {
-                            let usage = stage
-                                .get_document("maxAccumulatorMemoryUsageBytes")
-                                .unwrap();
-                            assert!(usage.keys().eq(stage
-                                .get_document("$group")
-                                .unwrap()
-                                .keys()
-                                .filter(|k| *k != "_id")));
-                            assert!(usage.values().all(|v| v.as_i64().is_some_and(|n| n >= 0)));
-                            assert_eq!(
-                                stage.get_i64("totalOutputDataSizeBytes").unwrap() > 0,
-                                stage.get_i64("nReturned").unwrap() > 0
-                            );
-                            stage.remove("maxAccumulatorMemoryUsageBytes");
-                            stage.remove("totalOutputDataSizeBytes");
-                        }
-                        Bson::Document(stage)
-                    })
-                    .collect::<Vec<_>>();
+                let mut normalized = stages.clone();
+                for stage in &mut normalized {
+                    normalize_explain_stage(stage.as_document_mut().unwrap());
+                }
                 return bson::doc! {"stages":normalized,"command":command};
             }
         }
@@ -1044,6 +1060,62 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn join_pages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), JOIN_PAGES, 268));
+}
+
+#[test]
+fn join_pages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), JOIN_PAGES, 268);
+    });
+}
+
+#[test]
+fn explain_union_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_UNION, 2184));
+}
+
+#[test]
+fn explain_union_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_UNION, 2184);
+    });
+}
+
+#[test]
+fn explain_graph_lookup_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GRAPH_LOOKUP, 1992));
+}
+
+#[test]
+fn explain_graph_lookup_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_GRAPH_LOOKUP,
+            1992,
+        );
+    });
+}
+
+#[test]
+fn explain_facets_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FACETS, 2502));
+}
+
+#[test]
+fn explain_facets_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_FACETS, 2502);
     });
 }
 

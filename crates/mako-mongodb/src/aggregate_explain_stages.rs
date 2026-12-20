@@ -35,7 +35,7 @@ impl Pipeline {
                 }
             }
         }
-        self.finish_descriptions(&mut descriptions);
+        self.finish_descriptions(&mut descriptions, request, storage)?;
         let mut rows = self.explain_rows.as_deref();
         // The cache stage includes an adjacent match in its description
         // and reports only the rows surviving that filter.
@@ -67,15 +67,30 @@ impl Pipeline {
         ))
     }
 
-    pub(super) fn finish_descriptions(&mut self, descriptions: &mut Vec<Document>) {
+    pub(in super::super) fn finish_descriptions(
+        &mut self,
+        descriptions: &mut Vec<Document>,
+        request: &Request,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<()> {
         // The executor keeps a single counter for $count. The explain
         // format describes the group and its one-to-one projection.
         let mut extra = 0;
         let mut rows = self.explain_rows.take().map(Vec::from);
-        for (index, stage) in self.stages.iter().enumerate() {
+        for (index, stage) in self.stages.iter_mut().enumerate() {
             let pos = index + extra;
             let desc = &mut descriptions[pos];
             match stage {
+                Stage::Facet(facet) => {
+                    *desc = facet.explain_result(
+                        request,
+                        storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+                    )?
+                }
+                Stage::Union(union) => {
+                    *desc =
+                        union.explain(request, storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
+                }
                 Stage::Sort(sort) if rows.is_some() => {
                     desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
                     "usedDisk":sort.spills>0,"spills":sort.spills,
@@ -91,7 +106,40 @@ impl Pipeline {
                 _ => (),
             }
         }
+        // An unwind on the traversal's output is part of the graph
+        // stage in explain. Keep its output count, including empty arrays.
+        for pos in (1..descriptions.len()).rev() {
+            let (previous, current) = descriptions.split_at_mut(pos);
+            let (Ok(graph), Ok(unwind)) = (
+                previous[pos - 1].get_document_mut("$graphLookup"),
+                current[0].get_document("$unwind"),
+            ) else {
+                continue;
+            };
+            if graph.contains_key("unwinding")
+                || unwind
+                    .get("path")
+                    .and_then(Bson::as_string_bytes)
+                    .and_then(|p| p.strip_prefix(b"$"))
+                    != graph.get("as").and_then(Bson::as_string_bytes)
+            {
+                continue;
+            }
+            let mut options = doc! {"preserveNullAndEmptyArrays":false};
+            options.extend(
+                unwind
+                    .iter()
+                    .filter(|(name, _)| *name != "path")
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            );
+            graph.insert("unwinding", options);
+            descriptions.remove(pos);
+            if let Some(rows) = &mut rows {
+                rows.remove(pos);
+            }
+        }
         self.explain_rows = rows.map(Vec::into_boxed_slice);
+        Ok(())
     }
 
     pub(super) fn count_projection(
@@ -157,23 +205,24 @@ impl Pipeline {
             if self.source_done {
                 m.read.stopped = !matches!(plan.access, Access::Empty);
             } else {
-                plan.run(tx, ns, &mut m, |value| {
+                plan.run(tx, ns, &mut m, self.reads_foreign(), |storage, value| {
                     if self.needs_input() {
                         // Count-only scans supply an empty document for
                         // each match. None is reserved for end of input.
-                        self.feed_explain(Some(
-                            value.unwrap_or_else(|| Value::object(Vec::new())),
-                        ))?;
+                        self.feed_explain(
+                            Some(value.unwrap_or_else(|| Value::object(Vec::new()))),
+                            storage.map(|tx| (tx, ns.0)),
+                        )?;
                     }
                     Ok(())
                 })?;
             }
-            self.feed_explain(None)?;
+            self.feed_explain(None, Some((tx, ns.0)))?;
             if request.verbosity != Verbosity::QueryPlanner {
                 reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
             }
         }
-        self.finish_descriptions(&mut descriptions);
+        self.finish_descriptions(&mut descriptions, request, Some((tx, ns.0)))?;
         Ok(reply.pipeline(
             descriptions,
             self.explain_rows.as_deref(),
@@ -181,7 +230,19 @@ impl Pipeline {
         ))
     }
 
-    pub(super) fn feed_explain(&mut self, mut value: Option<Value>) -> Result<()> {
+    pub(in super::super) fn reads_foreign(&self) -> bool {
+        self.stages.iter().any(|stage| match stage {
+            Stage::GraphLookup(_) | Stage::Lookup(_) | Stage::Union(_) => true,
+            Stage::Facet(facet) => facet.reads_foreign(),
+            _ => false,
+        })
+    }
+
+    pub(super) fn feed_explain(
+        &mut self,
+        mut value: Option<Value>,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<()> {
         let eof = value.is_none();
         while !self.done {
             let (_, more, paused) = self.page_facet_values(
@@ -192,7 +253,7 @@ impl Pipeline {
                         None => Input::Pause,
                     })
                 },
-                None,
+                storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
             )?;
             if !more || paused {
                 break;
@@ -202,17 +263,40 @@ impl Pipeline {
     }
 
     fn describe_stages(&mut self, request: &Request) -> Result<Vec<Document>> {
-        // $set and $addFields retain the requested alias after movement
-        // past matches and limits. Adjacent transforms keep their order.
-        let mut additions = request
+        let pipeline = request
             .command
             .get_array("pipeline")
-            .ok()
-            .into_iter()
-            .flatten()
+            .map_or(&[][..], |v| v.as_slice());
+        self.describe_pipeline(request, pipeline)
+    }
+
+    pub(in super::super) fn describe_pipeline(
+        &mut self,
+        request: &Request,
+        pipeline: &[Bson],
+    ) -> Result<Vec<Document>> {
+        // $set and $addFields retain the requested alias after movement
+        // past matches and limits. Adjacent transforms keep their order.
+        let mut additions = pipeline
+            .iter()
             .filter_map(|v| v.as_document()?.keys().next()?.as_str())
             .filter(|key| matches!(*key, "$set" | "$addFields"));
+        let mut facets = pipeline
+            .iter()
+            .filter_map(|s| s.as_document()?.get_document("$facet").ok());
+        let mut unions = pipeline
+            .iter()
+            .filter_map(|s| s.as_document()?.get("$unionWith"));
         self.stages.iter_mut().map(|s| Ok(match s {
+            Stage::Facet(facet)=>{
+                facet.prepare_explain(request,facets.next())?;
+                Document::new()
+            }
+            Stage::GraphLookup(graph)=>graph.describe()?,
+            Stage::Union(union)=>{
+                union.prepare_explain(unions.next())?;
+                Document::new()
+            }
             Stage::Count{..} => Document::new(), // expanded in finish_descriptions
             Stage::Group(group) => group.describe(request.verbosity != Verbosity::QueryPlanner)?,
             Stage::Match(q)=>doc!{"$match":q.explain_document()?},

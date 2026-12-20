@@ -330,8 +330,15 @@ fn reorder(
             continue;
         }
         if let Stage::Limit(count) = stages[index + 1] {
+            // An unwind of the traversal output is part of the join.
+            // A second limit between these stages would split that join.
+            let on_graph = index > 0
+                && matches!(
+                    (&stages[index - 1], &stages[index]),
+                    (Stage::GraphLookup(graph), Stage::Unwind(u)) if u.path() == graph.output_path()
+                );
             let push = match &mut stages[index] {
-                Stage::Unwind(unwind) => unwind.push_limit(count),
+                Stage::Unwind(unwind) if !on_graph => unwind.push_limit(count),
                 _ => false,
             };
             if push {
@@ -373,7 +380,12 @@ fn reorder(
             let Stage::Match(previous) = stages.remove(index) else {
                 unreachable!()
             };
-            stages.insert(index, Stage::Match(previous.and(next)));
+            let query = if collection_source && index == 0 {
+                previous.and(next)
+            } else {
+                previous.combine_stages(next)
+            };
+            stages.insert(index, Stage::Match(query));
             let next = correlated.remove(index + 1);
             correlated[index] |= next;
             index = index.saturating_sub(1);
@@ -509,6 +521,13 @@ impl Pipeline {
         let mut stages = Vec::new();
         let mut context = context;
         let mut parsed_classic = context.is_lookup_pipeline();
+        // Correlated lookup records one dependency bit per parsed stage.
+        // Keep that order intact until its cache boundary has been placed.
+        let mut union_budget = if context.is_lookup_pipeline() {
+            0
+        } else {
+            crate::MAX_BSON_BYTES
+        };
         let mut documents = Vec::new();
         let mut split_event = false;
         for (index, value) in values.iter().enumerate() {
@@ -567,7 +586,12 @@ impl Pipeline {
             }
             if let Some(transform) = Transform::parse(name, operand, context)? {
                 parsed_classic |= transform.parsed_classic_group();
-                stages.push(Stage::Transform(Box::new(transform)));
+                union_with::append(
+                    &mut stages,
+                    Stage::Transform(Box::new(transform)),
+                    value,
+                    &mut union_budget,
+                )?;
                 after_stage(index);
                 continue;
             }
@@ -780,7 +804,7 @@ impl Pipeline {
                     )))
                 }
             };
-            stages.push(stage);
+            union_with::append(&mut stages, stage, value, &mut union_budget)?;
             after_stage(index);
         }
         let document_queues = documents
@@ -1028,7 +1052,14 @@ impl Pipeline {
         // retain classic accumulator semantics for all following groups.
         // Match expression parsing affects the source query even when an
         // optimizer removes the filter. Projection flags affect later groups.
-        let mut classic = !collection_source || elided_query_classic;
+        // Sampling requires the classic executor even when it appears
+        // after a group or in just one of the facet's input consumers.
+        let sample = stages.iter().any(|stage| match stage {
+            Stage::Sample(_) => true,
+            Stage::Facet(facet) => facet.contains_sample(),
+            _ => false,
+        });
+        let mut classic = !collection_source || elided_query_classic || sample;
         let mut group_replay = false;
         let mut native_count = false;
         let mut transformed = false;
@@ -1495,7 +1526,7 @@ impl Pipeline {
                     match facet.push(value, storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))? {
                         Some(output) => {
                             value = output;
-                            self.cutoff = Some(self.cutoff.map_or(index, |old| old.min(index)));
+                            self.cutoff = Some(self.cutoff.map_or(index, |old| old.max(index)));
                         }
                         None => return Ok(None),
                     }
@@ -1555,7 +1586,9 @@ impl Pipeline {
                     }
                     *remaining -= 1;
                     if *remaining == 0 {
-                        self.cutoff = Some(self.cutoff.map_or(index, |old| old.min(index)));
+                        // The furthest exhausted stage also cuts off any
+                        // intervening producers, including a lazy union.
+                        self.cutoff = Some(self.cutoff.map_or(index, |old| old.max(index)));
                     }
                 }
                 Stage::Count { count, .. } => {

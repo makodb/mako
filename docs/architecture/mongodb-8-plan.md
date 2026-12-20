@@ -3111,6 +3111,61 @@ passed 846 live comparisons across seven cursor suites including all
 120 lookup/unwind pin cases. The wider run uses a new executable
 and its own receipts.
 
+## Explaining facets, graph traversal and unions
+
+Each [facet](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/)
+consumer has its own stage descriptions and input count. A stopped
+branch can read fewer rows than another branch of the same stage.
+The shared input remains bounded. Explain reports the graph traversal
+options, including a coalesced unwind when it targets the output
+path of [graphLookup](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/graphLookup/).
+Foreign reads share the outer read transaction. Its scan releases
+the visitor borrow after at most 101 documents or after a page
+reaches one MiB, with room for the row that crosses the byte limit.
+Continuation uses the last key, in either direction.
+
+A [unionWith](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unionWith/)
+branch left unopened by a limit has no cursor measurements. A branch
+that starts has an independent nested explain. The nested execution
+statistics cover the full branch even when the outer pipeline stops
+early, so explain can evaluate a branch again. In ordinary execution
+the right stream opens only on demand. A match or single-document
+transformation after a union moves to both inputs within the copy
+budget. A downstream limit that expires simultaneously with an
+earlier limit also closes the intervening stages.
+
+The four traces add 6,946 cases. They compare ordered stage descriptions,
+access paths, cursor and stage counts, spill indicators and branch
+contents. Engine-specific timings and allocation sizes are validated
+separately. The page-boundary tests exercise actual ordered results as
+well as explain, with 237 ordinary or clustered rows including wide
+documents. Further work includes larger spill and interruption cases,
+foreign views with nested rewrites, correlated and nondeterministic
+pipelines, and the ordering of nested errors.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_facets | 2,502 | `ccbc646d6508361954d3fa22f1cd38739b6fccf0f74ce98716e2aef23f61b0d0` |
+| explain_graph_lookup | 1,992 | `95091c07351e249f71ad14a61f1a6d6abcde8ba90f31d40cf8b74f0e7adfb76a` |
+| explain_union | 2,184 | `c816b00c11538727acd8985d66fa109a086bb9f7bc363586a9394d5919a1416d` |
+| join_pages | 268 | `61e90a0ae866796dd9111e234f50267a879b2c908706af3b24e1e603c1286fb0` |
+
+The incremental build with SHA-256
+`1d6966d0f3c94859c8052172a947a1642ca58c7ba39362d1b50f7f236eef1e90`
+passed 26,204 live checks in 16 suites, including Node.js in ordinary
+and strict Stable API modes.
+
+The serial native run caught duplicate setup identifiers in the
+page-boundary trace. Each independent setup now has its own database,
+including when the runner shares a store across trace groups.
+Tree `bbf1a83a61e678d822d5b64bc5a1e32259a20b27` passed formatting, strict
+Clippy and 850 native tests. Binary SHA-256
+`70b1a91414ea002b686886c5b07c4c8249ce8fe8a7741303e2fda8d54e382d84`
+passed 212,675 checks across 184 live suites against MongoDB 8.0.38,
+both ordinary and strict driver restart scenarios, 685 authorization
+checks, 15 authentication settings, 32 scripting checks and 31 TLS
+comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

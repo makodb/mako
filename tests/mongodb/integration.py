@@ -412,6 +412,10 @@ from explain_find_natural_cases import explain_find_natural_cases
 from explain_find_trials_cases import explain_find_trials_cases
 from explain_find_sorts_cases import explain_find_sorts_cases
 from explain_count_collations_cases import explain_count_collations_cases
+from explain_facets_cases import explain_facets_cases
+from explain_graph_lookup_cases import explain_graph_lookup_cases
+from explain_union_cases import explain_union_cases
+from join_pages_cases import join_pages_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1829,6 +1833,10 @@ def main():
                     explain_find_trials_checks = explain_find_trials_cases(addresses, client)
                     explain_find_sorts_checks = explain_find_sorts_cases(addresses, client)
                     explain_count_collations_checks = explain_count_collations_cases(addresses, client)
+                    explain_facets_checks = explain_facets_cases(addresses, client)
+                    explain_graph_lookup_checks = explain_graph_lookup_cases(addresses, client)
+                    explain_union_checks = explain_union_cases(addresses, client)
+                    join_pages_checks = join_pages_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2031,6 +2039,10 @@ def main():
                               "python_explain_find_trials_cases": explain_find_trials_checks,
                               "python_explain_find_sorts_cases": explain_find_sorts_checks,
                               "python_explain_count_collations_cases": explain_count_collations_checks,
+                              "python_explain_facets_cases": explain_facets_checks,
+                              "python_explain_graph_lookup_cases": explain_graph_lookup_checks,
+                              "python_explain_union_cases": explain_union_checks,
+                              "python_join_pages_cases": join_pages_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

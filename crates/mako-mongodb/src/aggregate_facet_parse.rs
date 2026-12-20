@@ -248,6 +248,7 @@ impl Facet {
                 name,
                 parsed,
                 pipeline: None,
+                explain: None,
                 rows: Vec::new(),
                 done: false,
             });

@@ -43,6 +43,51 @@ pub(crate) struct IntersectionStats {
     pub scans: [Stats; 2],
 }
 
+/// A storage visitor holds a borrow of the transaction. If an output
+/// stage needs the same snapshot for a foreign read, release that borrow
+/// between bounded pages. A single large document can occupy its own page.
+fn visit_nested(
+    tx: &mut DocumentTransaction<'_>,
+    (db, name): (&str, &str),
+    scan: Scan<'_>,
+    mut output: impl FnMut(&mut DocumentTransaction<'_>, &[u8], Document) -> Result<bool>,
+) -> Result<()> {
+    let mut after = None;
+    let mut page = Vec::new();
+    loop {
+        let scan = Scan {
+            order: scan.order,
+            bounds: scan.bounds,
+            branches: None,
+        };
+        let mut bytes = 0;
+        let done = tx.visit_documents_after(db, name, after.as_deref(), scan, |key, row| {
+            let row = Bson::Document(row);
+            bytes += key.len() + crate::codec::value_size(&row)?;
+            page.push((key.to_vec(), row));
+            Ok(page.len() < 101 && bytes < 1024 * 1024)
+        })?;
+        for (key, row) in page.drain(..) {
+            let Bson::Document(row) = row else {
+                unreachable!()
+            };
+            if !output(tx, &key, row)? {
+                return Ok(());
+            }
+            after = Some(key);
+        }
+        if done {
+            return Ok(());
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Delivery {
+    pub skip_keys: u64,
+    pub nested: bool,
+}
+
 pub(crate) struct Source {
     path: Path,
     filter: Document,
@@ -508,9 +553,11 @@ impl Source {
         ns: (&str, &str),
         query: &Query,
         stats: &mut Stats,
-        visit: impl FnMut(Option<Document>) -> Result<bool>,
+        mut visit: impl FnMut(Option<Document>) -> Result<bool>,
     ) -> Result<()> {
-        self.visit_from(tx, ns, query, stats, 0, visit)
+        self.visit_from(tx, ns, query, stats, Delivery::default(), |_, row| {
+            visit(row)
+        })
     }
 
     pub fn visit_from(
@@ -519,14 +566,17 @@ impl Source {
         ns: (&str, &str),
         query: &Query,
         stats: &mut Stats,
-        skip_keys: u64,
-        mut visit: impl FnMut(Option<Document>) -> Result<bool>,
+        Delivery { skip_keys, nested }: Delivery,
+        mut visit: impl FnMut(Option<&mut DocumentTransaction<'_>>, Option<Document>) -> Result<bool>,
     ) -> Result<()> {
         debug_assert!(skip_keys == 0 || self.can_skip_keys());
         let covered = matches!(&self.path,Path::Index(index) if index.materialize_key);
         let start = Instant::now();
         let (db, name) = ns;
-        let mut matched = |s: &mut Stats, row: Option<Document>| -> Result<bool> {
+        let mut matched = |storage: Option<&mut DocumentTransaction<'_>>,
+                           s: &mut Stats,
+                           row: Option<Document>|
+         -> Result<bool> {
             if let Some(doc) = row.as_ref() {
                 s.docs += u64::from(!covered);
                 if !self.filter.is_empty() && !query.matches(doc)? {
@@ -534,7 +584,7 @@ impl Source {
                 }
             }
             s.matched += 1;
-            s.stopped = !visit(row)?;
+            s.stopped = !visit(storage, row)?;
             Ok(!s.stopped)
         };
         match &self.path {
@@ -544,7 +594,7 @@ impl Source {
                 stats.works = 1;
                 if let Some(doc) = tx.get(db, name, id)? {
                     stats.keys += 1;
-                    matched(stats, Some(doc))?;
+                    matched(Some(tx), stats, Some(doc))?;
                     stats.stopped = false;
                 }
             }
@@ -560,17 +610,25 @@ impl Source {
                     bounds: bounds.as_ref(),
                     branches: None,
                 };
-                tx.visit_documents_after(db, name, None, scan, |key, doc| {
-                    crate::session_cache::check_interrupt()?;
-                    stats.works += 1;
-                    if cluster.as_ref().is_some_and(|r| r.past(key, *reverse)) {
-                        stats.docs += 1;
-                        crossed = true;
-                        return Ok(false);
-                    }
-                    stats.visited += 1;
-                    matched(stats, Some(doc))
-                })?;
+                let mut record =
+                    |storage: Option<&mut DocumentTransaction<'_>>, key: &[u8], doc| {
+                        crate::session_cache::check_interrupt()?;
+                        stats.works += 1;
+                        if cluster.as_ref().is_some_and(|r| r.past(key, *reverse)) {
+                            stats.docs += 1;
+                            crossed = true;
+                            return Ok(false);
+                        }
+                        stats.visited += 1;
+                        matched(storage, stats, Some(doc))
+                    };
+                if nested {
+                    visit_nested(tx, ns, scan, |tx, key, doc| record(Some(tx), key, doc))?;
+                } else {
+                    tx.visit_documents_after(db, name, None, scan, |key, doc| {
+                        record(None, key, doc)
+                    })?;
+                }
                 if !stats.stopped && !crossed {
                     stats.works += 1;
                 }
@@ -579,7 +637,9 @@ impl Source {
                 let fetch = index.fetch || index.materialize_key;
                 let reverse = index.reverse;
                 if let Some(merge) = &index.merge {
-                    merge.run(tx, index, stats, skip_keys, matched)?;
+                    merge.run(tx, index, stats, skip_keys, |tx, s, doc| {
+                        matched(Some(tx), s, doc)
+                    })?;
                 } else if let Some(spans) = &index.point_seeks {
                     // Each native seek has a physical end position. The
                     // next index key in the gap is never examined.
@@ -624,7 +684,7 @@ impl Source {
                             } else {
                                 None
                             };
-                            if !matched(stats, row)? {
+                            if !matched(Some(tx), stats, row)? {
                                 break 'seeks;
                             }
                         }
@@ -653,7 +713,7 @@ impl Source {
                                 } else {
                                     None
                                 };
-                                if !matched(stats, row)? {
+                                if !matched(Some(tx), stats, row)? {
                                     break;
                                 }
                             }
@@ -685,7 +745,7 @@ impl Source {
                                 } else {
                                     None
                                 };
-                                if !matched(stats, row)? {
+                                if !matched(Some(tx), stats, row)? {
                                     break;
                                 }
                             }

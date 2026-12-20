@@ -28,14 +28,14 @@ impl Winner {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         metrics: &mut Metrics,
-        mut output: impl FnMut(Value) -> Result<()>,
+        mut output: impl FnMut(&mut DocumentTransaction<'_>, Value) -> Result<()>,
     ) -> Result<()> {
         let start = Instant::now();
         let trace = Execution::new();
         let Runs { indexes, executor } = &mut self.runs;
         let result = (|| {
             while let Some(row) = executor.next_across(tx, indexes)? {
-                output(row)?;
+                output(tx, row)?;
                 metrics.returned += 1;
             }
             Ok(())
@@ -245,7 +245,7 @@ impl Pipeline {
         terminal: Option<Document>,
     ) -> Result<Document> {
         let started = Instant::now();
-        let residual = self.source_end < self.stages.len() || terminal.is_some();
+        let residual = request.nested || self.source_end < self.stages.len() || terminal.is_some();
         let shape = self.trial_sort().map(|sort| {
             (
                 self.source_sort.unwrap(),
@@ -348,9 +348,9 @@ impl Pipeline {
             // requests a batch, count reads even past a downstream limit.
             if !residual || !self.source_done {
                 failure = winner
-                    .drain(tx, &mut final_run, |row| {
+                    .drain(tx, &mut final_run, |tx, row| {
                         if residual && self.needs_input() {
-                            self.feed_explain(Some(row))?;
+                            self.feed_explain(Some(row), Some((tx, ns.0)))?;
                         }
                         Ok(())
                     })
@@ -371,9 +371,9 @@ impl Pipeline {
                 if let Some(error) = failure {
                     return Err(error);
                 }
-                self.feed_explain(None)?;
+                self.feed_explain(None, Some((tx, ns.0)))?;
             }
-            self.finish_descriptions(&mut descriptions);
+            self.finish_descriptions(&mut descriptions, request, Some((tx, ns.0)))?;
             Ok(reply.pipeline(
                 descriptions,
                 self.explain_rows.as_deref(),

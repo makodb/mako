@@ -349,6 +349,7 @@ pub(super) fn expanded_explain(
     Ok(crate::explain::Request {
         command,
         verbosity: request.verbosity,
+        nested: request.nested,
         deadline: request.deadline,
         help: false,
         metadata: request.metadata.clone(),

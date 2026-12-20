@@ -125,7 +125,7 @@ impl Pipeline {
                     self.hint_diagnostic(Some(tx), attempted, db, name)
                 })
             })?;
-        let residual = self.source_end < self.stages.len() || terminal.is_some();
+        let residual = request.nested || self.source_end < self.stages.len() || terminal.is_some();
         let filtered = choice.filtered;
         let clustered = tx.record_layout(db, name)?.1;
         if exists {
@@ -203,22 +203,22 @@ impl Pipeline {
                     tx,
                     ns,
                     &mut stats,
-                    Some(&mut |document| {
+                    Some(&mut |tx, document| {
                         if self.needs_input() {
                             let value = group.distinct_row(Value::from_document(document)?)?;
-                            self.feed_explain(Some(value))?;
+                            self.feed_explain(Some(value), Some((tx, ns.0)))?;
                         }
                         Ok(())
                     }),
                 )?;
             }
-            self.feed_explain(None)?;
+            self.feed_explain(None, Some((tx, ns.0)))?;
             stats.ms = start.elapsed().as_millis() as u64;
             let mut root = doc! {"isCached":false};
             root.extend(plan.render(Some(&stats)));
             reply.execution(&stats, stats.matched, root, None);
         }
-        self.finish_descriptions(&mut tail);
+        self.finish_descriptions(&mut tail, request, Some((tx, ns.0)))?;
         // Distinct is a one-to-one projection of the cursor output. A
         // downstream limit may consume less than the query's first batch.
         tail.insert(0, description);
@@ -243,7 +243,13 @@ impl Pipeline {
             if !dependencies.whole && !dependencies.paths.is_empty() {
                 self.source_projection =
                     Some(Box::new(Projection::from_dependencies(dependencies)?));
-            } else if !dependencies.whole && self.native_group_count != 0 {
+            } else if !dependencies.whole
+                && !dependencies.sort_key
+                && !dependencies.index_key
+                && !dependencies.record_id
+            {
+                // The sort consumes its own keys. A later count or a set
+                // of count-only facet branches needs just a stream of rows.
                 self.source_projection = None;
                 self.source_batch = source::SourceBatch::new(true);
             }
@@ -578,7 +584,7 @@ impl Plan {
     ) -> Document {
         if request.verbosity != Verbosity::QueryPlanner {
             let mut metrics = Metrics::default();
-            let failure = self.run(tx, ns, &mut metrics, |_| Ok(())).err();
+            let failure = self.run(tx, ns, &mut metrics, false, |_, _| Ok(())).err();
             if failure.is_some() {
                 metrics.failed = true;
                 metrics.read.stopped = true;
@@ -598,7 +604,8 @@ impl Plan {
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         metrics: &mut Metrics,
-        mut output: impl FnMut(Option<Value>) -> Result<()>,
+        nested: bool,
+        mut output: impl FnMut(Option<&mut DocumentTransaction<'_>>, Option<Value>) -> Result<()>,
     ) -> Result<()> {
         if self.limit == Some(0) && !matches!(self.access, Access::Empty) {
             metrics.read.stopped = true;
@@ -611,26 +618,33 @@ impl Plan {
             None => Ok(row),
         };
         let before = self.projection.as_ref().is_some_and(|p| p.before_sort);
-        let mut deliver = |row: Option<Value>| -> Result<bool> {
-            if skip > 0 {
-                skip -= 1;
-                return Ok(true);
-            }
-            output(if before {
-                row
-            } else {
-                row.map(project).transpose()?
-            })?;
-            metrics.returned += 1;
-            Ok(self.limit != Some(metrics.returned))
-        };
+        let mut deliver =
+            |storage: Option<&mut DocumentTransaction<'_>>, row: Option<Value>| -> Result<bool> {
+                if skip > 0 {
+                    skip -= 1;
+                    return Ok(true);
+                }
+                output(
+                    storage,
+                    if before {
+                        row
+                    } else {
+                        row.map(project).transpose()?
+                    },
+                )?;
+                metrics.returned += 1;
+                Ok(self.limit != Some(metrics.returned))
+            };
         self.source.visit_from(
             tx,
             ns,
             &self.query,
             &mut metrics.read,
-            self.skip_keys,
-            |doc| {
+            crate::explain::read::Delivery {
+                skip_keys: self.skip_keys,
+                nested: nested && self.sort.is_none(),
+            },
+            |storage, doc| {
                 let value = doc.map(Value::from_document).transpose()?;
                 if let Some(sort) = &mut self.sort {
                     let row = value.expect("a blocking sort fetches its input");
@@ -639,7 +653,7 @@ impl Plan {
                     sort.push(row)?;
                     Ok(true)
                 } else {
-                    deliver(value)
+                    deliver(storage, value)
                 }
             },
         )?;
@@ -647,7 +661,7 @@ impl Plan {
             sort.finish()?;
             while let Some(row) = sort.next()? {
                 metrics.sorted += 1;
-                if !deliver(Some(row))? {
+                if !deliver(Some(tx), Some(row))? {
                     break;
                 }
             }

@@ -2,6 +2,8 @@
 //! Validate and optimize the branch before any results are returned, but defer
 //! opening its collection until demanded. No transaction lives across getMore.
 use super::{Bson, Context, DocumentTransaction, Error, Hint, Pipeline, Result, Stage, Value};
+use crate::explain::{Request, Verbosity};
+use bson::{doc, Document};
 
 pub(super) struct Union {
     collection: Option<String>,
@@ -12,6 +14,8 @@ pub(super) struct Union {
     parsed: Vec<Stage>,
     pipeline: Option<Box<Pipeline>>,
     source: Option<Source>,
+    explaining: bool,
+    started: bool,
 }
 
 enum Source {
@@ -65,6 +69,50 @@ fn specification(operand: &Bson) -> Result<(Option<&str>, &[Bson])> {
         }
     }
     Ok((collection, pipeline))
+}
+
+/// Distribute a one-to-one transform or a filter to each side of a union.
+/// Preserve the original BSON for later view resolution and explain. The
+/// caller also keeps the parsed stage names so aliases survive movement.
+pub(super) fn append(
+    stages: &mut Vec<Stage>,
+    stage: Stage,
+    raw: &Bson,
+    budget: &mut usize,
+) -> Result<()> {
+    let n = stages
+        .iter()
+        .rev()
+        .take_while(|s| matches!(s, Stage::Union(_)))
+        .count();
+    if n == 0 || !matches!(stage, Stage::Match(_) | Stage::Transform(_)) {
+        stages.push(stage);
+        return Ok(());
+    }
+    // A large projection after hundreds of consecutive unions must not
+    // expand into hundreds of copies in memory. Keep the common suffix
+    // when distributing it would cost more than a full input document.
+    let cost = crate::codec::value_size(raw)?.saturating_mul(n);
+    let Some(left) = budget.checked_sub(cost) else {
+        stages.push(stage);
+        return Ok(());
+    };
+    *budget = left;
+    let at = stages.len() - n;
+    for s in &mut stages[at..] {
+        let Stage::Union(union) = s else {
+            unreachable!()
+        };
+        let copy = match &stage {
+            Stage::Match(q) => Stage::Match(q.clone()),
+            Stage::Transform(t) => Stage::Transform(t.clone()),
+            _ => unreachable!(),
+        };
+        append(&mut union.parsed, copy, raw, budget)?;
+        union.raw.push(raw.clone());
+    }
+    stages.insert(at, stage);
+    Ok(())
 }
 
 impl Union {
@@ -131,6 +179,8 @@ impl Union {
             parsed,
             pipeline: None,
             source: None,
+            explaining: false,
+            started: false,
         })
     }
 
@@ -153,10 +203,111 @@ impl Union {
         Ok(())
     }
 
+    pub(super) fn prepare_explain(&mut self, operand: Option<&Bson>) -> Result<()> {
+        self.explaining = true;
+        // Collectionless branches normally retain only their parsed input.
+        if self.collection.is_none() {
+            let (_, pipeline) = specification(
+                operand.ok_or_else(|| Error::unsupported("missing $unionWith pipeline"))?,
+            )?;
+            self.raw.splice(..0, pipeline.iter().cloned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn explain(
+        &mut self,
+        request: &Request,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<Document> {
+        // The reference describes an untouched branch as pipeline stages,
+        // without opening a query cursor. Once opened, its nested explain
+        // describes a complete run even when an outer limit stopped early.
+        let pending = request.verbosity != Verbosity::QueryPlanner && !self.started;
+        let mut nested = Request {
+            command: Document::new(),
+            nested: true,
+            help: false,
+            deadline: request.deadline,
+            verbosity: if pending && self.collection.is_none() {
+                Verbosity::QueryPlanner
+            } else {
+                request.verbosity
+            },
+            metadata: Document::new(),
+        };
+        let mut spec = Document::new();
+        let mut raw = std::mem::take(&mut self.raw);
+        let mut result = if let Some(original) = &self.collection {
+            let (tx, database) = storage.ok_or_else(|| {
+                Error::unsupported("$unionWith requires an aggregation storage context")
+            })?;
+            let (name, mut view) = tx.resolve_view(database, original)?;
+            let ordering = tx.source_ordering(database, &name)?;
+            let _physical = ordering.enter();
+            spec.insert("coll", &name);
+            if !view.is_empty() && (pending || request.verbosity == Verbosity::QueryPlanner) {
+                view.append(&mut raw);
+                raw = view;
+            }
+            if pending {
+                // Before cursor extraction a projection still precedes a
+                // following limit. Sorts and groups have zeroed metrics.
+                let parsed = Pipeline::parse_stages(&raw, &self.context, self.allow_disk, true)?;
+                let mut pipeline = Pipeline::from_stages(parsed, &Hint::None, false, 0)?;
+                pipeline.explain_rows = Some(vec![0; pipeline.stages.len() + 1].into_boxed_slice());
+                let mut descriptions = pipeline.describe_pipeline(&nested, &raw)?;
+                pipeline.finish_descriptions(&mut descriptions, &nested, Some((tx, database)))?;
+                doc! {"stages":descriptions}
+            } else {
+                let mut pipeline =
+                    Pipeline::parse(&raw, &self.context, self.allow_disk, &Hint::None)?;
+                pipeline.set_api_strict(self.context.api_strict());
+                nested.command.insert("pipeline", raw);
+                pipeline.explain(tx, (database, &name), &Hint::None, &nested, None)?
+            }
+        } else {
+            let mut pipeline =
+                Pipeline::parse_document_source(&raw, &self.context, self.allow_disk)?;
+            if nested.verbosity != Verbosity::QueryPlanner {
+                // Execution stats reparse the original documents expression.
+                // Preserve individual constants in the projection description.
+                if let Some(operand) = raw.first().and_then(|v| v.as_document()?.get("$documents"))
+                {
+                    let projection = crate::projection::Projection::parse_pipeline(
+                        &doc! {"_tempDocumentsField":operand},
+                        false,
+                        &self.context,
+                    )?;
+                    if let Some(Stage::Transform(t)) = pipeline.stages.first_mut() {
+                        if let super::Transform::DocumentsArray(p) = t.as_mut() {
+                            *p = projection;
+                        }
+                    }
+                }
+            }
+            nested.command.insert("pipeline", raw);
+            let mut pending_row = Some(Value::object(Vec::new()));
+            pipeline.explain_external(
+                &nested,
+                doc! {"$queue":[{}]},
+                || Ok(pending_row.take()),
+                storage,
+                None,
+            )?
+        };
+        let stages = result
+            .remove("stages")
+            .ok_or_else(|| Error::unsupported("missing nested aggregation cursor"))?;
+        spec.insert("pipeline", stages);
+        Ok(doc! {"$unionWith":spec})
+    }
+
     pub(super) fn start(
         &mut self,
         storage: Option<(&mut DocumentTransaction<'_>, &str)>,
     ) -> Result<()> {
+        self.started = true;
         let Some(name) = &self.collection else {
             self.source = Some(Source::Documents { pending: true });
             return Ok(());
@@ -176,10 +327,16 @@ impl Union {
         let ordering = tx.source_ordering(database, &name)?;
         let _physical = ordering.enter();
         let mut pipeline = self.pipeline.take().unwrap();
-        let raw = std::mem::take(&mut self.raw);
         if !view.is_empty() || planned_for_identifier != crate::collation::matches_identifier() {
-            view.extend(raw);
+            if self.explaining {
+                view.extend_from_slice(&self.raw);
+            } else {
+                view.append(&mut self.raw);
+            }
             *pipeline = Pipeline::parse(&view, &self.context, self.allow_disk, &Hint::None)?;
+        }
+        if !self.explaining {
+            self.raw = Vec::new();
         }
         pipeline.set_api_strict(self.context.api_strict());
         let generation = tx
@@ -232,6 +389,8 @@ impl Union {
     pub(super) fn clear(&mut self) {
         self.source = None;
         self.pipeline = None;
-        self.raw = Vec::new();
+        if !self.explaining {
+            self.raw = Vec::new();
+        }
     }
 }

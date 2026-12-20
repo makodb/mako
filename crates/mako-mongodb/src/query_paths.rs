@@ -48,6 +48,11 @@ impl Query {
         if comparison(&self.root).is_some_and(|left| Some(left) == comparison(&other.root)) {
             return self;
         }
+        self.combine_stages(other)
+    }
+
+    // A residual $match keeps repeated predicates in its stage description.
+    pub(crate) fn combine_stages(self, other: Self) -> Self {
         let mut children = match self.root {
             Expression::And(children) => children,
             root => vec![root],

@@ -134,6 +134,28 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(current.usedDisk, false);
             assert.ok(current.maxAccumulatorMemoryUsageBytes.n > 0);
             assert.ok(current.totalOutputDataSizeBytes > 0);
+            const branches = await rows.aggregate([{$facet: {
+                head: [{$limit: 2}], total: [{$count: 'size'}],
+            }}]).explain('executionStats');
+            const facet = branches.stages[1].$facet;
+            assert.equal(facet.head[0].nReturned, 2);
+            assert.equal(facet.total[0].nReturned, 24);
+            assert.equal(facet.total.at(-1).nReturned, 1);
+            const walk = {$graphLookup: {
+                from: 'events', startWith: '$k', connectToField: '_id', connectFromField: 'k',
+                as: 'ancestors', maxDepth: 0,
+            }};
+            const joined = await rows.aggregate([walk, {$unwind: '$ancestors'}]).explain('executionStats');
+            assert.equal(joined.stages[1].$graphLookup.unwinding.preserveNullAndEmptyArrays, false);
+            assert.equal(joined.stages[1].nReturned, 24);
+            const union = {$unionWith: 'events'};
+            const appended = await rows.aggregate([union, match]).explain('allPlansExecution');
+            const branch = appended.stages[1].$unionWith.pipeline[0].$cursor;
+            assert.equal(branch.executionStats.nReturned, 6);
+            assert.equal(branch.queryPlanner.namespace, db.databaseName + '.events');
+            assert.equal(appended.stages[1].nReturned, 12);
+            const stopped = await rows.aggregate([union, {$limit: 24}]).explain('executionStats');
+            assert.deepEqual(stopped.stages[1].$unionWith.pipeline, []);
             for (const [operator, direction, ids] of [
                 ['$first', 'forward', [0, 6, 12, 18]],
                 ['$last', 'backward', [23, 17, 11, 5]],

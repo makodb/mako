@@ -159,6 +159,9 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                     assigned.extend(p.assigned_fields().cloned());
                 }
             }
+            if let Stage::GraphLookup(graph) = stage {
+                assigned.insert(graph.output_path()[0].clone());
+            }
         }
         if matches!(
             stage,
@@ -185,8 +188,7 @@ fn stage_dependencies(stage: &mut Stage, dependencies: &mut Dependencies) -> boo
             false
         }
         Stage::GraphLookup(graph) => {
-            dependencies.whole = true;
-            dependencies.random |= graph.uses_random();
+            graph.dependencies(dependencies);
             false
         }
         Stage::Redact(redact) => {
