@@ -10,8 +10,9 @@
 typedef struct {
     bson_t *events;
     uint32_t count;
-    bson_t *clocks;
-    uint32_t clock_count;
+    bson_t *metadata;
+    uint32_t metadata_count;
+    bool stream;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -40,21 +41,49 @@ static void started(const mongoc_apm_command_started_t *event) {
     }
 }
 
+static void cursor_metadata(const bson_t *reply, bson_t *fields) {
+    bson_iter_t it, cursor;
+    if (!bson_iter_init_find(&it, reply, "cursor") || !BSON_ITER_HOLDS_DOCUMENT(&it) ||
+        !bson_iter_recurse(&it, &cursor)) {
+        return;
+    }
+    while (bson_iter_next(&cursor)) {
+        const char *key = bson_iter_key(&cursor);
+        if (!strcmp(key, "id") || !strcmp(key, "postBatchResumeToken")) {
+            bson_append_iter(fields, NULL, 0, &cursor);
+        } else if ((!strcmp(key, "firstBatch") || !strcmp(key, "nextBatch")) &&
+                   BSON_ITER_HOLDS_ARRAY(&cursor)) {
+            bson_iter_t batch;
+            if (bson_iter_recurse(&cursor, &batch)) {
+                int32_t count = 0;
+                while (bson_iter_next(&batch)) {
+                    ++count;
+                }
+                BSON_APPEND_INT32(fields, "count", count);
+            }
+        }
+    }
+}
+
 static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     monitor_t *monitor = mongoc_apm_command_succeeded_get_context(event);
-    if (!monitor->clocks) {
+    if (!monitor->metadata) {
         return;
     }
     const bson_t *reply = mongoc_apm_command_succeeded_get_reply(event);
     bson_t fields = BSON_INITIALIZER;
     bson_iter_t it;
-    if (bson_iter_init_find(&it, reply, "operationTime")) {
-        bson_append_iter(&fields, NULL, 0, &it);
+    if (monitor->stream) {
+        cursor_metadata(reply, &fields);
+    } else {
+        if (bson_iter_init_find(&it, reply, "operationTime")) {
+            bson_append_iter(&fields, NULL, 0, &it);
+        }
+        if (bson_iter_init_find(&it, reply, "$clusterTime")) {
+            bson_append_iter(&fields, NULL, 0, &it);
+        }
     }
-    if (bson_iter_init_find(&it, reply, "$clusterTime")) {
-        bson_append_iter(&fields, NULL, 0, &it);
-    }
-    append_doc(monitor->clocks, monitor->clock_count++, &fields);
+    append_doc(monitor->metadata, monitor->metadata_count++, &fields);
     bson_destroy(&fields);
 }
 
@@ -310,22 +339,26 @@ int main(int argc, char **argv) {
     mongoc_apm_callbacks_destroy(callbacks);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     mongoc_client_session_t *session = NULL;
+    mongoc_change_stream_t *stream = NULL;
     bool eof;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
-        bson_t clocks = BSON_INITIALIZER;
-        monitor.clocks = bson_has_field(req, "observeTimes") ? &clocks : NULL;
-        monitor.clock_count = 0;
+        bson_t metadata = BSON_INITIALIZER;
+        monitor.stream = bson_has_field(req, "observeStream");
+        monitor.metadata = monitor.stream || bson_has_field(req, "observeTimes") ? &metadata : NULL;
+        monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
-        invoke(client, &session, req, &result);
-        monitor.events = NULL;
-        if (monitor.clocks) {
-            BSON_APPEND_ARRAY(&result, "clocks", &clocks);
-            monitor.clocks = NULL;
+        if (!invoke_stream(client, &stream, req, &result)) {
+            invoke(client, &session, req, &result);
         }
-        bson_destroy(&clocks);
+        monitor.events = NULL;
+        if (monitor.metadata) {
+            BSON_APPEND_ARRAY(&result, monitor.stream ? "batches" : "clocks", &metadata);
+            monitor.metadata = NULL;
+        }
+        bson_destroy(&metadata);
         BSON_APPEND_ARRAY(&result, "events", &events);
         if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len || fflush(stdout)) {
             return 2;
@@ -334,6 +367,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    mongoc_change_stream_destroy(stream);
     mongoc_client_session_destroy(session);
     mongoc_client_destroy(client);
     mongoc_cleanup();

@@ -1,0 +1,57 @@
+/* The stream and its cached token are owned by this libmongoc client. */
+#include "driver.h"
+#include <stdlib.h>
+#include <string.h>
+
+bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
+                   const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    bool ok = true;
+    if (!strcmp(api, "mongoc_collection_watch")) {
+        if (*stream) {
+            exit(2);
+        }
+        bson_t pipeline, opts;
+        subdoc(req, "pipeline", &pipeline);
+        subdoc(req, "opts", &opts);
+        mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+        *stream = mongoc_collection_watch(coll, &pipeline, &opts);
+        ok = *stream != NULL;
+        mongoc_collection_destroy(coll);
+        bson_destroy(&opts);
+        bson_destroy(&pipeline);
+    } else if (!*stream) {
+        return false;
+    } else if (!strcmp(api, "mongoc_change_stream_next")) {
+        const bson_t *event = NULL;
+        ok = mongoc_change_stream_next(*stream, &event);
+        if (ok) {
+            BSON_APPEND_DOCUMENT(output, "event", event);
+        }
+    } else if (!strcmp(api, "mongoc_change_stream_get_resume_token")) {
+        const bson_t *token = mongoc_change_stream_get_resume_token(*stream);
+        if (token) {
+            BSON_APPEND_DOCUMENT(output, "token", token);
+        } else {
+            BSON_APPEND_NULL(output, "token");
+        }
+    } else if (!strcmp(api, "mongoc_change_stream_error_document")) {
+        const bson_t *reply = NULL;
+        bson_error_t error = {0};
+        bool failed = mongoc_change_stream_error_document(*stream, &error, &reply);
+        BSON_APPEND_BOOL(output, "hasError", failed);
+        if (failed) {
+            BSON_APPEND_UTF8(output, "message", error.message);
+        }
+        if (reply) {
+            BSON_APPEND_DOCUMENT(output, "reply", reply);
+        }
+    } else if (!strcmp(api, "mongoc_change_stream_destroy")) {
+        mongoc_change_stream_destroy(*stream);
+        *stream = NULL;
+    } else {
+        return false;
+    }
+    BSON_APPEND_BOOL(output, "success", ok);
+    return true;
+}

@@ -9,5 +9,7 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output);
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
                     const bson_t *req, bson_t *output);
+bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
+                   const bson_t *req, bson_t *output);
 
 #endif

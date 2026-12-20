@@ -19,7 +19,7 @@ def compile_adapter(directory, offline):
     binary = Path(directory) / "driver"
     subprocess.run([
         "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
-        HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c",
+        HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         "-o", binary, *shlex.split(flags),
     ], check=True, env=env)
     return binary

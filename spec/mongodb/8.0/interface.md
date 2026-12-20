@@ -107,6 +107,16 @@ empty batch token acknowledges the scanned position. A start time
 includes the event at that time and preserves its identity. Reject
 pairwise combinations of starting points.
 
+The [C stream client](mongo80/stream_client.py) opens a collection
+watch, retains its implicit session and uses a one-event batch. The
+command-succeeded callback observes the cursor ID, batch length and
+post-batch token before the C driver processes that reply. Compare
+the public [cached token](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-change-stream.c#L552-L558)
+with the token for that completed batch. An empty iteration returns
+false and leaves the error accessor clear. A failed watch exposes
+the server error through the accessor. The public destructor closes
+the live cursor in the successful case.
+
 ## Causal consistency
 
 The [causal model](mongo80/causal.py) tracks operation and cluster time

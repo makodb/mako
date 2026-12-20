@@ -11,6 +11,38 @@ import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_client_retains_the_latest_post_batch_token(self):
+        plan = run.selected("streams", "driver-stream_lifecycle")[-1]
+        tokens = []
+        for i, call in enumerate(plan.steps):
+            if "observeStream" not in call.request:
+                continue
+            [metadata] = call.expect.fields["batches"]
+            handle = metadata["postBatchResumeToken"]
+            tokens.append(handle.name)
+            status, getter = plan.steps[i + 1:i + 3]
+            self.assertFalse(status.expect.fields["hasError"])
+            self.assertEqual(getter.expect.fields["token"], Ref(handle.name))
+            with self.assertRaises(Violation):
+                check(getter.expect, {"success": True, "events": [], "token": {"stale": 1}},
+                      {handle.name: {"new": 1}})
+            [event] = call.expect.fields["events"]
+            cmd = event["command"]
+            if call.command == "getMore":
+                self.assertEqual(cmd.fields["lsid"], {"id": Ref("reader")})
+                self.assertIs(type(cmd.fields["maxTimeMS"]), Long)
+                self.assertEqual(call.expect.fields["success"], metadata["count"] == 1)
+            else:
+                self.assertIn("maxTimeMS", cmd.absent)
+        self.assertEqual(len(set(tokens)), 6)
+
+    def test_client_distinguishes_open_failure_from_empty_iteration(self):
+        plan = run.selected("streams", "driver-stream_invalid")[-1]
+        status = next(s for s in plan.steps if "hasError" in s.expect.fields)
+        with self.assertRaises(Violation):
+            check(status.expect, {"success": True, "events": [], "hasError": False}, {})
+        self.assertFalse(any(s.command == "killCursors" for s in plan.steps))
+
     def setUp(self):
         self.ns = {"db": "contract", "coll": "items"}
         self.meta = {"_id": {"opaque": 1}, "ns": self.ns, "documentKey": {"_id": 1},

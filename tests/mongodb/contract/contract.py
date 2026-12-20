@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, streams
+from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_client, streams
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, IfPresent, OneOf, Ref
 import ledger
@@ -107,6 +107,10 @@ def rulebook(docs=None, driver=None):
 def driver_events(plan, step, seen, drops):
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
+    stream = bool({"client.stream_watch", "client.stream_event", "client.stream_empty"}.intersection(step.rules))
+    if (stream != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
+            or stream and (len(step.expect.fields["batches"]) != len(events) or plan.profile != "replica" or clock)):
+        raise ValueError(f"{plan.name} incomplete change stream observations")
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
             or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
@@ -260,6 +264,8 @@ def _suites():
     clients.extend(snapshot_clients)
     causal_clients = list(stable_client.ordinary(causal_client.histories()))
     clients.extend(causal_clients)
+    event_clients = list(stable_client.ordinary(stream_client.histories()))
+    clients.extend(event_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -268,7 +274,7 @@ def _suites():
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,
-            "streams": events,
+            "streams": events + event_clients,
             "all": plans + clients + storage}
 
 

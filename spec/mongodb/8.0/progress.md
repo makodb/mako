@@ -227,6 +227,11 @@ All 118 offline checks passed. Each target passed 100 stream steps,
 including setup, data events, read positions and exclusivity. There are
 279 mandatory rules, 93 witnessed option paths and 79 cited operator pages.
 
+Spec `41ba74846c63db31` adds three C watch histories including filter,
+cache, cleanup and opening failure. Each target passed 11 stream
+histories with 143 steps. All 120 offline checks passed. There are
+287 mandatory rules and 32 partial C entry points.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
