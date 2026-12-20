@@ -4521,6 +4521,24 @@ a concurrent writer. Build `2ab8ba16` also passed 1,007 single-member
 comparisons, 20 replica tests and strict Clippy. Exact timeout
 diagnostics and read concern validation for other commands remain open.
 
+## Historical reads on every voter
+
+A follower used to miss writes applied between topology polls. The
+first historical read in a 12-write sequence returned SnapshotTooOld.
+The application thread now retains the view and timestamp together
+for each completed change. Partial frames cannot publish a view.
+A checkpoint installation discards the old generation. The retained
+index holds up to 1,024 recent views per voter for five minutes by
+default. Pinned cursors keep their selected view independently.
+
+Build `91282b96` passed 134 group and 1,007 single-member comparisons,
+30 STO tests, the storage failover test, 20 replica tests and strict
+Clippy. The live test compares five timestamps on each voter before
+and after handoff, including historical cursor continuation. The
+native concurrency test verifies that the marker, applied position
+and retrieved rows agree during multirow writes. Older history across
+restart and recovery under memory pressure remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

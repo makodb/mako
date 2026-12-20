@@ -1,10 +1,11 @@
 //! The Raft application thread only accesses the durable STO database. It
 //! never acquires a document catalog, cursor, session or certification lock.
 use super::{Database, Rocks, TABLE};
+use crate::storage::history::{History, Replicated};
 use raft_host::{AdmissionError, Config, Host, Position, ProposalStatus, StateMachine, Status};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sto_rocksdb::{
     BlockLayout, Command, CommandBody, Error, Mutation, Prepared, RequestId, Result,
@@ -22,7 +23,26 @@ pub(crate) const LOST: &str = "replica group is not the confirmed primary";
 pub(crate) const UNKNOWN: &str = "cannot confirm the outcome of the replicated write";
 const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(10);
 
-struct Machine(Arc<sto_rocksdb::Database>);
+struct Machine {
+    db: Arc<sto_rocksdb::Database>,
+    snapshots: Mutex<Option<Replicated>>,
+}
+
+impl Machine {
+    fn capture(&self, reset: bool) {
+        if let Some(index) = self
+            .snapshots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            if reset {
+                index.reset();
+            }
+            index.applied(&self.db);
+        }
+    }
+}
 
 fn storage_position(p: Position) -> sto_rocksdb::Position {
     sto_rocksdb::Position {
@@ -33,7 +53,7 @@ fn storage_position(p: Position) -> sto_rocksdb::Position {
 
 impl StateMachine for Machine {
     fn applied_position(&self) -> Result<Position, String> {
-        self.0
+        self.db
             .applied()
             .map(|p| Position {
                 index: p.index,
@@ -44,40 +64,69 @@ impl StateMachine for Machine {
 
     fn apply(&self, p: Position, bytes: Option<&[u8]>) -> Result<(), String> {
         let at = storage_position(p);
-        match bytes {
-            Some(bytes) => self.0.apply_replication_frame(at, bytes),
-            None => self.0.advance_applied(at),
+        let outcome = match bytes {
+            Some(bytes) => self.db.apply_replication_frame(at, bytes),
+            None => self.db.advance_applied(at),
         }
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // Partial frames and Raft no-ops have no application snapshot.
+        if outcome.outcome.is_some() && !outcome.duplicate {
+            self.capture(false);
+        }
+        Ok(())
     }
 
     fn create_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
-        self.0
+        self.db
             .create_checkpoint(path, storage_position(at))
             .map_err(|e| e.to_string())
     }
 
     fn validate_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
-        self.0
+        self.db
             .validate_checkpoint(path, storage_position(at))
             .map_err(|e| e.to_string())
     }
 
     fn publish_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
-        self.0
+        self.db
             .publish_checkpoint(path, storage_position(at))
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        self.capture(true);
+        Ok(())
     }
 }
 
 pub(crate) struct Group {
     host: Host,
+    machine: Arc<Machine>,
     confirmed: AtomicU64,
     max_entry: usize,
 }
 
 impl Database {
+    pub(in crate::storage) fn replica_history(
+        &self,
+        table: u64,
+        limits: &Arc<crate::parameters::Limits>,
+    ) -> Arc<History> {
+        let Some(group) = self.group() else {
+            return Arc::default();
+        };
+        let machine = &group.machine;
+        let mut index = machine.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+        let retained = index.get_or_insert_with(|| {
+            let retained = Replicated {
+                table,
+                limits: Arc::clone(limits),
+                history: Arc::default(),
+            };
+            retained.applied(&machine.db);
+            retained
+        });
+        Arc::clone(&retained.history)
+    }
+
     pub(crate) fn replicated(path: &Path, config: Config) -> Result<(Self, u64)> {
         if !config.sync_writes {
             return Err(Error::InvalidState(
@@ -94,10 +143,15 @@ impl Database {
             BlockLayout::LargeValues,
         )?;
         let max_entry = config.max_command_bytes;
-        let host = Host::start(config, Arc::new(Machine(Arc::clone(&db))))
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        let machine = Arc::new(Machine {
+            db: Arc::clone(&db),
+            snapshots: Mutex::default(),
+        });
+        let host =
+            Host::start(config, machine.clone()).map_err(|e| Error::Storage(e.to_string()))?;
         let group = Group {
             host,
+            machine,
             confirmed: AtomicU64::new(0),
             max_entry,
         };

@@ -422,6 +422,34 @@ pub struct ReadSnapshot {
     epoch: u64,
 }
 
+impl Database {
+    /// Retain the applied view and read an application marker from the same
+    /// snapshot. State machines can index this view without checking out a
+    /// transaction worker or racing a subsequent apply. Access to retained
+    /// data still goes through a read-only transaction in the same epoch.
+    pub fn capture_read_snapshot(
+        self: &Arc<Self>,
+        table: u64,
+        marker: &[u8],
+    ) -> Result<(ReadSnapshot, Position, Option<Vec<u8>>)> {
+        if marker.len() > MAX_KEY_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let (snapshot, position, epoch) = self.snapshot()?;
+        if snapshot.get(&table_key(table))?.is_none() {
+            return Err(Error::UnknownTable(table));
+        }
+        let value = snapshot.get(&data_key(table, marker))?;
+        let view = ReadSnapshot {
+            db: Arc::clone(self),
+            snapshot,
+            position,
+            epoch,
+        };
+        Ok((view, position, value))
+    }
+}
+
 pub struct Transaction<'worker> {
     db: Arc<Database>,
     core: sto_core::Transaction<'worker, Active>,

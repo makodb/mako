@@ -275,6 +275,50 @@ def read_concern(group):
     return results
 
 
+def history(group):
+    leader = group.primary()
+    hosts = group.hosts
+    primary = hosts[leader]
+    stamps = []
+    key = "historical"
+    for n in range(12):
+        reply = send(primary, {"insert": key, "documents": [{"_id": n}],
+                               "writeConcern": {"w": 3, "wtimeout": 10000}, "$db": "group"})
+        assert reply["n"] == 1 and "writeConcernError" not in reply, reply
+        stamps.append(reply["operationTime"])
+    results = []
+    def inspect(i, host):
+        for n in (0, 3, 6, 10, 11):
+            stamp = stamps[n]
+            query = {"find": key, "$db": "group", "sort": {"_id": 1},
+                     "readConcern": {"level": "snapshot", "atClusterTime": stamp},
+                     "$readPreference": {"mode": "secondaryPreferred"}}
+            reply = send(host, query)
+            assert "cursor" in reply, (i, n, reply)
+            cursor = reply["cursor"]
+            assert cursor["atClusterTime"] == stamp
+            seen = [v["_id"] for v in cursor["firstBatch"]]
+            assert seen == list(range(n + 1)), (i, n, seen)
+            results.append(seen)
+    for i, host in enumerate(hosts):
+        inspect(i, host)
+    # Keep the same timestamp and pinned view through later writes.
+    for host in hosts:
+        reply = send(host, {"find": key, "$db": "group", "sort": {"_id": 1}, "batchSize": 2,
+                            "readConcern": {"level": "snapshot", "atClusterTime": stamps[3]},
+                            "$readPreference": {"mode": "secondaryPreferred"}})
+        cid = reply["cursor"]["id"]
+        assert cid and reply["cursor"]["firstBatch"] == [{"_id": 0}, {"_id": 1}]
+        more = send(host, {"getMore": cid, "collection": key, "$db": "group",
+                           "$readPreference": {"mode": "secondaryPreferred"}})
+        assert more.get("cursor", {}).get("nextBatch") == [{"_id": 2}, {"_id": 3}], more
+        results.append(more["cursor"]["nextBatch"])
+    results += manual_elections(group)
+    for i, host in enumerate(hosts):
+        inspect(i, host)
+    return results
+
+
 def manual_elections(group):
     leader = group.primary()
     held, eligible = [i for i in group.children if i != leader]
@@ -410,7 +454,7 @@ def run(group, script):
         checks.append(concern(group, current, 3))
         checks.append(list(conn.group.rows.find()))
     checks += read_concern(group)
-    checks += manual_elections(group)
+    checks += history(group)
     checks += tags(group)
     checks += minority(group)
     return checks

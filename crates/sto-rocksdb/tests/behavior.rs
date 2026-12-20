@@ -400,7 +400,14 @@ fn snapshot_read_is_atomic_during_concurrent_multirow_commits() {
         });
         started.wait();
         for _ in 0..128 {
+            let (view, captured, marker) = db.capture_read_snapshot(table, b"a").unwrap();
             let mut snapshot = reader.begin_snapshot_read().unwrap();
+            snapshot.replace_read_snapshot(Some(view)).unwrap();
+            let retained = snapshot.get_read_only(table, b"b").unwrap();
+            assert_eq!(retained, marker);
+            let version = u64::from_le_bytes(marker.unwrap().try_into().unwrap());
+            assert_eq!(version, captured.index - 2);
+            snapshot.replace_read_snapshot(None).unwrap();
             let a = snapshot.get(table, b"a").unwrap().unwrap();
             std::thread::yield_now();
             let b = snapshot.get_read_only(table, b"b").unwrap().unwrap();

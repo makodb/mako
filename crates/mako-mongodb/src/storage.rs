@@ -392,8 +392,10 @@ impl Store {
             )
         };
         if let Some((node, at)) = progress {
-            node.history
-                .remember(worker.capture_point(at).ok(), node.limits.window());
+            if self.group().is_none() {
+                node.history
+                    .remember(worker.capture_point(at).ok(), node.limits.window());
+            }
             node.committed(at);
         }
         if let Some(batch) = &mut worker.1 {

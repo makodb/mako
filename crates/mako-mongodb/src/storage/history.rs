@@ -1,4 +1,4 @@
-//! Short-lived, majority-committed native snapshots for the single member.
+//! Short-lived, majority-committed native snapshots on each replica.
 //! Keep the lease itself in the cursor so a slow getMore stays on the same
 //! view even when its timestamp has left the lookup window.
 use super::*;
@@ -38,7 +38,7 @@ impl History {
             history.clear();
             return;
         };
-        if history.back().is_some_and(|old| old.at == view.at) {
+        if history.back().is_some_and(|old| old.at >= view.at) {
             return;
         }
         while history.len() >= MAX_POINTS
@@ -57,6 +57,44 @@ impl History {
             .ok_or_else(||Error::new(239,"SnapshotTooOld",format!("Read timestamp Timestamp({}, {}) is older than the oldest available timestamp.",at.time,at.increment)))?;
         point.at = at;
         Ok(point)
+    }
+}
+
+/// Owned by the Raft application thread. The retained views reference only
+/// STO, never the Group that owns the host. Keep the index bounded even if
+/// the maintenance thread is busy.
+pub(in crate::storage) struct Replicated {
+    pub(in crate::storage) table: u64,
+    pub(in crate::storage) limits: Arc<crate::parameters::Limits>,
+    pub(in crate::storage) history: Arc<History>,
+}
+
+impl Replicated {
+    fn point(&self, db: &Arc<sto_rocksdb::Database>) -> Option<Point> {
+        let (snapshot, position, value) = db
+            .capture_read_snapshot(self.table, DocumentTransaction::REPLICA_TIME)
+            .ok()?;
+        let at = decode_document(value?).ok()?.get_timestamp("ts").ok()?;
+        Some(Point {
+            at,
+            snapshot: backend::ReadSnapshot::Rocks(snapshot),
+            position,
+            captured: Instant::now(),
+        })
+    }
+
+    pub(in crate::storage) fn applied(&self, db: &Arc<sto_rocksdb::Database>) {
+        let window = self.limits.window();
+        let view = if window.is_zero() {
+            None
+        } else {
+            self.point(db)
+        };
+        self.history.remember(view, window);
+    }
+
+    pub(in crate::storage) fn reset(&self) {
+        self.history.remember(None, Duration::ZERO);
     }
 }
 
@@ -80,14 +118,41 @@ impl Worker {
 }
 
 impl Store {
+    pub(crate) fn replica_history(&self, limits: &Arc<crate::parameters::Limits>) -> Arc<History> {
+        self.database.replica_history(self.table, limits)
+    }
+
     pub(crate) fn read_point(
         &self,
         worker: &mut Worker,
         requested: Option<Timestamp>,
     ) -> Result<Point> {
         self.database.check_worker(worker)?;
+        let node = self.replica.get().expect("replica set read");
+        if self.group().is_some() {
+            // A follower can apply between topology refresh and snapshot
+            // acquisition. Read the timestamp from the view being returned.
+            let point = self.read_transaction(worker, |tx| {
+                let at = tx.restore_replica_time()?.ok_or_else(|| {
+                    Error::new(94, "NotYetInitialized", "missing replica operation time")
+                })?;
+                Ok(Point {
+                    at,
+                    snapshot: tx.capture_read_snapshot()?,
+                    position: tx.inner.position(),
+                    captured: Instant::now(),
+                })
+            })?;
+            node.committed(point.at);
+            if let Some(at) = requested {
+                node.check_time("atClusterTime", at)?;
+                if at != point.at {
+                    return node.history.lookup(at, node.limits.window());
+                }
+            }
+            return Ok(point);
+        }
         let _gate = self.lock_catalog()?;
-        let node = self.replica.get().expect("single-member read");
         let current = node.last();
         if let Some(at) = requested {
             node.check_time("atClusterTime", at)?;

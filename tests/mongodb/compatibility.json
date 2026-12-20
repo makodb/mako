@@ -152,7 +152,7 @@
         "Standalone time-series $out covers atomic publication and destination conflicts. Recovery across crash boundaries, unusual targets, authentication combinations, larger files and distributed writes remain open.",
         "Time-series expansion tracks extended bucket starts and uses clustered time bounds where safe. Additional sort, group, projection, subpipeline and alternate index combinations are open.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
@@ -1018,7 +1018,8 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
         "tests/mongodb/replica_group.py",
-        "crates/mako-mongodb/src/replica/read.rs"
+        "crates/mako-mongodb/src/replica/read.rs",
+        "crates/sto-rocksdb/tests/behavior.rs"
       ]
     },
     "analyzeShardKey": {
@@ -3247,7 +3248,7 @@
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
@@ -3491,7 +3492,9 @@
         "tests/mongodb/transactions.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/replica/read.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/sto-rocksdb/tests/behavior.rs"
       ]
     },
     "drop": {
@@ -4309,7 +4312,7 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Time-series reads apply metadata and conservative bucket filters, with whole-bucket checks and residual event matching. Verify additional collation, mixed-schema, boundary, plan cache and concurrent cursor cases.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
@@ -5026,7 +5029,8 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
         "tests/mongodb/replica_group.py",
-        "crates/mako-mongodb/src/replica/read.rs"
+        "crates/mako-mongodb/src/replica/read.rs",
+        "crates/sto-rocksdb/tests/behavior.rs"
       ]
     },
     "findAndModify": {
@@ -8554,7 +8558,7 @@
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
         "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
         "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Chained OP_MSG replies cover ordinary and tailable cursors, compressed and checksummed frames, disconnects and explicit kills. More slow-reader, concurrent session, TLS and change-stream workloads need comparison.",
@@ -8754,7 +8758,8 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
         "tests/mongodb/replica_group.py",
-        "crates/mako-mongodb/src/replica/read.rs"
+        "crates/mako-mongodb/src/replica/read.rs",
+        "crates/sto-rocksdb/tests/behavior.rs"
       ]
     }
   },
