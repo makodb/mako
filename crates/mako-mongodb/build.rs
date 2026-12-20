@@ -43,6 +43,28 @@ fn build_metadata() {
     ] {
         println!("cargo:rerun-if-changed={path}");
     }
+    let revision = std::env::var("MAKO_MONGODB_SOURCE_REVISION")
+        .ok()
+        .or_else(git_revision)
+        .unwrap_or_else(|| "unknown".into());
+    let rustc = command(
+        &std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()),
+        &["--version"],
+    )
+    .expect("rustc version is available during compilation");
+    let target = std::env::var("TARGET").expect("Cargo target");
+    for (name, value) in [("REVISION", revision), ("RUSTC", rustc), ("TARGET", target)] {
+        assert!(
+            !value.contains(['\r', '\n']),
+            "build metadata must fit on one line"
+        );
+        println!("cargo:rustc-env=MAKO_MONGODB_BUILD_{name}={value}");
+    }
+}
+
+// Explicit build identities (including staged snapshots) do not consume
+// Git state. Watching HEAD for those makes every spec-only commit relink.
+fn git_revision() -> Option<String> {
     for name in [
         Some("HEAD".to_owned()),
         command("git", &["symbolic-ref", "-q", "HEAD"]),
@@ -58,51 +80,34 @@ fn build_metadata() {
             println!("cargo:rerun-if-changed={path}");
         }
     }
-    let revision = std::env::var("MAKO_MONGODB_SOURCE_REVISION")
-        .ok()
-        .or_else(|| {
-            let mut revision = command("git", &["rev-parse", "HEAD"])?;
-            // New reference cases often precede Rust edits. Any local change
-            // in the endpoint or its tests proves the worktree is dirty and
-            // avoids a full submodule scan over a network filesystem.
-            let status = command(
-                "git",
-                &[
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=normal",
-                    "--",
-                    ".",
-                    "../../tests/mongodb",
-                    "../../scripts/test_mongodb.sh",
-                ],
-            )
-            .filter(|local| !local.is_empty())
-            .or_else(|| {
-                command(
-                    "git",
-                    &["status", "--porcelain", "--untracked-files=normal"],
-                )
-            });
-            match status {
-                Some(status) if status.is_empty() => (),
-                Some(_) => revision.push_str("-dirty"),
-                None => revision.push_str("-unverified"),
-            }
-            Some(revision)
-        })
-        .unwrap_or_else(|| "unknown".into());
-    let rustc = command(
-        &std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()),
-        &["--version"],
+    let mut revision = command("git", &["rev-parse", "HEAD"])?;
+    // New contract histories often precede Rust edits. Any local change
+    // in the endpoint or its tests proves the worktree is dirty and
+    // avoids a full submodule scan over a network filesystem.
+    let status = command(
+        "git",
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--",
+            ".",
+            "../../tests/mongodb",
+            "../../spec/mongodb",
+            "../../scripts/test_mongodb.sh",
+        ],
     )
-    .expect("rustc version is available during compilation");
-    let target = std::env::var("TARGET").expect("Cargo target");
-    for (name, value) in [("REVISION", revision), ("RUSTC", rustc), ("TARGET", target)] {
-        assert!(
-            !value.contains(['\r', '\n']),
-            "build metadata must fit on one line"
-        );
-        println!("cargo:rustc-env=MAKO_MONGODB_BUILD_{name}={value}");
+    .filter(|local| !local.is_empty())
+    .or_else(|| {
+        command(
+            "git",
+            &["status", "--porcelain", "--untracked-files=normal"],
+        )
+    });
+    match status {
+        Some(status) if status.is_empty() => (),
+        Some(_) => revision.push_str("-dirty"),
+        None => revision.push_str("-unverified"),
     }
+    Some(revision)
 }

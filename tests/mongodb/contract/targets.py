@@ -28,6 +28,9 @@ def build_mako(memory, offline):
     if offline:
         args.append("--offline")
     if memory:
+        # The ephemeral test executable is identified by its binary digest.
+        # Do not invalidate its Cargo cache on specification-only commits.
+        env.setdefault("MAKO_MONGODB_SOURCE_REVISION", "unversioned-contract-memory")
         args.extend(["--features", "test-memory", "--example", "contract_memory"])
         path = "examples/contract_memory"
     else:
