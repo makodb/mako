@@ -1,0 +1,19 @@
+{
+  "manual": {
+    "repository": "mongodb/docs",
+    "revision": "050e16bf13c19f42689e75e92d4da213cfc04429",
+    "root": "content/manual/v8.0/source"
+  },
+  "drivers": {
+    "repository": "mongodb/specifications",
+    "revision": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
+    "root": "source"
+  },
+  "libmongoc": {
+    "repository": "mongodb/mongo-c-driver",
+    "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",
+    "version": "2.6.1",
+    "url": "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz",
+    "sha256": "3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0"
+  }
+}

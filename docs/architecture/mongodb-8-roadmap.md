@@ -1,0 +1,86 @@
+# MongoDB 8.0 compatibility roadmap
+
+The [versioned interface contract](../../spec/mongodb/8.0/README.md) governs
+development on `feature/mongodb-8` from checkpoint `f053e95be` onward.
+The [earlier plan](mongodb-8-plan.md) and [handoff](mongodb-8-status.md)
+describe the implementation we inherited. They carry no conformance credit.
+
+## One contract, independent checks
+
+```text
+8.0 manual + driver specifications + pinned C driver sources and tests
+                              |
+                  review and formalize rules
+                              |
+                 versioned executable contract
+                   /             |            \
+           Mako in memory    Mako durable    MongoDB 8.0
+              verdict          verdict         verdict
+```
+
+- The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/command/)
+  defines server obligations. The [driver specifications](https://specifications.readthedocs.io/en/latest/)
+  and [C driver 2.6.1](https://github.com/mongodb/mongo-c-driver/tree/2.6.1)
+  describe client behavior, including local validation, request construction,
+  reply interpretation and feature gates. Pin sources by revision and digest.
+  Apply only provisions for 8.0 and the declared deployment profile.
+- Author a rule with a stable ID, source locations, preconditions, state
+  transition, observable postconditions, allowed variation and failure effects.
+  State what remains unspecified. For example, a write can return command
+  success and a per-item error while the C call returns false.
+- Generate inputs and expectations from the contract alone, before opening a
+  connection. Check one target per run. No pair of endpoints, output diff,
+  recording, replay, trace-derived oracle or cross-target result import is
+  part of this workflow. A server response can supply a constrained opaque
+  value such as a cursor handle for use in that run only.
+- A failure is a question about a particular obligation. Check the adapter,
+  profile and source citation first. If the rule is ambiguous, keep it open
+  until documentary evidence resolves it. A failing MongoDB check triggers
+  source review, never a rewrite from observed output. Fix Mako only against a
+  reviewed rule. Land contract changes separately from implementation changes.
+
+## Milestones and exit conditions
+
+1. **Source inventory.** Freeze the manual, applicable driver specifications
+   and libmongoc. Extract command, field, operator and client entry points
+   reproducibly. Keep unclassified material visible. Require an offline
+   integrity check plus a clean re-extraction from verified source bytes.
+2. **Executable core.** Specify BSON and OP_MSG, handshake, acknowledged
+   writes, queries, cursor lifetime and errors on a standalone server.
+   Check legal and illegal transitions offline, including counterexamples
+   that the checker must reject. Run the same rules independently on memory,
+   durable storage and an isolated 8.0 server. Exercise the real C client.
+   Exit when all selected core clauses have a witness and a passing verdict
+   in each applicable profile.
+3. **Document semantics.** Extend the model through array and nested matching,
+   updates, projections, aggregation, bulk writes, indexes, collection
+   options, collation, validation and error precedence. Add generated histories
+   and reopen checks for persistence. Exit per family when every documented
+   option and operator has a disposition, applicable transitions and negative
+   checks. A command with one covered case stays partial.
+4. **Sessions and deployments.** Cover read and write concerns, retries,
+   transactions, change streams, authentication, authorization, TLS,
+   replica elections and routing in explicit profiles. Include concurrency,
+   restart, resource bounds and interruption. Require state invariants and
+   fault cases independent of server timing, plus actual driver witnesses.
+5. **Release audit.** Reconcile every command, option, operator, wire feature,
+   driver call and operational gap. Publish profile-specific rule coverage
+   and unresolved exceptions. Require zero unresolved in-scope obligations,
+   source reproducibility and independent passing reports before claiming
+   compatibility. Record Atlas-only, removed and internal surfaces separately.
+
+## Working cadence
+
+Take the smallest high-value missing obligation, starting with connection
+and data integrity. Read its sources, add the rule and a rejecting example,
+then run the offline gate. Exercise memory first. Promote passing slices to
+durable storage and the appropriate driver and deployment profiles. Validate
+the specification independently on 8.0 when its scope changes. Revisit the
+inventory after each slice. Leave a failing rule visible with its ID, profile
+and reason if the current slice cannot close it. No accuracy percentage can be
+inferred from the number of passing examples.
+
+Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
+runnable commands, covered domains, exclusions and the next open work.
+The old checkpoint's pending `dbCheck` and `waitForFailPoint` work must
+also pass through source review before receiving any credit.

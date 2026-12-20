@@ -91,11 +91,6 @@ The log currently retains up to 256 MiB. Exact payloads for internal writes,
 multi-entry transaction splitting, rollover settings, peer replication and
 rollback remain open.
 
-Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
-configuration, concurrent retries, lost replies, snapshot cursors,
-transaction callback retries, expiration, log records and restart checks
-against MongoDB 8.0.38.
-
 PyMongo and the Node driver can watch one collection, a database or the
 single member. Save the resume token after processing the corresponding
 event. A stream can restart from a saved token while the local oplog still
@@ -128,12 +123,11 @@ fields into fragments. Each fragment has its own resume token and
 a fragment. A single oversized field still fails. Some BSON token
 encodings, internal sources and failover still need work.
 
-The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
-remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 162 command reference entries, 32 query operators/modifiers and 22 update
-operators/modifiers, 153 expressions and 48 aggregation stages, and explicitly
-marks incomplete support.
-Command options and operator inventories still need a full audit.
+The [specification roadmap](../../docs/architecture/mongodb-8-roadmap.md)
+defines the milestones. The [8.0 interface contract](../../spec/mongodb/8.0/README.md)
+tracks source evidence and conformance. Implementation notes below and the
+[historical inventory](../../tests/mongodb/compatibility.json) describe
+earlier engineering work. They do not establish compatibility.
 
 `$unionWith` can append a collection, a view, or a pipeline starting with
 `$documents`. The branch streams through the same cursor as the original
@@ -283,217 +277,22 @@ writes, indexes, expression values, spills and restart. Generic Serde conversion
 rejects raw names and values explicitly. Remaining representation and operator
 audits are tracked below.
 
-## Run the tests
+## Check the interface contract
 
-Initialize the Rust workspace's Lion dependency in a fresh worktree:
-
-```sh
-git submodule update --init src/srpc/third-party/lion
-```
-
-Use the repository's build image with Rust 1.97.1, system RocksDB, Python 3.12,
-and pip. Tests run inside the container, as required by `CLAUDE.md`:
+Use the repository build image with Python 3.12. Rust builds also need the
+Lion submodule. Initialize it in a new worktree with
+`git submodule update --init src/srpc/third-party/lion`.
 
 ```sh
-# While editing: select a test module or test name.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
-
-# Capture cursor and single-reply commands on MongoDB and replay them in memory.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh capture window fill densify validate_metadata
-
-# Record a new reference suite while the Rust implementation is in progress.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh record cluster_parameters
-
-# Repeat a captured trace without starting a database server.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mongodb-captures/window.hex
-
-# Replay checked-in traces by suite name using the in-memory backend.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay tailable map_reduce js_accumulator
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay --all
-
-# Compare selected driver suites against the pinned MongoDB and Mako servers.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
-
-# Exchange GridFS streams and check legacy checksums and command discovery.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare gridfs_cases filemd5_cases node_discovery
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare node_all
-
-# At a checkpoint: native tests, formatting, Clippy, and build.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
-
-# With drivers provisioned: small PyMongo/Node and durable-reopen checks.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh smoke
-
-# Exercise role checks, isolation, TLS, certificate rotation and durable restart.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh security
-
-# Stage the changes to test first. Keep editing during the checkpoint.
-scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh checkpoint tailable_cases tailable_runtime node_tailable
-
-# At a compatibility milestone: include live differential and driver suites.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh full
+scripts/mongodb_container.sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources
 ```
 
-The no-argument wrapper still runs the full suite. Focused mode rejects filters
-that match no tests. Captured reference fixtures execute the real command code
-in process. They need neither a Mako cluster nor a running MongoDB reference
-server. Real-storage variants still exercise local STO/RocksDB.
-Reuse the same target directory to avoid rebuilding dependencies.
-
-If the main Cargo directory is on network storage, set
-`MAKO_MONGODB_FAST_TARGET_DIR` to a separate writable directory on local
-storage. For example, run the following from the checkout.
-
-```sh
-MAKO_MONGODB_FAST_TARGET_DIR="$HOME/.cache/mako-mongodb-fast" \
-  scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused window_statistics_reference
-```
-
-The first run builds a separate incremental library test cache. Subsequent
-`focused`, `replay` and `capture` invocations using this setting can reuse it.
-These builds omit debug symbols and retain debug assertions. The primary
-target still holds captured traces, drivers and the reference server.
-`native`, `compare`, `smoke`, `security` and `full` use the regular Cargo settings.
-
-Use `--staged` on the wrapper to run against a read-only copy of the Git
-index, including its recorded Lion revision. Stage new tests and fixtures
-along with the code. The wrapper prints the tree ID and embeds it in the
-server build. Unstaged and untracked edits stay outside the snapshot.
-The snapshot is removed on exit. Staged builds, logs and results go under
-`staged/` in the corresponding target directory. Staged and ordinary runs
-share provisioned tools, PCRE2 and the capture directory. Avoid recording
-the same suite concurrently.
-
-With drivers and MongoDB provisioned, `checkpoint SUITE...` runs formatting,
-native tests, strict Clippy, a single server build, the named live suites,
-both driver smoke tests, security checks and the gap report. Run `full` for
-the complete live matrix.
-
-For pipeline, command and wire suites, `capture NAME...` calls `capture` from each
-`tests/mongodb/NAME_cases.py` twice on a disposable reference server.
-It checks the pinned server version and rejects empty or changing results.
-The in-memory executor compares ordered BSON, batch boundaries and errors.
-The files in `/mako-target/mongodb-captures` persist even when the Mako
-comparison fails. Capturing leaves the checked-in fixtures untouched.
-
-`record NAME...` performs the same two reference runs and stability checks
-without invoking Cargo. Use it to develop expected replies independently
-of a Rust build. A successful recording establishes the reference behavior
-only. Run `replay` on those files or use `capture` for the Mako comparison.
-
-Wire fixtures preserve the OP_MSG request bytes, reply flags, response ID
-and ordered BSON body. Capture and live comparison also send a second request
-to check connection reuse after each command. Use `capture deployment_wire`
-to record duplicate fields and other requests that a driver would rewrite.
-
-`replay FILE...` reads these traces at runtime. A bare suite name such as
-`window` resolves to `crates/mako-mongodb/tests/fixtures/window.hex`.
-The runner snapshots the selected files before building. `replay --all`
-selects the registered command and cursor traces. Up to four workers
-run independent traces in fresh stores. A command suite can opt into
-`capture_commands(..., independent_setups=True)` when every setup begins
-a self-contained sequence. Parallel replay can run these sequences on
-separate workers. Commands in a sequence always run in capture order.
-Use `env MAKO_MONGODB_REPLAY_JOBS=1` before `bash` inside the container
-for serial replay with one store for the entire trace. Native and
-ordinary Rust fixture tests also replay the whole trace in order.
-Set `MAKO_MONGODB_REPLAY_DIFFS=1` to print the first differing BSON
-field or array position for every mismatch. The comparison still checks
-the entire encoded reply, including field order and numeric types.
-The library tests also read large fixtures on demand. Edits to these
-files can reuse the compiled test binary.
-Use `focused window_reference` to check the committed window cases on both
-the in-memory and native backends.
-
-After provisioning with the full suite, `compare` starts both servers in
-temporary directories and runs only the named suites. Use `compare --help`
-for available names. The result in `$CARGO_TARGET_DIR/mongodb-compare/result.json`
-records the server binary hash, reference version and numbers of comparisons.
-
-For independent live suites, set `MAKO_MONGODB_COMPARE_JOBS` inside
-the container to run groups of up to four suites on disposable pairs
-of servers. The aggregate sort trial suite also splits by independent
-schema. Each group has isolated server data and separate logs under
-`mongodb-compare/group-N/`. The combined result requires a consistent
-reference version and Mako executable hash. The default of one keeps
-the original single server pair and suite order. Keep that setting when
-checking shared state or running large memory tests.
-
-```sh
-scripts/mongodb_container.sh env MAKO_MONGODB_COMPARE_JOBS=2 bash scripts/test_mongodb.sh compare explain_find explain_sort node_discovery node_explain_reads
-```
-
-For a full run, `MAKO_MONGODB_INTEGRATION_JOBS` independently controls
-the process count for the families in `integration.py`'s `INDEPENDENT`
-table. These suites also accept individual selection with `compare`.
-The serial default uses the original shared servers and suite order.
-With more workers, each group opens its own servers. The 60 regex
-allocation tests split into six disjoint sets of ten cases. Each group
-records counts and the tested binary's SHA-256 under
-`mongodb-results/independent/group-N/checks.json`. The runner checks
-all expected suite names and both server identities before producing
-the combined report. Tests that depend on setup order and lifecycle
-checks keep their existing execution paths. The shared Node drivers
-run on their own pair of servers. This lets the driver decode `getLog`
-strictly even when raw BSON tests leave non-UTF-8 field paths in
-MongoDB's in-memory log. Both server identities must match the
-Python comparisons.
-
-For a long staged run, set `MAKO_MONGODB_INTEGRATION_RESUME=1` on the
-initial run and on each retry. Completed groups can be reused when the
-Git tree, server binaries, Python runtime, PyMongo version, suite order
-and partition match. A failed group has no receipt. Other independent
-groups continue, and any failure prevents a combined passing report.
-Keep the default fresh run when validating reproducibility.
-
-```sh
-scripts/mongodb_container.sh --staged env MAKO_MONGODB_INTEGRATION_JOBS=4 bash scripts/test_mongodb.sh full
-```
-
-The storage adapter also has an in-memory test backend. `Store::in_memory()`
-runs the same command, query, update, and index implementation with versioned
-memory records. It is available to unit tests and to external test harnesses
-that enable the `test-memory` Cargo feature. The server always opens real
-STO/RocksDB storage.
-
-```sh
-# Transaction, scan, and snapshot contracts against both backends.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused backend_contract
-
-# Captured command fixtures using only the in-memory backend.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused in_memory_matches_reference
-
-# Replay aggregation cursor fixtures on both backends.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused aggregation_replay_tests
-```
-
-The memory backend enforces atomic writes, rollback, read-your-writes, point
-and range conflicts, ordered scans, and retained snapshots. It has no durable
-checkpoints or filesystem capacity; physical disk usage is zero. Keep restart,
-crash, replication, and physical storage tests on the real backend. Tests opt in
-explicitly, so existing storage tests continue to exercise STO/RocksDB.
-
-The wrapper accepts `MAKO_CONTAINER_ENGINE`, `MAKO_DOCKER_IMAGE`,
-`MAKO_MONGODB_TARGET_DIR`, and `MAKO_MONGODB_CARGO_HOME` overrides. For an existing
-Podman build image:
-
-```sh
-MAKO_CONTAINER_ENGINE=podman MAKO_DOCKER_IMAGE=localhost/mako-build:merge \
-  scripts/mongodb_container.sh
-```
-
-The wrapper builds the pinned PCRE2 10.40 source archive once in the target
-directory, with MongoDB's 200,000 match limit and 4,000 depth limit. CMake and
-a C compiler are required. The crate checks the PCRE2 version through
-`pkg-config`; use the wrapper for Cargo commands so they find the pinned build.
-The safe Rust `pcre2` wrapper handles compilation and matching. JIT is disabled.
-
-The full suite checks formatting, Rust tests, Clippy, and Python/Node driver scenarios
-against both Mako and MongoDB 8.0.38. Reference server and Node archives have
-pinned SHA-256 digests in `tests/mongodb/reference.json`. Python dependencies
-and Node dependencies are pinned separately. Downloads and generated data stay
-in the configured target directory. Integration logs and the result record are
-written below `mongodb-results` in that directory.
+The default check works offline without running a server. See the
+[contract guide](../../spec/mongodb/8.0/README.md) for source verification
+and independent target runs. A driver, server or recorded reply cannot
+supply an expected result.
 
 ## Run the development server
 
@@ -911,8 +710,6 @@ and exact syntax and stack diagnostics remain open.
   plan continues from its buffered results. Explaining the command leaves
   index access counters unchanged. Specialized indexes, views, broader plan competition,
   cache details and exact work counters still need testing.
-  Run `bash scripts/test_mongodb.sh compare explain_count_cases explain_distinct_cases explain_trials_cases node_explain_reads`
-  in the test container to compare these paths with MongoDB 8.0.
 - `explain` accepts a single `update` or `delete` statement and
   `findAndModify`. Execution simulates the requested change in memory
   and reports matches, modifications, deletes and upserts. It leaves
@@ -920,8 +717,6 @@ and exact syntax and stack diagnostics remain open.
   select an index in reverse order and compare two competing scans.
   Broader plan competition, views, specialized indexes, cache state
   and exact work counters still need testing.
-  Run `bash scripts/test_mongodb.sh compare explain_writes_cases explain_write_sorts_cases explain_write_options_cases write_selection_cases node_explain_writes`
-  in the test container to compare dry runs and actual writes.
 - `aggregate` can return a plan with `explain: true` or run inside
   `explain` at any of its three verbosity levels. Strict Stable API
   clients should use the outer command. Plans show eligible pipeline
@@ -932,8 +727,6 @@ and exact syntax and stack diagnostics remain open.
   index's access counter even for planning alone. Explaining `$out`
   or `$merge` does not publish any writes. Grouping, joins, special
   sources, views, resource statistics and failure cases remain partial.
-  Run `bash scripts/test_mongodb.sh compare explain_aggregate_cases explain_aggregate_sorts_cases explain_aggregate_stages_cases explain_aggregate_options_cases node_explain_aggregate`
-  inside the test container to exercise these paths.
 - Eligible `$group` stages in an aggregation plan use explain version 2.
   These plans show the input scan, projections and grouping steps.
   An indexed count can use `COUNT_SCAN`. Classic plans show accumulator
@@ -941,8 +734,6 @@ and exact syntax and stack diagnostics remain open.
   spill statistics. The local slot numbers, instructions and storage
   sizes can differ from MongoDB's. Further work includes more optimizer
   rules and exact resource accounting.
-  Run `bash scripts/test_mongodb.sh compare explain_groups_cases explain_group_stages_cases node_explain_aggregate`
-  in the test container to exercise this behavior.
 - For a scalar grouping key, a suitable index can return one entry per
   group. This applies to key-only groups and groups that use only
   `$first` or only `$last`. The index can have a fixed equality prefix.
@@ -950,8 +741,6 @@ and exact syntax and stack diagnostics remain open.
   `$groupByDistinctScan` projection. Several equality prefixes can
   require a merge of sorted index streams followed by ordinary grouping.
   Additional multikey, partial, sparse and collated plans need testing.
-  Run `bash scripts/test_mongodb.sh compare group_distinct_cases explain_group_distinct_cases node_explain_aggregate`
-  in the test container to check both execution and plans.
 - Plans for `find` and `aggregate` on a view show the expanded pipeline,
   source collection and effective collation. Two bounded indexes can
   compete with a record ID intersection, including a point scan on
@@ -963,8 +752,6 @@ and exact syntax and stack diagnostics remain open.
   Equality on a numeric `_id` can still use an ordinary index across
   collations. The optimized plan depends on the command and on the
   projection, sort and collection type.
-  Run `bash scripts/test_mongodb.sh compare explain_documents_cases explain_sources_cases explain_views_cases explain_aggregate_pairs_cases explain_point_collations_cases node_explain_aggregate`
-  to compare with MongoDB 8.0.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate
@@ -977,7 +764,6 @@ and exact syntax and stack diagnostics remain open.
   index statistics, validation, compaction and drop use the same
   durable collection. Stored WiredTiger option strings have no effect
   on Mako's storage engine. Concurrent catalog changes need further work.
-  Run `bash scripts/test_mongodb.sh compare timeseries_catalog_cases timeseries_changes_cases timeseries_diagnostics_cases node_timeseries`.
 - Time-series inserts use the physical transaction and index paths.
   Measurements can omit or reuse `_id`. A cursor streams legacy buckets
   and compressed BSON Columns across batches. Local tests cover
@@ -985,7 +771,6 @@ and exact syntax and stack diagnostics remain open.
   interoperability test exchanges buckets in both directions with
   MongoDB 8.0. Additional index patterns, bucket filtering, large
   measurement rollover and bucket eviction need more comparison.
-  Run `bash scripts/test_mongodb.sh compare timeseries_measurements_cases timeseries_unpack_cases timeseries_reads_cases timeseries_interop_cases node_timeseries`.
 - For time-series `find` and `aggregate`, `explain` shows the expanded bucket
   command, physical scan, residual unpack filter and execution counters.
   A metadata predicate can select whole buckets. A time predicate can
@@ -993,7 +778,6 @@ and exact syntax and stack diagnostics remain open.
   remembers extended dates across deletion and restart. Older catalogs
   without this flag use the conservative scan. These plan checks cover
   single-node reads, including overlapping intervals and index trials.
-  Run `bash scripts/test_mongodb.sh compare explain_timeseries_cases node_timeseries`.
 - Time-series secondary indexes translate metadata paths and ordered
   extrema to keys on physical buckets. Creation, listing, grouped
   failures, visibility, hints, partial filters, partial TTL and removal
@@ -1002,7 +786,6 @@ and exact syntax and stack diagnostics remain open.
   Unordered appends retain successful buckets when an indexed path
   contains an array. Additional geometry, filtering, planning and
   concurrent build behavior need comparison.
-  Run `bash scripts/test_mongodb.sh compare timeseries_indexes_cases timeseries_index_changes_cases timeseries_index_builds_cases timeseries_partial_indexes_cases node_timeseries`.
 - Time-series updates accept multi-document modifiers on metadata.
   Counts refer to the measurements in each affected bucket. Deletes can
   remove a bucket or rebuild it with surviving rows. A single removal
@@ -1011,7 +794,6 @@ and exact syntax and stack diagnostics remain open.
   bucket and verifies the remaining rows and indexes after restart.
   Mixed bulk writes include cursor continuations. More projection
   and concurrent catalog cases need comparison.
-  Run `bash scripts/test_mongodb.sh compare timeseries_updates_cases timeseries_deletes_cases timeseries_bulk_cases node_timeseries`.
 - A time-series `2dsphere` index on a measurement stores an S2 covering
   per bucket. `$geoWithin` and `$geoIntersects` select candidates before
   checking individual points. `$geoNear` on a measurement computes
@@ -1021,7 +803,6 @@ and exact syntax and stack diagnostics remain open.
   Counts without event filters sum the version 2 and 3 bucket counts
   and use the time column for version 1. More combinations of indexes,
   regions, multikey filters, count expressions and explain need testing.
-  Run `bash scripts/test_mongodb.sh compare timeseries_geo_indexes_cases timeseries_geo_near_cases timeseries_geo_reads_cases timeseries_counts_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.
@@ -1746,7 +1527,6 @@ measurements. Bucket activity is local to the running server and resets on
 restart or collection replacement. Only committed batches publish the
 insertion, update, rollover and reopening counters. More mixed batches,
 cache pressure and concurrent writes need comparison.
-Run `bash scripts/test_mongodb.sh compare timeseries_stats_cases node_timeseries`.
 
 `dataSize` and `datasize` accept a full target namespace, independently of the
 command database. They report stored BSON byte counts and object counts over

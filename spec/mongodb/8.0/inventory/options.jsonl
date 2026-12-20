@@ -1,0 +1,22 @@
+{"parser": "insert_one", "line": 18, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "bypassDocumentValidation"]}
+{"parser": "insert_many", "line": 125, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "ordered", "bypassDocumentValidation"]}
+{"parser": "delete_one", "line": 242, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "collation", "hint", "let"]}
+{"parser": "delete_many", "line": 372, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "collation", "hint", "let"]}
+{"parser": "update_one", "line": 502, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "bypassDocumentValidation", "collation", "hint", "upsert", "let", "arrayFilters", "sort"]}
+{"parser": "update_many", "line": 674, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "bypassDocumentValidation", "collation", "hint", "upsert", "let", "arrayFilters"]}
+{"parser": "replace_one", "line": 835, "recognizedKeys": ["writeConcern", "sessionId", "validate", "comment", "bypassDocumentValidation", "collation", "hint", "upsert", "let", "sort"]}
+{"parser": "bulk", "line": 996, "recognizedKeys": ["writeConcern", "ordered", "sessionId", "let", "comment"]}
+{"parser": "bulk_insert", "line": 1099, "recognizedKeys": ["validate"]}
+{"parser": "bulk_update_one", "line": 1154, "recognizedKeys": ["validate", "collation", "hint", "upsert", "multi", "sort", "arrayFilters"]}
+{"parser": "bulk_update_many", "line": 1273, "recognizedKeys": ["validate", "collation", "hint", "upsert", "multi", "arrayFilters"]}
+{"parser": "bulk_replace_one", "line": 1381, "recognizedKeys": ["validate", "collation", "hint", "upsert", "multi", "sort"]}
+{"parser": "bulk_remove_one", "line": 1489, "recognizedKeys": ["collation", "hint", "limit"]}
+{"parser": "bulk_remove_many", "line": 1566, "recognizedKeys": ["collation", "hint", "limit"]}
+{"parser": "change_stream", "line": 1643, "recognizedKeys": ["batchSize", "resumeAfter", "startAfter", "startAtOperationTime", "maxAwaitTimeMS", "fullDocument", "fullDocumentBeforeChange", "showExpandedEvents", "comment"]}
+{"parser": "create_index", "line": 1786, "recognizedKeys": ["writeConcern", "sessionId"]}
+{"parser": "read_write", "line": 1862, "recognizedKeys": ["readConcern", "writeConcern", "sessionId", "collation", "serverId"]}
+{"parser": "gridfs_bucket", "line": 1970, "recognizedKeys": ["bucketName", "chunkSizeBytes", "writeConcern", "readConcern"]}
+{"parser": "gridfs_bucket_upload", "line": 2067, "recognizedKeys": ["chunkSizeBytes", "metadata"]}
+{"parser": "aggregate", "line": 2138, "recognizedKeys": ["readConcern", "writeConcern", "sessionId", "bypassDocumentValidation", "collation", "serverId", "batchSize", "let", "comment", "hint"]}
+{"parser": "find_and_modify_appended", "line": 2302, "recognizedKeys": ["writeConcern", "sessionId", "hint", "let", "comment"]}
+{"parser": "count_document", "line": 2411, "recognizedKeys": ["readConcern", "sessionId", "collation", "serverId", "skip", "limit", "comment", "hint"]}

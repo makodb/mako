@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh ]]; then
+  case "${3:-check}" in
+    native|run) ;;
+    *) exec "$@" ;;
+  esac
+fi
 python3 tests/mongodb/native.py
 python3 tests/mongodb/icu_native.py
 native="$CARGO_TARGET_DIR/mongo-native"

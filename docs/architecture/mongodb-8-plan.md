@@ -1,5 +1,9 @@
 # MongoDB 8.0 compatibility plan
 
+> Historical implementation log through checkpoint `f053e95be`. Use the
+> [specification roadmap](mongodb-8-roadmap.md) for all new work. The
+> comparison and recording procedures below have been retired.
+
 ## Goal and completion criteria
 
 Implement MongoDB 8.0 client API compatibility over Mako. This is an active

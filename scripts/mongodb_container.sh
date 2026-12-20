@@ -17,17 +17,17 @@ if [ "${1:-}" = --staged ]; then
   snapshot=$(mktemp -d "${TMPDIR:-/tmp}/mako-mongodb.XXXXXXXX")
   trap 'rm -rf -- "$snapshot"' EXIT
   printf 'Testing staged tree %s\n' "$tree"
-  git -C "$checkout" archive "$tree" -- crates scripts tests/mongodb third-party \
+  git -C "$checkout" archive "$tree" -- crates scripts spec/mongodb tests/mongodb third-party \
     src/cluster src/deptran/raft src/srpc | tar -xf - -C "$snapshot"
   lion=src/srpc/third-party/lion
   revision=$(git -C "$checkout" rev-parse "$tree:$lion")
   git -C "$checkout/$lion" archive "$revision" | tar -xf - -C "$snapshot/$lion"
   # Keep the binary and Cargo fingerprints separate from ongoing edits.
-  # Provisioned tools, PCRE2 and recorded traces retain their container paths.
+  # Share toolchains and verified inputs. Keep the staged build isolated.
   mkdir -p "$target/staged"
   mounts+=(-v "$snapshot:$checkout:ro" -v "$target/staged:/mako-target"
            -e PYTHONDONTWRITEBYTECODE=1 -e "MAKO_MONGODB_SOURCE_REVISION=tree-$tree")
-  for shared in mongo-tools mongo-native mongodb-captures; do
+  for shared in mongo-tools mongo-native mongodb-spec; do
     mkdir -p "$target/$shared"
     mounts+=(-v "$target/$shared:/mako-target/$shared")
   done

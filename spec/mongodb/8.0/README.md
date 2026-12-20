@@ -1,0 +1,74 @@
+# MongoDB 8.0 interface contract
+
+This directory is the boundary between published MongoDB behavior and
+the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
+for milestones, scope and the rule for handling disagreements.
+
+## Evidence
+
+[`origins.json`](origins.json) pins three upstream revisions. Follow the
+source path and line number in an inventory record at the corresponding
+revision to review it.
+
+- The [manual source](https://github.com/mongodb/docs/tree/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source)
+  supplies server behavior. The [command index](https://www.mongodb.com/docs/v8.0/reference/command/)
+  includes two external tables. The extractor reads both and joins the
+  index to every page in `reference/command/`. This retains `getMore` even
+  though it lacks an index row. `getLastError`, `shardConnPoolStats` and
+  `unsetSharding` have removal notices. Historical pages remain visible.
+- The [driver specifications](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source)
+  define driver protocols. The [8.0 wire version](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/wireversion-featurelist/wireversion-featurelist.md)
+  must agree with `WIRE_VERSION_8_0` in
+  [libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-private.h#L76).
+  The contract targets 8.0 with wire version 25. Stable API v1 is a
+  separate, optional request setting.
+- [C driver 2.6.1](https://github.com/mongodb/mongo-c-driver/releases/tag/2.6.1)
+  supplies the public headers, generated option parsers, client logic and
+  upstream unified test definitions. Features for newer server versions and
+  other deployment profiles require explicit gating. Client return values
+  and command replies have different obligations.
+
+[`sources.sha256`](sources.sha256) locks documentation bytes. The release
+archive has its own digest in `origins.json`. [`inventory.sha256`](inventory.sha256)
+covers the locks and generated files. Regeneration reads only these sources.
+No server, recorded response, Mako code or legacy compatibility inventory
+is a source.
+
+## Inventory format
+
+Each [inventory](inventory/) file contains one JSON object per line.
+
+| File | Extracted evidence | Limits |
+| --- | --- | --- |
+| `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
+| `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. A null cell needs review. Includes and prose may describe more fields. |
+| `operators` | Page, directive kind, symbol and line | A page may declare multiple roles or none |
+| `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
+| `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
+| `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
+
+Names, fields and test counts measure extraction only. Every unmodeled item
+stays open. Field names need context, types, constraints and failure behavior
+before a rule can use them.
+
+## Reproduction
+
+From the repository root, use the existing build image. The default check
+uses the Python standard library and requires neither network access nor a
+server. `sources` verifies downloaded files before use and compares a fresh
+extraction to the checked-in inventory. The cache is inside
+`$CARGO_TARGET_DIR/mongodb-spec`. Only the explicit `--write-inventory`
+flag replaces generated metadata. Review any new source pins and resulting
+changes before committing. No command generates expected outcomes from a run.
+
+```sh
+scripts/mongodb_container.sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
+```
+
+For Rust formatting, Clippy and the production server build use `native`.
+The [tools](../../../tests/mongodb/contract/) keep the source extractor,
+model checks and target adapters separate.

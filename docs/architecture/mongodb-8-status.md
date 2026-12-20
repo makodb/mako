@@ -1,5 +1,10 @@
 # MongoDB 8.0 progress on 2026-12-20
 
+> Historical handoff. Commits `9e4427641`, `b0ec59f41` and `f053e95be`
+> preserved the open changes on `origin/feature/mongodb-8`. Continue under
+> the [specification roadmap](mongodb-8-roadmap.md). Prior test results
+> describe this checkpoint only.
+
 The goal is paused at the user's request. Work is in the isolated
 `mako-mongodb-8` worktree on `feature/mongodb-8`. The branch has 369
 commits since `c4c84df1e`, with `2021075ce` at its tip. There are staged

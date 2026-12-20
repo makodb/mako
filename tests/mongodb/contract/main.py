@@ -1,0 +1,44 @@
+"""Single entry point for MongoDB interface specification maintenance."""
+
+import argparse
+import json
+import sys
+import unittest
+
+import sources
+
+
+def check():
+    tests = unittest.defaultTestLoader.discover(str(sources.HOME))
+    if tests.countTestCases() == 0 or not unittest.TextTestRunner().run(tests).wasSuccessful():
+        raise SystemExit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
+    actions = parser.add_subparsers(dest="action")
+    actions.add_parser("check", help="check the specification offline (default)")
+    actions.add_parser("coverage", help="report the source inventory and open work")
+    fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
+    fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
+    fetch.add_argument("--write-inventory", action="store_true",
+                       help="refresh extracted metadata from locked sources only")
+    driver = actions.add_parser("driver", help="build the official C driver only")
+    driver.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    if args.action == "sources":
+        sources.inventory(args.offline, args.write_inventory)
+    elif args.action == "coverage":
+        print(json.dumps({"inventory": sources.summary()}, indent=2))
+    elif args.action == "driver":
+        import build_driver
+        build_driver.build(args.offline)
+    else:
+        check()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        sys.exit(str(error))

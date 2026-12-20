@@ -1,0 +1,259 @@
+"""Reproduce the interface inventory from immutable documentation and C sources."""
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+HOME = Path(__file__).resolve().parent
+SPEC = HOME.parents[2] / "spec/mongodb/8.0"
+ORIGINS = json.loads((SPEC / "origins.json").read_text())
+C_DRIVER = ORIGINS["libmongoc"]
+MONGOC = "src/libmongoc/src/mongoc"
+CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def manifest():
+    files = {}
+    for row in (SPEC / "sources.sha256").read_text().splitlines():
+        checksum, path = row.split("  ")
+        if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
+                or not re.fullmatch(r"(manual|drivers)/[\w._/-]+", path)
+                or ".." in Path(path).parts):
+            raise ValueError(f"bad source lock entry {row!r}")
+        files[path] = checksum
+    return files
+
+
+def obtain(path, url, sha, offline=False):
+    """Cache only verified bytes. Concurrent invocations share no temporary files."""
+    if path.is_file() and digest(path.read_bytes()) == sha:
+        return path
+    if offline:
+        raise ValueError(f"missing or corrupt source {path}")
+    path.parent.mkdir(exist_ok=True, parents=True)
+    for retry in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=45) as response:
+                data = response.read()
+            break
+        except OSError:
+            if retry == 2:
+                raise
+            time.sleep(2 ** retry)
+    if digest(data) != sha:
+        raise ValueError(f"SHA-256 mismatch for {url}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(data)
+    Path(temp.name).replace(path)
+    return path
+
+
+def fetch(item, offline):
+    name, sha = item
+    group, path = name.split("/", 1)
+    source = ORIGINS[group]
+    url = "https://raw.githubusercontent.com/{repository}/{revision}/{root}/".format(**source)
+    return obtain(CACHE / "source" / name, url + path, sha, offline).read_text()
+
+
+def driver_source(tmp, offline=False):
+    archive = obtain(CACHE / "source" / f"driver-{C_DRIVER['version']}.tar.gz",
+                     C_DRIVER["url"], C_DRIVER["sha256"], offline)
+    with tarfile.open(archive) as tar:
+        tar.extractall(tmp, filter="data")
+    return Path(tmp) / f"mongo-c-driver-{C_DRIVER['version']}"
+
+
+def lines_with_numbers(text, pattern):
+    for number, line in enumerate(text.splitlines(), 1):
+        match = re.match(pattern, line)
+        if match:
+            yield number, match
+
+
+def command_index(docs):
+    categories = {}
+    page = docs["manual/reference/command.txt"]
+    for include in ("table-sessions-commands", "atlas-search-commands/atlas-search-command-table"):
+        path = f"includes/{include}.rst"
+        page = page.replace(f".. include:: /{path}", docs["manual/" + path])
+    lines = page.splitlines()
+    category = None
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"(?:~+|-+)", line):
+            category = lines[index - 1].strip()
+        match = re.match(r"\s*\* - :dbcommand:\x60(\w+)\x60", line)
+        if match:
+            name = match[1]
+            if name in categories or not category:
+                raise ValueError(f"ambiguous command category for {name}")
+            categories[name] = category
+    return categories
+
+
+def field_tables(page):
+    """Keep table boundaries and source positions. Request vs result needs review."""
+    lines = page.splitlines()
+    tables = []
+    for i, line in enumerate(lines):
+        header = re.fullmatch(r"(\s*)\* - (?:Fields?|Parameter|Argument)\s*", line, re.I)
+        if not header:
+            continue
+        indent = header[1]
+        rows = {}
+        for j in range(i + 1, len(lines)):
+            line = lines[j]
+            if line.strip() and not line.startswith(indent):
+                break
+            if not line.startswith(indent + "* - "):
+                continue
+            cell = line.strip()[4:].strip()
+            if cell.startswith(".. _"):
+                cell = next((s.strip() for s in lines[j+1:j+5] if s.strip()), "")
+            cell = re.sub(r"^:[\w-]+:", "", cell.lstrip("| ")).strip('\x60" ')
+            token = re.fullmatch(r"([\w.$-]+)(?: <[^>]+>)?", cell)
+            rows[str(j + 1)] = token[1] if token else None
+        tables.append({"line": i + 1, "rows": rows})
+    return tables
+
+
+def command_rows(docs):
+    index = command_index(docs)
+    for path, page in sorted(docs.items()):
+        if not path.startswith("manual/reference/command/"):
+            continue
+        [(line, match)] = lines_with_numbers(page, r"\.\. dbcommand:: (\w+)\s*$")
+        name = match[1]
+        if name != Path(path).stem:
+            raise ValueError(f"command page mismatch in {path}")
+        category = index.pop(name, None)
+        removal = re.search(r"^\s*\*?Removed in MongoDB (\d+\.\d+)\.", page[:1800], re.M)
+        yield {"command": name, "line": line, "index": category,
+               "removed": removal[1] if removal else None, "tables": field_tables(page)}
+    if index:
+        raise ValueError(f"missing command pages {sorted(index)}")
+
+
+def operator_rows(docs):
+    for path, page in sorted(docs.items()):
+        if not path.startswith("manual/reference/operator/"):
+            continue
+        forms = lines_with_numbers(
+            page, r"\s*\.\. (expression|pipeline|query|group|projection|update):: (\$\S*)\s*$")
+        yield {"page": path.split("/operator/")[1],
+               "declarations": [[match[1], match[2], line] for line, match in forms]}
+
+
+def client_rows(root):
+    directory = root / MONGOC
+    headers = re.findall(r"^#include <mongoc/([\w-]+\.h)>", (directory / "mongoc.h").read_text(), re.M)
+    for name in sorted(set(headers)):
+        header = directory / name
+        if not header.is_file() and header.with_suffix(".h.in").is_file():
+            header = header.with_suffix(".h.in")
+        text = header.read_text()
+        exports = re.finditer(r"^MONGOC_EXPORT\([^)]*\)\s+(mongoc_\w+)\s*\(", text, re.M)
+        symbols = {m[1]: text.count("\n", 0, m.start(1)) + 1 for m in exports}
+        yield {"header": header.name, "exports": symbols}
+
+
+def option_rows(root):
+    text = (root / MONGOC / "mongoc-opts.c").read_text()
+    for match in re.finditer(r"^_mongoc_(\w+)_opts_parse\s*\(.*?^}", text, re.M | re.S):
+        options = re.findall(r'bson_iter_key \(&iter\), "(\w+)"', match[0])
+        yield {"parser": match[1], "line": text.count("\n", 0, match.start()) + 1,
+               "recognizedKeys": options}
+
+
+def case_rows(root):
+    tests = root / "src/libmongoc/tests/json"
+    for path in sorted(tests.rglob("*.json")):
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict) or "schemaVersion" not in data or "tests" not in data:
+            continue
+        operations = sorted({op["name"] for case in data["tests"] for op in case["operations"]})
+        yield {"suite": path.relative_to(tests).as_posix(), "schema": data["schemaVersion"],
+               "tests": len(data["tests"]), "operations": operations}
+
+
+def inventory(offline, write):
+    files = manifest()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        docs = dict(zip(files, pool.map(lambda pair: fetch(pair, offline), files.items()), strict=True))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = driver_source(tmp, offline)
+        header = (root / MONGOC / "mongoc-client-private.h").read_text()
+        wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
+        table = docs["drivers/wireversion-featurelist/wireversion-featurelist.md"]
+        if not re.search(rf"^\|\s*8\.0\s*\|\s*{wire}\s*\|", table, re.M):
+            raise ValueError("wire version sources disagree")
+        entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
+                   "commands": command_rows(docs), "operators": operator_rows(docs),
+                   "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root)}
+        output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
+                  for key, records in entries.items()}
+        for key, data in output.items():
+            path = SPEC / "inventory" / f"{key}.jsonl"
+            if write:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(data)
+            elif not path.is_file() or path.read_text() != data:
+                raise ValueError(f"regeneration differs for {path.name}")
+            print(f"{key} {len(data.splitlines())}")
+        verify_inventory(write)
+        print(f"verified {len(files)} documents and libmongoc {C_DRIVER['version']}")
+
+
+def verify_inventory(write=False):
+    paths = [SPEC / "origins.json", SPEC / "sources.sha256", *sorted((SPEC / "inventory").glob("*.jsonl"))]
+    data = "".join(f"{digest(p.read_bytes())}  {p.relative_to(SPEC)}\n" for p in paths)
+    lock = SPEC / "inventory.sha256"
+    if write:
+        lock.write_text(data)
+    elif lock.read_text() != data:
+        raise ValueError("inventory or upstream pins changed, review and regenerate from sources")
+
+
+def rows(kind):
+    return [json.loads(row) for row in (SPEC / "inventory" / f"{kind}.jsonl").read_text().splitlines()]
+
+
+def summary():
+    verify_inventory()
+    files = manifest()
+    commands = rows("commands")
+    operators = rows("operators")
+    suites = rows("suites")
+    fields = [key for c in commands for t in c["tables"] for key in t["rows"].values()]
+    for entry in commands:
+        if f"manual/reference/command/{entry['command']}.txt" not in files:
+            raise ValueError(f"missing manual source for {entry['command']}")
+    for entry in operators:
+        if f"manual/reference/operator/{entry['page']}" not in files:
+            raise ValueError(f"missing operator source for {entry['page']}")
+    return {
+        "lockedDocuments": len(files),
+        "commandPages": len(commands),
+        "indexNames": sum(bool(c["index"]) for c in commands),
+        "removed": [c["command"] for c in commands if c["removed"]],
+        "fieldTableRows": len(fields),
+        "unclassifiedCells": fields.count(None),
+        "operatorPages": len(operators),
+        "operatorDeclarations": sum(len(op["declarations"]) for op in operators),
+        "publicFunctions": sum(len(h["exports"]) for h in rows("client")),
+        "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
+        "unifiedSuites": len(suites),
+        "upstreamCases": sum(s["tests"] for s in suites),
+    }
