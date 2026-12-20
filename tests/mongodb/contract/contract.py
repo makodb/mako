@@ -50,7 +50,7 @@ def handles(pattern, *, allow_agreement=False):
         if list(handles(pattern.members)):
             raise ValueError("catalog page entries must be ground")
     elif isinstance(pattern, Elements):
-        terms = list(handles(pattern.member))
+        terms = list(handles((pattern.member, pattern.first)))
         if type(pattern.minimum) is not int or pattern.minimum < 0 or any(type(t) is Bind for t in terms):
             raise ValueError("invalid variable-length array")
         yield from terms

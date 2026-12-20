@@ -215,7 +215,8 @@ open reviews for [Stable API](progress.md#4-sessions-and-deployments),
 For a direct source conflict with no documented alternative, a
 `mandatoryReview` keeps the original rule in the required set. Its
 failure returns 1. A run that passes the rule still returns 3 while
-the conflict is open. See [capped collections](progress.md#capped-collections).
+the conflict is open. See [capped collections](progress.md#capped-collections)
+and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.
 

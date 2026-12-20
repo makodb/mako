@@ -1041,8 +1041,24 @@ categories, including when using Stable API v1. It leaves plan choices,
 exact stage names, elapsed time, hash values and internal fields open.
 For the [C driver example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_find_with_opts.rst#L163-L176),
 invoke `mongoc_collection_command_simple` and verify that the collection's
-read concern is absent on the wire. Aggregation explanations, sharded
-plans, plan cache effects and write-specific stage counters remain open.
+read concern is absent on the wire.
+
+An [aggregation explanation](https://www.mongodb.com/docs/v8.0/reference/explain-results/#aggregation-explain-output)
+can have two shapes. A fully optimized pipeline has a top-level query
+planner with `optimizedPipeline: true` and no stages array. For the
+selected ordinary collection pipelines, the other shape has a nonempty
+array starting with a `$cursor` stage. Check planner and statistics
+inside that stage. The leading match and scalar unwind in these cases
+preserve the filtered cardinality. The boolean `aggregate.explain`
+option allows omission of the cursor request. Explicit false returns
+rows in the ordinary profile. Under strict v1 the field itself is banned.
+
+For a terminal [`$out`](https://www.mongodb.com/docs/v8.0/reference/command/explain/#restrictions)
+permit planning and reject both execution modes, including the command
+default. The rejection is mandatory [under review](progress.md#pipeline-explanations).
+Check the absence of the destination and reread the source after each
+explanation. Exact error details, sharded plans, plan cache effects,
+general pipeline cardinalities and write-specific counters remain open.
 
 ## Runtime server parameters
 

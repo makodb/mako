@@ -515,6 +515,26 @@ each passed nine explain histories with 85 steps. The contract now has
 372 mandatory rules, 49 partial commands, 36 partial C entry points
 and 108 witnessed option paths.
 
+### Pipeline explanations
+
+At `df4e66dcd25fff61` all 257 offline checks passed. Re-extraction
+verified 682 documents and libmongoc. Every extracted aggregate option
+now has a request witness. Execution modes, output restrictions,
+ordering, deployment profiles and other combinations still need review.
+
+**Open mandatory review for `explain.output`.** Both the
+[8.0 command restrictions](https://www.mongodb.com/docs/v8.0/reference/command/explain/#restrictions)
+and the [method restrictions](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.explain/#restrictions)
+prohibit execution statistics when the pipeline includes `$out`. The
+[pinned text](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/extracts-4.2-changes.yaml#L236-L249)
+explicitly distinguishes planning. The independent MongoDB 8.0.38
+check passed 12 of 15 histories and 112 of 121 steps. The rejection
+failed in executionStats, allPlansExecution and the command default.
+Retain the documented restriction as the implementation requirement
+and keep independent validation open. The error code is unspecified.
+The initial memory and durable runs each failed the three rejection
+obligations. Separate histories keep each mode independently observable.
+
 ### Metadata validation
 
 **Open source review for `metadata.sparse`.** The

@@ -6,7 +6,7 @@ from dataclasses import replace
 from .client import Client
 from .histories import read_all, seed
 from .model import Model
-from .stable import STRICT
+from .stable import STRICT, error
 from .terms import Contains, Elements, IfPresent, Kind, Number, OneOf, Step, fail, ok, require
 
 MODES = ("queryPlanner", "executionStats", "allPlansExecution", None)
@@ -102,6 +102,7 @@ def writes(collection):
 
 
 def histories():
+    yield from aggregate_histories()
     m = seeded("read")
     for mode in MODES:
         for inner in ({"find": "items", "filter": {"v": 30}},
@@ -139,6 +140,7 @@ def histories():
 
 
 def clients():
+    yield from aggregate_clients()
     c = Client("explain")
     c.insert(seed(), many=True)
     m = Model("driver_explain", c.collection)
@@ -149,6 +151,101 @@ def clients():
         command.pop("$db")
         c.call("command_simple", {"command": command, "collectionReadConcern": "majority"},
                ("client.explain",), [command], absent=("readConcern", "writeConcern", "$readPreference"),
+               reply=step.expect)
+    c.find({}, sort={"_id": 1})
+    yield c.finish()
+
+
+def pipeline_reply(namespace, mode, returned):
+    """The optimizer chooses how much work belongs in the query plan."""
+    direct, staged = [], []
+    # The boolean aggregate option does not select an explicit verbosity.
+    if mode == "inline":
+        options = (ok(queryPlanner=planner(namespace, Elements(Kind.DOCUMENT))),)
+    else:
+        plan = reply(namespace, mode, returned)
+        options = plan.choices if type(plan) is OneOf else (plan,)
+    for plan in options:
+        fields = dict(plan.fields)
+        del fields["ok"]
+        base = fields["queryPlanner"]
+        nested = Contains(fields, (*plan.absent, "stages", "cursor"))
+        cursor_stage = Contains({"$cursor": nested})
+        staged.append(Contains({"ok": Number(1), "stages": Elements(Kind.DOCUMENT, 1, first=cursor_stage)},
+                               ("queryPlanner", "cursor", "executionStats", "writeErrors", "writeConcernError")))
+        fields = {**fields, "queryPlanner": Contains({**base.fields, "optimizedPipeline": True})}
+        direct.append(Contains({"ok": Number(1), **fields}, (*plan.absent, "stages", "cursor")))
+    return OneOf(tuple(direct + staged))
+
+
+def aggregate_step(model, mode, *, unwind=False, output=False):
+    require(mode in (*MODES, "inline"), "known aggregation explanation")
+    require(not model.state.live and model.state.data, "seeded collection")
+    stages = [{"$match": {"v": {"$gte": 30}}}]
+    if unwind:
+        # The unwind leaves this scalar-only input's cardinality unchanged.
+        require(all(type(row.get("v")) is int for row in model.state.data.values()), "scalar unwind")
+        stages.append({"$unwind": "$v"})
+    inner = {"aggregate": model.collection, "pipeline": stages, "cursor": {}}
+    trial = deepcopy(model)
+    require(trial.issue(inner) is None, "single-batch pipeline")
+    rows = trial.steps[-1].expect.fields["cursor"].fields["firstBatch"]
+    size = len(rows) if type(rows) is list else len(rows.members)
+    if output:
+        require(model.collection != "sink" and mode != "inline", "isolated output")
+        stages.append({"$out": "sink"})
+    if mode == "inline":
+        inner.pop("cursor")
+        request = {**inner, "explain": True}
+        rules = ["aggregate.explain"]
+    else:
+        request = {"explain": inner}
+        if mode is not None:
+            request["verbosity"] = mode
+        rules = ["explain.aggregate"]
+        if output:
+            rules.append("explain.output")
+            if mode != "queryPlanner":
+                return Step((*WIRE, "explain.output"), {**request, "$db": model.database}, fail())
+    result = pipeline_reply(model.database + "." + model.collection, mode, Number(size, True))
+    return Step((*WIRE, *rules), {**request, "$db": model.database}, result)
+
+
+def aggregate_histories():
+    m = seeded("pipeline")
+    for unwind in (False, True):
+        for mode in ("inline", *MODES):
+            m.steps.append(aggregate_step(m, mode, unwind=unwind))
+    query = {"aggregate": m.collection, "pipeline": [{"$sort": {"_id": 1}}], "cursor": {}}
+    m.issue(query)
+    plain = m.steps.pop()
+    m.steps.append(replace(plain, request={**plain.request, "explain": False},
+                           rules=(*plain.rules, "aggregate.normal")))
+    for enabled in (True, False):
+        request = {**query, "explain": enabled, **STRICT, "$db": m.database}
+        m.steps.append(Step((*WIRE, "aggregate.strict_explain"), request, error("api.strict")))
+    read_all(m)
+    yield m.finish()
+
+    for mode in MODES:
+        m = seeded("pipeline_output_" + (mode or "default"))
+        m.steps.append(aggregate_step(m, mode, output=True))
+        m.issue({"listCollections": 1, "nameOnly": True, "filter": {"name": "sink"}})
+        read_all(m)
+        yield m.finish()
+
+
+def aggregate_clients():
+    c = Client("explain_pipeline")
+    c.insert(seed(), many=True)
+    m = Model("driver_pipeline", c.collection)
+    m.state.data = deepcopy(c.data)
+    for mode in ("inline", "queryPlanner", "executionStats"):
+        step = aggregate_step(m, mode)
+        command = dict(step.request)
+        command.pop("$db")
+        c.call("command_simple", {"command": command, "collectionReadConcern": "majority"},
+               ("client.explain_aggregate",), [command], absent=("readConcern", "writeConcern", "$readPreference"),
                reply=step.expect)
     c.find({}, sort={"_id": 1})
     yield c.finish()

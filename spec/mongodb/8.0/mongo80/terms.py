@@ -195,6 +195,7 @@ class Elements:
     """Variable-length array. Elements cannot introduce handles."""
     member: Any
     minimum: int = 0
+    first: Any = None
 
 
 @dataclass(frozen=True)
@@ -356,10 +357,12 @@ def _match(pattern, value, env, path):
             _match(expected, value[key], env, f"{path}.{key}")
         return
     elif type(pattern) is Elements:
-        if type(value) is list and len(value) >= pattern.minimum:
+        if type(value) is list and len(value) >= pattern.minimum and (pattern.first is None or value):
             for i, item in enumerate(value):
                 trial = dict(env)
                 _match(pattern.member, item, trial, f"{path}[{i}]")
+                if i == 0 and pattern.first is not None:
+                    _match(pattern.first, item, trial, f"{path}[0]")
                 if trial != env:
                     raise Violation(f"{path} cannot bind values in a variable-length array")
             return
