@@ -154,6 +154,21 @@ outside write. All 90 offline checks passed. Source validation passed
 the setup and 31 history steps. At introduction, `txn.disjoint` failed
 at step 12 on memory. That commit encountered a spurious conflict.
 
+Mako now claims each written primary key for its pending transaction
+(`4e43aeef7`). Independently, the record allocator reserves distinct
+generations and publishes the maximum committed sequence. The two fixes
+resolve the competing insert and unrelated allocation regressions.
+Spec `cfe9740938db3464` passed all 117 transaction steps on each
+target and 150 fresh full transaction runs in memory. Sixty-six focused
+Rust storage and replica tests passed, including restart and abort.
+
+At this checkpoint 223 mandatory rules have witnesses for parts of 34
+commands and 17 C calls. The full memory run passed 1,112 mandatory steps.
+Durable Mako passed 1,120. The independent 8.0.38 run passed 1,120.
+All three still have the `api.required` source review. The scope excludes
+simultaneous writes to secondary unique keys, waiting for an outside writer
+and transaction isolation under elections.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
