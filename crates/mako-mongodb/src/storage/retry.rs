@@ -97,10 +97,14 @@ impl DocumentTransaction<'_> {
             &key(attempt.id, None)?,
             &crate::codec::encode(&row)?,
         )?;
-        if let Some(old) = self.get("config", "transactions", &id)? {
+        self.mirror_config("transactions", row)
+    }
+
+    fn mirror_config(&mut self, collection: &str, row: Document) -> Result<()> {
+        if let Some(old) = self.get("config", collection, &row["_id"])? {
             self.find_modify_selected(
                 "config",
-                "transactions",
+                collection,
                 Some(old),
                 Some(crate::update::Applied {
                     document: row,
@@ -110,8 +114,23 @@ impl DocumentTransaction<'_> {
                 false,
             )?;
         } else {
-            self.insert("config", "transactions", &row)?;
+            self.insert("config", collection, &row)?;
         }
         Ok(())
+    }
+
+    const DEFAULTS: &'static [u8] = b"\x10rwConcern";
+
+    pub(crate) fn load_concern_defaults(&mut self) -> Result<Option<Document>> {
+        self.inner
+            .get(self.table, Self::DEFAULTS)?
+            .map(decode_document)
+            .transpose()
+    }
+
+    pub(crate) fn save_concern_defaults(&mut self, row: &Document) -> Result<()> {
+        self.inner
+            .put(self.table, Self::DEFAULTS, &crate::codec::encode(row)?)?;
+        self.mirror_config("settings", row.clone())
     }
 }

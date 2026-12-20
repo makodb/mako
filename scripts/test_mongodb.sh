@@ -20,8 +20,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
                   suites in compare and checkpoint. Default is one server pair.
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
-  replica         Compare discovery, retries, transactions, historical reads and
-                  restarts against a single-member MongoDB 8.0 replica set.
+  replica         Compare discovery, retries, transactions, historical reads,
+                  concerns, index quorums and restarts on one MongoDB 8.0 member.
                   Requires drivers already provisioned by the full suite.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.

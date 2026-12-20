@@ -49,7 +49,7 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Local CRUD, count and distinct reads, collection lifecycle, database drops, default collations, grouped inserts, failed insert RecordIds and long identifier keys have differential or persistence tests. Remaining gaps include command options, namespaces, interruption and concurrency. |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retryable writes, multi-command transactions, historical reads and commit recovery. Distributed transactions, prepared states, broader conflict and timeout semantics and peer replication remain open. |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retries, multi-command transactions, snapshot reads, concern defaults and local commit quorums. Distributed and prepared transactions, more conflict and timeout cases, secondary reads and multi-node acknowledgments remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voting member supports configuration, discovery and restart with stored terms. Local metrics, profiling, checksums, maintenance and standalone applyOps have differential coverage. Replication, failover, router execution and resumable change streams remain open. |
@@ -4143,6 +4143,27 @@ The binary passed 425 replica comparisons, 27,026 standalone comparisons
 in 45 suites and strict Clippy. Multi-member votes, lag, elections,
 changes during an active build, more detailed error ordering and
 unusual tag combinations still need coverage.
+
+## Persistent defaults for read and write concern
+
+The primary handles [setDefaultRWConcern](https://www.mongodb.com/docs/v8.0/reference/command/setDefaultRWConcern/) and
+[getDefaultRWConcern](https://www.mongodb.com/docs/v8.0/reference/command/getDefaultRWConcern/). Changes update the private
+record and the visible config.settings row together. The previous concern
+applies to a settings write unless the client supplies an override.
+A write concern failure can therefore return an error after the new
+defaults were applied. Explicit read and write concerns, omitted fields
+and empty objects have separate tests. Global write concern cannot be
+cleared once set. A reader can still restore the implicit read default.
+
+The differential tests check the settings command, the in-memory cache,
+the catalog under local read concern and restart. They cover failed
+acknowledgments, read-level admission when starting a transaction and
+global defaults for commit. The member has a single committed view.
+Secondary visibility, multi-node propagation, direct writes to the
+settings collection and additional per-command read restrictions remain
+open. The same binary passed 491 replica comparisons twice, 30,130
+standalone comparisons in 51 suites, ten native replica tests, strict
+Clippy and 239,466 memory comparisons in 351.46 seconds.
 
 ## References
 

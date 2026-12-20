@@ -28,6 +28,7 @@ pub(crate) struct Open {
     pub(crate) activity: metrics::Activity,
     pub(crate) pending: Box<crate::storage::batch::Pending>,
     pub(crate) level: String,
+    pub(crate) provenance: &'static str,
     deadline: Instant,
     api: crate::command::ApiParameters,
 }
@@ -198,21 +199,17 @@ impl Participant {
             if active == number {
                 return Err(Error::new(117,"ConflictingOperationInProgress","Only servers in a sharded cluster can start a new transaction at the active transaction number"));
             }
+            let node = store.replica.get().expect("single member");
+            let (level, provenance) = node.transaction_read(command, name)?;
             self.highest = Some(number);
             self.state = State::Aborted;
-            let level = command
-                .get_document("readConcern")
-                .ok()
-                .and_then(|c| c.get_str("level").ok())
-                .unwrap_or("local")
-                .to_owned();
             let mut pending = store.begin_batch(worker)?;
             pending.number = Some(number);
-            let node = store.replica.get().expect("single member");
             return Ok(Some(Open {
                 activity: node.metrics.start(),
                 pending,
                 level,
+                provenance,
                 deadline: Instant::now() + node.limits.lifetime(),
                 api,
             }));

@@ -44,6 +44,11 @@ A larger count or an unavailable tag mode produces `writeConcernError`
 after application. Check the result before issuing a new write. Index
 builds check `commitQuorum` before any catalog changes. The member also
 checks modes configured through `settings.getLastErrorModes`.
+Use `setDefaultRWConcern` and `getDefaultRWConcern` on the primary
+to manage defaults across restarts. The previous write concern applies
+to a settings change unless the request supplies one. After an
+acknowledgment error, read the defaults again before retrying.
+The current member has one committed view for local and majority reads.
 
 In the single-member profile, an explicit session can start a multi-command
 transaction and commit or abort it from another connection. The server

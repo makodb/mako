@@ -177,7 +177,8 @@ def discovery(connection, address, version):
     for options in [{}, {"inMemory": True}]:
         concerns = admin.command({"getDefaultRWConcern": 1, **options})
         results.append({k: v for k, v in concerns.items()
-                        if k not in ["$clusterTime", "operationTime", "localUpdateWallClockTime"]})
+                        if k not in ["$clusterTime", "operationTime", "localUpdateWallClockTime",
+                                     "updateOpTime", "updateWallClockTime"]})
     identity = config["settings"].pop("replicaSetId")
     assert isinstance(identity, ObjectId)
     member_doc["host"] = "<host>"
@@ -233,6 +234,7 @@ def run(paths, binary, log, directory, node_script):
         results += retry_writes.recovery(conn, address, session_id, False)
         results += reconfigure(conn.admin, address)
         results += replica_concern.check(conn, address)
+        results += replica_concern.defaults(conn, address)
         last = conn.admin.command("ping")["operationTime"]
         if binary:
             duplicate = conn.discovery.command({"insert": "python", "documents": [{"_id": 0}]})
@@ -249,6 +251,7 @@ def run(paths, binary, log, directory, node_script):
         results += retry_writes.recovery(conn, address, session_id, True)
         results += transactions.recover(conn, address, True)
         results += replica_concern.check(conn, address, reopened=True)
+        results += replica_concern.defaults(conn, address, reopened=True)
     return results, digest
 
 

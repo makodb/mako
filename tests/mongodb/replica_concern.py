@@ -1,7 +1,10 @@
 """Write concern is checked after application, commit quorum before building."""
-from bson import Int64
+from datetime import datetime
+
+from bson import Int64, Timestamp
 from pymongo import WriteConcern
 from pymongo.errors import WriteConcernError
+from pymongo.read_concern import ReadConcern
 
 from retry_writes import send
 from transactions import command, comparable
@@ -100,4 +103,99 @@ def check(conn, address, reopened=False):
     else:
         raise AssertionError("impossible write concern acknowledged")
     results.append(rows.find_one({"_id": 515}))
+    return results
+
+
+def defaults(conn, address, reopened=False):
+    admin = conn.admin
+    results = []
+    previous = None
+
+    def inspect(reply):
+        nonlocal previous
+        if not reply.get("ok"):
+            return {k: reply[k] for k in ("code", "codeName", "errmsg", "writeConcernError") if k in reply}
+        value = comparable(reply)
+        assert isinstance(value.pop("localUpdateWallClockTime"), datetime)
+        if "updateOpTime" in value:
+            timestamp = value.pop("updateOpTime")
+            assert isinstance(timestamp, Timestamp)
+            assert previous is None or previous <= timestamp
+            previous = timestamp
+            assert isinstance(value.pop("updateWallClockTime"), datetime)
+        return value
+
+    def current():
+        query = {"getDefaultRWConcern": 1}
+        local = inspect(admin.command({**query, "inMemory": True}))
+        assert local.pop("inMemory") is True
+        value = inspect(admin.command(query))
+        assert local == value
+        if previous is not None:
+            settings = conn.config.settings.with_options(read_concern=ReadConcern("local"))
+            row = settings.find_one({"_id": "ReadWriteConcernDefaults"})
+            assert row["updateOpTime"] == previous, row
+            assert isinstance(row["updateWallClockTime"], datetime)
+            for key in ["defaultReadConcern", "defaultWriteConcern"]:
+                if value[key + "Source"] == "global":
+                    assert row[key] == value[key]
+                else:
+                    assert key not in row
+        results.append(value)
+        return value
+
+    def change(read=None, write=None, **options):
+        q = {"setDefaultRWConcern": 1, "$db": "admin", **options}
+        if read is not None:
+            q["defaultReadConcern"] = read
+        if write is not None:
+            q["defaultWriteConcern"] = write
+        reply = send(address, q)
+        results.append(inspect(reply))
+        observed = current()
+        if reply.get("ok"):
+            assert results[-2] == observed
+        return reply
+
+    state = current()
+    if reopened:
+        assert state["defaultWriteConcern"]["w"] == 1 and state["defaultWriteConcernSource"] == "global"
+        assert state["defaultReadConcern"] == {"level": "majority"}
+        assert change(write={})["code"] == 20
+        change(read={})
+        return results
+    for rc in [None, {}, {"level": "snapshot"}, {"level": "unknown"}, {"level": "linearizable"},
+               {"level": "majority", "afterClusterTime": Timestamp(1, 1)},
+               {"level": "local", "afterOpTime": {"ts": Timestamp(2, 1), "t": Int64(1)}},
+               {"level": "majority", "provenance": "clientSupplied"}, {"level": "available"}]:
+        change(read=rc)
+    for i, rc in enumerate([None, {}, {"level": "local"}, {"level": "majority"}]):
+        q = command(i + 1, {"find": "defaults"}, db="concern", sid=76, start=True)
+        if rc is not None:
+            q["readConcern"] = rc
+        response = send(address, q)
+        results.append(comparable(response))
+        if response["ok"]:
+            abort = command(i + 1, {"abortTransaction": 1}, db="admin", sid=76)
+            assert send(address, abort)["ok"]
+    change(read={})
+    for wc in [{}, {"w": 0}, {"w": 0, "j": True}, {"wtimeout": 3}, {"j": True},
+               {"w": "invalid"}, {"w": 1, "provenance": "clientSupplied"}, {"w": "oneZone"},
+               {"w": 2, "j": True, "wtimeout": 55}]:
+        change(write=wc)
+    for i, wc in enumerate([None, {}, {"j": False}, {"wtimeout": 100}, {"wtimeout": 0},
+                            {"fsync": True}, {"w": 2}, {"w": 1}, {"w": "majority"}]):
+        q = {"insert": "defaults", "documents": [{"_id": i}], "$db": "concern"}
+        if wc is not None:
+            q["writeConcern"] = wc
+        results.append(comparable(send(address, q)))
+    assert conn.concern.defaults.count_documents({}) == 9
+    for q in [command(10, {"insert": "defaults", "documents": [{"_id": 20}]},
+                      sid=76, db="concern", start=True),
+              command(10, {"commitTransaction": 1}, sid=76, db="admin")]:
+        results.append(comparable(send(address, q)))
+    failed = change({"level": "local"}, {"w": 1})
+    assert failed["code"] == 100 and current()["defaultWriteConcern"]["w"] == 1
+    assert change({"level": "majority"}, writeConcern={"w": 2})["code"] == 100
+    change(write={})
     return results

@@ -10,7 +10,7 @@ fn quorum_error(why: &str) -> Error {
 }
 
 impl Primary {
-    fn pattern(&self, name: &str) -> Result<&Document> {
+    pub(super) fn pattern(&self, name: &str) -> Result<&Document> {
         self.settings()
             .get_document("getLastErrorModes")
             .and_then(|modes| modes.get_document(name))
@@ -46,7 +46,7 @@ impl Primary {
         Ok(satisfied)
     }
 
-    fn check_write(&self, w: &Bson) -> Result<()> {
+    pub(super) fn check_write(&self, w: &Bson) -> Result<()> {
         let mode = match w {
             Bson::Int32(n) if *n > 1 => return Err(insufficient("Not enough data-bearing nodes")),
             Bson::Int32(_) => return Ok(()),
@@ -121,14 +121,16 @@ impl Node {
     }
 
     pub(crate) fn acknowledge(&self, name: &str, command: &Document, reply: &mut Document) {
-        let Ok(options) = command.get_document("writeConcern") else {
+        if command.get_bool("autocommit") == Ok(false)
+            && !matches!(name, "commitTransaction" | "abortTransaction")
+        {
             return;
-        };
+        }
         if reply.contains_key("help") || !waits_for_write(name, command, reply) {
             return;
         }
         // A malformed write concern already failed the command's own parser.
-        let Ok(concern) = crate::write_concern::effective(options) else {
+        let Ok(concern) = self.defaults().write(command) else {
             return;
         };
         let check = self

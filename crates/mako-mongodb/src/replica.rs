@@ -16,6 +16,7 @@ use std::{
 };
 mod concern;
 mod config;
+mod defaults;
 mod discovery;
 pub(crate) mod metrics;
 pub(crate) mod participant;
@@ -56,6 +57,7 @@ pub(crate) struct Node {
     pub(crate) participants: participant::Registry,
     pub(crate) history: crate::storage::history::History,
     pub(crate) metrics: metrics::Metrics,
+    defaults: Mutex<defaults::Defaults>,
     pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
@@ -147,6 +149,7 @@ impl Node {
             participants: participant::Registry::default(),
             history: crate::storage::history::History::default(),
             metrics: metrics::Metrics::default(),
+            defaults: Mutex::default(),
             limits,
         };
         let mut worker = store.attach_worker()?;
@@ -163,6 +166,7 @@ impl Node {
                 return Err(invalid_state());
             }
             let previous = previous.ok_or_else(invalid_state)?;
+            node.restore_defaults(tx)?;
             let term = config
                 .get_i32("term")
                 .ok()
@@ -314,6 +318,7 @@ impl Node {
                 | "replSetMaintenance"
                 | "replSetSyncFrom"
                 | "getDefaultRWConcern"
+                | "setDefaultRWConcern"
         )
     }
 
@@ -328,18 +333,10 @@ impl Node {
             return self.configure(store, worker, cmd, name == "replSetInitiate");
         }
         if name == "getDefaultRWConcern" {
-            let mut reply = doc! {"defaultReadConcern":{"level":"local"}};
-            if self.initialized() {
-                reply.insert("defaultWriteConcern", doc! {"w":"majority","wtimeout":0});
-            }
-            reply.extend(
-                doc! {"defaultWriteConcernSource":"implicit","defaultReadConcernSource":"implicit"},
-            );
-            if cmd.get_bool("inMemory") == Ok(true) {
-                reply.insert("inMemory", true);
-            }
-            reply.extend(doc! {"localUpdateWallClockTime":DateTime::now(),"ok":1.0});
-            return Ok(reply);
+            return Ok(self.get_defaults(cmd));
+        }
+        if name == "setDefaultRWConcern" {
+            return self.set_defaults(store, worker, cmd);
         }
         let primary = self.lock()?.primary.clone().ok_or_else(uninitialized)?;
         match name {

@@ -293,7 +293,7 @@ impl Context {
         }
         if matches!(name, "create" | "createIndexes") {
             if active.level != "local" {
-                return Err(invalid(format!("Command {name} does not support this transaction's {{ readConcern: {{ level: \"{}\", provenance: \"clientSupplied\" }} }} :: caused by :: read concern not supported",active.level)));
+                return Err(invalid(format!("Command {name} does not support this transaction's {{ readConcern: {{ level: \"{}\", provenance: \"{}\" }} }} :: caused by :: read concern not supported",active.level,active.provenance)));
             }
             if name == "create" && command.contains_key("viewOn") {
                 return Err(unsupported(

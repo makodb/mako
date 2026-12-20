@@ -5326,11 +5326,16 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/defaults.rs",
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "tests/mongodb/replica_concern.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
+        "Single-member defaults persist with the config.settings row. Driver tests cover local cache and storage, transaction start, acknowledgment errors, overrides and restart. Read-level restrictions on more commands, direct config edits, replication lag and propagation to other nodes remain open."
       ]
     },
     "getLog": {
@@ -7379,11 +7384,15 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/replica_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
+        "crates/mako-mongodb/src/replica/defaults.rs",
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "crates/mako-mongodb/src/storage/retry.rs",
+        "tests/mongodb/replica_concern.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes cluster defaults, persistence, propagation, cache invalidation and replication.",
-        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
+        "Single-member defaults persist with the config.settings row. Driver tests cover local cache and storage, transaction start, acknowledgment errors, overrides and restart. Read-level restrictions on more commands, direct config edits, replication lag and propagation to other nodes remain open."
       ]
     },
     "setFeatureCompatibilityVersion": {
