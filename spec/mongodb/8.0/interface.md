@@ -177,9 +177,12 @@ as a multiset. Finally, read back every namespace.
 For an inserting upsert, the [manual](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
 describes per-item `n` in terms of affected documents. The
 [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L780-L805)
-describes matches. The exact value remains open. Require int32 zero or one
-in this case and independently check the upserted identifier, modified
-count and summary. Size-based splitting and encryption remain open.
+describes matches. The [C parser](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1463-L1499)
+passes `n` to the per-item `matchedCount`. The published
+[8.0 upsert test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-update-options.json#L766-L830)
+requires one for each individual upsert and zero aggregate matches.
+Adopt that precise interpretation for single updates. Size-based splitting,
+multi-upsert counts and encryption remain open.
 
 ## Domain and obligations still open
 

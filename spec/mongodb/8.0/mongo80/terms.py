@@ -48,14 +48,11 @@ class Kind(Enum):
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
-    ZERO_OR_ONE_I32 = "int32 0 or 1"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     DOCUMENT = "document"
 
     def accepts(self, value):
-        if self is Kind.ZERO_OR_ONE_I32:
-            return type(value) is int and value in (0, 1)
         if self is Kind.NONEMPTY:
             return type(value) is str and len(value) > 0
         if self is Kind.OBJECT_ID:

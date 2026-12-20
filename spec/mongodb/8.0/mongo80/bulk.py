@@ -42,9 +42,9 @@ def item(data, op, index, counts, rules):
             counts["nUpserted"] += 1
             result["upserted"] = {"_id": reply["upserted"][0].fields["_id"]}
             absent.remove("upserted")
-            # The manual says affected, the driver document says matched.
-            # Neither observation determines the unspecified n for this branch.
-            result["n"] = Kind.ZERO_OR_ONE_I32
+            # libmongoc copies this to updateResults[i].matchedCount.
+            # Its 8.0 upsert examples require one here and zero in nMatched.
+            result["n"] = 1
         else:
             result["n"] = reply["n"].value
             counts["nMatched"] += result["n"]

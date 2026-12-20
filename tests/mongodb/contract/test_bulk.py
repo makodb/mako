@@ -32,7 +32,7 @@ class BulkTests(unittest.TestCase):
             self.assertFalse(m.steps)
             self.assertFalse(m.states)
 
-    def test_bounded_ambiguity_on_single_upsert(self):
+    def test_upsert_is_one_item_effect_and_zero_aggregate_matches(self):
         m = Bulk("b", ("a",))
         m.issue([{"update": 0, "filter": {"_id": 5}, "updateMods": {"$inc": {"x": 2}},
                   "upsert": True}])
@@ -40,9 +40,8 @@ class BulkTests(unittest.TestCase):
         self.assertEqual((summary["nMatched"], summary["nModified"], summary["nUpserted"]), (0, 0, 1))
         member = summary["cursor"].fields["firstBatch"].members[0]
         item = {"ok": 1, "idx": 0, "nModified": 0, "upserted": {"_id": 5}}
-        for n in (0, 1):
-            check(member, {**item, "n": n}, {})
-        for n in (True, -1, 2, Long(1), 1.0):
+        check(member, {**item, "n": 1}, {})
+        for n in (0, True, -1, 2, Long(1), 1.0):
             with self.assertRaises(Violation):
                 check(member, {**item, "n": n}, {})
 
