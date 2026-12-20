@@ -15,9 +15,9 @@ pub(crate) fn names() -> &'static [String] {
     })
 }
 
-pub(crate) fn response(include_test_commands: bool) -> Document {
+fn catalog() -> &'static Document {
     static CATALOG: OnceLock<Document> = OnceLock::new();
-    let mut commands = CATALOG.get_or_init(|| {
+    CATALOG.get_or_init(|| {
         let mut catalog = Document::new();
         catalog.insert("abortTransaction", doc! {"help": "Aborts a transaction", "requiresAuth": true, "secondaryOk": false, "adminOnly": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("aggregate", doc! {"help": "Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
@@ -107,7 +107,15 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         let mut entries: Vec<_> = catalog.into_iter().collect();
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         entries.into_iter().collect()
-    }).clone();
+    })
+}
+
+pub(crate) fn descriptor(name: &str) -> Option<&'static Document> {
+    catalog().get_document(name).ok()
+}
+
+pub(crate) fn response(include_test_commands: bool) -> Document {
+    let mut commands = catalog().clone();
     if include_test_commands {
         commands.insert("refreshLogicalSessionCacheNow", doc! {"help": "force the logical session cache to refresh. Test command only.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
     }

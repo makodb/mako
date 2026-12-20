@@ -11,7 +11,6 @@ impl Context {
         sequences: bool,
         connection: i64,
     ) -> Document {
-        let _member = crate::replica::Scope::enter();
         let name = match command::command_name(command) {
             Ok(name) => name,
             Err(err) => return err.response(),
@@ -19,6 +18,13 @@ impl Context {
         let engine = Arc::clone(&self.engine);
         let store = &engine.store;
         let node = store.replica.get().unwrap();
+        // A timer election can itself be waiting for a backup lock.
+        if name != "fsyncUnlock" {
+            if let Err(error) = node.elect_if_due(store, &mut self.worker) {
+                return error.response();
+            }
+        }
+        let _member = crate::replica::Scope::enter(node);
         let write = matches!(
             name,
             "insert" | "update" | "delete" | "bulkWrite" | "findAndModify" | "findandmodify"
@@ -45,7 +51,9 @@ impl Context {
                 }
             }
         }
-        let mut reply = if let Some(entry) =
+        let mut reply = if let Err(error) = node.check_secondary(name, command) {
+            error.response()
+        } else if let Some(entry) =
             crate::deployment_command::lookup(name).filter(|_| Node::handles(name))
         {
             let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
@@ -119,12 +127,23 @@ impl Context {
         if node.initialized() {
             if !local {
                 node.acknowledge(name, command, &mut reply);
+            } else if matches!(name, "insert" | "delete" | "update")
+                && reply.get_f64("ok") == Ok(1.0)
+            {
+                reply.insert(
+                    "opTime",
+                    bson::Timestamp {
+                        time: 0,
+                        increment: 0,
+                    },
+                );
             }
             if command.get_bool("autocommit") == Ok(false)
                 && !reply.contains_key("writeConcernError")
             {
                 super::transaction::label(&mut reply);
             }
+            node.state_labels(name, command, &mut reply);
             node.append_times(
                 &mut reply,
                 write && !local && !command.contains_key("autocommit"),

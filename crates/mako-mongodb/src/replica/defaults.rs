@@ -84,7 +84,7 @@ impl Defaults {
         crate::write_concern::effective(&merged)
     }
 
-    fn proposal(&self, cmd: &Document, primary: &Primary) -> Result<Document> {
+    fn proposal(&self, cmd: &Document, primary: &Member) -> Result<Document> {
         let read = cmd.get_document(READ).ok();
         let write = cmd.get_document(WRITE).ok();
         if read.is_none() && write.is_none() {
@@ -180,7 +180,7 @@ impl Node {
     ) -> Result<Document> {
         let primary = self
             .lock()?
-            .primary
+            .member
             .clone()
             .ok_or_else(|| Error::new(10107, "NotWritablePrimary", "not primary"))?;
         let mut defaults = self.defaults();

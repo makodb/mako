@@ -24,7 +24,7 @@ fn parse_error(message: impl Into<String>) -> Error {
     Error::new(9, "FailedToParse", message)
 }
 
-fn address(input: &str) -> Result<()> {
+pub(crate) fn address(input: &str) -> Result<()> {
     let colon = input.rfind(':');
     let (host, port) = if let Some(open) = input.find('[') {
         if open != 0 {

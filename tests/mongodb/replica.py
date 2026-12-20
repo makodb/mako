@@ -20,6 +20,7 @@ from integration import client, process, wait_ready
 import replica_oplog
 import replica_changes
 import replica_concern
+import replica_election
 import retry_writes
 import transactions
 
@@ -75,7 +76,8 @@ def initial(connection, address, check_local):
     results.append(error(admin, {"replSetResizeOplog": 1, "size": True}, 26, address))
     initial_bounds = admin.command({"serverStatus": 1, "oplog": 1, "none": 1})
     results.append(initial_bounds["oplog"])
-    for name in ["replSetGetConfig", "replSetGetStatus", "replSetGetRBID", "replSetFreeze"]:
+    for name in ["replSetGetConfig", "replSetGetStatus", "replSetGetRBID", "replSetFreeze",
+                 "replSetStepDown", "replSetAbortPrimaryCatchUp", "replSetStepUp", "replSetMaintenance"]:
         results.append(error(admin, {name: 1}, 94, address))
     for command, code in [({"find": "test"}, 13436),
                           ({"insert": "test", "documents": [{"_id": 1}]}, 10107)]:
@@ -278,6 +280,7 @@ def run(paths, binary, log, directory, node_script):
         results += replica_oplog.check(conn, address, reopened=True)
         results += replica_concern.check(conn, address, reopened=True)
         results += replica_concern.defaults(conn, address, reopened=True)
+        results += replica_election.transitions(address, SET)
     return results, digest
 
 

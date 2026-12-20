@@ -18,6 +18,8 @@ mod concern;
 mod config;
 mod defaults;
 mod discovery;
+mod election;
+use election::Role;
 pub(crate) mod metrics;
 pub(crate) mod oplog;
 pub(crate) mod participant;
@@ -25,18 +27,18 @@ pub(crate) mod participant;
 mod tests;
 
 thread_local! {
-    static MEMBER: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    static MEMBER: std::cell::Cell<Option<i64>> = const {std::cell::Cell::new(None)};
 }
 
 // The generic field validators are also used by the protocol-only endpoint.
 // Keep deployment-specific validation scoped to this synchronous invocation.
 pub(crate) fn active() -> bool {
-    MEMBER.get()
+    MEMBER.get().is_some()
 }
-pub(crate) struct Scope(bool);
+pub(crate) struct Scope(Option<i64>);
 impl Scope {
-    pub(crate) fn enter() -> Self {
-        Self(MEMBER.replace(true))
+    pub(crate) fn enter(node: &Node) -> Self {
+        Self(MEMBER.replace(Some(node.signed_term())))
     }
 }
 impl Drop for Scope {
@@ -82,10 +84,11 @@ pub(crate) struct Node {
 #[derive(Default)]
 struct Topology {
     counter: i64,
-    primary: Option<Arc<Primary>>,
+    member: Option<Arc<Member>>,
+    role: Role,
 }
 
-struct Primary {
+struct Member {
     config: Document,
     set_id: ObjectId,
     term: i32,
@@ -94,6 +97,7 @@ struct Primary {
     host: String,
     priority: f64,
     election: Timestamp,
+    election_reason: &'static str,
     previous: Timestamp,
 }
 
@@ -112,7 +116,7 @@ fn uninitialized() -> Error {
     )
 }
 
-impl Primary {
+impl Member {
     fn new(config: Document, election: Timestamp, previous: Timestamp) -> Result<Self> {
         let member = config
             .get_array("members")
@@ -138,6 +142,7 @@ impl Primary {
             priority: member.get_f64("priority").map_err(|_| invalid_state())?,
             config,
             election,
+            election_reason: "electionTimeout",
             previous,
         })
     }
@@ -195,7 +200,7 @@ impl Node {
                 .ok_or_else(invalid_state)?;
             config.insert("term", term);
             let at = tx.advance_replica_time()?;
-            let primary = Primary::new(config, at, previous)?;
+            let primary = Member::new(config, at, previous)?;
             node.check_host(&primary.host, primary.version, primary.term)?;
             tx.start_oplog(at, i64::from(primary.term), false, &node.oplog)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;
@@ -207,7 +212,7 @@ impl Node {
                 .store(i64::from(primary.term), Ordering::Release);
             node.committed(primary.election);
             let mut state = node.lock()?;
-            state.primary = Some(Arc::new(primary));
+            state.member = Some(Arc::new(primary));
             state.counter = 1;
         }
         Ok(node)
@@ -225,15 +230,14 @@ impl Node {
     // The commit path already holds the store gate. Never take the topology
     // lock there, as reconfiguration publishes the catalog under that lock.
     pub(crate) fn log_term(&self) -> i64 {
+        self.signed_term().abs()
+    }
+    fn signed_term(&self) -> i64 {
         self.log_term.load(Ordering::Acquire)
     }
     pub(crate) fn term(&self) -> Result<i64> {
         Ok(i64::from(
-            self.lock()?
-                .primary
-                .as_ref()
-                .ok_or_else(uninitialized)?
-                .term,
+            self.lock()?.member.as_ref().ok_or_else(uninitialized)?.term,
         ))
     }
     pub(crate) fn committed(&self, at: Timestamp) {
@@ -265,11 +269,14 @@ impl Node {
         initiate: bool,
     ) -> Result<Document> {
         let mut state = self.lock()?;
-        if initiate && state.primary.is_some() {
+        if initiate && state.member.is_some() {
             return Err(Error::new(23, "AlreadyInitialized", "already initialized"));
         }
-        if !initiate && state.primary.is_none() {
+        if !initiate && state.member.is_none() {
             return Err(uninitialized());
+        }
+        if !initiate && !state.role.writable() {
+            return Err(Error::new(10107,"NotWritablePrimary",format!("New config is rejected :: caused by :: replSetReconfig should only be run on a writable PRIMARY. Current state {};",state.role.name())));
         }
         let mut reply = doc! {"ok":1.0};
         let default;
@@ -297,7 +304,7 @@ impl Node {
                 ))
             }
         };
-        let previous = state.primary.as_deref();
+        let previous = state.member.as_deref();
         if command.get_bool("force") == Ok(true) {
             return Err(Error::unsupported(
                 "forced replica set reconfiguration is not implemented",
@@ -323,7 +330,10 @@ impl Node {
                     let at = tx.advance_replica_time()?;
                     (at, at)
                 };
-                let primary = Primary::new(config, election, prior)?;
+                let mut primary = Member::new(config, election, prior)?;
+                if let Some(old) = previous {
+                    primary.election_reason = old.election_reason;
+                }
                 if initiate {
                     tx.start_oplog(election, i64::from(primary.term), true, &self.oplog)?;
                 }
@@ -334,7 +344,7 @@ impl Node {
         self.log_term
             .store(i64::from(primary.term), Ordering::Release);
         self.committed(primary.election);
-        state.primary = Some(Arc::new(primary));
+        state.member = Some(Arc::new(primary));
         state.counter += 1;
         self.changed.notify_all();
         Ok(reply)
@@ -351,6 +361,7 @@ impl Node {
                 | "replSetGetConfig"
                 | "replSetGetRBID"
                 | "replSetStepUp"
+                | "replSetAbortPrimaryCatchUp"
                 | "replSetStepDown"
                 | "replSetFreeze"
                 | "replSetMaintenance"
@@ -408,10 +419,13 @@ impl Node {
         if name == "setDefaultRWConcern" {
             return self.set_defaults(store, worker, cmd);
         }
-        let primary = self.lock()?.primary.clone().ok_or_else(uninitialized)?;
+        let (primary, role) = {
+            let state = self.lock()?;
+            (state.member.clone().ok_or_else(uninitialized)?, state.role)
+        };
         match name {
             "appendOplogNote" => self.note(store, worker, cmd),
-            "replSetGetStatus" => Ok(self.status(&primary)),
+            "replSetGetStatus" => Ok(self.status(&primary, role)),
             "replSetGetConfig" => {
                 let mut result = doc! {"config":&primary.config};
                 let commitment=match cmd.get("commitmentStatus"){
@@ -426,21 +440,12 @@ impl Node {
                 Ok(result)
             }
             "replSetGetRBID" => Ok(doc! {"rbid":1,"ok":1.0}),
-            "replSetStepUp" => Ok(doc! {"ok":1.0}),
-            "replSetStepDown" => Err(Error::unsupported(
-                "stepping down a single primary is not implemented",
-            )),
-            "replSetFreeze" | "replSetMaintenance" | "replSetSyncFrom" => Err(Error::new(
-                95,
-                "NotSecondary",
-                match name {
-                    "replSetFreeze" => {
-                        "Cannot freeze node when primary or running for election, state: Primary"
-                    }
-                    "replSetSyncFrom" => "primaries don't sync",
-                    _ => "primaries can't modify maintenance mode",
-                },
-            )),
+            "replSetStepUp"
+            | "replSetStepDown"
+            | "replSetFreeze"
+            | "replSetMaintenance"
+            | "replSetSyncFrom"
+            | "replSetAbortPrimaryCatchUp" => self.transition(store, worker, name, cmd),
             _ => unreachable!(),
         }
     }

@@ -737,7 +737,13 @@ impl Engine {
                 .expire();
             let reclaimed = self.store.reclaim_batch(&mut worker)?;
             let mut expiring = false;
-            if Instant::now() >= next_expiration {
+            let writable = if let Some(node) = self.store.replica.get() {
+                node.elect_if_due(&self.store, &mut worker)?;
+                node.writable_primary()
+            } else {
+                true
+            };
+            if writable && Instant::now() >= next_expiration {
                 let pass = expiration.get_or_insert_with(crate::storage::ttl::Pass::new);
                 match self
                     .store
@@ -779,7 +785,13 @@ impl Engine {
                 }
                 reap = started + Duration::from_secs(1);
             }
-            if disabled {
+            if disabled
+                || self
+                    .store
+                    .replica
+                    .get()
+                    .is_some_and(|node| !node.writable_primary())
+            {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }

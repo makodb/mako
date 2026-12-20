@@ -9,6 +9,7 @@ use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
 mod address;
+pub(crate) use address::address as validate_host;
 mod host;
 mod logs;
 mod metrics;

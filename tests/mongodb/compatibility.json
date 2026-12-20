@@ -5521,7 +5521,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hello/",
       "gaps": [
         "further speculative authentication and mechanism negotiation edge cases",
-        "Single-member topology discovery includes awaitable hello, identity and durable time. Multiple members, exhaust streaming, split horizons, signed clocks and fuller error coverage are pending."
+        "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Multiple members, exhaust streaming, split horizons, signed clocks and fuller error coverage are pending."
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
@@ -5566,7 +5566,9 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ]
     },
     "hostInfo": {
@@ -6985,10 +6987,15 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/replica_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "crates/mako-mongodb/src/replica/discovery.rs",
+        "crates/mako-mongodb/src/document_replica.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes member state transitions, candidate catch-up, replication and elections.",
+        "A single voter without ongoing catch-up rejects the request. Aborting actual catch-up between members, conflicts, interrupts and privilege combinations need work.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -7006,11 +7013,13 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
       ]
     },
     "replSetGetConfig": {
@@ -7027,11 +7036,13 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
       ]
     },
     "replSetGetStatus": {
@@ -7055,11 +7066,13 @@
         "crates/mako-mongodb/src/startup.rs",
         "crates/mako-mongodb/src/storage/capped.rs",
         "crates/mako-mongodb/src/storage/journal/scan.rs",
-        "crates/mako-mongodb/src/document_change_tests.rs"
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
         "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. Replication, rollback, initial sync and majority commit points on multiple members remain open."
       ]
     },
@@ -7102,11 +7115,13 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
       ]
     },
     "replSetReconfig": {
@@ -7126,11 +7141,13 @@
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/write_concern.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
         "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open."
       ]
     },
@@ -7163,10 +7180,15 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/replica_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "crates/mako-mongodb/src/replica/discovery.rs",
+        "crates/mako-mongodb/src/document_replica.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes member state transitions, candidate catch-up, replication and elections.",
+        "A single voter can time out, step down by force, freeze and re-elect itself. Tests cover stale writes, nested maintenance, transaction abort, cursor continuity, topology changes and driver read preference. Peer catch-up, handoff, forced reconfiguration, global-lock contention and more role races need coverage.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -7184,11 +7206,13 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_election.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
       ]
     },
     "reshardCollection": {

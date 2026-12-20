@@ -9,7 +9,7 @@ fn quorum_error(why: &str) -> Error {
     Error::new(278, "UnsatisfiableCommitQuorum", why)
 }
 
-impl Primary {
+impl Member {
     pub(super) fn pattern(&self, name: &str) -> Result<&Document> {
         self.settings()
             .get_document("getLastErrorModes")
@@ -82,8 +82,8 @@ impl Primary {
 }
 
 impl Node {
-    fn concern_config(&self) -> Result<Arc<Primary>> {
-        self.lock()?.primary.clone().ok_or_else(uninitialized)
+    fn concern_config(&self) -> Result<Arc<Member>> {
+        self.lock()?.member.clone().ok_or_else(uninitialized)
     }
 
     pub(crate) fn index_quorum(

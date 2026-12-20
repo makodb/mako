@@ -330,6 +330,10 @@ pub(crate) fn check_interrupt() -> Result<()> {
         return Ok(());
     }
     crate::operation::checked_interrupt()?;
+    check_cancellation()
+}
+
+pub(crate) fn check_cancellation() -> Result<()> {
     let code = CURRENT.with(|slot| {
         slot.borrow().as_ref().map_or_else(
             || crate::operation::current_token().map_or(0, |token| token.load(Ordering::Acquire)),

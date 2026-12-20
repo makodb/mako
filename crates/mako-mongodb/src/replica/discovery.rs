@@ -103,9 +103,9 @@ impl Node {
             reply.remove("isWritablePrimary");
             "ismaster"
         };
-        reply.insert(field, state.primary.is_some());
-        reply.insert("secondary", false);
-        let Some(primary) = state.primary.as_ref() else {
+        reply.insert(field, state.member.is_some() && state.role.writable());
+        reply.insert("secondary", state.role.secondary());
+        let Some(primary) = state.member.as_ref() else {
             reply.insert("info", "Does not have a valid replica set config");
             reply.insert("isreplicaset", true);
             return Ok(());
@@ -117,9 +117,13 @@ impl Node {
         let op = primary.op_time(stamp);
         reply.extend(doc!{
             "hosts":[&primary.host],"setName":&self.name,"setVersion":primary.version,
-            "primary":&primary.host,"me":&primary.host,"electionId":ObjectId::from_bytes(bytes),
+            "me":&primary.host,
             "lastWrite":{"opTime":&op,"lastWriteDate":date(stamp),"majorityOpTime":&op,"majorityWriteDate":date(stamp)}
         });
+        if state.role.writable() {
+            reply.insert("primary", &primary.host);
+            reply.insert("electionId", ObjectId::from_bytes(bytes));
+        }
         let tags = primary
             .config
             .get_array("members")
@@ -136,17 +140,20 @@ impl Node {
         if stamp.time == 0 {
             return;
         }
-        if reply.get_i32("code") == Ok(10107) {
+        if matches!(reply.get_i32("code"), Ok(10107 | 13435 | 13436 | 189)) {
             if let Ok(state) = self.lock() {
                 reply.insert("topologyVersion", self.version(&state));
             }
+        }
+        if !self.writable_primary() && self.lock().is_ok_and(|state| state.role.state() == 3) {
+            return;
         }
         if write
             && !reply.contains_key("opTime")
             && (reply.get_f64("ok") == Ok(1.0) || reply.get_i32("ok") == Ok(1))
         {
             if let Ok(state) = self.lock() {
-                if let Some(primary) = &state.primary {
+                if let Some(primary) = &state.member {
                     reply.insert("opTime", primary.op_time(stamp));
                 }
             }
@@ -179,7 +186,7 @@ impl Node {
         error
     }
 
-    pub(super) fn status(&self, p: &Primary) -> Document {
+    pub(super) fn status(&self, p: &Member, role: Role) -> Document {
         let stamp = self.last();
         let op = p.op_time(stamp);
         let wall = date(stamp);
@@ -191,21 +198,37 @@ impl Node {
         let times = doc! {"lastCommittedOpTime":&op,"lastCommittedWallTime":wall,
         "readConcernMajorityOpTime":&op,"appliedOpTime":&op,"durableOpTime":&op,
         "writtenOpTime":&op,"lastAppliedWallTime":wall,"lastDurableWallTime":wall,"lastWrittenWallTime":wall};
-        let election = doc! {"lastElectionReason":"electionTimeout","lastElectionDate":elected,
+        let election = doc! {"lastElectionReason":p.election_reason,"lastElectionDate":elected,
         "electionTerm":i64::from(p.term),"lastCommittedOpTimeAtElection":&previous,"lastSeenWrittenOpTimeAtElection":&previous,
         "lastSeenOpTimeAtElection":previous,"numVotesNeeded":1,"priorityAtElection":p.priority,
         "electionTimeoutMillis":timeout,"newTermStartDate":elected};
-        let member = doc! {"_id":p.member,"name":&p.host,"health":1.0,"state":1,"stateStr":"PRIMARY",
+        let mut member = doc! {"_id":p.member,"name":&p.host,"health":1.0,"state":role.state(),"stateStr":role.name(),
         "uptime":self.started.elapsed().as_secs().min(i32::MAX as u64) as i32,
         "optime":&op,"optimeDate":wall,"optimeWritten":op,"optimeWrittenDate":wall,
         "lastAppliedWallTime":wall,"lastDurableWallTime":wall,"lastWrittenWallTime":wall,
         "syncSourceHost":"","syncSourceId":-1,"infoMessage":"","electionTime":p.election,
         "electionDate":elected,"configVersion":p.version,"configTerm":p.term,
         "self":true,"lastHeartbeatMessage":""};
-        doc! {"set":&self.name,"date":DateTime::now(),"myState":1,"term":i64::from(p.term),
+        if role.state() != 1 {
+            member.remove("electionTime");
+            member.remove("electionDate");
+            member.insert("infoMessage", "Could not find member to sync from");
+        }
+        if let Role::Secondary {
+            maintenance: count @ 1..,
+            ..
+        } = role
+        {
+            member.insert("maintenanceMode", crate::capped::number(i64::from(count)));
+        }
+        let mut status = doc! {"set":&self.name,"date":DateTime::now(),"myState":role.state(),"term":i64::from(p.term),
         "syncSourceHost":"","syncSourceId":-1,"heartbeatIntervalMillis":heartbeat,
         "majorityVoteCount":1,"writeMajorityCount":1,"votingMembersCount":1,"writableVotingMembersCount":1,
         "optimes":times,"lastStableRecoveryTimestamp":stamp,"electionCandidateMetrics":election,
-        "members":[member],"ok":1.0}
+        "members":[member],"ok":1.0};
+        if role.state() != 1 {
+            status.remove("electionCandidateMetrics");
+        }
+        status
     }
 }

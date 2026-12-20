@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retries, multi-command transactions, snapshot reads, concern defaults and local commit quorums. Distributed and prepared transactions, more conflict and timeout cases, secondary reads and multi-node acknowledgments remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | One voter supports durable resumable streams for collections, databases and the deployment. More event and recovery cases, operational commands, peer replication, elections, rollback, failover and distributed semantics remain open. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | A single voter records changes and images, supports resumable streams and elects itself again after stepdown. Multiple voters, replication, failover, rollback, more operational commands and distributed semantics remain open. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -4342,6 +4342,29 @@ around simultaneous checkpoint and retention changes still need tests.
 The earlier retryable-write release completed its same-binary rerun
 on 2026-12-20 at 08:48 UTC with digest prefix `1509bde120f9f3a8`.
 After the Node driver test correction the run covered 2,295,648
+Python comparisons and 110 Node scenarios across 107 scripts.
+
+## Stepping down and electing a single voter
+
+A member processes [stepdown](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/),
+[freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
+and maintenance requests. Without a caught-up peer, normal stepdown waits
+for the catch-up deadline. Forced stepdown closes write admission at the
+document commit gate, interrupts active participants and makes the member
+eligible for secondary reads. Maintenance enters recovering state until
+the final maintenance request is cleared. On election the node records
+the term, clock and primary transition together before accepting writes.
+
+Commands retain the term observed on entry. A race test blocks an old
+writer through a complete stepdown and re-election, then verifies that
+neither its document nor an oplog entry can commit in the new term.
+Read preference, transaction errors and retry labels have live driver
+coverage. Build `a764a57c` passed 18 replica tests, strict Clippy and
+982 single-member comparisons. Peer voting, catch-up, forced transition
+timing under load, rollback and network partition tests remain open.
+
+The earlier transaction release with digest prefix `246521748132282f`
+finished the full run at 09:12 UTC on 2026-12-20. It passed 2,295,648
 Python comparisons and 110 Node scenarios across 107 scripts.
 
 ## References

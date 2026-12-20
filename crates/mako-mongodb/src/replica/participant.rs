@@ -144,6 +144,11 @@ impl Participant {
         worker: &mut Worker,
         attempt: Attempt<'_>,
     ) -> Result<()> {
+        store
+            .replica
+            .get()
+            .expect("replica set member")
+            .check_writable_term()?;
         let Attempt { id, number, .. } = attempt;
         self.load(store, worker, id)?;
         if let Some(old) = self.highest.filter(|old| *old > number) {
@@ -178,6 +183,10 @@ impl Participant {
         command: &Document,
         start: bool,
     ) -> Result<Option<Open>> {
+        // Stepdown snapshots the registry before waiting for participants.
+        // A late checkout must not begin a transaction in a different term.
+        let node = store.replica.get().expect("replica set member");
+        node.check_writable_term()?;
         let Attempt { id, number, .. } = attempt;
         self.load(store, worker, id)?;
         let active = self.highest.unwrap_or(-1);
@@ -199,7 +208,6 @@ impl Participant {
             if active == number {
                 return Err(Error::new(117,"ConflictingOperationInProgress","Only servers in a sharded cluster can start a new transaction at the active transaction number"));
             }
-            let node = store.replica.get().expect("single member");
             let (level, provenance) = node.transaction_read(command, name)?;
             self.highest = Some(number);
             self.state = State::Aborted;

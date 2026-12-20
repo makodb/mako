@@ -220,7 +220,7 @@ impl Node {
     pub(super) fn parse_config(
         &self,
         input: &Document,
-        previous: Option<&Primary>,
+        previous: Option<&Member>,
     ) -> Result<Document> {
         reject_unknown(
             input,

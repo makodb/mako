@@ -306,6 +306,14 @@ impl Store {
                 transaction.inner.rollback();
                 return Err(error);
             }
+            if transaction.journal.requires_primary() {
+                if let Some(node) = self.replica.get() {
+                    if let Err(error) = node.check_writable_term() {
+                        transaction.inner.rollback();
+                        return Err(error);
+                    }
+                }
+            }
             let progress = if !staged
                 && (transaction.inner.logical_write || !transaction.journal.entries.is_empty())
             {
@@ -385,6 +393,12 @@ impl Store {
             }
         }
         Ok(result)
+    }
+
+    pub(crate) fn fence_primary(&self, change: impl FnOnce()) -> Result<()> {
+        let _gate = self.lock_catalog()?;
+        change();
+        Ok(())
     }
 
     fn lock_catalog(&self) -> Result<std::sync::MutexGuard<'_, BTreeSet<String>>> {

@@ -662,3 +662,95 @@ fn kill_sessions_ends_idle_transaction_and_preserves_earlier_commits() {
         &[Bson::Document(doc! {"_id":1})]
     );
 }
+
+#[test]
+fn old_term_cannot_publish_after_the_same_member_is_reelected() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine).unwrap();
+        let id = crate::session::Id::new().to_client();
+        let r = request(
+            &mut ctx,
+            &id,
+            1,
+            doc! {"insert":"c","documents":[{"_id":1}]},
+        );
+        assert_eq!(r.get_i32("n"), Ok(1), "{r:?}");
+        let r = transaction(
+            &mut ctx,
+            &id,
+            2,
+            doc! {"insert":"c","documents":[{"_id":2}]},
+            true,
+        );
+        assert_eq!(r.get_i32("n"), Ok(1), "{r:?}");
+        let before = run(&mut ctx, doc! {"replSetGetStatus":1});
+        let (ready, wait) = std::sync::mpsc::channel();
+        let (resume, go) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn({
+            let store = store.clone();
+            move || {
+                let mut worker = store.attach_worker().unwrap();
+                let node = store.replica.get().unwrap();
+                let _invocation = Scope::enter(node);
+                ready.send(node.log_term()).unwrap();
+                for n in [3, 4] {
+                    go.recv_timeout(Duration::from_secs(10)).unwrap();
+                    let failed = store
+                        .transaction(&mut worker, |tx| tx.insert("data", "c", &doc! {"_id":n}));
+                    ready.send(i64::from(failed.err().unwrap().code)).unwrap();
+                }
+            }
+        });
+        let term = wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(before.get_i64("term"), Ok(term));
+        run(&mut ctx, doc! {"replSetStepDown":60,"force":true});
+        resume.send(()).unwrap();
+        assert_eq!(wait.recv_timeout(Duration::from_secs(10)).unwrap(), 10107);
+        run(&mut ctx, doc! {"replSetFreeze":0});
+        let status = run(&mut ctx, doc! {"replSetGetStatus":1});
+        assert_eq!(status.get_i64("term"), Ok(term + 1));
+        resume.send(()).unwrap();
+        assert_eq!(wait.recv_timeout(Duration::from_secs(10)).unwrap(), 10107);
+        writer.join().unwrap();
+        let r = transaction(
+            &mut ctx,
+            &id,
+            2,
+            doc! {"commitTransaction":1,"$db":"admin"},
+            false,
+        );
+        assert_eq!(r.get_i32("code"), Ok(251), "{r:?}");
+        let r = request(
+            &mut ctx,
+            &id,
+            3,
+            doc! {"insert":"c","documents":[{"_id":5}]},
+        );
+        assert_eq!(r.get_i32("n"), Ok(1), "{r:?}");
+        for (db, coll, filter) in [
+            ("data", "c", doc! {}),
+            ("local", "oplog.rs", doc! {"ns":"data.c","op":"i"}),
+        ] {
+            let r = ctx.execute(&doc! {"find":coll,"filter":filter,"$db":db}, 1);
+            let batch = r
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            let mut ids = batch
+                .iter()
+                .map(|entry| {
+                    let row = entry.as_document().unwrap();
+                    row.get_document("o").unwrap_or(row).get_i32("_id").unwrap()
+                })
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids, [1, 5]);
+        }
+    }
+}

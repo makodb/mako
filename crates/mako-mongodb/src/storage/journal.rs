@@ -47,6 +47,10 @@ impl Journal {
         }
     }
 
+    pub(super) fn requires_primary(&self) -> bool {
+        self.session.is_some() || !self.entries.is_empty()
+    }
+
     pub(super) fn enabled(&self, db: &str, name: &str) -> bool {
         self.term > 0
             && db != "local"

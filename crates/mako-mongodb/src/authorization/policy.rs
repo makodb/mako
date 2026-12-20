@@ -176,8 +176,12 @@ impl Access {
             | "appendOplogNote" => self.cluster(name),
             "fsyncUnlock" => self.cluster("unlock") || self.cluster("fsyncUnlock"),
             "replSetInitiate" | "replSetReconfig" => self.cluster("replSetConfigure"),
-            "replSetStepDown" | "replSetStepUp" | "replSetFreeze" | "replSetSyncFrom"
-            | "replSetMaintenance" => self.cluster("replSetStateChange"),
+            "replSetStepDown"
+            | "replSetStepUp"
+            | "replSetFreeze"
+            | "replSetSyncFrom"
+            | "replSetMaintenance"
+            | "replSetAbortPrimaryCatchUp" => self.cluster("replSetStateChange"),
             "validateDBMetadata" => self.cluster("validate") || self.database("admin", "validate"),
             _ if COMMANDS.contains(&name) => self.manage(c, name, db),
             _ => false,
