@@ -312,7 +312,9 @@ impl Collector<'_> {
 pub(super) fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
     let mut key = vec![condition_order(value)];
     match value {
-        Condition::Compare(_, operand) => key.extend(crate::collation::key(operand)?),
+        Condition::Compare(_, operand) | Condition::Internal(_, operand) => {
+            key.extend(crate::collation::key(operand)?)
+        }
         Condition::Exists | Condition::Never => (),
         Condition::Regex(regex) => key.extend(regex.predicate_identity()),
         Condition::Modulo(modulo) => key.extend(modulo.predicate_identity()),

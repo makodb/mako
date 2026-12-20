@@ -1,0 +1,219 @@
+//! Translate measurement predicates into conservative tests on buckets.
+//! A read keeps the original match after unpacking. Partial indexes store
+//! the physical predicate and remember the unmodified logical definition.
+use super::index::meta_path;
+use crate::error::{Error, Result};
+use bson::{doc, Bson, DateTime, Document, FieldName};
+
+pub(super) struct Filter<'a> {
+    pub time: &'a str,
+    pub meta: Option<&'a str>,
+    pub span_ms: i64,
+    pub same_locale: bool,
+}
+
+fn reject(reason: &str, predicate: &Document) -> Error {
+    let mut text = format!(
+        "Error translating non-metadata time-series predicate to operate on buckets: {reason}: "
+    )
+    .into_bytes();
+    if let Err(error) = crate::bson_diagnostic::document(&mut text, predicate) {
+        return error;
+    }
+    Error::from_bytes(5916301, "Location5916301", text)
+}
+
+fn join(mut parts: Vec<Document>) -> Document {
+    match parts.len() {
+        0 => Document::new(),
+        1 => parts.pop().unwrap(),
+        _ => doc! {"$and":parts},
+    }
+}
+
+impl Filter<'_> {
+    pub(super) fn metadata(&self, input: &Document) -> Option<Document> {
+        let mut result = Document::new();
+        for (name, condition) in input {
+            if matches!(name.as_str(), Some("$and" | "$or" | "$nor")) {
+                let children = condition
+                    .as_array()?
+                    .iter()
+                    .map(|d| self.metadata(d.as_document()?).map(Bson::Document))
+                    .collect::<Option<Vec<_>>>()?;
+                result.insert(name, children);
+            } else {
+                result.insert(meta_path(self.meta, name)?, condition.clone());
+            }
+        }
+        Some(result)
+    }
+
+    pub(super) fn translate(&self, expression: &Document) -> Result<Document> {
+        if let Some(meta) = self.metadata(expression) {
+            return Ok(meta);
+        }
+        let mut meta = Vec::new();
+        let mut rest = Vec::new();
+        if let Ok(parts) = expression.get_array("$and") {
+            for part in parts {
+                let sub = part.as_document().expect("serialized predicate");
+                if let Some(condition) = self.metadata(sub) {
+                    meta.push(condition);
+                } else {
+                    rest.push(self.translate_node(sub)?);
+                }
+            }
+        } else {
+            return self.translate_node(expression);
+        }
+        let mut result = join(meta);
+        let other = join(rest);
+        // MongoDB can emit two $and fields. Persist one unambiguous tree.
+        // Reconstruct both fields only when returning a catalog descriptor.
+        if result.keys().any(|k| other.contains_key(k)) {
+            return Ok(doc! {"$and":[result,other]});
+        }
+        result.extend(other);
+        Ok(result)
+    }
+
+    fn translate_node(&self, node: &Document) -> Result<Document> {
+        let unsupported = || reject("can't handle this predicate", node);
+        let Some((key, predicate)) = node.iter().next() else {
+            return Ok(Document::new());
+        };
+        if node.len() != 1 {
+            return Err(unsupported());
+        }
+        if let Some(path) = meta_path(self.meta, key) {
+            return Ok(doc! {path:predicate.clone()});
+        }
+        if key == "$and" || key == "$or" {
+            let mut parts = Vec::new();
+            for part in predicate.as_array().ok_or_else(unsupported)? {
+                parts.push(self.translate_node(part.as_document().ok_or_else(unsupported)?)?);
+            }
+            return Ok(doc! {key.clone():parts});
+        }
+        if key.starts_with("$") {
+            return Err(unsupported());
+        }
+        let condition = predicate.as_document().ok_or_else(unsupported)?;
+        let (op, value) = condition.iter().next().ok_or_else(unsupported)?;
+        let name = op.as_str().ok_or_else(unsupported)?;
+        if name == "$in" {
+            let values = value.as_array().ok_or_else(unsupported)?;
+            if values.is_empty() {
+                return Ok(doc! {"$alwaysFalse":1});
+            }
+            let mut parts = Vec::with_capacity(values.len());
+            for value in values {
+                if value == &Bson::Null {
+                    return Err(reject(
+                        "can't handle {$eq: null} predicate (inside $in predicate)",
+                        node,
+                    ));
+                }
+                if crate::legacy_value::is_regex(value) {
+                    return Err(reject(
+                        "can't handle $regex predicate (inside $in predicate)",
+                        node,
+                    ));
+                }
+                if matches!(value, Bson::Array(_) | Bson::Document(_)) {
+                    return Err(reject(
+                        "operand can't be an object or array",
+                        &doc! {key.clone():{"$eq":value.clone()}},
+                    ));
+                }
+                parts.push(self.comparison(key, "$eq", value, node)?);
+            }
+            return Ok(doc! {"$or":parts});
+        }
+        self.comparison(key, name, value, node)
+    }
+
+    fn comparison(
+        &self,
+        field: &FieldName,
+        op: &str,
+        value: &Bson,
+        node: &Document,
+    ) -> Result<Document> {
+        let endpoint = |prefix: &[u8]| FieldName::from_bytes([prefix, field.as_bytes()].concat());
+        let min = endpoint(b"control.min.");
+        let max = endpoint(b"control.max.");
+        if op == "$exists" && value.as_bool() == Some(true) {
+            return Ok(doc! {"$and":[{min:{"$exists":true}},{max:{"$exists":true}}]});
+        }
+        let suffix = match op {
+            "$lt" => "Lt",
+            "$lte" => "Lte",
+            "$gt" => "Gt",
+            "$gte" => "Gte",
+            "$eq" => "Eq",
+            _ => return Err(reject("can't handle this predicate", node)),
+        };
+        match value {
+            Bson::Null => return Err(reject("can't handle comparison to null", node)),
+            Bson::Document(_) | Bson::Array(_) => {
+                return Err(reject("operand can't be an object or array", node))
+            }
+            Bson::RegularExpression(_) | Bson::Undefined => {
+                return Err(reject("can't handle this predicate", node))
+            }
+            _ if crate::compare::rank(value) == 15 && !self.same_locale => {
+                return Err(reject(
+                    "collation on the query does not match the collection default",
+                    node,
+                ))
+            }
+            _ => {}
+        }
+        let mut parts = Vec::new();
+        let mut add = |path: &FieldName, kind: &str, operand: Bson| {
+            parts.push(doc! {path.clone():{format!("$_internalExpr{kind}"):operand}});
+        };
+        let offset = |before: bool| -> Result<Bson> {
+            let Bson::DateTime(date) = value else {
+                return Err(reject(
+                    "can't handle comparison of time field to a non-Date type",
+                    node,
+                ));
+            };
+            let millis = date.timestamp_millis();
+            Ok(Bson::DateTime(DateTime::from_millis(if before {
+                millis.saturating_sub(self.span_ms)
+            } else {
+                millis.saturating_add(self.span_ms)
+            })))
+        };
+        let time = field == self.time;
+        match op {
+            "$eq" => {
+                add(&min, "Lte", value.clone());
+                if time {
+                    add(&min, "Gte", offset(true)?);
+                }
+                add(&max, "Gte", value.clone());
+                if time {
+                    add(&max, "Lte", offset(false)?);
+                }
+            }
+            "$gt" | "$gte" => {
+                add(&max, suffix, value.clone());
+                if time {
+                    add(&min, suffix, offset(true)?);
+                }
+            }
+            _ => {
+                add(&min, suffix, value.clone());
+                if time {
+                    add(&max, suffix, offset(false)?);
+                }
+            }
+        }
+        Ok(join(parts))
+    }
+}

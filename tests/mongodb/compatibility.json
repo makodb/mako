@@ -129,7 +129,8 @@
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
         "Explain shares the cursor batch policy for selected classic, native, distinct and competing paths. Remaining work includes metadata byte accounting, plan cache feedback, nested and sharded sources, compound native joins with trial winners, spill and interruption timing.",
         "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills.",
-        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
+        "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
+        "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -938,7 +939,14 @@
         "crates/mako-mongodb/src/timeseries/column/tests.rs",
         "crates/mako-mongodb/src/codec.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
-        "tests/mongodb/timeseries_measurements_cases.py"
+        "tests/mongodb/timeseries_measurements_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1365,8 +1373,9 @@
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Clustered copies include suffix selection, retained expiry and updates to capped limits. Copy estimates on storage engines with different accounting, interruptions and concurrent DDL remain open.",
-        "Time-series changes to expiry and interval settings have standalone coverage. More index modifications, state changes during writes and concurrency still need comparison.",
-        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes, simultaneous interval changes and expiration scheduling still need reference tests."
+        "Time-series changes to expiry and interval settings have standalone coverage. Index modifications during writes and concurrent catalog changes still need comparison.",
+        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
+        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1536,7 +1545,28 @@
         "crates/mako-mongodb/tests/fixtures/timeseries_changes.hex",
         "tests/mongodb/timeseries_changes_cases.py",
         "tests/mongodb/timeseries_driver.mjs",
-        "crates/mako-mongodb/src/storage/timeseries_insert.rs"
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/index_command.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py"
       ]
     },
     "collStats": {
@@ -1826,7 +1856,8 @@
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
-        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
+        "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
+        "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -2086,7 +2117,15 @@
         "crates/mako-mongodb/src/aggregate.rs",
         "crates/mako-mongodb/src/aggregate_plan.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
-        "tests/mongodb/timeseries_unpack_cases.py"
+        "tests/mongodb/timeseries_unpack_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py"
       ]
     },
     "create": {
@@ -2102,7 +2141,8 @@
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
-        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes, simultaneous interval changes and expiration scheduling still need reference tests."
+        "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
+        "Partial time-series TTL indexes use the metadata filter and the complete bucket window. Monitor behavior during concurrent schema changes needs additional testing."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2214,7 +2254,14 @@
         "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
         "tests/mongodb/timeseries_catalog_cases.py",
         "tests/mongodb/timeseries_driver.mjs",
-        "crates/mako-mongodb/src/storage/timeseries_insert.rs"
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/index_command.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/index_drop.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py"
       ]
     },
     "createIndexes": {
@@ -2225,7 +2272,7 @@
         "collated index edge cases, remaining index options, complete hashed index build diagnostics and broader planning",
         "Text indexes need broader legacy tokenization, language dictionaries, nesting, malformed BSON, large document limits, failed builds and concurrency tests.",
         "2d and 2dsphere indexes still need exhaustive covering and multikey parity, competing plans, cache and explain output, additional automatic consumers, failed builds, resource limits and recovery under concurrent writes.",
-        "ordinary single-field and partial TTL creation, indexed expiration and collMod duration changes are implemented; time series TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
+        "Single-field and partial TTL indexes have local expiration coverage. Monitor configuration and metrics, replica-set state and distributed expiration remain pending.",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
@@ -2236,7 +2283,8 @@
         "Wildcard definitions, projections and key maintenance have differential coverage. Additional validation order, concurrent builds, long-path resource limits, prepared uniqueness and interactions with other collations need auditing.",
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -2446,7 +2494,28 @@
         "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
         "tests/mongodb/explain_geo_indexes_cases.py",
         "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
-        "tests/mongodb/geo_index_results_cases.py"
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py"
       ]
     },
     "createRole": {
@@ -3305,7 +3374,8 @@
         "views, frozen and specialized index families",
         "authorization, sessions, transactions, replication and shard-key index restrictions",
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -3402,7 +3472,31 @@
         "crates/mako-mongodb/src/storage/collection_stats.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_indexes.hex",
         "tests/mongodb/clustered_indexes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py"
       ]
     },
     "dropRole": {
@@ -3920,7 +4014,8 @@
         "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
-        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
+        "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
+        "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4601,7 +4696,14 @@
         "crates/mako-mongodb/src/timeseries/column/interleaved.rs",
         "crates/mako-mongodb/src/aggregate.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
-        "tests/mongodb/timeseries_unpack_cases.py"
+        "tests/mongodb/timeseries_unpack_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py"
       ]
     },
     "findAndModify": {
@@ -5140,7 +5242,8 @@
         "Insert groups reserve local RecordIds for tested duplicate and index failures. Interruption, mixed bulkWrite retries, post-crash gaps and unusual capped or system collections need further coverage.",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
-        "Time-series inserts cover missing and repeated identifiers, unordered errors, late appends, metadata grouping, bounded bucket scans and interoperable BSON Columns. Mixed bulk operations, large-document rollover, archive eviction, compression choices and concurrent catalog changes need more comparisons."
+        "Time-series inserts cover missing and repeated identifiers, unordered errors, late appends, metadata grouping, bounded bucket scans and interoperable BSON Columns. Mixed bulk operations, large-document rollover, archive eviction, compression choices and concurrent catalog changes need more comparisons.",
+        "Indexed array errors use bucket order for unordered batches. Interleaved failures involving validation, other plugins or concurrent index builds need further testing."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5314,7 +5417,18 @@
         "crates/mako-mongodb/tests/fixtures/timeseries_measurements.hex",
         "tests/mongodb/timeseries_measurements_cases.py",
         "tests/mongodb/timeseries_driver.mjs",
-        "tests/mongodb/timeseries_interop_cases.py"
+        "tests/mongodb/timeseries_interop_cases.py",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/index_command.rs",
+        "crates/mako-mongodb/src/index_spec.rs",
+        "crates/mako-mongodb/src/storage/index_drop.rs",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -5669,7 +5783,8 @@
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
-        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
+        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_catalog.rs",
@@ -5817,7 +5932,28 @@
         "crates/mako-mongodb/src/storage/timeseries.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
         "tests/mongodb/timeseries_catalog_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/timeseries/index.rs",
+        "crates/mako-mongodb/src/index_command.rs",
+        "crates/mako-mongodb/src/storage/timeseries_insert.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_indexes.hex",
+        "tests/mongodb/timeseries_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/timeseries/unpack.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_assignments.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py"
       ]
     },
     "listShards": {
@@ -7693,7 +7829,8 @@
         "The internal $listCatalog stage has reference coverage for named collections and global reads. Storage-specific catalog fields, concurrent changes, additional system namespaces and version-specific behavior remain open.",
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
         "Clustered tailable cursors check majority read concern and restore binary positions. Replicated majority visibility, awaitData under sustained DDL, more compound ranges and concurrent expiry remain open.",
-        "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison."
+        "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
+        "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -7832,7 +7969,19 @@
         "crates/mako-mongodb/src/aggregate.rs",
         "crates/mako-mongodb/src/aggregate_plan.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_unpack.hex",
-        "tests/mongodb/timeseries_unpack_cases.py"
+        "tests/mongodb/timeseries_unpack_cases.py",
+        "crates/mako-mongodb/src/timeseries/filter.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/codec_raw.rs",
+        "crates/mako-mongodb/src/codec.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
+        "tests/mongodb/timeseries_partial_indexes_cases.py",
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_index_changes.hex",
+        "tests/mongodb/timeseries_index_changes_cases.py"
       ]
     }
   },

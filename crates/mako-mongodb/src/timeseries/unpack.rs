@@ -23,6 +23,7 @@ pub(crate) struct Unpack {
     selection: Option<Selection>,
     computed: Vec<String>,
     event: Option<Query>,
+    filter_span: Option<i64>,
     whole: Option<Query>,
     explanation: Document,
     pending: Option<Rows>,
@@ -245,6 +246,8 @@ impl Unpack {
         Ok(Self {
             time,
             meta,
+            filter_span: (selection.is_none() && computed.is_empty() && event.is_none())
+                .then_some(i64::from(span) * 1000),
             selection,
             computed,
             event,
@@ -296,6 +299,19 @@ impl Unpack {
             self.meta.as_deref(),
             pattern,
         )))
+    }
+
+    pub(crate) fn bucket_match(&self, query: &Query) -> Option<Query> {
+        let filters = super::filter::Filter {
+            time: &self.time,
+            meta: self.meta.as_deref(),
+            span_ms: self.filter_span?,
+            same_locale: crate::collation::matches_identifier(),
+        };
+        let expression = filters.translate(&query.serialize_matcher().ok()?).ok()?;
+        let mut predicate = Query::parse_partial(&expression).ok()?;
+        predicate.optimize().ok()?;
+        (!predicate.match_all()).then_some(predicate)
     }
 
     pub(crate) fn start(&mut self, value: Value) -> Result<Option<Value>> {

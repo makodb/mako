@@ -26,6 +26,7 @@ pub(crate) struct Pattern {
     text: Option<Box<crate::text_search::index::Pattern>>,
     wildcard: Option<Box<crate::wildcard::Pattern>>,
     sparse: bool,
+    bucket: bool,
     partial: Option<Box<crate::query::Query>>,
 }
 
@@ -70,6 +71,7 @@ impl Pattern {
                 .values()
                 .position(|kind| kind.as_str() == Some("hashed")),
             sparse: spec.get_bool("sparse").unwrap_or(false),
+            bucket: spec.contains_key("originalSpec"),
             partial: spec
                 .get_document("partialFilterExpression")
                 .ok()
@@ -139,6 +141,27 @@ impl Pattern {
         if let Some(filter) = &self.partial {
             if !filter.matches(document)? {
                 return Ok(keys);
+            }
+        }
+        if self.bucket {
+            for (parts, _) in &self.fields {
+                if parts.first().is_none_or(|p| p != "control") {
+                    continue;
+                }
+                let mut current = Some(document);
+                for field in parts {
+                    let Some(v) = current.and_then(|doc| doc.get(field)) else {
+                        break;
+                    };
+                    if matches!(v, Bson::Array(_)) {
+                        return Err(Error::new(
+                            5930501,
+                            "Location5930501",
+                            "Indexed measurement field contains an array value",
+                        ));
+                    }
+                    current = v.as_document();
+                }
             }
         }
         self.visit(

@@ -85,6 +85,54 @@ impl Store {
                 ..Default::default()
             }));
         }
+        if !ordered && error.code == 5930501 {
+            // The bulk attempt rolled back. Locate the first invalid bucket
+            // without keeping expanded historical data for every group.
+            let mut result = self.transaction_under_gate(worker, &mut gate, |tx| {
+                let Some(bucket) = tx.logical_bucket(db, name)? else {
+                    return Err(Error::new(
+                        26,
+                        "NamespaceNotFound",
+                        "time-series collection disappeared",
+                    ));
+                };
+                let patterns = bucket
+                    .metadata
+                    .indexes
+                    .iter()
+                    .filter(|idx| idx.spec.contains_key("originalSpec"))
+                    .map(|i| crate::index_key::Pattern::new(&i.spec))
+                    .collect::<Result<Vec<_>>>()?;
+                let mut check = Check::new(patterns, docs.len());
+                let mut report = tx.ingest(
+                    db,
+                    name,
+                    &bucket,
+                    docs,
+                    Action::Check(&mut check),
+                    &directory,
+                )?;
+                let Some((first, failure)) = check.failure else {
+                    return Err(error);
+                };
+                // A later input can share a successful earlier bucket.
+                let mut accepted = Vec::with_capacity(docs.len());
+                for (i, at) in check.first.into_iter().enumerate() {
+                    if at < first {
+                        accepted.push(docs[i]);
+                    } else if at != usize::MAX {
+                        report.errors.push((i, failure.clone()));
+                    }
+                }
+                let mut saved =
+                    tx.append_measurements(db, name, &bucket, &accepted, true, &directory)?;
+                report.errors.sort_unstable_by_key(|(i, _)| *i);
+                saved.errors.extend(report.errors);
+                Ok(saved)
+            })?;
+            directory.committed(&mut result);
+            return Ok(Some(result));
+        }
         let mut report = InsertResult::default();
         for (index, source) in docs.iter().enumerate() {
             executing = false;
@@ -129,14 +177,57 @@ impl Store {
     }
 }
 
+// Only a failed unordered insert needs bucket membership. Each entry is
+// one input ordinal, even if a write reopens a large compressed bucket.
+struct Check {
+    patterns: Vec<crate::index_key::Pattern>,
+    first: Vec<usize>,
+    failure: Option<(usize, Error)>,
+}
+
+impl Check {
+    fn new(patterns: Vec<crate::index_key::Pattern>, len: usize) -> Self {
+        Self {
+            patterns,
+            first: vec![usize::MAX; len],
+            failure: None,
+        }
+    }
+    fn inspect(&mut self, document: &Document, positions: &[usize]) -> Result<()> {
+        let first = positions[0];
+        for &i in positions {
+            self.first[i] = first;
+        }
+        if self.failure.as_ref().is_some_and(|(at, _)| *at <= first) {
+            return Ok(());
+        }
+        for pattern in &self.patterns {
+            if let Err(e) = pattern.keys(document) {
+                if e.code != 5930501 {
+                    return Err(e);
+                }
+                self.failure = Some((first, e));
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Action<'a> {
+    Insert { ordered: bool },
+    Check(&'a mut Check),
+}
+
 struct Pending {
     bucket: Open,
     original: Option<(Vec<u8>, Document)>,
+    positions: Vec<usize>,
 }
 
 #[derive(Default)]
 struct Group {
-    rows: Vec<Measurement>,
+    rows: Vec<(usize, Measurement)>,
     existing: BTreeMap<i64, Vec<u8>>,
     pointer: Option<Pointer>,
     key: SeriesKey,
@@ -152,6 +243,26 @@ impl DocumentTransaction<'_> {
         ordered: bool,
         directory: &Directory,
     ) -> Result<InsertResult> {
+        self.ingest(
+            db,
+            name,
+            bucket,
+            docs,
+            Action::Insert { ordered },
+            directory,
+        )
+    }
+
+    fn ingest(
+        &mut self,
+        db: &str,
+        name: &str,
+        bucket: &Bucket,
+        docs: &[&Document],
+        mut action: Action<'_>,
+        directory: &Directory,
+    ) -> Result<InsertResult> {
+        let ordered = matches!(action, Action::Insert { ordered: true });
         let Bucket { metadata, series } = bucket;
         let _scope = metadata.ordering()?.enter();
         let mut report = InsertResult::default();
@@ -182,7 +293,7 @@ impl DocumentTransaction<'_> {
                         earliest = earliest.min(value.time);
                         latest = latest.max(value.time);
                     }
-                    group.rows.push(value);
+                    group.rows.push((index, value));
                     report.inserted += 1;
                 }
                 Err(e) => {
@@ -260,7 +371,7 @@ impl DocumentTransaction<'_> {
                 group.existing.insert(p.start, key);
             }
             let key = group.key;
-            let preferred = self.append_group(db, &physical, series, group)?;
+            let preferred = self.append_group(db, &physical, series, group, &mut action)?;
             report.pointers.push((key, preferred));
         }
         Ok(report)
@@ -272,6 +383,7 @@ impl DocumentTransaction<'_> {
         name: &str,
         series: &Series,
         group: Group,
+        action: &mut Action<'_>,
     ) -> Result<Pointer> {
         let Group {
             rows,
@@ -281,7 +393,7 @@ impl DocumentTransaction<'_> {
         } = group;
         let mut pending = BTreeMap::<i64, Pending>::new();
         let mut active = None;
-        for row in rows {
+        for (position, row) in rows {
             let earliest = row.time.saturating_sub(series.span_ms() - 1);
             let covers = |start: &i64| *start >= earliest && *start <= row.time;
             let mut selected = active.filter(covers).or_else(|| {
@@ -318,6 +430,7 @@ impl DocumentTransaction<'_> {
                                     Pending {
                                         bucket: open,
                                         original: Some((key, original)),
+                                        positions: Vec::new(),
                                     },
                                 );
                                 selected = Some(time);
@@ -328,7 +441,7 @@ impl DocumentTransaction<'_> {
             }
             if let Some(t) = selected {
                 if !pending[&t].bucket.accepts(&row) {
-                    self.store_bucket(db, name, series, pending.remove(&t).unwrap())?;
+                    self.store_bucket(db, name, series, pending.remove(&t).unwrap(), action)?;
                     selected = None;
                 }
             }
@@ -337,13 +450,17 @@ impl DocumentTransaction<'_> {
             // with another pending bucket. Finish that bucket separately.
             if selected.is_none() {
                 if let Some(previous) = pending.remove(&time) {
-                    self.store_bucket(db, name, series, previous)?;
+                    self.store_bucket(db, name, series, previous, action)?;
                 }
             }
             let entry = pending.entry(time).or_insert_with(|| Pending {
                 bucket: Open::empty(time, row.meta.clone()),
                 original: None,
+                positions: Vec::new(),
             });
+            if matches!(action, Action::Check(_)) {
+                entry.positions.push(position);
+            }
             entry.bucket.push(series, row)?;
             active = Some(time);
         }
@@ -364,7 +481,7 @@ impl DocumentTransaction<'_> {
             }
         }
         for entry in pending.into_values() {
-            self.store_bucket(db, name, series, entry)?;
+            self.store_bucket(db, name, series, entry, action)?;
         }
         Ok(preferred)
     }
@@ -375,10 +492,24 @@ impl DocumentTransaction<'_> {
         name: &str,
         series: &Series,
         entry: Pending,
+        action: &mut Action<'_>,
     ) -> Result<()> {
         crate::session_cache::check_interrupt()?;
         let document = entry.bucket.finish(series)?;
-        if let Some((key, old)) = entry.original {
+        match action {
+            Action::Insert { .. } => self.save_bucket(db, name, document, entry.original),
+            Action::Check(check) => check.inspect(&document, &entry.positions),
+        }
+    }
+
+    fn save_bucket(
+        &mut self,
+        db: &str,
+        name: &str,
+        document: Document,
+        original: Option<(Vec<u8>, Document)>,
+    ) -> Result<()> {
+        if let Some((key, old)) = original {
             if crate::codec::encode(&document)?.len() > MAX_BSON_BYTES {
                 return Err(Error::new(
                     10334,

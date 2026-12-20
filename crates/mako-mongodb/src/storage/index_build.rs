@@ -3,6 +3,34 @@ use super::*;
 use crate::catalog::{Index, IndexBuild};
 use bson::Uuid;
 
+struct ScanProgress {
+    started: std::time::Instant,
+    records: u64,
+    last_bucket: Option<ObjectId>,
+}
+
+impl ScanProgress {
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            records: 0,
+            last_bucket: None,
+        }
+    }
+
+    fn stopped(&self, error: Error) -> Error {
+        // Bucket RecordIds are BSON ObjectId key strings, with type byte 100.
+        let last = self.last_bucket.map_or_else(
+            || "(None)".to_owned(),
+            |id| format!("RecordId(64{})", id.to_hex()),
+        );
+        error.with_context(&format!(
+            "collection scan stopped. totalRecords: {}; durationMillis: {}ms; phase: collection scan; collectionScanPosition: {last}; readSource: kNoTimestamp",
+            self.records, self.started.elapsed().as_millis()
+        ))
+    }
+}
+
 #[derive(Clone)]
 struct Build {
     collection: [u8; 12],
@@ -78,6 +106,31 @@ fn conflict(code: i32, prefix: &str, requested: &Document, existing: &Document) 
     ))
 }
 
+// Pre-existing definitions fail at selection. Conflicts within the
+// requested group are reported as failures of the new build.
+fn grouped_error(
+    error: Error,
+    metadata: Option<&Collection>,
+    database: &str,
+    collection: &str,
+    populated: bool,
+    new: bool,
+) -> Error {
+    let Some(metadata) = metadata.filter(|m| new && m.options.contains_key("timeseries")) else {
+        return error;
+    };
+    let uuid = Uuid::new();
+    let error = if populated {
+        error
+    } else {
+        error.with_context(&format!("index build on empty collection failed: {uuid}"))
+    };
+    error.with_context(&format!(
+        "Index build failed: {uuid}: Collection {database}.{collection} ( {} )",
+        metadata.uuid
+    ))
+}
+
 impl Store {
     pub(crate) fn create_indexes(
         &self,
@@ -95,13 +148,28 @@ impl Store {
         &self,
         worker: &mut Worker,
         database: &str,
-        collection: &str,
-        specs: &[crate::index_spec::CommandSpec],
+        request: &crate::index_command::Create,
     ) -> Result<Document> {
-        let started = self.transaction(worker, |tx| {
+        let (collection, started) = self.transaction(worker, |tx| {
             // The same transaction resolves views, chooses validation order,
             // and installs the pending definitions. No catalog state is cached.
-            let metadata = tx.metadata(database, collection, false)?;
+            let name = &request.collection;
+            let bucket = if tx.has_clustered.load(AtomicOrdering::Acquire) {
+                tx.index_bucket(database, name)?
+            } else {
+                None
+            };
+            let (collection, metadata, specs) = if let Some(bucket) = bucket {
+                let specs = bucket.series.index_specs(request)?;
+                (
+                    format!("{}{name}", crate::timeseries::PREFIX),
+                    Some(bucket.metadata),
+                    specs,
+                )
+            } else {
+                let specs = request.ordinary()?;
+                (name.clone(), tx.metadata(database, name, false)?, specs)
+            };
             let default = metadata.as_ref().and_then(Collection::collation);
             let normalized = specs
                 .iter()
@@ -111,9 +179,11 @@ impl Store {
                     Ok(normalized)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            tx.start_indexes_from(database, collection, &normalized, Some(specs))
+            let started =
+                tx.start_indexes_from(database, &collection, &normalized, Some(&specs))?;
+            Ok((collection, started))
         })?;
-        self.finish_started_indexes(worker, database, collection, started, specs.len())
+        self.finish_started_indexes(worker, database, &collection, started, request.specs.len())
     }
 
     fn finish_started_indexes(
@@ -146,6 +216,8 @@ impl Store {
             } else if after < before + count {
                 started.response.insert("note", "index already exists");
             }
+            started.response.remove("ok");
+            started.response.insert("ok", 1.0);
         }
         Ok(started.response)
     }
@@ -171,9 +243,10 @@ impl Store {
         collection: &str,
         build: &Build,
     ) -> Result<usize> {
+        let mut progress = ScanProgress::new();
         loop {
             match self.transaction(worker, |tx| {
-                if tx.build_secondary_batch(database, collection, build)? {
+                if tx.scan_secondary_batch(database, collection, build, &mut progress)? {
                     Ok(Some(
                         tx.metadata(database, collection, false)?
                             .ok_or_else(aborted)?
@@ -411,6 +484,16 @@ impl DocumentTransaction<'_> {
         let clustered = usize::from(metadata.as_ref().is_some_and(Collection::clustered));
         let mut reused = 0;
         let mut joining = Vec::new();
+        let grouped = |error, pos| {
+            grouped_error(
+                error,
+                metadata.as_ref(),
+                database,
+                collection,
+                populated,
+                pos >= before,
+            )
+        };
         for (ordinal, spec) in specs.iter().enumerate() {
             let name = spec.get_str("name").expect("normalized index");
             if clustered != 0 && name == "_id_" {
@@ -421,7 +504,7 @@ impl DocumentTransaction<'_> {
             for (position, other) in existing.iter().enumerate() {
                 let same = same_signature(spec, other)?;
                 if other.get_str("name") == Ok(name) && !same {
-                    return Err(conflict(86, "An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation.", spec, &information[position])?);
+                    return Err(grouped(conflict(86, "An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation.", spec, &information[position])?, position));
                 }
                 if same {
                     equivalent = Some(position);
@@ -434,6 +517,11 @@ impl DocumentTransaction<'_> {
                     other.get_bool(field).unwrap_or(false) != spec.get_bool(field).unwrap_or(false)
                 }) || other.get("expireAfterSeconds")
                     != spec.get("expireAfterSeconds")
+                    || match (other.get("originalSpec"), spec.get("originalSpec")) {
+                        (Some(a), Some(b)) => !crate::compare::compare(a, b)?.is_eq(),
+                        (None, None) => false,
+                        _ => true,
+                    }
                     || crate::geo::index::OPTIONS
                         .iter()
                         .chain(crate::text_search::catalog::OPTIONS.iter())
@@ -444,24 +532,37 @@ impl DocumentTransaction<'_> {
                     } else {
                         "An equivalent index already exists with the same name but different options."
                     };
-                    return Err(conflict(85, prefix, spec, &information[position])?);
+                    return Err(grouped(
+                        conflict(85, prefix, spec, &information[position])?,
+                        position,
+                    ));
                 }
                 if different_name {
-                    return Err(Error::new(
-                        85,
-                        "IndexOptionsConflict",
-                        format!(
-                            "Index already exists with a different name: {}",
-                            other.get_str("name").unwrap()
+                    return Err(grouped(
+                        Error::new(
+                            85,
+                            "IndexOptionsConflict",
+                            format!(
+                                "Index already exists with a different name: {}",
+                                other.get_str("name").unwrap()
+                            ),
                         ),
+                        position,
                     ));
                 }
                 if position >= before {
-                    return Err(if populated {
-                        Error::new(96, "OperationFailed", "cannot build two identical indexes")
-                    } else {
-                        Error::new(68, "IndexAlreadyExists", "identical index already exists")
-                    });
+                    return Err(grouped(
+                        if populated {
+                            Error::new(96, "OperationFailed", "Cannot build two identical indexes. Try again without duplicate indexes.")
+                        } else {
+                            Error::new(
+                                68,
+                                "IndexAlreadyExists",
+                                format!("Identical index already exists: {name}"),
+                            )
+                        },
+                        position,
+                    ));
                 }
                 reused += 1;
                 if position != 0 {
@@ -576,11 +677,22 @@ impl DocumentTransaction<'_> {
         Ok(Started { response, builds })
     }
 
+    #[cfg(test)]
     fn build_secondary_batch(
         &mut self,
         database: &str,
         collection: &str,
         build: &Build,
+    ) -> Result<bool> {
+        self.scan_secondary_batch(database, collection, build, &mut ScanProgress::new())
+    }
+
+    fn scan_secondary_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        build: &Build,
+        scan: &mut ScanProgress,
     ) -> Result<bool> {
         let mut metadata = self
             .metadata(database, collection, false)?
@@ -671,7 +783,12 @@ impl DocumentTransaction<'_> {
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                     .insert_secondary(&document, &locator, false)
                     .map_err(|error| {
-                        if error.code == 16766 {
+                        if matches!(error.code, 16766 | 5930501) {
+                            let error = if error.code == 5930501 {
+                                scan.stopped(error)
+                            } else {
+                                error
+                            };
                             error.with_context(&format!(
                                 "Index build failed: {}: Collection {database}.{collection} ( {} )",
                                 build.uuid, metadata.uuid
@@ -680,6 +797,10 @@ impl DocumentTransaction<'_> {
                             error
                         }
                     })?;
+            }
+            scan.records += 1;
+            if metadata.options.contains_key("timeseries") {
+                scan.last_bucket = document.get_object_id("_id").ok();
             }
             start = exclusive_after(&record);
             after = Some(record);
@@ -878,7 +999,7 @@ mod tests {
         store
             .transaction(&mut worker, |tx| {
                 for info in [false, true] {
-                    let (_, mut snapshot) = tx.list_indexes(
+                    let (_, mut snapshot, _) = tx.list_indexes(
                         "build",
                         &crate::index_catalog::Target::Name("rows".into()),
                         info,

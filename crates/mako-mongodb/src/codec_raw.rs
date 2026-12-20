@@ -153,8 +153,14 @@ fn write_document(
     }
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
-    for (key, value) in document {
-        write_element(key, value, out, depth, limit)?;
+    if let Some(fields) = document.reply_fields().filter(|_| limit == REPLY_DEPTH) {
+        for (key, value) in fields {
+            write_element(key, value, out, depth, limit)?;
+        }
+    } else {
+        for (key, value) in document {
+            write_element(key, value, out, depth, limit)?;
+        }
     }
     out.push(0);
     finish(out, start)

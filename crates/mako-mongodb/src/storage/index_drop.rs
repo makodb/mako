@@ -107,6 +107,25 @@ impl DocumentTransaction<'_> {
         collection: &str,
         selection: &Selection,
     ) -> Result<Result<Document>> {
+        let physical;
+        let pattern;
+        let (collection, selection) =
+            if let Some(bucket) = self.index_bucket(database, collection)? {
+                physical = format!("{}{collection}", crate::timeseries::PREFIX);
+                let selection = if let Selection::Key(key) = selection {
+                    pattern = Selection::Key(
+                        bucket
+                            .series
+                            .checked_key(key, || doc! {"dropIndexes":collection,"index":key})?,
+                    );
+                    &pattern
+                } else {
+                    selection
+                };
+                (physical.as_str(), selection)
+            } else {
+                (collection, selection)
+            };
         let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
             Error::new(
                 26,

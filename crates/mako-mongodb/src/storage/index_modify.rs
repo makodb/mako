@@ -8,6 +8,14 @@ fn select(
     database: &str,
     collection: &str,
 ) -> Result<usize> {
+    let series = metadata
+        .options
+        .get("timeseries")
+        .map(crate::timeseries::Series::parse)
+        .transpose()?;
+    if series.is_some() && change.expiration.is_some() {
+        return Err(invalid("TTL indexes are not supported for time-series collections. Please refer to the documentation and use the top-level 'expireAfterSeconds' option instead"));
+    }
     if change.name.is_some() && change.key.is_some() {
         return Err(invalid("Cannot specify both key pattern and name."));
     }
@@ -40,7 +48,12 @@ fn select(
     );
     let mut found = Vec::new();
     let name = change.name.as_deref().filter(|name| !name.is_empty());
-    let key = Bson::Document(change.key.clone().unwrap_or_default());
+    let key = Bson::Document(match (&change.key, &series) {
+        (Some(key), Some(series)) => {
+            crate::timeseries::index::physical_key(series.meta.as_deref(), key)
+        }
+        _ => change.key.clone().unwrap_or_default(),
+    });
     for (position, spec) in specs {
         let matches = if let Some(name) = name {
             spec.get_str("name") == Ok(name)
@@ -50,7 +63,7 @@ fn select(
         };
         if matches {
             if position == 0 && metadata.clustered() {
-                if change.hidden.is_some() {
+                if series.is_none() && change.hidden.is_some() {
                     return Err(Error::new(
                         6011800,
                         "Location6011800",
@@ -102,6 +115,11 @@ fn select(
         return Err(Error::from_bytes(181, "AmbiguousIndexKeyPattern", message));
     }
     let (position, spec) = found[0];
+    if series.is_some() && change.prepared.is_some() {
+        return Err(invalid(
+            "cannot set 'prepareUnique' for indexes of a time-series collection.",
+        ));
+    }
     if change.expiration.is_some() {
         if position == 0 {
             return Err(invalid("the _id field does not support TTL indexes"));

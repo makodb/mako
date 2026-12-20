@@ -84,6 +84,25 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_reply_fields_are_explicit_and_discarded_when_mutated() {
+        let fields = vec![("a".into(), Bson::Int32(1)), ("a".into(), Bson::Int32(2))];
+        let generated = Document::from_reply_fields(fields.clone());
+        let expected = doc! {"a":2};
+        assert_eq!(generated, expected);
+        assert_eq!(encode(&generated).unwrap(), encode(&expected).unwrap());
+        let reply = encode_reply(&generated).unwrap();
+        assert_eq!(decode_fields(&reply).unwrap(), fields);
+        let input = decode(&reply).unwrap();
+        assert!(input.reply_fields().is_none());
+        assert_eq!(encode_reply(&input).unwrap(), encode(&expected).unwrap());
+        let mut copy = generated.clone();
+        *copy.get_mut("a").unwrap() = Bson::Int32(3);
+        assert!(copy.reply_fields().is_none());
+        assert_eq!(encode_reply(&copy).unwrap(), encode(&doc! {"a":3}).unwrap());
+        assert_eq!(encode_reply(&generated).unwrap(), reply);
+    }
+
+    #[test]
     fn duplicate_source_names_survive_clone_without_changing_value_equality() {
         let source = bson::Document::from_source_fields([
             (bson::FieldName::from("a"), bson::Bson::Int32(1)),

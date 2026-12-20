@@ -852,6 +852,15 @@ and exact syntax and stack diagnostics remain open.
   MongoDB 8.0. Additional index patterns, bucket filtering, large
   measurement rollover and mixed writes need more comparison.
   Run `bash scripts/test_mongodb.sh compare timeseries_measurements_cases timeseries_unpack_cases timeseries_reads_cases timeseries_interop_cases node_timeseries`.
+- Time-series secondary indexes translate metadata paths and ordered
+  extrema to keys on physical buckets. Creation, listing, grouped
+  failures, visibility, hints, partial filters, partial TTL and removal
+  have live driver checks. Metadata and measurement filters can select
+  candidate buckets before the original match runs on unpacked rows.
+  Unordered appends retain successful buckets when an indexed path
+  contains an array. Additional geometry, filtering, planning and
+  concurrent build behavior need comparison.
+  Run `bash scripts/test_mongodb.sh compare timeseries_indexes_cases timeseries_index_changes_cases timeseries_index_builds_cases timeseries_partial_indexes_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.

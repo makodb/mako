@@ -9,7 +9,8 @@ use bson::{Bson, Document};
 
 pub(crate) struct Create {
     pub collection: String,
-    pub specs: Vec<crate::index_spec::CommandSpec>,
+    pub specs: Vec<Document>,
+    pub strict: bool,
 }
 
 pub(crate) enum Selection {
@@ -152,12 +153,18 @@ impl Create {
         {
             return Err(Error::bad_value("Standalones can't specify commitQuorum"));
         }
+        Ok(Self {
+            collection,
+            specs: indexes.into_iter().cloned().collect(),
+            strict: command.get_bool("apiStrict") == Ok(true),
+        })
+    }
+
+    pub(crate) fn ordinary(&self) -> Result<Vec<crate::index_spec::CommandSpec>> {
         let mut specs = Vec::new();
-        for spec in indexes {
+        for spec in &self.specs {
             specs.push(crate::index_spec::CommandSpec::parse(spec)?);
-            if command.get_bool("apiStrict") == Ok(true)
-                && crate::text_search::catalog::is_text(spec)
-            {
+            if self.strict && crate::text_search::catalog::is_text(spec) {
                 return Err(crate::index_spec::specification_context(
                     spec,
                     Error::new(
@@ -168,6 +175,6 @@ impl Create {
                 ));
             }
         }
-        Ok(Self { collection, specs })
+        Ok(specs)
     }
 }

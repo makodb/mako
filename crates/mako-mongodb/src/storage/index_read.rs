@@ -782,7 +782,13 @@ impl DocumentTransaction<'_> {
                             .expect("normalized index")
                             .as_bytes(),
                     );
-                    reason.extend_from_slice(b", )' io: ");
+                    reason.extend_from_slice(b", )'");
+                    if let Ok(filter) = index.spec.get_document("partialFilterExpression") {
+                        reason.extend_from_slice(b" filterExpr: ");
+                        crate::query::Query::parse_partial(filter)?
+                            .describe_partial(&mut reason)?;
+                    }
+                    reason.extend_from_slice(b" io: ");
                     let mut info =
                         bson::doc! { "v": index.spec.get("v").expect("normalized index").clone() };
                     if let Some(unique) = index.spec.get("unique") {

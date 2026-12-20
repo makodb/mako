@@ -9,6 +9,7 @@ use bson::{doc, Bson, Document};
 pub(crate) mod bucket;
 mod column;
 pub(crate) mod create;
+mod filter;
 pub(crate) mod index;
 pub(crate) mod unpack;
 
@@ -324,6 +325,9 @@ impl Series {
 
     /// Only physical patterns with an equivalent measurement index are visible.
     pub(crate) fn logical_index(&self, mut spec: Document) -> Option<Document> {
+        if let Some(Bson::Document(original)) = spec.remove("originalSpec") {
+            return Some(original);
+        }
         let mut key = Document::new();
         let mut parts = spec.get_document("key").ok()?.iter();
         while let Some((field, dir)) = parts.next() {

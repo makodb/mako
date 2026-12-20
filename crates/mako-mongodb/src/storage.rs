@@ -1284,7 +1284,7 @@ impl DocumentTransaction<'_> {
         database: &str,
         target: &crate::index_catalog::Target,
         build_info: bool,
-    ) -> Result<(String, Snapshot)> {
+    ) -> Result<(String, Snapshot, bool)> {
         let logical = match target {
             crate::index_catalog::Target::Name(name) => self
                 .index_bucket(database, name)?
@@ -1349,7 +1349,7 @@ impl DocumentTransaction<'_> {
                 spec
             })?;
         }
-        Ok((name, snapshot.finish()?))
+        Ok((name, snapshot.finish()?, series.is_some()))
     }
 
     #[cfg(test)]
@@ -3247,7 +3247,7 @@ mod tests {
             .transaction(&mut worker, |tx| {
                 assert_eq!(tx.record_reference(record.clone())?, reference);
                 assert_eq!(tx.fetch_reference(&reference)?.unwrap().get_i32("a"), Ok(2));
-                let (_, mut snapshot) = tx.list_indexes(
+                let (_, mut snapshot, _) = tx.list_indexes(
                     "legacy",
                     &crate::index_catalog::Target::Name("rows".into()),
                     false,
@@ -4857,7 +4857,7 @@ mod tests {
         let store = Store::open(directory.path()).unwrap();
         let mut worker = store.attach_worker().unwrap();
         let position = store.database.applied().unwrap();
-        let (name, mut snapshot) = store
+        let (name, mut snapshot, _) = store
             .transaction(&mut worker, |tx| {
                 tx.list_indexes("catalog", &Target::Uuid(identity), true)
             })

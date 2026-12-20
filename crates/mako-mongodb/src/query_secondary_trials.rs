@@ -142,6 +142,7 @@ fn eligible_expression(value: &Expression, expressions: bool) -> bool {
 
 fn eligible_condition(value: &Condition) -> bool {
     match value {
+        Condition::Internal(..) => false,
         Condition::Compare(_, _) => true,
         Condition::And(children) | Condition::In(children) => {
             children.iter().all(eligible_condition)

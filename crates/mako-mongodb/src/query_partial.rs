@@ -11,6 +11,11 @@ impl Query {
         check(&raw_expression(&self.root)?, 0)
     }
 
+    pub(crate) fn describe_partial(&self, out: &mut Vec<u8>) -> Result<()> {
+        raw_expression(&self.root)?.write(out, 0);
+        Ok(())
+    }
+
     pub fn partial_equivalent(left: &Document, right: &Document) -> Result<bool> {
         let left = Self::parse_partial(left)?;
         let right = Self::parse_partial(right)?;
@@ -39,7 +44,7 @@ fn check(node: &Node, depth: usize) -> Result<()> {
             Ok(())
         }
         // Comparison, existence, membership, geographic and BSON type predicates.
-        8..=12 | 15 | 16 | GEO | 23 => Ok(()),
+        8..=12 | 15 | 16 | GEO | 23 | 50..=54 => Ok(()),
         _ => {
             let mut message = b"Expression not supported in partial index: ".to_vec();
             node.write(&mut message, 0);

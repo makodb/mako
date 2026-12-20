@@ -256,6 +256,9 @@ enum Condition {
     And(Vec<Condition>),
     Not(Box<Condition>),
     Compare(Comparison, Bson),
+    // Bucket predicates use expression ordering across BSON types and
+    // conservatively retain arrays at any step of the path.
+    Internal(Comparison, Bson),
     In(Vec<Condition>),
     Regex(Box<Regex>),
     Exists,
@@ -277,6 +280,28 @@ enum Comparison {
     Lte,
     Gt,
     Gte,
+}
+
+impl Comparison {
+    fn internal_name(self) -> &'static str {
+        match self {
+            Self::Eq => "$_internalExprEq",
+            Self::Lt => "$_internalExprLt",
+            Self::Lte => "$_internalExprLte",
+            Self::Gt => "$_internalExprGt",
+            Self::Gte => "$_internalExprGte",
+        }
+    }
+
+    fn accepts(self, order: Ordering) -> bool {
+        match self {
+            Self::Eq => order == Ordering::Equal,
+            Self::Lt => order == Ordering::Less,
+            Self::Lte => order != Ordering::Greater,
+            Self::Gt => order == Ordering::Greater,
+            Self::Gte => order != Ordering::Less,
+        }
+    }
 }
 
 impl Query {
@@ -712,6 +737,21 @@ fn parse_operators(
     depth_limit(depth)?;
     let mut conditions = Vec::new();
     for (operator, value) in document {
+        if matches!(mode, ParseMode::Partial) && operator.starts_with("$_internalExpr") {
+            if let Some(op) = [
+                Comparison::Eq,
+                Comparison::Lt,
+                Comparison::Lte,
+                Comparison::Gt,
+                Comparison::Gte,
+            ]
+            .into_iter()
+            .find(|op| operator == op.internal_name())
+            {
+                conditions.push(Condition::Internal(op, value.clone()));
+                continue;
+            }
+        }
         if crate::legacy_value::is_regex(value)
             && matches!(
                 operator.as_str(),
@@ -1272,6 +1312,7 @@ impl Condition {
             Self::Geo(_) => 19,
             Self::Near(_) => 21,
             Self::Types(_) => 20,
+            Self::Internal(op, _) => 47 + *op as u8,
             _ => 0,
         }
     }
@@ -1314,6 +1355,18 @@ impl Condition {
                 Ok(true)
             }
             Self::Not(condition) => Ok(!condition.matches_path(document, path)?),
+            Self::Internal(..) => {
+                let mut node = Some(document);
+                let mut value = None;
+                for part in path {
+                    value = node.and_then(|doc| doc.get(part));
+                    if value.and_then(ValueView::array).is_some() {
+                        return Ok(true);
+                    }
+                    node = value.and_then(ValueView::document);
+                }
+                self.matches_single(value)
+            }
             _ => visit_document(document, path, None, &mut |value, expand, _| {
                 self.matches_leaf(value, expand)
             }),
@@ -1351,6 +1404,10 @@ impl Condition {
         crate::session_cache::check_interrupt()?;
         match self {
             Self::Compare(operator, operand) => compare_predicate(value, *operator, operand),
+            Self::Internal(operator, operand) => match value {
+                None => Ok(operator.accepts(0.cmp(&rank(operand)))),
+                Some(v) => Ok(v.array().is_some() || operator.accepts(v.compare_bson(operand)?)),
+            },
             Self::In(operands) => {
                 for operand in operands {
                     if operand.matches_single(value)? {
@@ -1437,14 +1494,7 @@ fn compare_predicate(
             && is_nan(operand)
             && matches!(operator, Comparison::Eq | Comparison::Lte | Comparison::Gte));
     }
-    let order = value.compare_bson(operand)?;
-    Ok(match operator {
-        Comparison::Eq => order == Ordering::Equal,
-        Comparison::Lt => order == Ordering::Less,
-        Comparison::Lte => order != Ordering::Greater,
-        Comparison::Gt => order == Ordering::Greater,
-        Comparison::Gte => order != Ordering::Less,
-    })
+    Ok(operator.accepts(value.compare_bson(operand)?))
 }
 
 fn visit_document(

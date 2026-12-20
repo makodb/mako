@@ -62,7 +62,12 @@ impl error::Error for ValueAccessError {}
 #[cfg_attr(feature = "hashable", derive(Eq))]
 pub struct Document {
     inner: IndexMap<FieldName, Bson, RandomState>,
-    source_field_names: Option<std::sync::Arc<Vec<FieldName>>>,
+    source_field_names: Option<std::sync::Arc<SourceFields>>,
+}
+
+struct SourceFields {
+    names: Vec<FieldName>,
+    reply: Option<Vec<(FieldName, Bson)>>,
 }
 
 impl PartialEq for Document {
@@ -287,13 +292,31 @@ impl Document {
                 );
             }
         }
-        document.source_field_names = names.map(std::sync::Arc::new);
+        document.source_field_names = names.map(|names| {
+            std::sync::Arc::new(SourceFields { names, reply: None })
+        });
         document
+    }
+
+    /// Build a reply with repeated BSON names. Map access resolves to the
+    /// last value. The wire writer can retain every value until mutation.
+    pub fn from_reply_fields(fields: Vec<(FieldName, Bson)>) -> Self {
+        let mut document = Self::from_source_fields(fields.iter().cloned());
+        if let Some(source) = &mut document.source_field_names {
+            std::sync::Arc::get_mut(source).unwrap().reply = Some(fields);
+        }
+        document
+    }
+
+    /// Ordered fields for a generated reply with duplicates. Decoded client
+    /// input never has this marker.
+    pub fn reply_fields(&self) -> Option<&[(FieldName, Bson)]> {
+        self.source_field_names.as_ref()?.reply.as_deref()
     }
 
     /// Original field order, including repeated names, for an unmodified decode.
     pub fn source_field_names(&self) -> Option<&[FieldName]> {
-        self.source_field_names.as_deref().map(Vec::as_slice)
+        self.source_field_names.as_ref().map(|s| s.names.as_slice())
     }
 
     /// Gets an iterator over the entries of the map.

@@ -182,10 +182,15 @@ impl DocumentTransaction<'_> {
                 let direction = pattern.values().next().expect("single-field TTL index");
                 let reverse = crate::compare::compare(direction, &Bson::Int32(0))?
                     == std::cmp::Ordering::Less;
+                let extra = if let Some(opts) = metadata.options.get("timeseries") {
+                    i64::from(crate::timeseries::Series::parse(opts)?.window.span())
+                } else {
+                    0
+                };
                 (
                     Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?,
                     reverse,
-                    i64::from(seconds),
+                    i64::from(seconds) + extra,
                 )
             };
         let Some(cutoff) = seconds
@@ -380,6 +385,98 @@ mod tests {
             }
         }
         panic!("TTL pass failed to finish");
+    }
+
+    #[test]
+    fn timeseries_partial_ttl_waits_for_the_whole_bucket_after_restart() {
+        use crate::collection_validation_options::Options;
+        use crate::timeseries::Series;
+        let home = tempfile::tempdir().unwrap();
+        let physical = "system.buckets.meter";
+        let open = || Store::open(home.path()).unwrap();
+        let survivors = |store: &Store, worker: &mut Worker| {
+            let mut ids = store
+                .read_transaction(worker, |tx| tx.scan("ttl", physical, None, 100))
+                .unwrap()
+                .into_iter()
+                .map(|(_, bucket)| bucket.get_i32("meta").unwrap())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids
+        };
+        {
+            let store = open();
+            let mut worker = store.attach_worker().unwrap();
+            let series = Series::parse(&Bson::Document(doc! {
+                "timeField":"at", "metaField":"device",
+                "bucketRoundingSeconds":60, "bucketMaxSpanSeconds":60
+            }))
+            .unwrap();
+            let mut options = Options::default();
+            crate::timeseries::create::configure(
+                &Document::new(),
+                "ttl",
+                "meter",
+                &series,
+                &mut options,
+            )
+            .unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.create_timeseries(
+                        "ttl",
+                        "meter",
+                        &series,
+                        &options,
+                        &store.expression_context(),
+                    )
+                })
+                .unwrap();
+            let row = |id, ms| doc! {"at":date(ms),"device":id};
+            let docs = [
+                row(1, 0),
+                row(1, 59000),
+                row(2, 0),
+                row(3, 0),
+                row(1, 61000),
+            ];
+            let result = store
+                .insert_measurements(
+                    &mut worker,
+                    "ttl",
+                    "meter",
+                    &docs.iter().collect::<Vec<_>>(),
+                    true,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.inserted, 5);
+            let request = crate::index_command::Create {
+                collection: "meter".into(),
+                strict: false,
+                specs: vec![
+                    doc! {"key":{"at":-1},"name":"earlier","expireAfterSeconds":10,
+                    "partialFilterExpression":{"device":1},"hidden":true},
+                    doc! {"key":{"at":1},"name":"later","expireAfterSeconds":20,
+                    "partialFilterExpression":{"device":2}},
+                ],
+            };
+            store
+                .create_indexes_command(&mut worker, "ttl", &request)
+                .unwrap();
+            drain(&store, &mut worker, 69999);
+            assert_eq!(survivors(&store, &mut worker), [1, 1, 2, 3]);
+        }
+        let store = open();
+        let mut worker = store.attach_worker().unwrap();
+        for (now, remaining) in [
+            (70000, vec![1, 2, 3]),
+            (80000, vec![1, 3]),
+            (130000, vec![3]),
+        ] {
+            drain(&store, &mut worker, now);
+            assert_eq!(survivors(&store, &mut worker), remaining);
+        }
     }
 
     #[test]

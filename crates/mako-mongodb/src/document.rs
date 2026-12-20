@@ -1329,8 +1329,7 @@ impl Context {
                 self.engine.store.create_indexes_command(
                     &mut self.worker,
                     string(command, "$db")?,
-                    &request.collection,
-                    &request.specs,
+                    &request,
                 )
             }
             "dropIndexes" => {
@@ -1626,7 +1625,7 @@ impl Context {
     fn list_indexes(&mut self, command: &Document) -> Result<Document> {
         let request = crate::index_catalog::Request::parse(command)?;
         let database = string(command, "$db")?;
-        let (collection, snapshot) =
+        let (collection, snapshot, logical_series) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 tx.list_indexes(database, &request.target, request.build_info)
             })?;
@@ -1653,12 +1652,17 @@ impl Context {
             } else {
                 row
             };
-            if crate::geo::index::geographic(spec) {
+            if logical_series {
+                crate::timeseries::index::first_batch(spec);
+            } else if crate::geo::index::geographic(spec) {
                 crate::geo::index::first_batch(spec)?;
             } else if crate::text_search::catalog::is_text(spec) {
                 crate::text_search::catalog::first_batch(spec);
             } else if spec.get_str("name") != Ok("_id_") && spec.get_bool("clustered") != Ok(true) {
                 *spec = crate::index_spec::normalize(spec)?;
+            }
+            if !logical_series {
+                crate::timeseries::index::physical_reply(spec);
             }
         }
         self.first_batch(cursor, batch, more)
@@ -3572,7 +3576,17 @@ impl Context {
                 });
         }
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
-            return snapshot.page(batch_size);
+            let (mut rows, more) = snapshot.page(batch_size)?;
+            if !cursor.diagnostic.is_new() && crate::timeseries::is_bucket(&cursor.collection) {
+                for row in &mut rows {
+                    if let Ok(spec) = row.get_document_mut("spec") {
+                        crate::timeseries::index::physical_reply(spec);
+                    } else {
+                        crate::timeseries::index::physical_reply(row);
+                    }
+                }
+            }
+            return Ok((rows, more));
         }
         if cursor.output_target().is_some() {
             let first = cursor.diagnostic.is_new();

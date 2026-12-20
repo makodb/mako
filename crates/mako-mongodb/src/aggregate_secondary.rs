@@ -737,6 +737,16 @@ impl Pipeline {
             }
             _ => hint,
         };
+        // Add a coarse candidate predicate only for the physical bucket
+        // source. Retain the measurement match after unpacking for accuracy.
+        if self.source_end == 0 && crate::timeseries::is_bucket(collection) {
+            if let [Stage::Unpack(unpack), Stage::Match(events), ..] = self.stages.as_slice() {
+                if let Some(buckets) = unpack.bucket_match(events) {
+                    self.stages.insert(0, Stage::Match(buckets));
+                    self.source_end = 1;
+                }
+            }
+        }
         let query = match self.stages.first() {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,

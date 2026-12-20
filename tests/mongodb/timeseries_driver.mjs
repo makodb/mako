@@ -84,6 +84,25 @@ for (const address of JSON.parse(process.argv[2])) {
         const report = await db.command({validate: 'meter', full: true});
         assert.equal(report.valid, true);
         assert.deepEqual(report.keysPerIndex, {sensor_1_at_1: 2});
+        const secondary = {n: -1, at: 1};
+        assert.equal(await meter.createIndex(secondary, {name: 'measure'}), 'measure');
+        const indexes = await meter.listIndexes({batchSize: 1}).toArray();
+        assert.deepEqual(indexes[1], {v: 2, key: secondary, name: 'measure'});
+        const onDisk = async () => (await db.collection(bucket).listIndexes().toArray())
+            .find(spec => spec.name === 'measure');
+        assert.deepEqual((await onDisk()).key, {
+            'control.max.n': -1, 'control.min.n': -1, 'control.min.at': 1, 'control.max.at': 1,
+        });
+        for (const hint of ['measure', secondary]) {
+            const selected = await meter.find({n: {$gte: 8}}).hint(hint).sort({n: 1}).batchSize(1).toArray();
+            assert.deepEqual(selected, [docs[1], docs[2]]);
+        }
+        await change({index: {keyPattern: secondary, hidden: true}});
+        assert.equal((await onDisk()).hidden, true);
+        await change({index: {name: 'measure', hidden: false}});
+        assert.equal((await onDisk()).hidden, undefined);
+        await meter.dropIndex('measure');
+        assert.deepEqual(await meter.listIndexes().toArray(), initial);
         const partial = await db.command({insert: 'meter', ordered: false, documents: [
             {at: instant(13)}, {at: 1}, {at: instant(21), _id: [3]}, {sensor: 'alpha'},
         ]});
@@ -104,7 +123,7 @@ for (const address of JSON.parse(process.argv[2])) {
         });
         assert.equal(await catalog(bucket), null);
         assert.equal((await stats()).timeseries, before.timeseries);
-        results.push([logical, initial, modified, views, ordered, summary]);
+        results.push([logical, initial, modified, views, ordered, summary, indexes]);
     } finally {
         await db.dropDatabase();
         await client.close();

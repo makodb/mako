@@ -248,7 +248,31 @@ pub(crate) fn information(spec: &Document) -> Document {
     output
 }
 
+fn attach_original(spec: &mut Document, original: Document) {
+    spec.insert("originalSpec", original);
+    if let Some(flag) = spec.remove("prepareUnique") {
+        spec.insert("prepareUnique", flag);
+    }
+}
+
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
+    // Only the time-series translator attaches an original specification.
+    // Preserve it byte-for-byte alongside the physical descriptor when
+    // reloading a catalog or serializing a first batch.
+    if let Some(original) = input.get("originalSpec") {
+        let mut physical = input.clone();
+        physical.remove("originalSpec");
+        let mut spec = normalize(&physical)?;
+        let Some(original) = original.as_document() else {
+            return Err(cannot_create("invalid original index specification"));
+        };
+        if original.get_str("name") != spec.get_str("name") || original.get_document("key").is_err()
+        {
+            return Err(cannot_create("invalid original index specification"));
+        }
+        attach_original(&mut spec, original.clone());
+        return Ok(spec);
+    }
     if input.contains_key("clustered") {
         return Err(cannot_create("A secondary index cannot be clustered"));
     }
@@ -271,6 +295,48 @@ pub(crate) struct CommandSpec {
 }
 
 impl CommandSpec {
+    pub(crate) fn bucket(physical: Document, logical: Option<&Document>) -> Result<Self> {
+        let mut context = physical.clone();
+        if let Some(logical) = logical {
+            context.insert("originalSpec", logical.clone());
+        }
+        let wrap = |e| specification_context(&context, e);
+        validate_fields(&context).map_err(wrap)?;
+        if let Ok(key) = physical.get_document("key") {
+            key_pattern(key, true).map_err(wrap)?;
+        }
+        match physical.get("name") {
+            None => {
+                return Err(wrap(Error::new(
+                    9,
+                    "FailedToParse",
+                    "The 'name' field is a required property of an index specification",
+                )))
+            }
+            Some(Bson::String(_)) => {}
+            Some(value) => {
+                return Err(wrap(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "The field 'name' must be a string, but got {}",
+                        crate::command::bson_type_name(value)
+                    ),
+                )))
+            }
+        }
+        let normalized = normalize_base(&physical).map_err(|error| {
+            if error.code == 67 {
+                wrap(error)
+            } else {
+                error
+            }
+        })?;
+        Ok(Self {
+            original: context,
+            normalized,
+        })
+    }
     /// getMore exposes the stored descriptor. Ordinary options keep the
     /// order supplied at creation after the fixed catalog fields.
     pub(crate) fn information(&self, spec: &Document) -> Document {
@@ -334,7 +400,18 @@ impl CommandSpec {
         if !collection_exists {
             wildcard::options(&self.original, &output)?;
         }
-        text::catalog(&self.original, geo::catalog(&self.original, output)?)
+        let mut spec = text::catalog(&self.original, geo::catalog(&self.original, output)?)?;
+        if let Ok(logical) = self.original.get_document("originalSpec") {
+            let mut original = logical.clone();
+            original.remove("collation");
+            for key in ["expireAfterSeconds", "v", "collation"] {
+                if let Some(value) = spec.get(key) {
+                    original.insert(key, value.clone());
+                }
+            }
+            attach_original(&mut spec, original);
+        }
+        Ok(spec)
     }
 
     #[cfg(test)]
@@ -376,6 +453,9 @@ fn finish_partial(input: &Document, output: Document) -> Result<Document> {
             }
             // Binary collation is removed before catalog-level filter checks.
             spec.remove("collation");
+            if let Ok(original) = spec.get_document_mut("originalSpec") {
+                original.insert("v", output.get("v").unwrap().clone());
+            }
             if !spec.contains_key("v") {
                 spec.insert("v", output.get("v").unwrap().clone());
             }

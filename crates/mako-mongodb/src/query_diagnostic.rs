@@ -387,6 +387,11 @@ fn condition(
             return Ok(Node::logical(21, vec![condition(path, child, membership)?]))
         }
         Condition::Never => return Ok(never()),
+        Condition::Internal(op, value) => {
+            text.extend_from_slice(op.internal_name().as_bytes());
+            text.push(b' ');
+            bson_text::value(&mut text, value)?;
+        }
         Condition::Compare(operator, value) => {
             text.extend_from_slice(match operator {
                 Comparison::Eq => b"$eq ",

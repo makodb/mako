@@ -241,6 +241,7 @@ fn condition(value: &Condition) -> Result<Document> {
             result
         }
         Condition::Not(child) => doc! {"$not":condition(child)?},
+        Condition::Internal(operator, value) => doc! {operator.internal_name():value.clone()},
         Condition::Compare(operator, value) => {
             doc! {match operator { Comparison::Eq => "$eq", Comparison::Lt => "$lt", Comparison::Lte => "$lte", Comparison::Gt => "$gt", Comparison::Gte => "$gte" }:value.clone()}
         }

@@ -172,6 +172,9 @@ const TIMESERIES_DIAGNOSTICS: &str = "timeseries_diagnostics.hex";
 const TIMESERIES_UNPACK: &str = "timeseries_unpack.hex";
 const TIMESERIES_MEASUREMENTS: &str = "timeseries_measurements.hex";
 const TIMESERIES_READS: &str = "timeseries_reads.hex";
+const TIMESERIES_INDEXES: &str = "timeseries_indexes.hex";
+const TIMESERIES_INDEX_CHANGES: &str = "timeseries_index_changes.hex";
+const TIMESERIES_PARTIAL_INDEXES: &str = "timeseries_partial_indexes.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -1307,6 +1310,57 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_partial_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_PARTIAL_INDEXES, 757));
+}
+
+#[test]
+fn timeseries_partial_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_PARTIAL_INDEXES,
+            757,
+        );
+    });
+}
+
+#[test]
+fn timeseries_index_changes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_INDEX_CHANGES, 744));
+}
+
+#[test]
+fn timeseries_index_changes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_INDEX_CHANGES,
+            744,
+        );
+    });
+}
+
+#[test]
+fn timeseries_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_INDEXES, 1786));
+}
+
+#[test]
+fn timeseries_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_INDEXES,
+            1786,
         );
     });
 }
