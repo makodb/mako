@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import stable_client
+from mongo80 import snapshot, snapshot_client, stable_client
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, IfPresent, Ref
 import ledger
@@ -217,7 +217,8 @@ def _suites():
     session_wire = list(sessions.histories())
     txn = list(transactions.histories())
     retry_wire = list(retry.histories())
-    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire]
+    snapshot_wire = list(snapshot.histories())
+    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire]
     plans = histories() + catalog + bulk + aggregate + stable + concern + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
@@ -234,12 +235,15 @@ def _suites():
     clients.extend(txn_clients)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
     clients.extend(retry_clients)
+    snapshot_clients = list(stable_client.ordinary(snapshot_client.histories()))
+    clients.extend(snapshot_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + session_clients + txn_clients + retry_clients,
+            "replica": rs + session_clients + txn_clients + retry_clients + snapshot_clients,
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
+            "snapshot": snapshot_wire + snapshot_clients,
             "all": plans + clients + storage}
 
 

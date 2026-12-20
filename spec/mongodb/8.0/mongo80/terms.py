@@ -39,6 +39,15 @@ class Millis:
 
 
 @dataclass(frozen=True)
+class Timestamp:
+    """BSON logical time, with seconds above the unsigned increment."""
+    value: int
+
+    def __post_init__(self):
+        require(type(self.value) is int and 0 <= self.value < 2**64, "invalid BSON timestamp")
+
+
+@dataclass(frozen=True)
 class Ref:
     name: str
 
@@ -49,6 +58,7 @@ class Kind(Enum):
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
     COUNTER = "nonnegative int64"
+    LOGICAL_TIME = "positive BSON timestamp"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
@@ -57,6 +67,8 @@ class Kind(Enum):
     UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
+        if self is Kind.LOGICAL_TIME:
+            return type(value) is Timestamp and value.value > 0
         if self is Kind.UNIT_DOUBLE:
             return type(value) is float and 0.0 <= value <= 1.0
         if self is Kind.NONEMPTY:

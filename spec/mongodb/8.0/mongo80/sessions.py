@@ -55,7 +55,7 @@ class Sessions:
 
     def issue(self, request, session=None):
         cmd = next(iter(request))
-        require(cmd in ("insert", "find", "aggregate", "getMore"), "ordinary session operations")
+        require(cmd in ("insert", "find", "aggregate", "distinct", "getMore"), "ordinary session operations")
         require(session is None or session in self.active or session in self.killed, "unknown session")
         extra = {"lsid": {"id": session}} if session is not None else {}
         previous = request.get("getMore")

@@ -191,8 +191,14 @@ including retryable initial reads, disabled retries and a lost continuation.
 The model has 242 mandatory rules. Retry exhaustion, failover and deadlines
 remain open.
 
-Open work includes replicated concerns, causal and snapshot
-reads, session ownership with authentication, transaction failures, change
+Spec `c6e14251084ce49b` adds snapshot selection, reads at retained times
+across two sessions, conflicting options and the libmongoc snapshot getter.
+All 106 offline checks passed. Each target passed seven histories with
+90 steps. There are now 252 mandatory rules with 23 partial C entry points.
+Future times, expiration and sharded snapshots remain open.
+
+Open work includes replicated concerns, causal reads,
+session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
 
 ## 5. Release audit

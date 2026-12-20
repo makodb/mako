@@ -4,15 +4,9 @@ Grammar: https://bsonspec.org/spec.html. Extra reply metadata may contain
 timestamps and non-generic binary values. No coercion through JSON.
 """
 
-from dataclasses import dataclass
 import struct
 
-from mongo80.terms import Binary, Long, Millis, ObjectId, Violation
-
-
-@dataclass(frozen=True)
-class Timestamp:
-    value: int
+from mongo80.terms import Binary, Long, Millis, ObjectId, Timestamp, Violation
 
 
 def i32(n):

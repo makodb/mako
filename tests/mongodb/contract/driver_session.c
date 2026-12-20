@@ -103,6 +103,26 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
             exit(2);
         }
         BSON_APPEND_DOCUMENT(output, "lsid", mongoc_client_session_get_lsid(*session));
+    } else if (!strcmp(api, "mongoc_client_session_get_snapshot_time")) {
+        if (!*session) {
+            exit(2);
+        }
+        uint32_t timestamp = 0, increment = 0;
+        bson_error_t error = {0};
+        bool available = mongoc_client_session_get_snapshot_time(*session, &timestamp, &increment, &error);
+        BSON_APPEND_BOOL(output, "success", available);
+        if (available) {
+            BSON_APPEND_TIMESTAMP(output, "time", timestamp, increment);
+        }
+        if (error.domain) {
+            bson_t issue = BSON_INITIALIZER;
+            BSON_APPEND_BOOL(&issue, "sessionFailure", error.domain == MONGOC_ERROR_CLIENT &&
+                             error.code == MONGOC_ERROR_CLIENT_SESSION_FAILURE);
+            BSON_APPEND_UTF8(&issue, "message", error.message);
+            BSON_APPEND_DOCUMENT(output, "error", &issue);
+            bson_destroy(&issue);
+        }
+        return true;
     } else if (!strcmp(api, "mongoc_client_session_destroy")) {
         mongoc_client_session_destroy(*session);
         *session = NULL;

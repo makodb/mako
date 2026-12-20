@@ -81,6 +81,28 @@ across operations. Retryable writes are disabled for these histories.
 Enabling both snapshot and causal consistency or issuing an unacknowledged
 write in an explicit session fails before an application command is sent.
 
+## Snapshot sessions
+
+The [snapshot model](mongo80/snapshot.py) keeps a map from times to frozen
+document states for a single unsharded collection. On a single voter,
+complete each majority write before selecting another view. Without
+`atClusterTime`, read the latest majority-committed view and bind the
+returned [snapshot timestamp](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/).
+For find and aggregate this field is inside the cursor. For distinct it
+is at the top level. For a retained time T, evaluate the operation on
+the saved state at T, independent of the session making the request.
+Leave the current data and other views unchanged. An ordinary read
+checks the latest writes. Reject conflicting time bounds and snapshot
+read concern on count. The histories assume a short run within the
+retention window and exclude future times and elections.
+
+The [C session](mongo80/snapshot_client.py) begins without a timestamp.
+After the first read the [getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L859-L883)
+reports an immutable time. Require that time on subsequent snapshot
+reads and omit read concern from getMore. The saved view survives an
+insert, update and delete by implicit sessions. A transaction attempt
+fails locally. The getter also reports a local error for ordinary sessions.
+
 ## Transaction visibility
 
 The [transaction transition](mongo80/transactions.py) maintains committed
@@ -169,7 +191,9 @@ send one killCursors for the original cursor on the same session.
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
 user document denotes int32. `Long` denotes int64 even when small. Boolean,
 double, string, null, document, array, generic binary, ObjectId and
-millisecond datetime values have separate tags. User rows require exactly
+millisecond datetime and logical timestamp values have separate tags.
+A timestamp has unsigned 32-bit seconds and increment components.
+User rows require exactly
 the named fields and values. Array order and multiplicity matter. In
 this profile result-document key order is unconstrained. Order of command,
 sort and pipeline inputs is preserved.
