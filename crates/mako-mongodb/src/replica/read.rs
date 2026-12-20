@@ -84,16 +84,11 @@ impl Node {
             .into_iter()
             .find_map(|k| Some((k, concern.get_timestamp(k).ok()?)))
         {
-            if request > self.last() {
-                let known = if let Ok(metadata) = command.get_document("$clusterTime") {
-                    crate::request_metadata::cluster_time(
-                        &crate::request_fields::Fields::borrowed(metadata),
-                        "request.$clusterTime",
-                    )?;
-                    metadata.get_timestamp("clusterTime").ok()
-                } else {
-                    None
-                };
+            if request > self.logical_time() {
+                let known = command
+                    .get_document("$clusterTime")
+                    .ok()
+                    .and_then(|meta| meta.get_timestamp("clusterTime").ok());
                 if known.is_none_or(|time| time < request) {
                     self.check_time(field, request)?;
                 }

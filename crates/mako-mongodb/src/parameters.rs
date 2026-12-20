@@ -7,17 +7,23 @@ use crate::{
     session_options::Options,
 };
 use bson::{doc, Bson, Document};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::{sync::Arc, time::Duration};
 
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
 const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
+const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
+const INTERVAL: &str = "periodicNoopIntervalSecs";
+const NOOPS: &str = "writePeriodicNoops";
 
 pub(crate) struct Limits {
     lifetime: AtomicI32,
     history: AtomicI32,
+    drift: AtomicI64,
+    interval: AtomicI32,
+    noops: AtomicBool,
 }
 
 impl Default for Limits {
@@ -25,11 +31,22 @@ impl Default for Limits {
         Self {
             lifetime: AtomicI32::new(60),
             history: AtomicI32::new(300),
+            drift: AtomicI64::new(31_536_000),
+            interval: AtomicI32::new(10),
+            noops: AtomicBool::new(true),
         }
     }
 }
 
 impl Limits {
+    pub(crate) fn clock_drift(&self) -> i64 {
+        self.drift.load(Ordering::Relaxed)
+    }
+    pub(crate) fn noop_interval(&self) -> Option<Duration> {
+        self.noops
+            .load(Ordering::Relaxed)
+            .then(|| Duration::from_secs(self.interval.load(Ordering::Relaxed) as u64))
+    }
     pub(crate) fn lifetime(&self) -> Duration {
         Duration::from_secs(self.lifetime.load(Ordering::Relaxed) as u64)
     }
@@ -40,6 +57,7 @@ impl Limits {
         match name {
             LIFETIME => (&self.lifetime, 1),
             HISTORY => (&self.history, 0),
+            INTERVAL => (&self.interval, 1),
             _ => unreachable!(),
         }
     }
@@ -53,7 +71,25 @@ impl Limits {
         Ok(field.swap(count, Ordering::Relaxed))
     }
     pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
-        if !matches!(name, LIFETIME | HISTORY) {
+        if name == NOOPS {
+            let enabled = match value {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err(format!("{name} must be boolean")),
+            };
+            self.noops.store(enabled, Ordering::Relaxed);
+            return Ok(true);
+        }
+        if name == DRIFT {
+            let seconds = value
+                .parse::<i64>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| format!("{name} must be a positive integer"))?;
+            self.drift.store(seconds, Ordering::Relaxed);
+            return Ok(true);
+        }
+        if !matches!(name, LIFETIME | HISTORY | INTERVAL) {
             return Ok(false);
         }
         let count = value
@@ -86,7 +122,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 15] = [
+const NAMES: [&str; 18] = [
     DISK,
     "authenticationMechanisms",
     "disableLogicalSessionCacheRefresh",
@@ -95,13 +131,16 @@ const NAMES: [&str; 15] = [
     FCV,
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
+    DRIFT,
     "maxSessions",
     HISTORY,
+    INTERVAL,
     "scramIterationCount",
     "scramSHA256IterationCount",
     "sslMode",
     "tlsMode",
     LIFETIME,
+    NOOPS,
 ];
 
 fn runtime(name: &str) -> bool {
@@ -109,6 +148,7 @@ fn runtime(name: &str) -> bool {
         name,
         DISK | HISTORY
             | LIFETIME
+            | NOOPS
             | "scramIterationCount"
             | "scramSHA256IterationCount"
             | "sslMode"
@@ -219,7 +259,9 @@ impl Parameters {
             }
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
-                HISTORY | LIFETIME => {
+                DRIFT => Bson::Int64(self.limits.clock_drift()),
+                NOOPS => Bson::Boolean(self.limits.noops.load(Ordering::Relaxed)),
+                HISTORY | LIFETIME | INTERVAL => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -297,9 +339,14 @@ impl Parameters {
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}
                 }
-                DISK => {
+                DISK | NOOPS => {
                     let enabled = crate::operation_command::truthy(value)?;
-                    let previous = self.allow_disk.swap(enabled, Ordering::Relaxed);
+                    let flag = if key == DISK {
+                        &self.allow_disk
+                    } else {
+                        &self.limits.noops
+                    };
+                    let previous = flag.swap(enabled, Ordering::Relaxed);
                     doc! {"was":previous,"ok":1.0}
                 }
                 "scramIterationCount" | "scramSHA256IterationCount" => {

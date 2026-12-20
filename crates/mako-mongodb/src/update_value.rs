@@ -95,7 +95,7 @@ impl CurrentDate {
 
 /// One local clock per server store, shared by all connections. Ticks are
 /// consumed when a field executes, including when the document later rolls back.
-/// This does not advertise or implement replicated cluster time.
+/// Replica members also observe logical times before reserving an oplog slot.
 #[derive(Default)]
 pub(crate) struct Clock {
     last: AtomicU64,
@@ -161,13 +161,21 @@ impl Clock {
 
     fn tick_at(&self, seconds: u32) -> Result<Timestamp> {
         let wall = (u64::from(seconds) << 32) + 1;
+        let advance = |previous: u64| {
+            // The wire protocol bounds each component to a signed 32-bit
+            // maximum. A client may gossip the last tick in this second.
+            if previous as u32 == i32::MAX as u32 {
+                (previous & !u64::from(u32::MAX)).checked_add((1u64 << 32) + 1)
+            } else {
+                previous.checked_add(1)
+            }
+            .map(|next| next.max(wall))
+        };
         let previous = self
             .last
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |previous| {
-                previous.checked_add(1).map(|next| next.max(wall))
-            })
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, advance)
             .map_err(|_| Error::new(1, "InternalError", "timestamp clock is exhausted"))?;
-        let next = (previous + 1).max(wall);
+        let next = advance(previous).expect("the previous value was advanced");
         Ok(Timestamp {
             time: (next >> 32) as u32,
             increment: next as u32,
@@ -229,6 +237,17 @@ mod tests {
             clock.tick_at(12).unwrap(),
             Timestamp {
                 time: 12,
+                increment: 1
+            }
+        );
+        clock.observe(Timestamp {
+            time: 12,
+            increment: i32::MAX as u32,
+        });
+        assert_eq!(
+            clock.tick_at(12).unwrap(),
+            Timestamp {
+                time: 13,
                 increment: 1
             }
         );

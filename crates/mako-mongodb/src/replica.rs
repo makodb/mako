@@ -13,6 +13,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod clock;
+pub(crate) use clock::Periodic;
 mod concern;
 mod config;
 mod defaults;
@@ -84,6 +86,7 @@ pub(crate) struct Node {
     topology: Mutex<Topology>,
     changed: Condvar,
     applied: AtomicU64,
+    clock: Arc<crate::update_value::Clock>,
     readers: read::Readers,
     log_term: std::sync::atomic::AtomicI64,
     pub(crate) oplog: oplog::State,
@@ -198,6 +201,7 @@ impl Node {
             topology: Mutex::default(),
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
+            clock: store.replica_clock(),
             readers: read::Readers::default(),
             log_term: std::sync::atomic::AtomicI64::new(0),
             oplog: oplog::State::new(store, oplog),

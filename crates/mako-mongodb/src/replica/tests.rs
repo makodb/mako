@@ -376,6 +376,69 @@ fn member_deltas_replay_to_the_same_bson() {
 }
 
 #[test]
+fn idle_primary_notes_use_local_time_and_obey_write_settings() {
+    let store = Store::in_memory().unwrap();
+    let engine = primary(store.clone());
+    let node = store.replica.get().unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    let mut clock = Periodic::default();
+    let start = Instant::now();
+    let before = node.last();
+    let observed = Timestamp {
+        time: before.time + 20,
+        increment: 1,
+    };
+    let meta = doc! {"$clusterTime":{"clusterTime":observed}};
+    node.observe_time(&meta, true).unwrap();
+    assert_eq!(node.logical_time(), before);
+    node.observe_time(&meta, false).unwrap();
+    assert_eq!(node.logical_time(), observed);
+    for seconds in [0, 9] {
+        clock
+            .tick(
+                node,
+                &store,
+                &mut worker,
+                start + Duration::from_secs(seconds),
+            )
+            .unwrap();
+        assert_eq!(node.last(), before);
+    }
+    clock
+        .tick(node, &store, &mut worker, start + Duration::from_secs(10))
+        .unwrap();
+    let first = node.last();
+    assert!(first > observed);
+    let command = |cmd| {
+        let engine = Arc::clone(&engine);
+        std::thread::spawn(move || run(&mut Context::new(engine).unwrap(), cmd))
+            .join()
+            .unwrap()
+    };
+    command(doc! {"setParameter":1,"writePeriodicNoops":false});
+    clock
+        .tick(node, &store, &mut worker, start + Duration::from_secs(20))
+        .unwrap();
+    assert_eq!(node.last(), first);
+    command(doc! {"setParameter":1,"writePeriodicNoops":true});
+    clock
+        .tick(node, &store, &mut worker, start + Duration::from_secs(21))
+        .unwrap();
+    command(doc! {"appendOplogNote":1,"data":{"writer":true}});
+    let user = node.last();
+    assert!(user > first);
+    clock
+        .tick(node, &store, &mut worker, start + Duration::from_secs(32))
+        .unwrap();
+    assert_eq!(node.last(), user);
+    command(doc! {"replSetStepDown":60,"force":true});
+    clock
+        .tick(node, &store, &mut worker, start + Duration::from_secs(43))
+        .unwrap();
+    assert_eq!(node.last(), user);
+}
+
+#[test]
 fn causal_wait_precedes_the_transaction_snapshot_and_honors_deadlines() {
     let store = Store::in_memory().unwrap();
     let engine = primary(store.clone());

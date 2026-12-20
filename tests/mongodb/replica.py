@@ -18,6 +18,7 @@ from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
 import replica_oplog
+import replica_clock
 import replica_changes
 import replica_concern
 import replica_election
@@ -29,13 +30,17 @@ SET = "mako-rs"
 
 
 @contextmanager
-def member(paths, binary, root, address, log):
+def member(paths, binary, root, address, log, clock_options=False):
     if binary:
         args = [str(binary), "--bind", address]
     else:
         args = [paths["mongod"], "--bind_ip", "127.0.0.1", "--port", address.split(":")[1],
                 "--nounixsocket"]
     args.extend(["--oplogSize", "1", "--oplogMinRetentionHours", "0.25"])
+    if clock_options:
+        for setting in ["periodicNoopIntervalSecs=1", "writePeriodicNoops=false",
+                        "maxAcceptableLogicalClockDriftSecs=120"]:
+            args.extend(["--setParameter", setting])
     with process([*args, "--replSet", SET, "--dbpath", str(root)], stdout=log, stderr=log) as child:
         wait_ready(address, child)
         with open(f"/proc/{child.pid}/exe", "rb") as f:
@@ -265,7 +270,7 @@ def run(paths, binary, log, directory, node_script):
             duplicate = conn.discovery.command({"insert": "python", "documents": [{"_id": 0}]})
             assert duplicate["writeErrors"][0]["code"] == 11000
             assert duplicate["operationTime"] == last
-    with member(paths, binary, directory, address, log) as (conn, new_digest):
+    with member(paths, binary, directory, address, log, clock_options=True) as (conn, new_digest):
         assert new_digest == digest
         checks, after = discovery(conn, address, 2)
         results += checks
@@ -285,6 +290,7 @@ def run(paths, binary, log, directory, node_script):
             results += exhaust_cases.monitor(address, handshake, replica=True)
         results += exhaust_cases.election(address)
         results += replica_election.transitions(address, SET)
+        results += replica_clock.check(address)
     return results, digest
 
 

@@ -228,13 +228,12 @@ impl Node {
                 }
             }
         }
-        // The single-member profile does not trust or advance to a supplied
-        // client timestamp. Return only the member's own durable watermark.
+        // Logical time can lead the last locally applied operation.
         let signature =
             doc! {"hash":Binary{subtype:BinarySubtype::Generic,bytes:vec![0;20]},"keyId":0_i64};
         reply.insert(
             "$clusterTime",
-            doc! {"clusterTime":stamp,"signature":signature},
+            doc! {"clusterTime":self.logical_time(),"signature":signature},
         );
         reply.insert("operationTime", stamp);
     }

@@ -4539,6 +4539,36 @@ native concurrency test verifies that the marker, applied position
 and retrieved rows agree during multirow writes. Older history across
 restart and recovery under memory pressure remain open.
 
+## Logical time and idle primaries
+
+An unauthenticated replica accepts valid cluster timestamps subject to
+the configured logical clock drift limit. The default is 31,536,000
+seconds. This can advance the timestamp assigned to the next write.
+Causal reads still wait for the applied operation time. An authenticated
+replica ignores unsigned metadata for clock advancement until signing
+keys and signature verification are supported.
+
+The primary can write a periodic no-op after an idle interval, ten
+seconds by default. Startup settings include `periodicNoopIntervalSecs`,
+`maxAcceptableLogicalClockDriftSecs` and `writePeriodicNoops`. The last
+setting also changes at runtime. A restart test disables idle writes,
+checks the clock bounds and enables the writer on a quiet server.
+Build `b251eddb` passed 1,020 single-voter, 134 group and 17,172 live
+comparisons across 22 focused suites. The replica and timestamp tests
+passed with strict Clippy. Exact timing under partitions, signed gossip
+and the wider server parameter inventory remain open.
+The replay ran 239,466 comparisons across 185 traces in 6 minutes
+2 seconds.
+
+Tree `b0dbb39e2da8dd2e9e7c9e331dd95780337f0053` passed formatting, strict
+Clippy and 998 native tests. The same snapshot produced binary SHA-256
+`35204e992be40a4a23acef5e7c25c2db4e1e6ca9d6db77e73227467048012915`.
+It passed 395,036 comparisons in 355 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The binary also passed 1,020 single-member and 134 three-member comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

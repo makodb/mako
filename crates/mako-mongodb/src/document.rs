@@ -731,6 +731,7 @@ impl Engine {
         let mut worker = self.store.attach_worker()?;
         let mut next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
         let mut expiration = None;
+        let mut periodic = crate::replica::Periodic::default();
         while !shutdown.load(Ordering::Acquire) {
             self.cursors
                 .lock()
@@ -739,6 +740,9 @@ impl Engine {
             let mut expiring = false;
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
+                if let Err(error) = periodic.tick(node, &self.store, &mut worker, Instant::now()) {
+                    eprintln!("MongoDB periodic no-op failed: {error}");
+                }
                 node.writable_primary()
             } else {
                 true

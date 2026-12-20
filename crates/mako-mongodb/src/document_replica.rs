@@ -51,7 +51,10 @@ impl Context {
                 }
             }
         }
-        let mut reply = if let Err(error) = node.check_secondary(name, command) {
+        let mut reply = if let Err(error) = node
+            .observe_time(command, engine.authentication().enabled)
+            .and_then(|_| node.check_secondary(name, command))
+        {
             error.response()
         } else if let Some(entry) =
             crate::deployment_command::lookup(name).filter(|_| Node::handles(name))

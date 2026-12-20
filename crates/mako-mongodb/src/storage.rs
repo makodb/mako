@@ -263,6 +263,10 @@ impl Store {
         &self.clock
     }
 
+    pub(crate) fn replica_clock(&self) -> Arc<Clock> {
+        Arc::clone(&self.clock)
+    }
+
     pub fn attach_worker(&self) -> Result<Worker> {
         self.database.attach_worker().map_err(Into::into)
     }
