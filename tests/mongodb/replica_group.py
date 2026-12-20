@@ -214,6 +214,43 @@ def boundary(group, connection):
     return [len(row["payload"]), error]
 
 
+def manual_elections(group):
+    leader = group.primary()
+    held, eligible = [i for i in group.children if i != leader]
+    checks = []
+
+    def control(i, command, expect=None):
+        reply = send(group.hosts[i], {**command, "$db": "admin"})
+        assert reply.get("code") == expect and bool(reply["ok"]) == (expect is None), reply
+        checks.append({key: reply[key] for key in ("ok", "code", "codeName", "errmsg", "info", "myState")
+                       if key in reply})
+        return reply
+
+    control(leader, {"replSetStepUp": 1})
+    control(held, {"replSetMaintenance": True})
+    control(held, {"replSetMaintenance": True})
+    assert control(held, {"replSetGetStatus": 1})["myState"] == 3
+    control(held, {"replSetStepUp": 1}, 125)
+    control(held, {"replSetMaintenance": False})
+    assert control(held, {"replSetGetStatus": 1})["myState"] == 3
+    control(held, {"replSetMaintenance": False})
+    control(held, {"replSetFreeze": 90})
+    control(held, {"replSetStepUp": 1}, 125)
+    with group.connect() as conn:
+        conn.group.elections.insert_one({"_id": 1})
+        group.visible("elections", [{"_id": 1}])
+        control(leader, {"replSetStepDown": 60, "secondaryCatchUpPeriodSecs": 6})
+        assert group.primary() == eligible
+        control(leader, {"replSetStepUp": 1}, 125)
+        control(leader, {"replSetFreeze": 0})
+        control(held, {"replSetFreeze": 0})
+        conn.group.elections.insert_one({"_id": 2})
+        group.visible("elections", [{"_id": 1}, {"_id": 2}])
+        control(leader, {"replSetStepUp": 1})
+        assert group.primary() == leader
+    return checks
+
+
 def minority(group):
     leader = group.primary()
     address = group.hosts[leader]
@@ -281,6 +318,7 @@ def run(group, script):
         checks.append(node(group, script, current, "restart"))
         checks.append(concern(group, current, 3))
         checks.append(list(conn.group.rows.find()))
+    checks += manual_elections(group)
     checks += minority(group)
     return checks
 

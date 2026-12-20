@@ -312,6 +312,7 @@ impl Node {
                         format!("Error connecting to {host}"),
                     ),
                     Some(r) if r.is_leader => (1.0, 1, "PRIMARY", String::new()),
+                    Some(r) if r.recovering => (1.0, 3, "RECOVERING", String::new()),
                     Some(r) if r.applied.index == 0 => (1.0, 5, "STARTUP2", String::new()),
                     Some(_) => (1.0, 2, "SECONDARY", String::new()),
                 };

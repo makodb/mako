@@ -220,6 +220,54 @@ fn applied(proposal: &raft_host::Proposal, hosts: &[Option<Host>]) {
 }
 
 #[test]
+fn manual_elections_preserve_quorum_rules_and_frozen_voting() {
+    let root = Directory::new();
+    let members = peers(3);
+    let hosts = (1..=3)
+        .map(|n| {
+            Some(
+                Host::start(
+                    config(&root.0, 9531, n, &members, true),
+                    Machine::open(root.0.join(format!("app-{n}"))),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let first = leader(&hosts);
+    let old = hosts[first].as_ref().unwrap();
+    let frozen = hosts[(first + 1) % 3].as_ref().unwrap();
+    let term = old.status().term;
+    old.read_barrier(term, Duration::from_secs(10)).unwrap();
+    let until_time = Instant::now() + Duration::from_secs(30);
+    assert!(old.step_down(term + 1, until_time).is_err());
+    assert!(old.status().is_leader);
+    frozen.defer_election(until_time, false).unwrap();
+    assert!(frozen.campaign().is_err());
+    old.step_down(term, until_time).unwrap();
+    assert!(old.propose(term, vec![44]).is_err());
+    assert!(old.campaign().is_err());
+    let current = leader(&hosts);
+    assert_eq!(current, (first + 2) % 3);
+    let active = hosts[current].as_ref().unwrap();
+    let term = active.status().term;
+    let at = active.read_barrier(term, Duration::from_secs(10)).unwrap();
+    until(|| old.status().applied == at && frozen.status().applied == at);
+    old.defer_election(Instant::now(), true).unwrap();
+    assert!(old.campaign().is_err());
+    old.defer_election(Instant::now(), false).unwrap();
+    old.campaign().unwrap();
+    until(|| old.status().is_leader);
+    assert_eq!(leader(&hosts), first);
+    assert!(old.status().term > term);
+    old.read_barrier(old.status().term, Duration::from_secs(10))
+        .unwrap();
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
+}
+
+#[test]
 fn quorum_commit_noops_read_barrier_failover_and_recovery() {
     let root = Directory::new();
     let members = peers(3);

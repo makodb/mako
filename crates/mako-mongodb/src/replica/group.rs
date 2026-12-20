@@ -65,6 +65,9 @@ impl Node {
     pub(super) fn sync_group(&self, store: &Store, worker: &mut Worker) -> Result<()> {
         let group = store.group().ok_or_else(invalid_state)?;
         let mut state = self.lock()?;
+        if matches!(state.role, Role::SteppingDown) {
+            return Ok(());
+        }
         let mut status = group.status();
         if let Some(message) = status.failure {
             self.log_term.store(-self.log_term(), Ordering::Release);
@@ -118,6 +121,8 @@ impl Node {
             let writable = primary && term == actual;
             state.role = if writable {
                 Role::Primary
+            } else if let secondary @ Role::Secondary { .. } = state.role {
+                secondary
             } else {
                 Role::Secondary {
                     until: Instant::now(),

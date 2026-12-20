@@ -4474,6 +4474,21 @@ the BSON limit, 51 group and 1,007 single-voter comparisons, 36,669 live
 comparisons across 68 suites, strict Clippy, 30 STO tests and the
 three-voter storage test. The Raft host passed 23 tests.
 
+## Controlled handoff between voters
+
+The Raft host can yield a term, defer local campaigns and start an
+election on demand. Deferred voters can still vote for their peers.
+The MongoDB command layer checks eligible peers and catch-up before
+handoff, fences the old primary and retains freeze and nested
+maintenance state during topology refresh. A step-up needs an actual
+election and a fresh quorum. Stepdown and freeze deadlines, process
+crashes during transition, priority changes and delayed secondaries
+need additional coverage.
+
+Build `19a3cc1a` passed strict Clippy, 66 three-voter and 1,007
+single-voter comparisons. The native election test checks that a
+deferred voter stays out of the race until it is eligible again.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

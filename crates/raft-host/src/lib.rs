@@ -110,6 +110,8 @@ pub struct PeerStatus {
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
+    pub electable: bool,
+    pub recovering: bool,
     pub committed: Position,
     pub applied: Position,
 }
@@ -238,6 +240,33 @@ impl Host {
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()
+    }
+
+    fn control(&self, action: runtime::ElectionControl) -> Result<(), HostError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.shared
+            .tx
+            .try_send(runtime::Message::Election(action, tx))
+            .map_err(|_| HostError::Unavailable("election control queue unavailable".into()))?;
+        rx.recv().unwrap_or(Err(HostError::Unknown))
+    }
+
+    /// Leave leadership only in the expected term. The holdoff affects local
+    /// candidacy only. This host still persists entries and votes for peers.
+    pub fn step_down(&self, term: u64, until: Instant) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Resign { term, until })
+    }
+
+    /// Temporarily suppress elections on a follower. The caller owns the
+    /// deadline and must explicitly leave recovery mode when it is finished.
+    pub fn defer_election(&self, until: Instant, recovering: bool) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Defer { until, recovering })
+    }
+
+    /// Ask the Raft core to start a real election. Success only signifies that
+    /// the request was accepted. Use a read barrier to verify a new leader.
+    pub fn campaign(&self) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Campaign)
     }
 
     /// Request current positions from the other voters. Returns the replies

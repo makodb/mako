@@ -15,7 +15,13 @@ use std::time::{Duration, Instant};
 
 type AdmissionReply = mpsc::SyncSender<Result<Proposal, AdmissionError>>;
 type CheckpointReply = mpsc::SyncSender<Result<Position, HostError>>;
+pub(crate) enum ElectionControl {
+    Resign { term: u64, until: Instant },
+    Defer { until: Instant, recovering: bool },
+    Campaign,
+}
 pub(crate) enum Message {
+    Election(ElectionControl, mpsc::SyncSender<Result<(), HostError>>),
     Inspect(mpsc::Sender<crate::PeerStatus>),
     Propose {
         term: u64,
@@ -146,6 +152,8 @@ struct Group {
     image: Option<Image>,
     retired_images: Vec<Image>,
     campaign: Option<Campaign>,
+    elect_after: Instant,
+    recovering: bool,
     election_random: std::collections::hash_map::RandomState,
     election_draw: u64,
     origin: Instant,
@@ -260,6 +268,8 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 image,
                 retired_images: Vec::new(),
                 campaign: None,
+                elect_after: Instant::now(),
+                recovering: false,
                 origin: Instant::now(),
                 last_tick: Instant::now(),
                 failure: None,
@@ -675,6 +685,10 @@ impl Group {
     }
     fn handle(&mut self, message: Message) -> Result<(), String> {
         match message {
+            Message::Election(control, reply) => {
+                let result = self.control_election(control)?;
+                let _ = reply.send(result);
+            }
             Message::ReadBarrier {
                 term,
                 deadline,
@@ -976,6 +990,8 @@ impl Group {
                     leader: (self.core.current_leader_id_ != u16::MAX)
                         .then_some(self.core.current_leader_id_),
                     is_leader: self.core.is_leader_ && !self.maintenance,
+                    electable: self.electable(),
+                    recovering: self.recovering,
                     committed: self.position(self.core.commit_index_),
                     applied: self.applied,
                 }));
@@ -1185,12 +1201,117 @@ impl Group {
             }
         }
     }
+    fn electable(&self) -> bool {
+        !self.recovering && !self.maintenance && Instant::now() >= self.elect_after
+    }
+
+    fn control_election(
+        &mut self,
+        control: ElectionControl,
+    ) -> Result<Result<(), HostError>, String> {
+        if let Some(error) = &self.failure {
+            return Ok(Err(HostError::Storage(error.clone())));
+        }
+        if self.maintenance {
+            return Ok(Err(HostError::Unavailable("checkpoint in progress".into())));
+        }
+        match control {
+            ElectionControl::Resign { term, until } => {
+                if !self.core.is_leader_ || self.core.current_term_ != term {
+                    return Ok(Err(HostError::NotLeader));
+                }
+                self.step(
+                    Event::StepDown {
+                        stopped: false,
+                        failover: true,
+                    },
+                    None,
+                )?;
+                self.campaign = None;
+                self.elect_after = until;
+            }
+            ElectionControl::Defer { until, recovering } => {
+                if self.core.is_leader_ {
+                    return Ok(Err(HostError::Unavailable("cannot freeze a leader".into())));
+                }
+                if self.campaign.is_some() {
+                    self.step(
+                        Event::StepDown {
+                            stopped: false,
+                            failover: true,
+                        },
+                        None,
+                    )?;
+                    self.campaign = None;
+                }
+                self.elect_after = until;
+                self.recovering = recovering;
+            }
+            ElectionControl::Campaign => {
+                if !self.electable() {
+                    return Ok(Err(HostError::Unavailable(
+                        "local elections deferred".into(),
+                    )));
+                }
+                if !self.core.is_leader_ && self.campaign.is_none() {
+                    self.start_campaign(false)?;
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
     fn election_due(&self) -> bool {
         !self.core.is_leader_
+            && self.electable()
             && self.campaign.is_none()
             && self.now().saturating_sub(self.core.last_heartbeat_time_)
                 >= self.core.election_timeout_us_
     }
+    fn start_campaign(&mut self, timer_guarded: bool) -> Result<(), String> {
+        let campaign = self
+            .step(
+                Event::StartElection {
+                    timer_guarded,
+                    expected_generation: self.core.election_timer_generation_,
+                    now: self.now(),
+                    stopped: false,
+                },
+                None,
+            )?
+            .into_campaign();
+        if campaign.started_ {
+            self.campaign = Some(Campaign {
+                term: campaign.term_,
+                votes: BTreeMap::new(),
+                deadline: Instant::now() + self.cfg.election_timeout,
+            });
+            let peers = self.peers.keys().copied().collect::<Vec<_>>();
+            for peer in peers {
+                self.send(
+                    peer,
+                    Job::Rpc {
+                        request: Request::Vote {
+                            term: campaign.term_,
+                            last: Position {
+                                index: campaign.lst_idx_,
+                                term: campaign.lst_term_ as u64,
+                            },
+                        },
+                        tag: Tag::Vote {
+                            campaign: campaign.term_,
+                            peer,
+                        },
+                    },
+                );
+            }
+            if self.peers.is_empty() {
+                self.settle(false)?;
+            }
+        }
+        Ok(())
+    }
+
     fn clock(&mut self) -> Result<(), String> {
         if self
             .campaign
@@ -1200,46 +1321,7 @@ impl Group {
             self.settle(true)?;
         }
         if self.election_due() {
-            let campaign = self
-                .step(
-                    Event::StartElection {
-                        timer_guarded: true,
-                        expected_generation: self.core.election_timer_generation_,
-                        now: self.now(),
-                        stopped: false,
-                    },
-                    None,
-                )?
-                .into_campaign();
-            if campaign.started_ {
-                self.campaign = Some(Campaign {
-                    term: campaign.term_,
-                    votes: BTreeMap::new(),
-                    deadline: Instant::now() + self.cfg.election_timeout,
-                });
-                let peers = self.peers.keys().copied().collect::<Vec<_>>();
-                for peer in peers {
-                    self.send(
-                        peer,
-                        Job::Rpc {
-                            request: Request::Vote {
-                                term: campaign.term_,
-                                last: Position {
-                                    index: campaign.lst_idx_,
-                                    term: campaign.lst_term_ as u64,
-                                },
-                            },
-                            tag: Tag::Vote {
-                                campaign: campaign.term_,
-                                peer,
-                            },
-                        },
-                    );
-                }
-                if self.peers.is_empty() {
-                    self.settle(false)?;
-                }
-            }
+            self.start_campaign(true)?;
         }
         if self.core.is_leader_ && self.last_tick.elapsed() >= self.cfg.heartbeat_interval {
             self.last_tick = Instant::now();

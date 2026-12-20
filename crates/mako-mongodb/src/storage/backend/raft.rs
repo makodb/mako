@@ -113,6 +113,24 @@ impl Database {
 }
 
 impl Group {
+    pub(crate) fn defer_election(&self, until: Instant, recovering: bool) -> Result<()> {
+        self.host
+            .defer_election(until, recovering)
+            .map_err(|_| Error::InvalidState(LOST))
+    }
+
+    pub(crate) fn campaign(&self) -> bool {
+        self.host.campaign().is_ok()
+    }
+
+    pub(crate) fn step_down(&self, term: u64, until: Instant) -> Result<()> {
+        self.host
+            .step_down(term, until)
+            .map_err(|_| Error::InvalidState(LOST))?;
+        self.revoke(term);
+        Ok(())
+    }
+
     pub(crate) fn status(&self) -> Status {
         self.host.status()
     }

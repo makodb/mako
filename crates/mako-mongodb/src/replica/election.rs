@@ -100,6 +100,43 @@ impl StepDown {
         })
     }
 
+    fn handoff(&self, store: &Store, term: i64, voters: usize) -> Result<()> {
+        let Some(group) = store.group() else {
+            return self.wait();
+        };
+        let at = group.status().committed.index;
+        loop {
+            crate::session_cache::check_cancellation()?;
+            if group.term() != term as u64 {
+                return Err(Error::new(
+                    189,
+                    "PrimarySteppedDown",
+                    "primary changed during stepdown",
+                ));
+            }
+            let left = self.catch_up.saturating_duration_since(Instant::now());
+            if self.force && left.is_zero() {
+                break;
+            }
+            let peers =
+                group.peers(left.clamp(Duration::from_millis(20), Duration::from_millis(150)))?;
+            let mut caught_up = peers.iter().filter(|p| p.applied.index >= at);
+            if caught_up.clone().count() >= voters / 2 && caught_up.any(|p| p.electable) {
+                break;
+            }
+            if Instant::now() >= self.catch_up {
+                self.wait()?;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        if Instant::now() >= self.until {
+            self.wait()?;
+        }
+        group.step_down(term as u64, self.until)?;
+        Ok(())
+    }
+
     fn wait(&self) -> Result<()> {
         while let Some(left) = self.catch_up.checked_duration_since(Instant::now()) {
             // After entering stepdown the reference waits for the specified
@@ -167,11 +204,16 @@ impl Node {
         let result = self
             .participants
             .interrupt(|_| true)
-            .and_then(|()| request.wait());
+            .and_then(|()| request.handoff(store, term, self.voters()));
         let mut state = self.lock()?;
-        if result.is_ok() {
+        if result.is_ok() || store.group().is_some_and(|g| g.term() != term as u64) {
+            state.group.leader = None;
             state.role = Role::Secondary {
-                until: request.until,
+                until: if result.is_ok() {
+                    request.until
+                } else {
+                    Instant::now()
+                },
                 maintenance: 0,
             };
         } else {
@@ -236,16 +278,30 @@ impl Node {
         name: &str,
         cmd: &Document,
     ) -> Result<Document> {
-        if self.peers.is_some() {
-            return Err(Error::unsupported(
-                "manual election controls require support from the Mako Raft group",
-            ));
+        if name == "replSetStepUp" {
+            if let Some(group) = store.group() {
+                let failed = || Error::new(125, "CommandFailed", "Election failed.");
+                if !self.writable_primary() && !group.campaign() {
+                    return Err(failed());
+                }
+                let start = Instant::now();
+                while !self.writable_primary() {
+                    crate::session_cache::check_interrupt()?;
+                    if start.elapsed() > Duration::from_secs(5) {
+                        return Err(failed());
+                    }
+                    self.sync_group(store, worker)?;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                return Ok(doc! {"ok":1.0});
+            }
         }
         if name == "replSetStepDown" {
             return self.step_down(store, StepDown::parse(cmd)?);
         }
         let mut state = self.lock()?;
         let mut response = Document::new();
+        let old = state.role;
         let before = state.role.state();
         match name {
             "replSetAbortPrimaryCatchUp" => {
@@ -315,6 +371,15 @@ impl Node {
                         "I cannot sync from myself",
                     ));
                 }
+                if self
+                    .peers
+                    .as_ref()
+                    .is_some_and(|p| p.hosts.contains(&address))
+                {
+                    return Err(Error::unsupported(
+                        "the Mako Raft leader determines the synchronization source",
+                    ));
+                }
                 return Err(Error::new(
                     74,
                     "NodeNotFound",
@@ -323,10 +388,18 @@ impl Node {
             }
             _ => unreachable!(),
         }
+        if let (Some(group), Role::Secondary { until, maintenance }) = (store.group(), state.role) {
+            if let Err(error) = group.defer_election(until, maintenance != 0) {
+                state.role = old;
+                return Err(error.into());
+            }
+        }
         if before != state.role.state() {
             self.signal(&mut state);
         }
-        self.elect(store, worker, &mut state)?;
+        if self.peers.is_none() {
+            self.elect(store, worker, &mut state)?;
+        }
         response.insert("ok", 1.0);
         Ok(response)
     }
