@@ -25,6 +25,22 @@
 {"suite": "updateOne-let", "testIndex": 1, "status": "other-version"}
 {"suite": "updateMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
 {"suite": "updateMany-let", "testIndex": 1, "status": "other-version"}
+{"suite": "replaceOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-let", "testIndex": 1, "status": "other-version"}
+{"suite": "deleteOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-let", "testIndex": 1, "status": "other-version"}
+{"suite": "deleteMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-let", "testIndex": 1, "status": "other-version"}
+{"suite": "updateOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}

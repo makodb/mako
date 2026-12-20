@@ -352,6 +352,8 @@ def _suites():
     merge_clients = list(stable_client.ordinary(merge_cases.clients()))
     output_clients.extend(merge_clients)
     clients.extend(output_clients)
+    crud_clients = list(stable_client.ordinary(crud_cases.clients()))
+    clients.extend(crud_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -372,7 +374,7 @@ def _suites():
             "bulk-options": bulk_options + bulk_option_calls,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
-            "crud-options": crud_wire,
+            "crud-options": crud_wire + crud_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

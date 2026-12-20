@@ -28,6 +28,21 @@ def event(command, absent=()):
     return {"name": next(iter(command)), "database": "contract", "command": Contains(command, absent)}
 
 
+def statement_options(cmd, args, rules, hint, let):
+    """Partition libmongoc options before executing a logical write."""
+    extra = {}
+    if hint is not None:
+        require(hint == "_id_" or type(hint) is dict and hint == {"_id": 1}
+                and type(hint["_id"]) is int, "primary index hint")
+        extra["hint"] = args.setdefault("opts", {})["hint"] = hint
+        rules.append("client.write_hint")
+    if let is not None:
+        require(type(let) is dict and let, "nonempty command variables")
+        cmd["let"] = args.setdefault("opts", {})["let"] = let
+        rules.append("client.write_let")
+    return extra
+
+
 class Client:
     """Derive C results and command-started events from abstract operations."""
 
@@ -75,7 +90,7 @@ class Client:
                   success=not errors, **options)
 
     def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False, let=None,
-               compare=None):
+               compare=None, hint=None):
         op = {"q": selector, "u": update}
         args = {"filter": selector, "update": update}
         rules = ["client.update"]
@@ -96,21 +111,20 @@ class Client:
         cmd = {"update": self.collection, "updates": [op]}
         if type(update) is list:
             rules.append("client.update_pipeline")
-        if let is not None:
-            cmd["let"] = let
-            args.setdefault("opts", {})["let"] = let
+        extra = statement_options(cmd, args, rules, hint, let)
         result = writes.update(self.data, cmd, set()).fields
         inserted = result.get("upserted", [])
         reply = {"matchedCount": result["n"].value - len(inserted),
                  "modifiedCount": result["nModified"].value, "upsertedCount": len(inserted)}
         if inserted:
             reply["upsertedId"] = inserted[0].fields["_id"]
-        cmd["updates"] = [Contains({"multi": IfPresent(False), "upsert": IfPresent(False), **op})]
+        sent = {"multi": IfPresent(False), "upsert": IfPresent(False), **op, **extra}
+        cmd["updates"] = [Contains(sent, ("let",))]
         api = "replace_one" if replace else "update_many" if many else "update_one"
-        self.call(api, args, tuple(rules), [cmd], absent=("collation",),
+        self.call(api, args, tuple(rules), [cmd], absent=("collation", "hint"),
                   reply=Contains(reply, () if inserted else ("upsertedId",)))
 
-    def delete(self, selector, many=False, *, compare=None):
+    def delete(self, selector, many=False, *, compare=None, hint=None, let=None):
         op = {"q": selector, "limit": 0 if many else 1}
         args = {"filter": selector}
         rules = ["client.delete"]
@@ -119,10 +133,11 @@ class Client:
             args["opts"] = {"collation": compare}
             rules.append("client.collated_write")
         cmd = {"delete": self.collection, "deletes": [op]}
+        extra = statement_options(cmd, args, rules, hint, let)
         result = writes.delete(self.data, cmd, set()).fields
-        cmd["deletes"] = [Contains(op)]
+        cmd["deletes"] = [Contains({**op, **extra}, ("let",))]
         self.call("delete_many" if many else "delete_one", args, tuple(rules), [cmd],
-                  absent=("collation",), reply=Contains({"deletedCount": result["n"].value}))
+                  absent=("collation", "hint"), reply=Contains({"deletedCount": result["n"].value}))
 
     def find(self, selector, **opts):
         if "sort" not in opts and "batchSize" in opts:
@@ -203,15 +218,21 @@ class Client:
 def example_call(c, name, args):
     """Translate the reviewed single-operation subset of the CRUD specification."""
     selector = args.get("filter", {})
+    for option in ("hint", "let"):
+        require(option not in args or args[option] is not None, "null option")
     if name in ("insertOne", "insertMany"):
         many = name == "insertMany"
         c.insert(args["documents"] if many else [args["document"]], many=many)
     elif name in ("updateOne", "updateMany", "replaceOne"):
         replacement = name == "replaceOne"
+        query.fields(args, ["filter", "replacement" if replacement else "update"],
+                     ["sort", "let", "hint", "comment"])
         c.update(selector, args["replacement" if replacement else "update"],
-                 many=name == "updateMany", replace=replacement, sort=args.get("sort"), let=args.get("let"))
+                 many=name == "updateMany", replace=replacement, sort=args.get("sort"),
+                 let=args.get("let"), hint=args.get("hint"))
     elif name in ("deleteOne", "deleteMany"):
-        c.delete(selector, many=name == "deleteMany")
+        query.fields(args, ["filter"], ["let", "hint", "comment"])
+        c.delete(selector, many=name == "deleteMany", let=args.get("let"), hint=args.get("hint"))
     elif name == "aggregate":
         c.aggregate(args["pipeline"], **{k: v for k, v in args.items() if k != "pipeline"})
         return c.calls[-1]

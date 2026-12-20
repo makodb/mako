@@ -1,5 +1,6 @@
 """Disjoint writes, statement-local hints and unbounded CRUD options."""
 
+from .client import Client, example_call
 from .model import Model
 
 
@@ -57,3 +58,22 @@ def histories():
         m.issue({"delete": m.collection, "deletes": [{"q": q, "limit": limit}],
                  "let": {"target": threshold}, "comment": threshold, "maxTimeMS": 0})
     yield finish(m)
+
+
+def clients():
+    for name in ("updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany"):
+        c = Client("statements_" + name)
+        c.insert([{"_id": i, "x": 10 * i} for i in range(1, 6)], many=True)
+        for i, hint in enumerate(("_id_", {"_id": 1}), 1):
+            many = name.endswith("Many")
+            cmp = "$gte" if many else "$eq"
+            q = {"$expr": {cmp: ["$_id", "$$key"]}}
+            args = {"filter": q, "let": {"key": 5 - 2 * i if many else i},
+                    "hint": hint, "comment": {"step": i}}
+            if name == "replaceOne":
+                args["replacement"] = {"changed": i}
+            elif name.startswith("update"):
+                args["update"] = {"$inc": {"x": i}}
+            example_call(c, name, args)
+            c.find({}, sort={"_id": 1})
+        yield c.finish()

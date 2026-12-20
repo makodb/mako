@@ -16,9 +16,13 @@ from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
+WRITE_HINTS = tuple(name + "-hint" for name in
+                    ("updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany"))
 SUITES = ("find", "find-let", "find-allowdiskuse", "updateOne-sort", "replaceOne-sort",
           "aggregate", "aggregate-allowdiskuse", "aggregate-let",
-          "updateOne-let", "updateMany-let", *(name + "-comment" for name in COMMENT))
+          "updateOne-let", "updateMany-let", "replaceOne-let", "deleteOne-let", "deleteMany-let",
+          *WRITE_HINTS,
+          *(name + "-comment" for name in COMMENT))
 BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline",
         "delete-options", "replaceOne-sort", "updateOne-sort", "options")
 ATOMIC = tuple(f"findOneAnd{method}-{option}" for method in ("Update", "Replace", "Delete")
@@ -369,7 +373,8 @@ def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
     for suite in (*SUITES, *ATOMIC):
         data = json.loads((folder / (suite + ".json")).read_text())
-        if data.get("runOnRequirements") and (suite not in (*ATOMIC, "find-allowdiskuse") or not applicable(data)):
+        guarded = (*ATOMIC, *WRITE_HINTS, "find-allowdiskuse")
+        if data.get("runOnRequirements") and (suite not in guarded or not applicable(data)):
             raise ValueError(f"unexpected global guard in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}

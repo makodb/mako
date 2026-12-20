@@ -423,6 +423,11 @@ specifies unbounded operation time. Check comment acceptance and the
 observable results for name and key-pattern hints. These checks do
 not establish plan selection, log visibility or timeout enforcement.
 
+For collection update, replacement and delete helpers, [libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L1453-L1471)
+places the hint in the statement. The command contains nonempty
+`let` bindings and a supplied comment. Check placement, application
+counts and subsequent reads for both forms of the primary index hint.
+
 ## Aggregation
 
 The [pipeline](mongo80/aggregation.py) carries an orderedness flag. A

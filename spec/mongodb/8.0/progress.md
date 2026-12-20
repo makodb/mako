@@ -200,6 +200,15 @@ passed 12 and 53. The independent MongoDB 8.0.38 check passed 12 and
 53. There are now 172 raw option paths with a witness. A witness
 does not imply all argument combinations, timing or error codes.
 
+At `ba04ea1ff2595896`, five live C histories combine hints, command
+variables and comments across the update, replacement and delete
+helpers. The 216 offline tests passed. Of 182 selected examples,
+154 have checked assertions and 28 are for other versions. The 13
+new applicable cases check started fields, application result fields
+and final documents. Memory passed 17 histories and 78 steps, durable
+Mako passed 17 and 78, and the independent 8.0.38 check passed 17
+and 78.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

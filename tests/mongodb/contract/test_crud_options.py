@@ -1,8 +1,11 @@
 import unittest
 
 import contract
+import examples
+import sources
+from mongo80.client import Client, example_call
 from mongo80.crud_cases import start
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import IfPresent, Unsupported, Violation, check
 
 
 def rows(step):
@@ -66,6 +69,44 @@ class CrudOptionsTests(unittest.TestCase):
                 check(step.expect, {"ok": 1, "n": 2}, {})
             else:
                 check(step.expect, {"ok": 1, "values": [1, 0]}, {})
+
+    def test_libmongoc_partitions_options_and_rejects_misplaced_fields(self):
+        for name in ("updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany"):
+            calls = self.cases["driver-statements_" + name]
+            for step in calls[1::2]:
+                [event] = step.expect.fields["events"]
+                command = event["command"]
+                opts = step.request["opts"]
+                [op] = command.fields[step.command + "s"]
+                self.assertEqual(command.fields["let"], opts["let"])
+                self.assertEqual(command.fields["comment"], opts["comment"])
+                self.assertEqual(op.fields["hint"], opts["hint"])
+                self.assertIn("let", op.absent)
+                self.assertIn("hint", command.absent)
+                actual = {k: v for k, v in op.fields.items() if type(v) is not IfPresent}
+                check(op, actual, {})
+                with self.assertRaises(Violation):
+                    check(op, {**actual, "let": opts["let"]}, {})
+        many = self.cases["driver-statements_deleteMany"]
+        self.assertEqual(many[1].expect.fields["reply"].fields["deletedCount"], 3)
+        self.assertEqual(many[3].expect.fields["reply"].fields["deletedCount"], 2)
+        self.assertEqual(many[-1].expect.fields["rows"], [])
+
+    def test_driver_audit_and_unmodeled_options(self):
+        suites = {*examples.WRITE_HINTS, "replaceOne-let", "deleteOne-let", "deleteMany-let"}
+        rows = [r for r in sources.rows("examples") if r["suite"] in suites]
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(sum(r["status"] == "other-version" for r in rows), 3)
+        for row in rows:
+            if row["status"] == "checked":
+                self.assertEqual(row["assertions"], ["startedFields", "resultFields", "finalDocuments"])
+        c = Client("guards")
+        c.insert([{"_id": 1}])
+        for option in ({"hint": {"_id": True}}, {"let": {}}, {"hint": None}, {"foo": 1}):
+            with self.assertRaises(Unsupported):
+                example_call(c, "deleteOne", {"filter": {"_id": 1}, **option})
+            self.assertEqual(c.data, {1: {"_id": 1}})
+            self.assertEqual(len(c.calls), 1)
 
     def test_unsupported_options_and_overlapping_selections_leave_no_state(self):
         m = start("outside")
