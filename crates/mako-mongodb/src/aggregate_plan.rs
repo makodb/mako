@@ -238,7 +238,10 @@ fn stage_dependencies(stage: &mut Stage, dependencies: &mut Dependencies) -> boo
             join.dependencies(dependencies);
             false
         }
-        Stage::Unpack(_) | Stage::GeoNear(_) | Stage::LookupCache => {
+        Stage::Unpack(_)
+        | Stage::MeasurementDistance(_)
+        | Stage::GeoNear(_)
+        | Stage::LookupCache => {
             // A prefix cache must retain fields needed by later outer
             // bindings, including branches folded away for this row.
             dependencies.whole = true;

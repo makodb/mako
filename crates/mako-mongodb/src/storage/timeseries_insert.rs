@@ -6,6 +6,22 @@ use crate::timeseries::{
     Series, PREFIX,
 };
 use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    LazyLock,
+};
+
+// Buckets cluster by their rounded timestamp and an increasing suffix.
+// Reserve positions in request order so processing one metadata group at
+// a time does not change the order of buckets opened at the same instant.
+static NEXT_BUCKET: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(rand::random()));
+
+fn bucket_id(start: i64, suffix: u64) -> ObjectId {
+    let mut id = [0u8; 12];
+    id[..4].copy_from_slice(&(start.div_euclid(1000) as u32).to_be_bytes());
+    id[4..].copy_from_slice(&suffix.to_be_bytes());
+    ObjectId::from_bytes(id)
+}
 
 type SeriesKey = ([u8; 12], [u8; 32]);
 
@@ -106,7 +122,7 @@ impl Store {
                 ..Default::default()
             }));
         }
-        if !ordered && error.code == 5930501 {
+        if !ordered && (error.code == 5930501 || crate::geo::index::measurement_error(error.code)) {
             // The bulk attempt rolled back. Locate the first invalid bucket
             // without keeping expanded historical data for every group.
             let mut result = self.transaction_under_gate(worker, &mut gate, |tx| {
@@ -224,7 +240,7 @@ impl Check {
         }
         for pattern in &self.patterns {
             if let Err(e) = pattern.keys(document) {
-                if e.code != 5930501 {
+                if e.code != 5930501 && !crate::geo::index::measurement_error(e.code) {
                     return Err(e);
                 }
                 self.failure = Some((first, e));
@@ -383,6 +399,7 @@ impl DocumentTransaction<'_> {
             }
         }
         let physical = format!("{PREFIX}{name}");
+        let base = NEXT_BUCKET.fetch_add(docs.len() as u64, Ordering::Relaxed);
         for mut group in groups {
             if let Some(p) = group.pointer {
                 let key = document_key(
@@ -392,7 +409,7 @@ impl DocumentTransaction<'_> {
                 group.existing.insert(p.start, key);
             }
             let key = group.key;
-            let preferred = self.append_group(db, &physical, series, group, &mut action)?;
+            let preferred = self.append_group(db, &physical, series, group, base, &mut action)?;
             report.pointers.push((key, preferred));
         }
         Ok(report)
@@ -404,6 +421,7 @@ impl DocumentTransaction<'_> {
         name: &str,
         series: &Series,
         group: Group,
+        base: u64,
         action: &mut Action<'_>,
     ) -> Result<Pointer> {
         let Group {
@@ -475,7 +493,11 @@ impl DocumentTransaction<'_> {
                 }
             }
             let entry = pending.entry(time).or_insert_with(|| Pending {
-                bucket: Open::empty(time, row.meta.clone()),
+                bucket: Open::empty(
+                    time,
+                    row.meta.clone(),
+                    bucket_id(time, base.wrapping_add(position as u64)),
+                ),
                 original: None,
                 positions: Vec::new(),
             });

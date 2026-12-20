@@ -26,7 +26,14 @@ pub(crate) fn geographic(spec: &Document) -> bool {
 }
 
 pub(crate) fn geographic_direction(direction: &Bson) -> bool {
-    matches!(direction.as_str(), Some("2d" | "2dsphere"))
+    matches!(
+        direction.as_str(),
+        Some("2d" | "2dsphere" | "2dsphere_bucket")
+    )
+}
+
+pub(crate) fn measurement_error(code: i32) -> bool {
+    matches!(code, 183493 | 183934 | 167551)
 }
 
 fn parameter(spec: &Document, name: &str, default: f64) -> f64 {
@@ -82,7 +89,7 @@ impl Kind {
                     max,
                 })))
             }
-            Some("2dsphere") => {
+            Some("2dsphere" | "2dsphere_bucket") => {
                 let version = parameter(spec, VERSION, 3.);
                 if !(1..=3).contains(&(version as i32)) || version.fract() != 0. {
                     let mut msg=format!("Expected field \"{VERSION}\" to have a value exactly representable as a 64-bit integer, but found {VERSION}: ").into_bytes();
@@ -103,16 +110,21 @@ pub(crate) fn catalog(input: &Document, output: Document) -> Result<Document> {
     if !geographic(&output) {
         return Ok(output);
     }
-    let spherical = output
-        .get_document("key")
-        .unwrap()
+    let pattern = output.get_document("key").unwrap();
+    let bucket = pattern
         .values()
-        .any(|v| v.as_str() == Some("2dsphere"));
+        .any(|v| v.as_str() == Some("2dsphere_bucket"));
+    let spherical = bucket || pattern.values().any(|v| v.as_str() == Some("2dsphere"));
     if spherical {
         if let Some(v) = input.get(VERSION) {
             let version = as_double(v).expect("checked numeric option");
-            if !(1..=3).contains(&(version as i32)) {
+            if !(1..=3).contains(&(version as i32)) || bucket && version as i32 != 3 {
                 let mut context = input.clone();
+                if let Ok(original) = context.get_document_mut("originalSpec") {
+                    if !original.contains_key("v") {
+                        original.insert("v", 2);
+                    }
+                }
                 if !context.contains_key("v") {
                     context.insert("v", 2);
                 }
@@ -123,7 +135,11 @@ pub(crate) fn catalog(input: &Document, output: Document) -> Result<Document> {
                 };
                 let mut msg = format!("{reason} {{ {VERSION} : {VERSION}: ").into_bytes();
                 value(&mut msg, v)?;
-                msg.extend_from_slice(b" }, only versions: [1,2,3] are supported");
+                msg.extend_from_slice(if bucket {
+                    b" }, only versions: [3] are supported for timeseries"
+                } else {
+                    b" }, only versions: [1,2,3] are supported"
+                });
                 return Err(crate::index_spec::specification_context(
                     &context,
                     Error::from_bytes(67, "CannotCreateIndex", msg),
@@ -206,6 +222,9 @@ pub(crate) fn first_batch(spec: &mut Document) -> Result<()> {
     }
     if let Some(value) = spec.get("collation") {
         output.insert("collation", value.clone());
+    }
+    if let Some(value) = spec.remove("originalSpec") {
+        output.insert("originalSpec", value);
     }
     if let Some(value) = spec.get("prepareUnique") {
         output.insert("prepareUnique", value.clone());

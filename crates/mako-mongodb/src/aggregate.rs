@@ -24,6 +24,8 @@ mod diagnostic;
 mod distinct;
 #[path = "aggregate_explain.rs"]
 mod explain;
+#[path = "aggregate_timeseries.rs"]
+mod timeseries;
 pub(crate) use explain::{FindPath, FindScan, SearchConsumer, SearchFind, SearchRead};
 #[path = "aggregate_external.rs"]
 mod external;
@@ -92,6 +94,7 @@ pub(crate) struct Pipeline {
     secondary: Option<secondary::Secondary>,
     distinct: Option<Box<crate::distinct::seek::Cursor>>,
     secondary_hint: bool,
+    bucket_hint: Option<Box<Hint>>,
     api_strict: bool,
     secondary_sorted: bool,
     source_match_in_branches: bool,
@@ -116,6 +119,7 @@ pub(crate) struct Pipeline {
 
 enum Stage {
     GeoNear(Box<crate::geo::stage::Source>),
+    MeasurementDistance(Box<crate::geo::stage::Distance>),
     Transform(Box<Transform>),
     Match(Query),
     Redact(Box<crate::expression::Redact>),
@@ -665,7 +669,13 @@ impl Pipeline {
                             "{aggregate: 1} is not valid for '$geoNear'; a collection is required.",
                         ));
                     }
-                    context = geo_context.get_or_init(|| context.clone().with_proximity(true));
+                    let metadata = match stages.as_slice() {
+                        [Stage::Unpack(unpack), ..] => {
+                            source.metadata_path(unpack.meta.as_deref()).is_some()
+                        }
+                        _ => true,
+                    };
+                    context = geo_context.get_or_init(|| context.clone().with_proximity(metadata));
                     parsed_classic = true;
                     Stage::GeoNear(Box::new(source))
                 }
@@ -931,16 +941,19 @@ impl Pipeline {
         filter: Option<Query>,
     ) -> Result<Self> {
         let source_stages = usize::from(!collection_source);
-        let stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
-        Self::from_stages_cached(
+        let mut stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
+        let bucket_hint = timeseries::push_cardinality(&mut stages, context, allow_disk, hint)?;
+        let mut pipeline = Self::from_stages_cached(
             stages,
-            hint,
+            bucket_hint.as_deref().unwrap_or(hint),
             collection_source,
             source_stages,
             None,
             &[],
             filter,
-        )
+        )?;
+        pipeline.bucket_hint = bucket_hint;
+        Ok(pipeline)
     }
 
     fn parse_documents(
@@ -1027,6 +1040,15 @@ impl Pipeline {
             }
         }
         validate_expanded_length(&stages, source_stages)?;
+        // An empty metadata match can move ahead of the unpack. A zero
+        // skip, and matches without a metadata path, block the rewrite.
+        if let [Stage::Unpack(unpack), middle, Stage::GeoNear(_), ..] = stages.as_slice() {
+            if matches!(middle, Stage::Skip(0))
+                || matches!(middle,Stage::Match(_) if unpack.meta.is_none())
+            {
+                return Err(crate::geo::stage::placement());
+            }
+        }
         let mut lookup_input_cache = None;
         if let Some((mut correlated, mut cache)) = cache {
             // Place the cache after stage movement but before expression
@@ -1076,6 +1098,33 @@ impl Pipeline {
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
+        // A metadata-only filter can move ahead of a measurement distance
+        // calculation. A metadata proximity cursor itself must stay first.
+        if let [Stage::Unpack(unpack), rest @ ..] = stages.as_mut_slice() {
+            let meta = unpack.meta.as_deref();
+            let offset = rest
+                .iter()
+                .take_while(
+                    |s| matches!(s, Stage::Match(query) if unpack.metadata_match(query).is_some()),
+                )
+                .count();
+            if let Some(Stage::GeoNear(source)) = rest.get_mut(offset) {
+                if offset != 0 && source.metadata_path(meta).is_some() {
+                    return Err(crate::geo::stage::placement());
+                }
+                let distance = source.for_series(meta).map_err(|e| match e.code {
+                    5860402 | 7555701 | 7555702 => crate::geo::stage::placement(),
+                    _ => optimization_error(e),
+                })?;
+                if let Some(distance) = distance {
+                    let sort = sorting::Sorting::parse(&distance.order(), source.allow_disk())?;
+                    rest[offset] = Stage::MeasurementDistance(Box::new(distance));
+                    stages.insert(offset + 2, Stage::Sort(Box::new(sort)));
+                } else {
+                    stages.swap(0, 1);
+                }
+            }
+        }
         let mut correlated = vec![false; stages.len()];
         reorder(&mut stages, &mut correlated, &[], collection_source);
         for stage in &mut stages {
@@ -1178,6 +1227,7 @@ impl Pipeline {
                     classic = true;
                 }
                 Stage::Unpack(_)
+                | Stage::MeasurementDistance(_)
                 | Stage::Unwind(_)
                 | Stage::GeoNear(_)
                 | Stage::GraphLookup(_)
@@ -1401,6 +1451,7 @@ impl Pipeline {
             secondary: None,
             distinct: None,
             secondary_hint,
+            bucket_hint: None,
             api_strict: false,
             secondary_sorted: false,
             hinted: hint.explicit(),
@@ -1635,6 +1686,10 @@ impl Pipeline {
                     return Ok(None);
                 }
                 Stage::Unpack(unpack) => match unpack.start(value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
+                Stage::MeasurementDistance(distance) => match distance.apply(value)? {
                     Some(output) => value = output,
                     None => return Ok(None),
                 },

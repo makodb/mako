@@ -15,6 +15,14 @@ impl Query {
         self.root.dependencies(dependencies);
     }
 
+    pub(crate) fn any_of(queries: Vec<Self>) -> Self {
+        Self {
+            classic_group: queries.iter().any(|q| q.classic_group),
+            literal_id: false,
+            root: Expression::Or(queries.into_iter().map(|q| q.root).collect()),
+        }
+    }
+
     pub fn and(mut self, other: Self) -> Self {
         // Adjacent $match stages can repeat one comparison. Collapse
         // identical scalar predicates without comparing whole BSON objects

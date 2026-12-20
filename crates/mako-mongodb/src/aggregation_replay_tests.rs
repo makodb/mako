@@ -178,6 +178,10 @@ const TIMESERIES_PARTIAL_INDEXES: &str = "timeseries_partial_indexes.hex";
 const TIMESERIES_UPDATES: &str = "timeseries_updates.hex";
 const TIMESERIES_DELETES: &str = "timeseries_deletes.hex";
 const TIMESERIES_BULK: &str = "timeseries_bulk.hex";
+const TIMESERIES_GEO_INDEXES: &str = "timeseries_geo_indexes.hex";
+const TIMESERIES_GEO_NEAR: &str = "timeseries_geo_near.hex";
+const TIMESERIES_GEO_READS: &str = "timeseries_geo_reads.hex";
+const TIMESERIES_COUNTS: &str = "timeseries_counts.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -1415,6 +1419,74 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_counts_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_COUNTS, 886));
+}
+
+#[test]
+fn timeseries_counts_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_COUNTS,
+            886,
+        );
+    });
+}
+
+#[test]
+fn timeseries_geo_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_GEO_READS, 1855));
+}
+
+#[test]
+fn timeseries_geo_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_GEO_READS,
+            1855,
+        );
+    });
+}
+
+#[test]
+fn timeseries_geo_near_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_GEO_NEAR, 916));
+}
+
+#[test]
+fn timeseries_geo_near_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_GEO_NEAR,
+            916,
+        );
+    });
+}
+
+#[test]
+fn timeseries_geo_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_GEO_INDEXES, 1156));
+}
+
+#[test]
+fn timeseries_geo_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_GEO_INDEXES,
+            1156,
         );
     });
 }

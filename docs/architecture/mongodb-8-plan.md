@@ -3763,6 +3763,66 @@ It passed 349,313 comparisons in 296 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Geospatial time-series reads, indexes, deletions and counts
+
+The [time-series limitations](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-limitations/),
+[`$geoNear`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/geoNear/)
+and [`2dsphere` indexes](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/geospatial/2dsphere/)
+describe the public interface. A measurement key maps to a physical
+`2dsphere_bucket` key. A bucket containing several points gets a covering
+of their combined S2 region. Key generation handles old and compressed
+columns and checks for invalid coordinates and unsupported geometries.
+The index build tests include rollback of a valid sibling when geometry
+validation fails. Full validation checks key counts after writes and
+selective deletes.
+
+A region predicate can narrow the bucket scan before the original
+measurement predicate runs. All branches of a disjunction must have
+a necessary condition before it can restrict a scan. The planner can
+select a spherical index for positive region filters on reads and
+writes. The ordered bucket ID suffix uses the input position so that
+processing metadata groups separately preserves the order in which a
+batch opened its buckets. This affects unhinted scans and preimages.
+
+For a measurement location, `$geoNear` checks region and distance after
+unpacking and uses the existing bounded sorter. Metadata-only matches
+can precede this calculation. A metadata location instead uses the
+proximity cursor on the physical index. Tests cover legacy and GeoJSON
+points, distance bounds, multipliers, ties, hints and invalid options.
+
+Without a residual event filter, a leading count or a single constant
+sum over a null key can read `control.count` on compressed buckets and
+the number of time values on version 1. A leading limit can bound
+both the bucket scan and the final measurements. Residual predicates,
+skips and projections have separate cases.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `timeseries_geo_indexes` | 1,156 | `1a268bff9ef4136c693609350f2cffa7383cf3f665d56543737fb3abaffdd9ae` |
+| `timeseries_geo_near` | 916 | `3ad8c57337020ddbfdd303e96437cdc4f59193076bad8b8271007017ae4afdae` |
+| `timeseries_geo_reads` | 1,855 | `8f3526b344e8eae8d1687fa74fa5eca934d7e660bed3dfc43ca4c52b2b915d67` |
+| `timeseries_counts` | 886 | `011dee89d10df90b310243920178d67deac27bfaba9128b4dfdc0febe3b1ce0c` |
+
+The focused replay passed 9,964 comparisons in 25.53 seconds.
+Four workers replayed 234,573 cases across 181 traces and 409 groups in
+328.55 seconds. Binary SHA-256
+`81ffb12316f81c70af7661130134beab897a082234dd2353173606ab1537925d`
+passed 41,560 live comparisons in 37 suites. The Node driver check
+inserts a late point, compares distances to the nearest millimeter,
+checks region membership and counts, deletes through an index and
+validates its physical keys.
+
+Remaining work includes tighter bucket filtering on unindexed columns,
+geometric boundary cases, additional compound index choices, more
+general aggregation rewrites, spill diagnostics, interruptions and
+replicated behavior.
+
+The full driver matrix for the earlier write snapshot
+`4737cc86738d87f6fdac0aff853ee01dedbee91e`, binary SHA-256
+`3c5abd095b7542515f9dedd71ed1ba85e64c6170e680fc6d7533dbb84039c9c8`,
+passed 2,285,897 Python comparisons, 107 shared Node scripts and 110
+Node scenarios in about 100 minutes on December 20, 2026.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

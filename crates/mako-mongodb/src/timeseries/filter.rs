@@ -3,6 +3,7 @@
 //! the physical predicate and remember the unmodified logical definition.
 use super::index::meta_path;
 use crate::error::{Error, Result};
+use crate::query::Query;
 use bson::{doc, Bson, DateTime, Document, FieldName};
 
 pub(super) struct Filter<'a> {
@@ -32,36 +33,43 @@ fn join(mut parts: Vec<Document>) -> Document {
 }
 
 impl Filter<'_> {
-    // Push down only necessary conditions. A conjunction can retain useful
-    // bounds even if another term has to run after unpacking. All branches
-    // of a disjunction must be translatable to restrict the scan.
-    pub(super) fn candidate(&self, input: &Document) -> Document {
+    // Keep necessary conditions. Drop an unsupported conjunct, but retain
+    // all branches of a disjunction or omit it entirely. Build geographic
+    // nodes directly so the internal operator stays out of the public parser.
+    pub(super) fn candidate(&self, input: &Document) -> Option<Query> {
         if let Ok(terms) = input.get_array("$and") {
-            return join(
-                terms
-                    .iter()
-                    .filter_map(Bson::as_document)
-                    .map(|part| self.candidate(part))
-                    .filter(|part| !part.is_empty())
-                    .collect(),
-            );
+            return terms
+                .iter()
+                .filter_map(Bson::as_document)
+                .filter_map(|part| self.candidate(part))
+                .reduce(Query::and);
+        }
+        if let Ok(terms) = input.get_array("$or") {
+            let children = terms
+                .iter()
+                .map(|v| self.candidate(v.as_document()?))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(Query::any_of(children));
         }
         if let Ok(spec) = input.get_document("$jsonSchema") {
             if let Ok(required) = spec.get_array("required") {
-                return join(
-                    required
-                        .iter()
-                        .filter_map(Bson::as_string_bytes)
-                        .filter(|key| {
-                            !key.contains(&b'.') && !key.starts_with(b"$") && !key.is_empty()
-                        })
-                        .map(|key| self.candidate(&doc! {FieldName::from(key):{"$exists":true}}))
-                        .filter(|part| !part.is_empty())
-                        .collect(),
-                );
+                return required
+                    .iter()
+                    .filter_map(Bson::as_string_bytes)
+                    .filter(|key| !key.contains(&b'.') && !key.starts_with(b"$") && !key.is_empty())
+                    .filter_map(|key| self.candidate(&doc! {FieldName::from(key):{"$exists":true}}))
+                    .reduce(Query::and);
             }
         }
-        self.translate(input).unwrap_or_default()
+        let (field, predicate) = input.iter().next()?;
+        if !field.starts_with("$") && meta_path(self.meta, field).is_none() {
+            if let Some((op, region)) = predicate.as_document().and_then(|d| d.iter().next()) {
+                if let Some(op @ ("$geoWithin" | "$within" | "$geoIntersects")) = op.as_str() {
+                    return Query::bucket_region(field, op, region.as_document()?).ok();
+                }
+            }
+        }
+        Query::parse_partial(&self.translate(input).ok()?).ok()
     }
 
     pub(super) fn metadata(&self, input: &Document) -> Option<Document> {

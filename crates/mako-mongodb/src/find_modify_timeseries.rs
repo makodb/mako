@@ -189,8 +189,8 @@ impl Prepared<'_> {
             .and_then(|d| d.get_document("min"))
             .map_err(|_| invalid())?;
         let start = series.millis(min)?;
-        let mut open = Open::empty(start, bucket.get("meta").cloned());
-        open.id = bucket.get_object_id("_id").map_err(|_| invalid())?;
+        let id = bucket.get_object_id("_id").map_err(|_| invalid())?;
+        let mut open = Open::empty(start, bucket.get("meta").cloned(), id);
         let mut rows = Rows::new(bucket.clone(), &series.time, series.meta.as_deref())?;
         let mut removed = Removed::default();
         let mut kept = false;

@@ -19,7 +19,7 @@ macro_rules! location {
 
 pub(crate) struct Unpack {
     time: String,
-    meta: Option<String>,
+    pub(crate) meta: Option<String>,
     selection: Option<Selection>,
     computed: Vec<String>,
     event: Option<Query>,
@@ -301,15 +301,28 @@ impl Unpack {
         )))
     }
 
-    pub(crate) fn bucket_match(&self, query: &Query) -> Option<Query> {
-        let filters = super::filter::Filter {
+    fn filters(&self) -> Option<super::filter::Filter<'_>> {
+        Some(super::filter::Filter {
             time: &self.time,
             meta: self.meta.as_deref(),
             span_ms: self.filter_span?,
             same_locale: crate::collation::matches_identifier(),
-        };
-        let expression = filters.candidate(&query.serialize_matcher().ok()?);
-        let mut predicate = Query::parse_partial(&expression).ok()?;
+        })
+    }
+
+    pub(crate) fn unfiltered_time(&self) -> Option<&str> {
+        self.filter_span.map(|_| self.time.as_str())
+    }
+
+    pub(crate) fn metadata_match(&self, query: &Query) -> Option<Query> {
+        let expression = self.filters()?.metadata(&query.serialize_matcher().ok()?)?;
+        Query::parse_partial(&expression).ok()
+    }
+
+    pub(crate) fn bucket_match(&self, query: &Query) -> Option<Query> {
+        let mut predicate = self
+            .filters()?
+            .candidate(&query.serialize_matcher().ok()?)?;
         predicate.optimize().ok()?;
         (!predicate.match_all()).then_some(predicate)
     }
@@ -365,6 +378,37 @@ pub(crate) struct Rows {
 enum Cells {
     Compressed(Box<Column>),
     Legacy(Document),
+}
+
+// A measurement index visits only the column it needs. Legacy slots can
+// be sparse and compressed columns can contain explicit skips.
+pub(crate) fn visit_column(value: &Bson, mut visit: impl FnMut(&Bson) -> Result<()>) -> Result<()> {
+    match value {
+        Bson::Document(slots) => {
+            for item in slots.values() {
+                crate::session_cache::check_interrupt()?;
+                visit(item)?;
+            }
+        }
+        Bson::Binary(data) => {
+            let mut column = Column::new(data.clone())?;
+            let mut count = 0;
+            while !column.finished() {
+                crate::session_cache::check_interrupt()?;
+                count += 1;
+                if count > 1_000_000 {
+                    return Err(Error::bad_value(
+                        "invalid compressed time-series bucket count",
+                    ));
+                }
+                if let Some(item) = column.read()? {
+                    visit(&item)?;
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
 }
 
 impl Cells {

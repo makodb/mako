@@ -98,6 +98,10 @@ pub(super) enum State {
 }
 
 impl Spec {
+    pub(super) fn counts_rows(&self) -> bool {
+        matches!(self.kind, Kind::Sum) && self.constant == Some(Bson::Int32(1))
+    }
+
     pub(super) fn distinct_last(&self) -> Option<bool> {
         match self.kind {
             Kind::First => Some(false),

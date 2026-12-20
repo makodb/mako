@@ -35,7 +35,7 @@ def failed_build(db, name, specs, code):
     # A repeated build UUID on the empty-collection path must match.
     message = message.replace(str(build), "<build>").replace(str(collection_id), "<collection>")
     assert not re.search(UUID_TEXT, message), message
-    if code == 5930501:
+    if code in (5930501, 183493, 183934, 167551):
         match = re.search(r"totalRecords: (\d+); durationMillis: (\d+)ms; phase: collection scan; "
                           r"collectionScanPosition: (.+?); readSource:", message)
         assert match, message
@@ -64,6 +64,12 @@ def attempts():
             docs.append(reading(before, seconds=3600 * before, site=before,
                                 n=[1] if path == "n" else {"v": [1, 2]}))
             yield [spec({"i": 1}, "safe"), spec({path: 1}, "invalid")], docs, 5930501
+    for before in [0, 1, 5]:
+        for location, code in [(1, 183934), ([0, 91], 167551),
+                               ({"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]}, 183493)]:
+            docs = [reading(i, seconds=3600 * i, site=i, loc=[i, 2]) for i in range(before)]
+            docs.append(reading(before, seconds=3600 * before, site=before, loc=location))
+            yield [spec({"i": 1}, "safe"), spec({"loc": "2dsphere"}, "badpoint")], docs, code
 
 
 def duplicated_fields(db):

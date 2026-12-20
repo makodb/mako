@@ -260,8 +260,8 @@ impl Store {
             return Ok(reply);
         }
         // A writer may have added new keys since the snapshot was opened.
-        // Prove the index is still scalar under the write gate before clearing
-        // its multikey flag. Ordinary validations remain snapshot reads.
+        // Recompute current paths under the write gate before refreshing
+        // multikey flags. Ordinary validations remain snapshot reads.
         self.transaction(worker, |tx| {
             tx.validate_collection(&request, true)?
                 .ok_or_else(|| Error::new(1, "InternalError", "failed to refresh index metadata"))
@@ -417,7 +417,16 @@ impl DocumentTransaction<'_> {
                     if expected.paths.iter().all(BTreeSet::is_empty)
                         && paths.iter().any(|path| !path.is_empty())
                     {
-                        stale.push((expected.index, expected.pattern.empty_paths()));
+                        stale.push((expected.index, expected.pattern.empty_paths(), "Unset"));
+                    } else if expected.paths.iter().any(|p| !p.is_empty())
+                        && spec.get_document("key").is_ok_and(|key| {
+                            key.values().any(|v| v.as_str() == Some("2dsphere_bucket"))
+                        })
+                    {
+                        // Bucket geometry can generate multiple S2 cells
+                        // without any traversed arrays. MongoDB refreshes
+                        // that metadata on each foreground validation.
+                        stale.push((expected.index, expected.paths.clone(), "Updated"));
                     }
                     expected
                         .paths
@@ -459,7 +468,7 @@ impl DocumentTransaction<'_> {
             if !refresh {
                 return Ok(None);
             }
-            for (index, paths) in stale {
+            for (index, paths, change) in stale {
                 check_deadline(request.deadline)?;
                 let mut tree =
                     Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?;
@@ -467,7 +476,7 @@ impl DocumentTransaction<'_> {
                 let label = index.spec.get_str("name").expect("validated index name");
                 report
                     .cleared
-                    .push(format!("Unset index multikey metadata: {label}"));
+                    .push(format!("{change} index multikey metadata: {label}"));
             }
             self.cache_invalidations
                 .push(crate::plan_cache::Invalidation::Collection(

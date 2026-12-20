@@ -326,7 +326,10 @@ impl Series {
 
     /// Only physical patterns with an equivalent measurement index are visible.
     pub(crate) fn logical_index(&self, mut spec: Document) -> Option<Document> {
-        if let Some(Bson::Document(original)) = spec.remove("originalSpec") {
+        if let Some(Bson::Document(mut original)) = spec.remove("originalSpec") {
+            if let Some(version) = spec.remove(crate::geo::index::VERSION) {
+                original.insert(crate::geo::index::VERSION, version);
+            }
             return Some(original);
         }
         let mut key = Document::new();
@@ -338,6 +341,8 @@ impl Series {
                     format!("{}{}", self.meta.as_ref()?, &field[4..]),
                     dir.clone(),
                 );
+            } else if dir.as_str() == Some("2dsphere_bucket") {
+                key.insert(field.strip_prefix("data.")?, "2dsphere");
             } else {
                 let (first, second) = if crate::key::numeric_i32(dir).ok()?? == 1 {
                     ("control.min.", "control.max.")

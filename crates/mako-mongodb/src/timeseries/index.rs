@@ -40,6 +40,12 @@ use crate::{
 use bson::{doc, Bson};
 
 pub(crate) fn first_batch(spec: &mut Document) {
+    if let Some(version) = spec
+        .get(crate::geo::index::VERSION)
+        .and_then(crate::arithmetic::as_double)
+    {
+        spec.insert(crate::geo::index::VERSION, version as i32);
+    }
     let mut ordered = Document::new();
     for key in [
         "v",

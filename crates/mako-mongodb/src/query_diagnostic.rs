@@ -475,6 +475,9 @@ fn condition(
         Condition::Modulo(modulo) => modulo.diagnostic(&mut text),
         Condition::Near(near) => near.diagnostic(path, &mut text),
         Condition::Bits(bits) => bits.diagnostic(&mut text),
+        Condition::Geo(predicate) if predicate.bucket => {
+            bson_text::document(&mut text, &predicate.source)?;
+        }
         Condition::Geo(predicate) => {
             text.extend_from_slice(b"GEO raw = { ");
             text.extend_from_slice(path);

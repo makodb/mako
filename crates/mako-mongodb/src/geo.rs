@@ -21,6 +21,7 @@ use sphere::Part;
 
 pub(crate) struct Predicate {
     pub(crate) source: Document,
+    pub(crate) bucket: bool,
     shape: Shape,
     intersects: bool,
 }

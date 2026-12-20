@@ -14,6 +14,10 @@ use std::collections::BTreeSet;
 
 impl Predicate {
     pub(crate) fn supports(&self, direction: &Bson) -> bool {
+        if self.bucket {
+            return direction.as_str() == Some("2dsphere_bucket")
+                && matches!(self.shape, Shape::Cap(..) | Shape::Geometry(_));
+        }
         match direction.as_str() {
             Some("2d") => !matches!(self.shape, Shape::Geometry(_)),
             Some("2dsphere") => matches!(self.shape, Shape::Geometry(_) | Shape::Cap(..)),

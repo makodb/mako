@@ -27,13 +27,33 @@ impl Near {
         doc: &'a Document,
         path: &[FieldName],
     ) -> Result<Option<Hit<'a>>> {
+        self.closest_geometry(doc, path, false)
+    }
+
+    pub(crate) fn measurement_distance(
+        &self,
+        doc: &Document,
+        path: &[FieldName],
+    ) -> Result<Option<f64>> {
+        Ok(self
+            .closest_geometry(doc, path, true)?
+            .map(|hit| hit.distance)
+            .filter(|d| self.min <= *d && *d <= self.max))
+    }
+
+    fn closest_geometry<'a>(
+        &self,
+        doc: &'a Document,
+        path: &[FieldName],
+        measurement: bool,
+    ) -> Result<Option<Hit<'a>>> {
         let mut values = Vec::new();
         keys::collect(doc, path, 0, &mut Default::default(), &mut values)?;
         let mut best: Option<Hit<'_>> = None;
         for value in values {
             let mut consider = |location| -> Result<()> {
                 crate::session_cache::check_interrupt()?;
-                if let Some(distance) = self.measure(location)? {
+                if let Some(distance) = self.measure(location, measurement)? {
                     if best.as_ref().is_none_or(|found| distance < found.distance) {
                         best = Some(Hit { distance, location });
                     }
@@ -58,10 +78,21 @@ impl Near {
         Ok(best)
     }
 
-    fn measure(&self, value: &Bson) -> Result<Option<f64>> {
+    fn measure(&self, value: &Bson, measurement: bool) -> Result<Option<f64>> {
         let pair = parse::pair(Some(value), false).ok();
         let center = match self.units {
-            Units::Planar => return Ok(pair.map(|p| self.center.distance(p))),
+            Units::Planar => {
+                // A measurement scan also evaluates stored GeoJSON points
+                // for a planar legacy center without requiring a 2d index.
+                let coords = pair.or_else(|| {
+                    if measurement && value.as_document()?.get_str("type") == Ok("Point") {
+                        parse::json_point(value).ok()
+                    } else {
+                        None
+                    }
+                });
+                return Ok(coords.map(|p| self.center.distance(p)));
+            }
             Units::Meters(p) | Units::Radians(p) => p,
         };
         let radians = if let Some(p) = pair {

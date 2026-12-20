@@ -142,12 +142,34 @@ for (const address of JSON.parse(process.argv[2])) {
             return true;
         });
         assert.equal(await catalog(bucket), null);
+        const locations = await db.createCollection('locations', {timeseries: {timeField: 'at'}});
+        const point = x => ({type: 'Point', coordinates: [x, 0]});
+        const place = (i, x) => ({_id: i, at: instant(i), p: point(x)});
+        const sphere = await locations.createIndex({p: '2dsphere'}, {name: 'earth'});
+        await locations.insertMany([place(1, 2), place(3, 0), place(4, 4)]);
+        await locations.insertOne(place(2, -1));
+        const proximity = [{$geoNear: {key: 'p', near: point(0), spherical: true,
+            distanceField: 'meters', minDistance: 10, maxDistance: 300000}},
+        {$project: {_id: 1, meters: {$round: ['$meters', 3]}}}];
+        const distances = await locations.aggregate(proximity, {batchSize: 1}).toArray();
+        assert.deepEqual(distances.map(row => row._id), [2, 1]);
+        assert(Math.abs(distances[0].meters - 111318.845) < 0.001);
+        const region = {p: {$geoWithin: {$centerSphere: [[0, 0], 0.02]}}};
+        const nearby = await locations.find(region).hint(sphere).sort({_id: 1}).project({_id: 1}).toArray();
+        assert.deepEqual(nearby, [{_id: 2}, {_id: 3}]);
+        assert.equal(await locations.countDocuments(region), 2);
+        assert.equal((await locations.deleteMany(region, {hint: sphere})).deletedCount, 2);
+        assert.equal(await locations.countDocuments(), 2);
+        const validation = await db.command({validate: 'system.buckets.locations', full: true});
+        assert.equal(validation.valid, true);
+        assert(validation.keysPerIndex.earth > 0);
+        assert.equal(await locations.drop(), true);
         assert.equal((await stats()).timeseries, before.timeseries);
-        results.push([logical, initial, modified, views, ordered, summary, indexes, removed]);
+        results.push([logical, initial, modified, views, ordered, summary, indexes, removed, distances]);
     } finally {
         await db.dropDatabase();
         await client.close();
     }
 }
 assert.deepEqual(results[0], results[1]);
-console.log('Node time-series catalogs, indexes, measurements, updates, deletes and drop passed');
+console.log('Node time-series catalogs, indexes, measurements, updates, deletes, geospatial scans and drop passed');

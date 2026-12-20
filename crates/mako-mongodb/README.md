@@ -867,9 +867,19 @@ and exact syntax and stack diagnostics remain open.
   through `findAndModify` returns the selected measurement. The durable
   contention test runs two update workers and two delete workers on one
   bucket and verifies the remaining rows and indexes after restart.
-  Mixed bulk writes include cursor continuations. More projection,
-  geospatial and concurrent catalog cases need comparison.
+  Mixed bulk writes include cursor continuations. More projection
+  and concurrent catalog cases need comparison.
   Run `bash scripts/test_mongodb.sh compare timeseries_updates_cases timeseries_deletes_cases timeseries_bulk_cases node_timeseries`.
+- A time-series `2dsphere` index on a measurement stores an S2 covering
+  per bucket. `$geoWithin` and `$geoIntersects` select candidates before
+  checking individual points. `$geoNear` on a measurement computes
+  distances after unpacking and sorts the matches. A metadata location
+  can use a proximity cursor before unpacking. Bucket IDs respect input
+  order across metadata groups when a schema change opens a new bucket.
+  Counts without event filters sum the version 2 and 3 bucket counts
+  and use the time column for version 1. More combinations of indexes,
+  regions, multikey filters, count expressions and explain need testing.
+  Run `bash scripts/test_mongodb.sh compare timeseries_geo_indexes_cases timeseries_geo_near_cases timeseries_geo_reads_cases timeseries_counts_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.

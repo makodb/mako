@@ -155,6 +155,11 @@ impl Cursor {
             } else if !hint.explicit()
                 && (!policy.identifier() || query.identifier_bounds()?.is_none())
             {
+                if let Some(index) =
+                    tx.geographic_read_index(database, collection, &query, strict, &policy)?
+                {
+                    indexes.push(index);
+                }
                 for index in tx.filtered_read_indexes(database, collection, &policy)? {
                     if !(strict && crate::index_spec::excluded_by_strict_api(&index.spec))
                         && query.secondary_index_bounds(&index, 0)?.bounds.is_some()

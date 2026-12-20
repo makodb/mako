@@ -12,11 +12,16 @@ use crate::sort::Sorted;
 use crate::storage::DocumentTransaction;
 use bson::{Bson, Document, FieldName};
 
+#[path = "measurement.rs"]
+mod measurement;
+pub(crate) use measurement::Distance;
+
 pub(crate) struct Source {
     center: Expression,
     options: Vec<(FieldName, Expression)>,
     spherical: bool,
     filter: Query,
+    explicit_filter: bool,
     key: Option<FieldName>,
     distance: Vec<FieldName>,
     location: Option<Vec<FieldName>>,
@@ -167,6 +172,7 @@ impl Source {
                 "$geoNear requires a 'distanceField' argument",
             )
         })?;
+        let explicit_filter = !filter.is_empty();
         let filter = Query::parse_with_context(filter, context, false)?;
         if filter.near().is_some() {
             return Err(Error::bad_value("Too many geoNear expressions"));
@@ -176,6 +182,7 @@ impl Source {
             options,
             spherical,
             filter,
+            explicit_filter,
             key,
             distance,
             location,
@@ -205,17 +212,7 @@ impl Source {
         )
     }
 
-    pub(crate) fn resolve(
-        &mut self,
-        tx: &mut DocumentTransaction<'_>,
-        db: &str,
-        collection: &str,
-        hint: &Hint,
-        strict: bool,
-    ) -> Result<()> {
-        if self.index.is_some() {
-            return Ok(());
-        }
+    fn predicate(&self) -> Result<Document> {
         // $lookup parses once to track variables, then binds them for
         // each outer document. Fold constants only on the bound pipeline.
         let center = constant("near", &self.center)?;
@@ -240,6 +237,21 @@ impl Source {
             let value = constant(name, expr)?;
             predicate.insert(format!("${name}"), numeric(name, &value)?);
         }
+        Ok(predicate)
+    }
+
+    pub(crate) fn resolve(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        db: &str,
+        collection: &str,
+        hint: &Hint,
+        strict: bool,
+    ) -> Result<()> {
+        if self.index.is_some() {
+            return Ok(());
+        }
+        let predicate = self.predicate()?;
         if tx.collection_generation(db, collection)?.is_none() {
             return Err(Error::new(
                 26,

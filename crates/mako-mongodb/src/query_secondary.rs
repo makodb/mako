@@ -334,6 +334,9 @@ impl Query {
                 return Ok(FieldBounds::default());
             }
             if let Some((path, predicate)) = self.geographic_predicate() {
+                if predicate.bucket && !self.permits_partial_index(&index.spec)? {
+                    return Ok(FieldBounds::default());
+                }
                 if let Some((key, direction)) =
                     index.spec.get_document("key").unwrap().iter().nth(position)
                 {

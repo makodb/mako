@@ -86,10 +86,17 @@ pub(super) fn resolve(
     if let Some(kind) = key
         .values()
         .filter_map(Bson::as_str)
-        .find(|kind| matches!(*kind, "text" | "2d"))
+        .find(|kind| matches!(*kind, "text" | "2d" | "2dsphere_bucket"))
     {
         let mut described = input.clone();
         described.remove("collation");
+        if let Ok(original) = described.get_document_mut("originalSpec") {
+            original.remove("collation");
+            if !original.contains_key("v") {
+                original.insert("v", version);
+            }
+            original.insert("collation", spec);
+        }
         if !described.contains_key("v") {
             described.insert("v", version);
         }

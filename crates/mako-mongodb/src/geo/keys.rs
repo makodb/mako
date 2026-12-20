@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Pattern {
     kind: Kind,
     geographic: Vec<bool>,
+    bucket: bool,
 }
 
 pub(super) fn collect<'a>(
@@ -68,7 +69,16 @@ impl Pattern {
             .values()
             .map(geographic_direction)
             .collect();
-        Ok(Some(Self { kind, geographic }))
+        let bucket = spec
+            .get_document("key")
+            .unwrap()
+            .values()
+            .any(|v| v.as_str() == Some("2dsphere_bucket"));
+        Ok(Some(Self {
+            kind,
+            geographic,
+            bucket,
+        }))
     }
 
     pub(crate) fn columns(
@@ -84,7 +94,10 @@ impl Pattern {
             let mut found = Vec::new();
             let mut values = Values::new();
             let arrays = &mut paths[i];
-            collect(doc, path, 0, arrays, &mut found)?;
+            let measurement = self.bucket && self.geographic[i];
+            if !measurement {
+                collect(doc, path, 0, arrays, &mut found)?;
+            }
             let terminal = path.len() - 1;
             if self.geographic[i] {
                 match self.kind {
@@ -92,6 +105,15 @@ impl Pattern {
                         arrays.clear();
                         for item in found {
                             grid.keys(doc, item, &mut values)?;
+                        }
+                    }
+                    Kind::Sphere(version) if measurement => {
+                        let cells = bucket::covering(doc, path, arrays)?;
+                        if cells.len() > 1 {
+                            arrays.insert(terminal);
+                        }
+                        for cell in cells {
+                            push(&mut values, cell_key(cell, version))?;
                         }
                     }
                     Kind::Sphere(version) => {
@@ -165,6 +187,9 @@ impl Pattern {
         Ok(Some(columns))
     }
 }
+
+#[path = "bucket.rs"]
+mod bucket;
 
 fn empty_location(value: &Bson) -> bool {
     matches!(value, Bson::Null | Bson::Undefined)
@@ -283,8 +308,8 @@ fn spherical_keys(doc: &Document, path: &FieldName, item: &Bson, version: u8) ->
     }
 }
 
-fn covering(path: &FieldName, item: &Bson, version: u8) -> Result<Vec<CellId>> {
-    let coverer = if version == 3 {
+fn coverer(version: u8) -> RegionCoverer {
+    if version == 3 {
         RegionCoverer {
             min_level: Level::new(2),
             max_level: Level::new(16),
@@ -298,7 +323,11 @@ fn covering(path: &FieldName, item: &Bson, version: u8) -> Result<Vec<CellId>> {
             max_cells: 50,
             ..Default::default()
         }
-    };
+    }
+}
+
+fn covering(path: &FieldName, item: &Bson, version: u8) -> Result<Vec<CellId>> {
+    let coverer = coverer(version);
     let single = |p: &s2rst::s2::Point| {
         let id = CellId::from_point(p);
         vec![if version == 3 {

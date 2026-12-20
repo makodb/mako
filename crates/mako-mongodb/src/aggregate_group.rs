@@ -53,6 +53,16 @@ struct Record {
 }
 
 impl Grouping {
+    pub(super) fn count_field(&self) -> Option<&bson::FieldName> {
+        let [spec] = self.accumulators.as_slice() else {
+            return None;
+        };
+        (self.key_field.is_none()
+            && matches!(&self.key, Expression::Constant(v) if v.scalar()==Some(&Bson::Null))
+            && spec.counts_rows())
+        .then_some(&spec.name)
+    }
+
     pub fn parse_sort_by_count(
         operand: &Bson,
         context: &Context,

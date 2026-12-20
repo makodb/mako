@@ -160,6 +160,7 @@ fn serialize_matcher(value: &Expression) -> Result<Document> {
                 .collect::<Result<Vec<_>>>()?;
             logical("$and", fields)
         }
+        Expression::Field(_, Condition::Geo(p)) if p.bucket => p.source.clone(),
         Expression::Field(path, c) => doc! {path.join_names("."):predicate(c)?},
         Expression::Computed(expr) => {
             doc! {"$expr":expr.serialize_for_plan()?.materialize(crate::MAX_BSON_BYTES)?}
@@ -209,6 +210,7 @@ fn expression(value: &Expression) -> Result<Document> {
                 .map(|value| expression(&Expression::Field(path.clone(), value.clone())))
                 .collect::<Result<_>>()?,
         )),
+        Expression::Field(_, Condition::Geo(p)) if p.bucket => Ok(p.source.clone()),
         Expression::Field(path, value) => Ok(doc! {path.join_names("."):condition(value)?}),
         Expression::Schema(schema) => Ok(doc! {"$jsonSchema":schema.source()}),
         Expression::Text(request) => Ok(doc! {"$text":request.serialized()}),

@@ -783,12 +783,10 @@ impl DocumentTransaction<'_> {
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                     .insert_secondary(&document, &locator, false)
                     .map_err(|error| {
-                        if matches!(error.code, 16766 | 5930501) {
-                            let error = if error.code == 5930501 {
-                                scan.stopped(error)
-                            } else {
-                                error
-                            };
+                        let bucket = error.code == 5930501
+                            || crate::geo::index::measurement_error(error.code);
+                        if error.code == 16766 || bucket {
+                            let error = if bucket { scan.stopped(error) } else { error };
                             error.with_context(&format!(
                                 "Index build failed: {}: Collection {database}.{collection} ( {} )",
                                 build.uuid, metadata.uuid

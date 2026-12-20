@@ -445,6 +445,10 @@ from timeseries_partial_indexes_cases import timeseries_partial_indexes_cases
 from timeseries_updates_cases import timeseries_updates_cases
 from timeseries_deletes_cases import timeseries_deletes_cases
 from timeseries_bulk_cases import timeseries_bulk_cases
+from timeseries_geo_indexes_cases import timeseries_geo_indexes_cases
+from timeseries_geo_near_cases import timeseries_geo_near_cases
+from timeseries_geo_reads_cases import timeseries_geo_reads_cases
+from timeseries_counts_cases import timeseries_counts_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -1899,6 +1903,10 @@ def main():
                     timeseries_updates_checks = timeseries_updates_cases(addresses, client)
                     timeseries_deletes_checks = timeseries_deletes_cases(addresses, client)
                     timeseries_bulk_checks = timeseries_bulk_cases(addresses, client)
+                    timeseries_geo_indexes_checks = timeseries_geo_indexes_cases(addresses, client)
+                    timeseries_geo_near_checks = timeseries_geo_near_cases(addresses, client)
+                    timeseries_geo_reads_checks = timeseries_geo_reads_cases(addresses, client)
+                    timeseries_counts_checks = timeseries_counts_cases(addresses, client)
                     timeseries_interop_checks = timeseries_interop_cases(addresses, client)
                     timeseries_index_builds_checks = timeseries_index_builds_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
@@ -2134,6 +2142,10 @@ def main():
                               "python_timeseries_updates_cases": timeseries_updates_checks,
                               "python_timeseries_deletes_cases": timeseries_deletes_checks,
                               "python_timeseries_bulk_cases": timeseries_bulk_checks,
+                              "python_timeseries_geo_indexes_cases": timeseries_geo_indexes_checks,
+                              "python_timeseries_geo_near_cases": timeseries_geo_near_checks,
+                              "python_timeseries_geo_reads_cases": timeseries_geo_reads_checks,
+                              "python_timeseries_counts_cases": timeseries_counts_checks,
                               "python_timeseries_interop_cases": timeseries_interop_checks,
                               "python_timeseries_index_builds_cases": timeseries_index_builds_checks,
                               "python_text_or_results_cases": text_or_results_checks,

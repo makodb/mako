@@ -152,12 +152,10 @@ pub(crate) struct Open {
 }
 
 impl Open {
-    pub(crate) fn empty(start: i64, meta: Option<Bson>) -> Self {
-        let mut id = ObjectId::new().bytes();
-        id[..4].copy_from_slice(&(start.div_euclid(1000) as u32).to_be_bytes());
+    pub(crate) fn empty(start: i64, meta: Option<Bson>, id: ObjectId) -> Self {
         Self {
             start,
-            id: ObjectId::from_bytes(id),
+            id,
             meta,
             min: Document::new(),
             max: Document::new(),

@@ -106,6 +106,38 @@ fn geojson_arg(arg: &Bson) -> Result<Pair> {
 }
 
 impl Near {
+    // A spherical lower bound is an upper bound around the antipode. The
+    // distance stage still checks both bounds on each matching measurement.
+    pub(super) fn inner_region(&self) -> Option<Document> {
+        let min = match self.units {
+            Units::Planar => return None,
+            Units::Radians(_) => self.min,
+            Units::Meters(_) => self.min / EARTH_RADIUS,
+        };
+        if min <= 0.0 || min > std::f64::consts::PI {
+            return None;
+        }
+        let x = self.center.x;
+        let opposite = if x < 0.0 { x + 180.0 } else { x - 180.0 };
+        Some(bson::doc! {"$centerSphere":[[opposite,-self.center.y],std::f64::consts::PI-min]})
+    }
+
+    pub(super) fn metric_center(&self) -> (Document, Document) {
+        let x = self.center.x;
+        let y = self.center.y;
+        let center = if matches!(self.units, Units::Meters(_)) {
+            bson::doc! {"type":"Point","coordinates":[x,y]}
+        } else {
+            bson::doc! {"0":x,"1":y}
+        };
+        let within = match self.units {
+            Units::Planar => bson::doc! {"$center":[[x,y],self.max]},
+            Units::Radians(_) => bson::doc! {"$centerSphere":[[x,y],self.max]},
+            Units::Meters(_) => bson::doc! {"$centerSphere":[[x,y],self.max/EARTH_RADIUS]},
+        };
+        (center, within)
+    }
+
     pub(crate) fn parse(source: &Document, op: &str, value: &Bson) -> Result<Self> {
         if source.keys().next().and_then(FieldName::as_str) != Some(op)
             || !matches!(value, Bson::Array(_) | Bson::Document(_))

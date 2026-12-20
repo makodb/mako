@@ -110,14 +110,20 @@ fn key_pattern(pattern: &Document, identifier: bool) -> Result<()> {
     let plugin = pattern
         .values()
         .filter_map(Bson::as_str)
-        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d" | "text"))
+        .find(|kind| {
+            matches!(
+                *kind,
+                "hashed" | "2dsphere" | "2dsphere_bucket" | "2d" | "text"
+            )
+        })
         .or(wildcard.then_some("wildcard"));
     if plugin == Some("text") {
-        if let Some(unknown) = pattern
-            .values()
-            .filter_map(Bson::as_str)
-            .find(|p| !matches!(*p, "text" | "hashed" | "2dsphere" | "2d"))
-        {
+        if let Some(unknown) = pattern.values().filter_map(Bson::as_str).find(|p| {
+            !matches!(
+                *p,
+                "text" | "hashed" | "2dsphere" | "2dsphere_bucket" | "2d"
+            )
+        }) {
             return Err(cannot_create(format!("Unknown index plugin '{unknown}'")));
         }
     }
@@ -133,17 +139,18 @@ fn key_pattern(pattern: &Document, identifier: bool) -> Result<()> {
     }
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
-            if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere" | "text") {
+            if !matches!(
+                plugin.as_str(),
+                "hashed" | "2d" | "2dsphere" | "2dsphere_bucket" | "text"
+            ) {
                 if identifier || wildcard::field(name) && plugin != "columnstore" {
                     return Err(cannot_create(format!("Unknown index plugin '{plugin}'")));
                 }
-                return Err(
-                    if matches!(plugin.as_str(), "columnstore" | "2dsphere_bucket") {
-                        Error::unsupported(format!("{plugin} indexes are not implemented"))
-                    } else {
-                        cannot_create(format!("unknown index plugin {plugin}"))
-                    },
-                );
+                return Err(if plugin == "columnstore" {
+                    Error::unsupported(format!("{plugin} indexes are not implemented"))
+                } else {
+                    cannot_create(format!("unknown index plugin {plugin}"))
+                });
             }
         }
         if direction.as_str().is_none() {
@@ -325,7 +332,7 @@ impl CommandSpec {
                 )))
             }
         }
-        let normalized = normalize_base(&physical).map_err(|error| {
+        let normalized = normalize_base_in(&physical, &context).map_err(|error| {
             if error.code == 67 {
                 wrap(error)
             } else {
@@ -340,6 +347,15 @@ impl CommandSpec {
     /// getMore exposes the stored descriptor. Ordinary options keep the
     /// order supplied at creation after the fixed catalog fields.
     pub(crate) fn information(&self, spec: &Document) -> Document {
+        if spec.contains_key("originalSpec")
+            && spec.contains_key(geo::VERSION)
+            && !self.original.contains_key(geo::VERSION)
+        {
+            let mut output = information(spec);
+            let version = output.remove(geo::VERSION).unwrap();
+            output.insert(geo::VERSION, version);
+            return output;
+        }
         if geo::geographic(spec) || text::is_text(spec) {
             return information(spec);
         }
@@ -582,6 +598,10 @@ fn validate_fields(input: &Document) -> Result<()> {
 }
 
 fn normalize_base(input: &Document) -> Result<Document> {
+    normalize_base_in(input, input)
+}
+
+fn normalize_base_in(input: &Document, context: &Document) -> Result<Document> {
     validate_fields(input).map_err(|error| specification_context(input, error))?;
     let mut pattern = None;
     let mut name = None;
@@ -682,7 +702,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
             Some(name) if geo::OPTIONS.contains(&name) && geo::geographic(input) => {
                 if !numeric(value) {
                     return Err(specification_context(
-                        input,
+                        context,
                         Error::new(
                             14,
                             "TypeMismatch",

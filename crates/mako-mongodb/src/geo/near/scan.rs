@@ -78,7 +78,10 @@ fn scan<T>(
                 continue;
             };
             let distance = hit.distance;
-            if distance < near.min || distance > near.max {
+            if distance > near.max
+                || (distance < near.min
+                    && (matches!(near.units, super::Units::Planar) || distance >= lower))
+            {
                 // Spherical coverings can fetch a neighboring cell
                 // outside the requested distance. The queue discards
                 // that record when the actual distance is checked.

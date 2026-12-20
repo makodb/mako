@@ -347,6 +347,7 @@ impl Pipeline {
                 Transform::DocumentsRoot=>doc!{"$replaceRoot":{"newRoot":"$_tempDocumentsField"}},
             },
             Stage::Unpack(u)=>u.explain(),
+            Stage::MeasurementDistance(d)=>d.explain(),
             Stage::Unwind(u)=>u.explain(),
             Stage::Sample(sort)=>doc!{"$sample":{"size":sort.top.unwrap_or(0) as i64}},
             Stage::Skip(n)=>doc!{"$skip":*n as i64},

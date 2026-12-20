@@ -727,6 +727,8 @@ impl Pipeline {
         // A key pattern on a time-series view names measurement fields.
         // Named indexes and natural directions already refer to the source.
         let mapped;
+        let bucket_hint = self.bucket_hint.take();
+        let hint = bucket_hint.as_deref().unwrap_or(hint);
         let hint = match (self.stages.first(), hint) {
             (Some(Stage::Unpack(unpack)), Hint::Index(Bson::Document(pattern)))
                 if crate::timeseries::is_bucket(collection) =>
@@ -740,11 +742,25 @@ impl Pipeline {
         // Add a coarse candidate predicate only for the physical bucket
         // source. Retain the measurement match after unpacking for accuracy.
         if self.source_end == 0 && crate::timeseries::is_bucket(collection) {
-            if let [Stage::Unpack(unpack), Stage::Match(events), ..] = self.stages.as_slice() {
-                if let Some(buckets) = unpack.bucket_match(events) {
-                    self.stages.insert(0, Stage::Match(buckets));
-                    self.source_end = 1;
+            let buckets = match self.stages.as_slice() {
+                [Stage::Unpack(unpack), Stage::Match(events), Stage::MeasurementDistance(metric), ..] =>
+                {
+                    let mut buckets = metric.buckets.clone();
+                    if let Some(meta) = unpack.metadata_match(events) {
+                        buckets = meta.and(buckets);
+                        buckets.optimize()?;
+                    }
+                    Some(buckets)
                 }
+                [Stage::Unpack(unpack), Stage::Match(events), ..] => unpack.bucket_match(events),
+                [Stage::Unpack(_), Stage::MeasurementDistance(metric), ..] => {
+                    Some(metric.buckets.clone())
+                }
+                _ => None,
+            };
+            if let Some(buckets) = buckets {
+                self.stages.insert(0, Stage::Match(buckets));
+                self.source_end = 1;
             }
         }
         let query = match self.stages.first() {
@@ -837,12 +853,24 @@ impl Pipeline {
             self.source_order = ScanOrder::Identifier(false);
         }
         self.secondary_hint &= hint.secondary();
-        let competition = if exists && !hint.explicit() {
+        let geographic = if exists
+            && !hint.explicit()
+            && !self.point_sort_elided()
+            && sort.is_none()
+            && query.geographic_predicate().is_some()
+        {
+            tx.geographic_read_index(database, collection, &query, self.api_strict, &policy)?
+        } else {
+            None
+        };
+        let competition = if exists && !hint.explicit() && geographic.is_none() {
             self.scan_competition(tx, (database, collection), &query, sort, &policy)?
         } else {
             None
         };
-        let index = if competition.is_some() {
+        let index = if geographic.is_some() {
+            geographic
+        } else if competition.is_some() {
             None
         } else if self.secondary_hint {
             let Hint::Index(value) = hint else {

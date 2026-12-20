@@ -177,6 +177,7 @@ impl Predicate {
         }
         Ok(Self {
             source: source.clone(),
+            bucket: false,
             shape,
             intersects,
         })

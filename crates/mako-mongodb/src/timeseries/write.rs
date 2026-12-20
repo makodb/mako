@@ -177,13 +177,17 @@ impl Target {
         // Untranslatable expressions still run on each measurement. The
         // physical scan only has to cover every possible candidate.
         let expression = query.serialize_matcher()?;
-        let meta = filter.metadata(&expression);
-        let exact = meta.is_some();
-        let translated = meta.unwrap_or_else(|| filter.candidate(&expression));
-        let Ok(mut predicate) = Query::parse_partial(&open_buckets(translated)) else {
-            return Ok((Query::parse_partial(&open_buckets(Document::new()))?, false));
-        };
+        if let Some(meta) = filter.metadata(&expression) {
+            if let Ok(mut query) = Query::parse_partial(&open_buckets(meta)) {
+                query.optimize()?;
+                return Ok((query, true));
+            }
+        }
+        let mut predicate = Query::parse_partial(&open_buckets(Document::new()))?;
+        if let Some(condition) = filter.candidate(&expression) {
+            predicate = predicate.and(condition);
+        }
         predicate.optimize()?;
-        Ok((predicate, exact))
+        Ok((predicate, false))
     }
 }

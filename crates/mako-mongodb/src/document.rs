@@ -2638,15 +2638,15 @@ impl Context {
                 )
             });
         }
-        let mut metadata_error = None;
+        let mut expansion_error = None;
         let mut pipeline = if collection.is_none() {
             crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?
         } else {
             match crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint) {
-                // A view can supply a leading text match and its score. Only
-                // the expanded pipeline can determine metadata availability.
-                Err(error) if error.code == 40218 => {
-                    metadata_error = Some(error);
+                // A view can supply text scores, or move a metadata match
+                // before the unpack stage that produces proximity results.
+                Err(error) if matches!(error.code, 40218 | 40603) => {
+                    expansion_error = Some(error);
                     crate::aggregate::Pipeline::parse(&[], &context, allow_disk, &Hint::None)?
                 }
                 result => result?,
@@ -2700,7 +2700,7 @@ impl Context {
                     **pipeline =
                         crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
                     pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
-                } else if let Some(error) = metadata_error {
+                } else if let Some(error) = expansion_error {
                     return Err(error);
                 }
                 *physical = source;

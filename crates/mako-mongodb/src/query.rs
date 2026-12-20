@@ -305,6 +305,27 @@ impl Comparison {
 }
 
 impl Query {
+    /// A coarse S2 scan must retain the row predicate after unpacking.
+    /// An unindexed scan checks the presence of the source column here.
+    pub(crate) fn bucket_region(
+        key: &bson::FieldName,
+        op: &str,
+        region: &Document,
+    ) -> Result<Self> {
+        let spec =
+            bson::doc! {"$_internalBucketGeoWithin":{"withinRegion":region,"field":key.clone()}};
+        let mut predicate =
+            crate::geo::Predicate::parse(&spec, op, &Bson::Document(region.clone()))?;
+        predicate.bucket = true;
+        let path: Vec<bson::FieldName> = std::iter::once("data".into())
+            .chain(key.split('.'))
+            .collect();
+        Self::from_root(
+            &spec,
+            Expression::Field(path.into(), Condition::Geo(Arc::new(predicate))),
+        )
+    }
+
     pub fn parse(document: &Document) -> Result<Self> {
         Self::parse_with_context(document, &Context::default().for_query(), false)
     }
@@ -1342,6 +1363,10 @@ impl Condition {
     }
     fn matches_path(&self, document: DocumentView<'_>, path: &[bson::FieldName]) -> Result<bool> {
         match self {
+            Self::Geo(p) if p.bucket => Ok(document
+                .get("data")
+                .and_then(ValueView::document)
+                .is_some_and(|data| data.get(&path[1]).is_some())),
             Self::And(conditions) => {
                 for condition in conditions {
                     if !condition.matches_path(document, path)? {
