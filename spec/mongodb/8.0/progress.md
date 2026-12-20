@@ -217,6 +217,11 @@ with 214 steps. Initial Mako checks failed seven histories across
 `causal.catalog`, `causal.bulk` and `client.causal_bulk`. There are now
 266 mandatory rules and 92 witnessed option paths.
 
+After applying these rules to Mako, all 18 focused Rust replica tests
+passed. The complete memory run passed its 1,612 mandatory steps, the
+durable run passed 1,620 and independent 8.0.38 validation passed 1,620.
+All three retain the `api.required` review and exit with status 3.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
