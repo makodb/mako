@@ -238,6 +238,24 @@ class Bag:
     members: list
 
 
+@dataclass(frozen=True)
+class CatalogPage:
+    """A slice of an unspecified permutation of uniquely named entries."""
+    label: str
+    members: tuple
+    offset: int
+    size: int
+
+    def __post_init__(self):
+        require(type(self.label) is str and self.label and type(self.members) is tuple,
+                "named catalog enumeration")
+        require(type(self.offset) is int and type(self.size) is int and self.offset >= 0
+                and self.size > 0 and self.offset + self.size <= len(self.members), "valid page interval")
+        require(all(type(m) is Contains and type(m.fields.get("name")) is str for m in self.members)
+                and len({m.fields["name"] for m in self.members}) == len(self.members),
+                "unique catalog names")
+
+
 class Violation(AssertionError):
     pass
 
@@ -397,6 +415,26 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} expected {len(pattern)} elements, got {len(value)}")
         for index, (expected, actual) in enumerate(zip(pattern, value)):
             _match(expected, actual, env, f"{path}[{index}]")
+        return
+    elif type(pattern) is CatalogPage and type(value) is list:
+        # Retain only positions in the precomputed specification. The tuple
+        # key and this state cannot be used as handles in a later command.
+        positions = {m.fields["name"]: i for i, m in enumerate(pattern.members)}
+        key = ("catalog", pattern.label, tuple(positions))
+        seen = set(env.get(key, ()))
+        if len(seen) != pattern.offset or len(value) != pattern.size:
+            raise Violation(f"{path} expected {pattern.size} entries at offset {pattern.offset}")
+        for index, entry in enumerate(value):
+            name = entry.get("name") if type(entry) is dict else None
+            if type(name) is not str or name not in positions or positions[name] in seen:
+                raise Violation(f"{path}[{index}] unknown or repeated catalog name")
+            position = positions[name]
+            trial = dict(env)
+            _match(pattern.members[position], entry, trial, f"{path}[{index}]")
+            if trial != env:
+                raise Violation(f"{path} catalog entries must be ground")
+            seen.add(position)
+        env[key] = tuple(sorted(seen))
         return
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)

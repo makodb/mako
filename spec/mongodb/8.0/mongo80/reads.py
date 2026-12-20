@@ -53,6 +53,10 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         if not natural:
             index = hinted_keys(indexes, hint)
             if index is None:
+                if any(spec.get("hidden") and hint in (spec["name"], spec["key"])
+                       for spec in indexes.values()):
+                    rules.add("find.hidden_hint")
+                    return None
                 require(hint == "absent_index", "unknown hint outside missing-index example")
                 rules.add("find.missing_hint")
                 return None

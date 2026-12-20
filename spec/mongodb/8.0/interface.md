@@ -752,6 +752,24 @@ while retaining the data and indexes. A drop clears both. Recreating an
 ordinary collection cannot resurrect either user data or secondary indexes.
 Catalog listings are unordered and checked against the expected definitions.
 
+For [paged indexes](mongo80/catalog_options.py) let `E` be the immutable
+tuple of index definitions, each with a distinct name. Start with the
+empty set of consumed positions `S`. Each response must contribute
+`min(batchSize, |E| − |S|)` new positions. Match each name to its full
+required definition and reject unknown names or positions already in
+`S`. Publish the new set only after the whole response passes. Require
+a live handle if positions remain, or zero on exhaustion. The histories
+avoid exact final batch boundaries. Killing an open cursor cancels the
+remaining enumeration. No ordering of index creation is imposed.
+
+An index created [hidden](https://www.mongodb.com/docs/v8.0/core/index-hidden/)
+is listed and maintained, with its uniqueness constraint still active.
+Require hint rejection until unhidden. Exercise recovery and a later
+hinted read of an intervening insertion. On a private set with one
+data-bearing voter, cover `votingMembers`, `majority`, one and zero as
+commit quorum. Multi-node progress and voting failures are open. The
+authorization flags are tested only with access control disabled.
+
 For scalar unique keys, compute the new key before publishing a write.
 Exclude the same document from the collision test. A sparse index skips
 missing fields. An explicit null is indexed. Visibility affects planning

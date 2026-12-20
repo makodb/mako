@@ -13,6 +13,8 @@ COMMANDS = {"create", "listCollections", "drop", "renameCollection", "collMod",
             "listIndexes", "createIndexes", "dropIndexes", "validate",
             "listDatabases", "dropDatabase"}
 ADMIN = {"renameCollection", "listDatabases"}
+COMMENT = {"listCollections", "listDatabases", "listIndexes", "createIndexes", "dropIndexes",
+           "drop", "dropDatabase", "killCursors"}
 
 
 def primary():
@@ -116,6 +118,8 @@ class Catalog:
             for option in ("unique", "hidden", "sparse"):
                 require(option not in definition or definition[option] is True,
                         "only enabled options in this profile")
+            if definition.get("hidden"):
+                rules.add("catalog.build_hidden")
             if name in self.indexes:
                 require(self.indexes[name] == definition, "conflicting definitions")
             else:
@@ -142,6 +146,12 @@ class Catalog:
         name = next(iter(cmd))
         arg = cmd[name]
         ns = db + "." + coll
+        if name in ("listDatabases", "listCollections"):
+            option = "authorized" + name[4:]
+            if option in cmd:
+                require(type(cmd[option]) is bool, "boolean authorization flag")
+                cmd = {k: v for k, v in cmd.items() if k != option}
+                rules.add("catalog.visibility")
         if name == "listDatabases":
             fields(cmd, [name, "filter", "nameOnly"])
             require(arg == 1 and cmd["filter"] == {"name": db} and cmd["nameOnly"] is True,

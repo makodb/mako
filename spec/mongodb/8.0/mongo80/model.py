@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from . import aggregation, catalog, collation, crud_options, query, reads, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
-from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
+from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
 
 
 @dataclass
@@ -21,7 +21,9 @@ class State:
 
 
 class Model:
-    def __init__(self, name, collection, database="contract"):
+    def __init__(self, name, collection, database="contract", *, profile="standalone"):
+        require(profile in ("standalone", "replica"), "supported model deployment")
+        self.profile = profile
         self.name = name
         self.collection = simple(collection)
         self.database = simple(database)
@@ -31,7 +33,7 @@ class Model:
     def finish(self):
         require(self.steps and not self.state.live, "empty history or leaked cursors")
         require(self.steps[-1].expect is not None, "a silent write needs a following response")
-        return History(self.name, tuple(self.steps))
+        return History(self.name, tuple(self.steps), self.profile)
 
     def issue(self, request, *, sequence=None, flags=0, reopen_before=False):
         require(type(request) is dict and request, "command document required")
@@ -56,6 +58,9 @@ class Model:
         state = deepcopy(self.state)
         require(not state.record_ids or command == "find", "record identities require a quiescent collection")
         source = deepcopy(request)
+        if command in catalog.COMMENT and "comment" in source:
+            writes.validate(source.pop("comment"))
+            rules.add("catalog.comment")
         if reopen_before:
             require(command == "find" and state.durable and not state.live,
                     "recovery needs a durable boundary and a fresh read")
@@ -64,8 +69,23 @@ class Model:
         if command in catalog.COMMANDS:
             require(not state.live and self.database.startswith("catalog_"),
                     "catalog transitions require an isolated database")
+            if command == "createIndexes" and "commitQuorum" in source:
+                quorum = source.pop("commitQuorum")
+                require(self.profile == "replica" and (quorum in ("votingMembers", "majority")
+                        or type(quorum) is int and quorum in (0, 1)), "one voting member")
+                rules.add("catalog.quorum")
+            size = None
+            if command == "listIndexes" and "cursor" in source:
+                opts = source.pop("cursor")
+                fields(opts, [], ["batchSize"])
+                if opts:
+                    size = nat(opts["batchSize"])
+                    require(size > 0, "positive index batch")
             expect = state.catalog.transition(source, self.database, self.collection, state.data, rules)
             handle = None
+            if size is not None:
+                members = tuple(expect.fields["cursor"].fields["firstBatch"].members)
+                expect, handle = self._index_page(state, members, size, rules)
             state.durable = False
         elif command == "fsync":
             require(source == {"fsync": 1, "lock": False} and type(source["lock"]) is bool
@@ -128,6 +148,8 @@ class Model:
             require(argument.name in state.live, "unbound cursor")
             rows = state.live.pop(argument.name)
             rules.add("cursor.more")
+            if type(rows) is CatalogPage:
+                return self._index_page(state, rows.members, size, rules, rows, argument)
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         require(argument == self.collection, "unexpected collection")
         default = state.catalog.default_collation
@@ -226,6 +248,31 @@ class Model:
                     "distinct requires present scalar keys")
             return ok(values=Bag(list(dict.fromkeys(row[key] for row in rows)))), None
         require(False, f"unmodeled command {command}")
+
+    def _index_page(self, state, members, size, rules, previous=None, old_handle=None):
+        offset = 0 if previous is None else previous.offset + previous.size
+        remaining = len(members) - offset
+        require(size != remaining, "ambiguous exact batch boundary")
+        label = previous.label if previous else f"indexes{state.handles + 1}"
+        batch = CatalogPage(label, members, offset, min(size, remaining))
+        rules.add("catalog.page")
+        if size < remaining:
+            state.handles += 1
+            handle = Ref(f"cursor{state.handles}")
+            cursor_id = Bind(handle.name, Kind.LIVE_CURSOR)
+            state.live[handle.name] = batch
+            rules.add("cursor.open")
+        else:
+            handle, cursor_id = None, Long(0)
+            if old_handle:
+                state.closed.add(old_handle.name)
+            # A second fully drained listing must have a fresh page label.
+            if previous is None:
+                state.handles += 1
+            rules.add("cursor.end")
+        field = "nextBatch" if previous else "firstBatch"
+        ns = f"{self.database}.{self.collection}"
+        return ok(cursor=Contains({"id": cursor_id, "ns": ns, field: batch})), handle
 
     def _batch(self, state, rows, size, single, field_name, rules, previous=None):
         if type(rows) is Bag:

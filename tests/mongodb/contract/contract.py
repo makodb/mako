@@ -25,11 +25,11 @@ from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
-from mongo80 import crud_cases
+from mongo80 import catalog_options, crud_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
-from mongo80.terms import Bind, Elements, IfPresent, OneOf, Ref
+from mongo80.terms import Bind, CatalogPage, Elements, IfPresent, OneOf, Ref
 import ledger
 import matrix
 
@@ -45,7 +45,10 @@ def contract_id():
 
 
 def handles(pattern, *, allow_agreement=False):
-    if isinstance(pattern, Elements):
+    if isinstance(pattern, CatalogPage):
+        if list(handles(pattern.members)):
+            raise ValueError("catalog page entries must be ground")
+    elif isinstance(pattern, Elements):
         terms = list(handles(pattern.member))
         if type(pattern.minimum) is not int or pattern.minimum < 0 or any(type(t) is Bind for t in terms):
             raise ValueError("invalid variable-length array")
@@ -273,6 +276,10 @@ def _suites():
                 for citation in rules[key]["evidence"]):
             raise ValueError(f"uncited field type refinement {key}")
     catalog = catalog_histories()
+    index_cases = [*catalog_options.pages(), catalog_options.hidden(), catalog_options.visibility()]
+    index_quorum = catalog_options.quorum()
+    index_reopen = catalog_options.hidden(reopen=True)
+    catalog.extend(index_cases)
     capped_wire = list(capped.histories())
     tail_wire = list(tail.histories())
     capped_wire.extend(tail_wire)
@@ -299,6 +306,7 @@ def _suites():
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     output_levels = list(merge_cases.concern_histories())
     rs.extend(output_levels)
+    rs.append(index_quorum)
     diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
@@ -315,6 +323,7 @@ def _suites():
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     plans.extend(crud_wire)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
+    storage.append(index_reopen)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -375,6 +384,7 @@ def _suites():
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,
+            "index-options": index_cases + [index_quorum, index_reopen],
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

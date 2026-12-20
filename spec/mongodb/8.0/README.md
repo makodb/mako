@@ -166,6 +166,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bul
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite crud-options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern

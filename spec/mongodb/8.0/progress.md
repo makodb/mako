@@ -209,6 +209,16 @@ and final documents. Memory passed 17 histories and 78 steps, durable
 Mako passed 17 and 78, and the independent 8.0.38 check passed 17
 and 78.
 
+### Index enumeration and visibility
+
+Spec `26c8d223b884ca05` adds unordered multi-page index listing, early
+cancellation, creation of hidden unique indexes, subsequent visibility
+changes, one-member commit quorum and catalog options. The 222 offline
+tests passed. Memory passed seven histories and 57 steps. Durable
+Mako passed eight histories and 71 steps with a restart. The independent
+8.0.38 check passed eight histories and 71 steps. The ledger records
+185 witnessed option paths.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
