@@ -470,6 +470,24 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### Array expansion and facets
+
+[`$unwind`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unwind/)
+emits one independent copy per array element. Duplicate occurrences
+remain separate. The optional position is a zero-based int64, or
+null for a scalar or a preserved missing, null or empty value. Under
+preservation an empty array loses its field, a missing field remains
+missing and a null field stays null. Support nested document paths
+without traversing an intermediate array. A sort after expansion must
+have unique tuples before the checker can require a particular order.
+
+[`$facet`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/)
+evaluates each named branch against the same input, variable scope and
+order guarantee. Collect the branch arrays in a single document,
+including on empty input. Check unordered arrays as multisets. Check
+downstream use of an ordered array, and reject the selected prohibited
+stages without creating an output namespace. Size bounds remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

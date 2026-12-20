@@ -260,6 +260,14 @@ outputs, collation, arrays, C handle and error results, and restart.
 After consolidating the driver creation helper, each target also passed
 the six tailable cursor histories and 118 steps.
 
+### Array expansion and facets
+
+Spec `a6054c15a0e929df` passed 239 offline tests. The memory, durable
+and independent MongoDB 8.0.38 runs each passed eight histories and
+39 steps. They exercise position types, nested paths, null preservation,
+branch isolation, variable scope, rejected nested stages, cursor
+continuations and real C client iteration.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

@@ -2,7 +2,7 @@
 
 from . import collation
 from .predicate import members, path_values, predicate
-from .terms import require
+from .terms import Long, require
 
 
 def fields(doc, required, optional=()):
@@ -47,12 +47,9 @@ def distinct(rows, key, mode, rules):
 
 
 def order(rows, spec, rules, mode=None, *, allow_unique=False):
-    # Do not impose a tie-breaker on the server. Require a unique final key.
+    # Aggregations can repeat _id after an unwind. Never infer a tie-breaker.
     require(type(spec) is dict and spec, "explicit sort required")
-    last = next(reversed(spec))
-    if last != "_id":
-        require(allow_unique and rows and all(type(row.get(last)) is int for row in rows)
-                and len({row[last] for row in rows}) == len(rows), "unique integer suffix required")
+    require(allow_unique or next(reversed(spec)) == "_id", "unique _id suffix required")
     rules.add("query.sort")
     for key, direction in reversed(spec.items()):
         simple(key)
@@ -61,8 +58,9 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
             rules.add("collation.numeric")
             rows = sorted(rows, key=lambda row: collation.sort_key(row.get(key), mode), reverse=direction < 0)
         else:
-            require(all(type(row.get(key)) is int for row in rows), "sort requires int32 keys")
+            require(all(type(row.get(key)) in (int, Long) for row in rows), "sort requires integral keys")
             rows = sorted(rows, key=lambda row: row[key], reverse=direction < 0)
+    require(len({tuple(row[k] for k in spec) for row in rows}) == len(rows), "ambiguous sort ties")
     return rows
 
 

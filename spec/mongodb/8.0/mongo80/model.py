@@ -222,6 +222,9 @@ class Model:
                 aggregation.options(opts)
                 rules.add("aggregate.options")
             fields(request["cursor"], [], ["batchSize"])
+            if aggregation.prohibited_facet(request["pipeline"]):
+                rules.add("facet.forbidden")
+                return fail(), None
             rules.add("aggregate.read")
             mode = collation.operation(request, default, rules)
             values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode)

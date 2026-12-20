@@ -25,7 +25,7 @@ from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
-from mongo80 import catalog_client, catalog_options, crud_cases, view_cases
+from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, view_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -292,6 +292,8 @@ def _suites():
     bulk_options = list(bulk_model.option_histories())
     bulk.extend(bulk_options)
     aggregate = list(aggregate_histories())
+    facets = list(facet_cases.histories())
+    aggregate.extend(facets)
     outputs = list(output.histories())
     merged = list(merge_cases.histories())
     outputs.extend(merged)
@@ -371,6 +373,8 @@ def _suites():
     clients.extend(catalog_clients)
     view_clients = list(stable_client.ordinary(view_cases.clients()))
     clients.extend(view_clients)
+    facet_clients = list(stable_client.ordinary(facet_cases.clients()))
+    clients.extend(facet_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -394,6 +398,7 @@ def _suites():
             "crud-options": crud_wire + crud_clients,
             "index-options": index_cases + [index_quorum, index_reopen] + catalog_clients,
             "views": views + [view_reopen] + view_clients,
+            "facet": facets + facet_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

@@ -1,11 +1,13 @@
 """Pipeline composition with explicit order and cardinality constraints."""
 
+from copy import deepcopy
+
 from . import collation
 from .accumulators import group
-from .expressions import bindings, truth, value
+from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
 from .reshape import transform
-from .terms import Bag, require
+from .terms import Bag, Long, require
 
 
 def options(opts):
@@ -20,13 +22,70 @@ def options(opts):
         require(type(opts["let"]) is dict, "command let requires a document")
 
 
-def pipeline(rows, stages, rules, let=None, mode=None):
+def unwind(rows, arg, rules):
+    options = {"path": arg} if type(arg) is str else arg
+    fields(options, ["path"], ["preserveNullAndEmptyArrays", "includeArrayIndex"])
+    key = options["path"]
+    require(type(key) is str and key.startswith("$"), "unwind field path")
+    parts = [simple(k) for k in key[1:].split(".")]
+    preserve = options.get("preserveNullAndEmptyArrays", False)
+    require(type(preserve) is bool, "boolean preserve option")
+    if preserve:
+        rules.add("unwind.preserve")
+    index = None
+    if "includeArrayIndex" in options:
+        index = simple(options["includeArrayIndex"])
+        require(index != parts[0] and all(index not in r for r in rows), "new top-level index field")
+        rules.add("unwind.index")
+    result = []
+    for row in rows:
+        field = path(row, parts)
+        array = type(field) is list
+        if field is MISSING or field is None or array and not field:
+            if not preserve:
+                continue
+            values = [MISSING if array else field]
+        else:
+            if not array:
+                rules.add("unwind.scalar")
+            values = field if array else [field]
+        for i, item in enumerate(values):
+            new = deepcopy(row)
+            if array:
+                owner = path(new, parts[:-1])
+                if item is MISSING:
+                    del owner[parts[-1]]
+                else:
+                    owner[parts[-1]] = deepcopy(item)
+            if index:
+                new[index] = Long(i) if array and field else None
+            result.append(new)
+    return result
+
+
+def prohibited_facet(stages):
+    require(type(stages) is list, "pipeline array")
+    for stage in stages:
+        if type(stage) is dict and list(stage) == ["$facet"]:
+            branches = stage["$facet"]
+            require(type(branches) is dict and branches, "named facet branches")
+            for name, pipeline in branches.items():
+                simple(name)
+                require(type(pipeline) is list, "facet branch array")
+                for entry in pipeline:
+                    require(type(entry) is dict and len(entry) == 1, "one facet stage")
+                    if next(iter(entry)) in ("$facet", "$out", "$merge", "$collStats", "$indexStats"):
+                        return True
+    return False
+
+
+def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=False):
     require(type(stages) is list, "pipeline must be an array")
-    scope = {}
+    require(not prohibited_facet(stages), "prohibited facet branch")
+    scope = {} if scope is None else scope
     if let is not None:
         rules.add("aggregate.let")
         scope = bindings(let, None, rules, {})
-    ordered = False
     for stage in stages:
         require(type(stage) is dict and len(stage) == 1, "one stage per document")
         name, arg = next(iter(stage.items()))
@@ -44,6 +103,13 @@ def pipeline(rows, stages, rules, let=None, mode=None):
             ordered = True
         elif name in ("$project", "$unset", "$set", "$addFields", "$replaceWith", "$replaceRoot"):
             rows = transform(rows, name, arg, rules, scope)
+        elif name == "$unwind":
+            rows = unwind(rows, arg, rules)
+            ordered = False
+        elif name == "$facet":
+            rows = [{label: pipeline(deepcopy(rows), branch, rules, scope=scope, ordered=ordered)
+                     for label, branch in arg.items()}]
+            ordered = False
         elif name == "$group":
             rows = group(rows, arg, ordered, rules, scope)
             ordered = False
