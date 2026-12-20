@@ -91,6 +91,21 @@ standalone profile. The remaining 133 commands are visible in
 
 ## 4. Sessions and deployments
 
+The Stable API inventory includes 26 command rows, one method, 135
+operator or stage rows and six explicit stage exclusions. Standalone
+checks cover version selection, missing parameters, strict exclusions,
+cursor consistency and rejected writes.
+
+**Open source review for `api.required`.** The
+[manual](https://www.mongodb.com/docs/v8.0/reference/stable-api/#stable-api-error-responses)
+names `InvalidOptions` for strict or deprecation mode without an API
+version. The [error catalog](https://www.mongodb.com/docs/v8.0/reference/error-codes/)
+assigns 72 to that name. The independent 8.0.38 check did not validate the
+documented identity. Keep this exact predicate under review on four
+requests. Rule `api.missing` still requires rejection and the writes
+must leave the data unchanged. No server value replaces the documented
+identity. Each profile has a source-review verdict on this suite.
+
 Open work includes read and write concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 

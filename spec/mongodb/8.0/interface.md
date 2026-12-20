@@ -179,6 +179,24 @@ and comment. The public
 distinguish omission from either value of `allowDiskUse`. Verify the
 absence explicitly on the first command when the caller omits it.
 
+## Stable API selection
+
+[API version 1](mongo80/stable.py) is independent of server version 8.0.
+Resolve command membership by role using the
+[Stable API changelog](https://www.mongodb.com/docs/v8.0/reference/stable-api-changelog/).
+The entry for `db.collection.bulkWrite()` is a method. It does not add
+a command to the declaration set. The command table alone cannot certify
+every command option. Explicitly excluded stages fail under strict mode.
+Record the API parameters at cursor creation and require them at each
+continuation. The mismatch case sends a cleanup request without assuming
+the server retained the cursor after rejecting a continuation.
+
+For a disputed documentary obligation S, split the judgment into P and S.
+Require the ordinary predicate P before evaluating S. Retain the exact
+documented requirement in S. It must be ground and separately registered.
+Neither its result nor any information from the observed response can
+affect another step. Any pending S precludes a clean verdict.
+
 ## Persistent profile
 
 A journal-acknowledged write with `w: 1, j: true` or a successful unlocked

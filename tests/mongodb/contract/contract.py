@@ -21,6 +21,7 @@ from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
+from mongo80.stable import histories as stable_histories
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -107,8 +108,13 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"unknown C entry point {step.request['api']}")
             if not step.rules:
                 raise ValueError(f"step lacks evidence in {plan.name}")
-            for key in step.rules:
+            review = getattr(step, "review", None)
+            if review and (review.rule in step.rules or list(handles(review.expect))):
+                raise ValueError(f"source review must be separate and ground in {plan.name}")
+            for key in (*step.rules, *((review.rule,) if review else ())):
                 rule = rules[key]
+                if bool(rule.get("sourceReview")) != bool(review and review.rule == key):
+                    raise ValueError(f"unregistered source review in {plan.name} for {key}")
                 if rule["commands"] and step.command not in rule["commands"]:
                     raise ValueError(f"{plan.name} uses {key} on {step.command}")
                 if (rule["layer"] == "client") != (layer == "client"):
@@ -157,14 +163,15 @@ def _suites():
     catalog = catalog_histories()
     bulk = list(bulk_histories())
     aggregate = list(aggregate_histories())
-    plans = histories() + catalog + bulk + aggregate
+    stable = list(stable_histories(sources.rows("stable")))
+    plans = histories() + catalog + bulk + aggregate + stable
     storage = list(storage_histories())
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = [*client_histories(), *bulk_client_histories(), *atomic_client_histories()]
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
-            "aggregate": aggregate, "all": plans + clients + storage}
+            "aggregate": aggregate, "stable": stable, "all": plans + clients + storage}
 
 
 def compile_plans(suite="wire"):
@@ -183,9 +190,13 @@ def coverage(details=False, command=None):
     usage = Counter(step.command for step in steps if "api" not in step.request)
     apis = sorted({step.request["api"] for step in steps if "api" in step.request})
     ids = Counter(key for step in steps for key in step.rules)
+    reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
+    registry = rulebook()
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
+              "sourceReviews": {key: {"witnesses": n, "reason": registry[key]["sourceReview"]}
+                                for key, n in reviews.items()},
               "generated": {"histories": len(plans), "steps": len(steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,

@@ -191,6 +191,12 @@ def check(pattern: Any, value: Any, bindings: dict, path="reply"):
 
 
 @dataclass(frozen=True)
+class SourceReview:
+    rule: str
+    expect: Contains
+
+
+@dataclass(frozen=True)
 class Step:
     rules: tuple[str, ...]
     request: dict
@@ -198,6 +204,7 @@ class Step:
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False
+    review: SourceReview | None = None
 
     @property
     def command(self):

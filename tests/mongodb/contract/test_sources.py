@@ -16,6 +16,15 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(sources.rows("versions"),
                          [{"server": "8.0", "libmongoc": "2.6.1", "wire": 25}])
 
+    def test_versioned_method_and_command_names_are_distinct(self):
+        api = sources.rows("stable")
+        by_role = {(e["role"], e["symbol"]): e for e in api}
+        self.assertIn(("dbcommand", "getMore"), by_role)
+        self.assertNotIn(("dbcommand", "bulkWrite"), by_role)
+        self.assertTrue(by_role[("method", "db.collection.bulkWrite()")]["v1"])
+        self.assertFalse(by_role[("pipeline", "$listLocalSessions")]["v1"])
+        self.assertIn("limitations", by_role[("dbcommand", "find")]["note"])
+
     def test_includes_and_unlisted_pages(self):
         commands = {row["command"]: row for row in sources.rows("commands")}
         self.assertEqual(commands["commitTransaction"]["index"], "Session Commands")

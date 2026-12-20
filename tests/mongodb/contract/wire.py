@@ -72,6 +72,13 @@ def exchange(connection, number, step, env):
         raise Violation(f"wire.frame invalid declared length {length}")
     value = reply(prefix + read_exact(connection, length - 4), number)
     check(step.expect, value, env)
+    if step.review:
+        try:
+            check(step.review.expect, value, {})
+        except Violation:
+            return False
+        return True
+    return None
 
 
 def connect(port):

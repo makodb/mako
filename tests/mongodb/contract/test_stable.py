@@ -1,0 +1,51 @@
+from dataclasses import replace
+from unittest.mock import Mock
+import unittest
+
+import contract
+import sources
+import wire
+from mongo80.stable import STRICT, Versioned, classify
+from mongo80.terms import SourceReview, Violation, check
+from test_wire import response
+
+
+class StableTests(unittest.TestCase):
+    def test_rejected_write_leaves_data_unchanged(self):
+        versioned = Versioned("scope", sources.rows("stable"))
+        insert = {"insert": versioned.collection, "documents": [{"_id": 1}]}
+        for params in ({"apiStrict": True}, {"apiDeprecationErrors": True}, {"apiVersion": "99"}):
+            versioned.issue(insert, params)
+            self.assertFalse(versioned.model.state.data)
+        versioned.issue(insert, STRICT)
+        self.assertIn(1, versioned.model.state.data)
+
+    def test_command_and_stage_exclusions(self):
+        allowed = {"aggregate", "find"}
+        blocked = {"$listLocalSessions"}
+        self.assertEqual(classify({"distinct": "c"}, STRICT, allowed, blocked), "api.strict")
+        self.assertEqual(classify({"aggregate": 1, "pipeline": [{"$listLocalSessions": {}}]},
+                                  STRICT, allowed, blocked), "api.strict")
+        self.assertIsNone(classify({"distinct": "c"}, {"apiVersion": "1"}, allowed, blocked))
+
+    def test_review_never_supersedes_failure(self):
+        step = next(s for h in contract.compile_plans("stable") for s in h.steps if s.review)
+        self.assertIn("api.missing", step.rules)
+        self.assertEqual(step.review.rule, "api.required")
+        expected = {"ok": 0, "code": 72, "codeName": "InvalidOptions", "errmsg": "refused"}
+        for result, matched in ((expected, True), ({**expected, "code": 1}, False)):
+            msg = response(result)
+            connection = Mock()
+            connection.recv.side_effect = [msg[:4], msg[4:]]
+            self.assertIs(wire.exchange(connection, 71, step, {}), matched)
+        with self.assertRaises(Violation):
+            check(step.expect, {"ok": 1}, {})
+
+    def test_cannot_silently_downgrade_a_rule(self):
+        plan = contract.compile_plans("stable")[0]
+        step = plan.steps[0]
+        review = SourceReview("api.version", step.expect)
+        bad = replace(plan, steps=(replace(step, review=review),))
+        with self.assertRaisesRegex(ValueError, "unregistered source review"):
+            contract.validate([bad], contract.rulebook())
+        self.assertIn("api.required", contract.coverage()["sourceReviews"])

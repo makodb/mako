@@ -49,6 +49,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. A null cell needs review. Includes and prose may describe more fields. |
 | `operators` | Page, directive kind, symbol and line | A page may declare multiple roles or none |
+| `stable` | Version 1 command and operator declarations, version notes and explicit stage exclusions | Method names and database command names belong to different roles |
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
@@ -132,6 +133,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cli
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
@@ -148,6 +150,15 @@ artifacts. A run writes one fresh JSON verdict under
 counts and failing obligations, with no response corpus. An adapter failure
 requires diagnosis before attributing a violation to a server. Passing the
 in-memory lane says nothing about persistence.
+
+Exit code 1 denotes an ordinary failure. A run that reaches a registered
+source review checks the original predicate independently of all mandatory
+checks, records whether it matched and returns 3 if no ordinary check
+failed. This includes the default full suite while a review is open.
+Review checks cannot bind handles. A source review blocks a clean verdict
+even if the current deployment meets the disputed requirement. See the
+[open review](progress.md#4-sessions-and-deployments). Only a new source
+review decision can close it. Never substitute a value from an endpoint.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

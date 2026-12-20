@@ -159,6 +159,26 @@ def command_rows(docs):
         raise ValueError(f"missing command pages {sorted(index)}")
 
 
+def stable_rows(docs):
+    change = "manual/reference/stable-api-changelog.txt"
+    excluded = "manual/includes/aggregation/stable-api-unsupported-stages.rst"
+    lines = docs[change].splitlines()
+    for i, line in enumerate(lines):
+        if not line.strip().startswith("* - :"):
+            continue
+        entry = re.fullmatch(r"\* - :(\w+):\x60~?([^\x60]+)\x60(.*)", line.strip())
+        versions = re.fullmatch(r"- MongoDB ([0-9., ]+)", lines[i+2].strip())
+        if not entry or lines[i+1].strip() != "- V1" or not versions:
+            raise ValueError(f"unreviewed stable API declaration at line {i + 1}")
+        yield {"source": change, "line": i + 1, "role": entry[1], "symbol": entry[2],
+               "v1": True, "introduced": versions[1].split(", "), "note": entry[3].strip()}
+    for i, line in enumerate(docs[excluded].splitlines(), 1):
+        match = re.fullmatch(r"- :pipeline:\x60(\$\w+)\x60", line.strip())
+        if not match:
+            raise ValueError(f"unreviewed stable API exclusion at line {i}")
+        yield {"source": excluded, "line": i, "role": "pipeline", "symbol": match[1], "v1": False}
+
+
 def operator_rows(docs):
     for path, page in sorted(docs.items()):
         if not path.startswith("manual/reference/operator/"):
@@ -217,6 +237,7 @@ def inventory(offline, write):
             raise ValueError("wire version sources disagree")
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "commands": command_rows(docs), "operators": operator_rows(docs),
+                   "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
@@ -270,6 +291,8 @@ def summary():
         "unclassifiedCells": fields.count(None),
         "operatorPages": len(operators),
         "operatorDeclarations": sum(len(op["declarations"]) for op in operators),
+        "stableApiCommandRows": sum(e["role"] == "dbcommand" for e in rows("stable")),
+        "stableApiExcludedStages": sum(not e["v1"] for e in rows("stable")),
         "publicFunctions": sum(len(h["exports"]) for h in rows("client")),
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),

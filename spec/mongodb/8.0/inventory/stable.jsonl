@@ -1,0 +1,168 @@
+{"source": "manual/reference/stable-api-changelog.txt", "line": 44, "role": "dbcommand", "symbol": "count", "v1": true, "introduced": ["6.0", "5.0.9"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 47, "role": "dbcommand", "symbol": "abortTransaction", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 50, "role": "dbcommand", "symbol": "aggregate", "v1": true, "introduced": ["5.0"], "note": "(with limitations)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 53, "role": "dbcommand", "symbol": "authenticate", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 56, "role": "method", "symbol": "db.collection.bulkWrite()", "v1": true, "introduced": ["6.3"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 59, "role": "dbcommand", "symbol": "collMod", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 62, "role": "dbcommand", "symbol": "commitTransaction", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 65, "role": "dbcommand", "symbol": "create", "v1": true, "introduced": ["5.0"], "note": "(with limitations) [#stable-api-command-limitations]_"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 68, "role": "dbcommand", "symbol": "createIndexes", "v1": true, "introduced": ["5.0"], "note": "(with limitations) [#stable-api-command-limitations]_"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 71, "role": "dbcommand", "symbol": "delete", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 74, "role": "dbcommand", "symbol": "drop", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 77, "role": "dbcommand", "symbol": "dropDatabase", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 80, "role": "dbcommand", "symbol": "dropIndexes", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 83, "role": "dbcommand", "symbol": "endSessions", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 86, "role": "dbcommand", "symbol": "explain", "v1": true, "introduced": ["5.0"], "note": "[#stable-api-explain]_"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 89, "role": "dbcommand", "symbol": "find", "v1": true, "introduced": ["5.0"], "note": "(with limitations) [#stable-api-command-limitations]_"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 92, "role": "dbcommand", "symbol": "findAndModify", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 95, "role": "dbcommand", "symbol": "getMore", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 98, "role": "dbcommand", "symbol": "insert", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 101, "role": "dbcommand", "symbol": "hello", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 104, "role": "dbcommand", "symbol": "killCursors", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 107, "role": "dbcommand", "symbol": "listCollections", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 110, "role": "dbcommand", "symbol": "listDatabases", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 113, "role": "dbcommand", "symbol": "listIndexes", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 116, "role": "dbcommand", "symbol": "ping", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 119, "role": "dbcommand", "symbol": "refreshSessions", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 122, "role": "dbcommand", "symbol": "update", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 166, "role": "expression", "symbol": "$abs", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 170, "role": "expression", "symbol": "$add", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 174, "role": "group", "symbol": "$addToSet", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 178, "role": "expression", "symbol": "$and", "v1": true, "introduced": ["5.0"], "note": "(aggregation)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 182, "role": "expression", "symbol": "$anyElementTrue", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 186, "role": "expression", "symbol": "$arrayElemAt", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 190, "role": "expression", "symbol": "$arrayToObject", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 194, "role": "group", "symbol": "$avg", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 198, "role": "expression", "symbol": "$binarySize", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 202, "role": "expression", "symbol": "$bitAnd", "v1": true, "introduced": ["7.1"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 206, "role": "expression", "symbol": "$bitNot", "v1": true, "introduced": ["7.1"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 210, "role": "expression", "symbol": "$bitOr", "v1": true, "introduced": ["7.1"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 214, "role": "expression", "symbol": "$bitXor", "v1": true, "introduced": ["7.1"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 218, "role": "expression", "symbol": "$bsonSize", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 222, "role": "group", "symbol": "$bottom", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 226, "role": "group", "symbol": "$bottomN", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 230, "role": "expression", "symbol": "$ceil", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 234, "role": "expression", "symbol": "$cmp", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 238, "role": "expression", "symbol": "$concat", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 242, "role": "expression", "symbol": "$concatArrays", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 246, "role": "expression", "symbol": "$cond", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 250, "role": "expression", "symbol": "$convert", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 254, "role": "group", "symbol": "$count", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 258, "role": "window", "symbol": "$covariancePop", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 262, "role": "window", "symbol": "$covarianceSamp", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 266, "role": "expression", "symbol": "$dateAdd", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 270, "role": "expression", "symbol": "$dateDiff", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 274, "role": "expression", "symbol": "$dateFromParts", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 278, "role": "expression", "symbol": "$dateFromString", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 282, "role": "expression", "symbol": "$dateSubtract", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 286, "role": "expression", "symbol": "$dateToParts", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 290, "role": "expression", "symbol": "$dateToString", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 294, "role": "expression", "symbol": "$dateTrunc", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 298, "role": "window", "symbol": "$denseRank", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 302, "role": "pipeline", "symbol": "$densify", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 306, "role": "window", "symbol": "$derivative", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 310, "role": "expression", "symbol": "$divide", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 314, "role": "window", "symbol": "$documentNumber", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 318, "role": "expression", "symbol": "$eq", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 322, "role": "expression", "symbol": "$exp", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 326, "role": "window", "symbol": "$expMovingAvg", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 330, "role": "expression", "symbol": "$filter", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 334, "role": "group", "symbol": "$first", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 338, "role": "expression", "symbol": "$floor", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 342, "role": "group", "symbol": "$first", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 346, "role": "group", "symbol": "$firstN", "v1": true, "introduced": ["6.0"], "note": "(aggregation accumulator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 350, "role": "expression", "symbol": "$firstN", "v1": true, "introduced": ["6.0"], "note": "(array operator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 354, "role": "expression", "symbol": "$getField", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 358, "role": "expression", "symbol": "$gt", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 362, "role": "expression", "symbol": "$gte", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 366, "role": "expression", "symbol": "$ifNull", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 370, "role": "expression", "symbol": "$in", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 374, "role": "expression", "symbol": "$indexOfArray", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 378, "role": "expression", "symbol": "$indexOfBytes", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 382, "role": "expression", "symbol": "$indexOfCP", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 386, "role": "window", "symbol": "$integral", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 390, "role": "expression", "symbol": "$isArray", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 394, "role": "expression", "symbol": "$isNumber", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 398, "role": "group", "symbol": "$last", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 402, "role": "group", "symbol": "$lastN", "v1": true, "introduced": ["6.0"], "note": "(aggregation accumulator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 406, "role": "expression", "symbol": "$lastN", "v1": true, "introduced": ["6.0"], "note": "(array operator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 410, "role": "expression", "symbol": "$let", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 414, "role": "expression", "symbol": "$literal", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 418, "role": "window", "symbol": "$locf", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 422, "role": "expression", "symbol": "$ln", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 426, "role": "expression", "symbol": "$log", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 430, "role": "expression", "symbol": "$log10", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 434, "role": "expression", "symbol": "$lt", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 438, "role": "expression", "symbol": "$lte", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 442, "role": "expression", "symbol": "$ltrim", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 446, "role": "expression", "symbol": "$map", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 450, "role": "group", "symbol": "$max", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 454, "role": "group", "symbol": "$maxN", "v1": true, "introduced": ["6.0"], "note": "(aggregation accumulator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 458, "role": "expression", "symbol": "$maxN", "v1": true, "introduced": ["6.0"], "note": "(array operator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 462, "role": "group", "symbol": "$median", "v1": true, "introduced": ["7.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 466, "role": "expression", "symbol": "$mergeObjects", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 470, "role": "group", "symbol": "$min", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 474, "role": "group", "symbol": "$minN", "v1": true, "introduced": ["6.0"], "note": "(aggregation accumulator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 478, "role": "expression", "symbol": "$minN", "v1": true, "introduced": ["6.0"], "note": "(array operator)"}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 482, "role": "expression", "symbol": "$mod", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 486, "role": "expression", "symbol": "$multiply", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 490, "role": "expression", "symbol": "$ne", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 494, "role": "expression", "symbol": "$not", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 498, "role": "expression", "symbol": "$objectToArray", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 502, "role": "expression", "symbol": "$or", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 506, "role": "group", "symbol": "$percentile", "v1": true, "introduced": ["7.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 510, "role": "expression", "symbol": "$pow", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 514, "role": "group", "symbol": "$push", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 518, "role": "expression", "symbol": "$rand", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 522, "role": "expression", "symbol": "$range", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 526, "role": "window", "symbol": "$rank", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 530, "role": "expression", "symbol": "$reduce", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 534, "role": "expression", "symbol": "$regexFind", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 538, "role": "expression", "symbol": "$regexFindAll", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 542, "role": "expression", "symbol": "$regexMatch", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 546, "role": "expression", "symbol": "$replaceAll", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 550, "role": "expression", "symbol": "$replaceOne", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 554, "role": "expression", "symbol": "$reverseArray", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 558, "role": "expression", "symbol": "$round", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 562, "role": "expression", "symbol": "$rtrim", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 566, "role": "expression", "symbol": "$setDifference", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 570, "role": "expression", "symbol": "$setEquals", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 574, "role": "expression", "symbol": "$setField", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 578, "role": "expression", "symbol": "$setIntersection", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 582, "role": "expression", "symbol": "$setIsSubset", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 586, "role": "expression", "symbol": "$setUnion", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 590, "role": "pipeline", "symbol": "$setWindowFields", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 594, "role": "window", "symbol": "$shift", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 598, "role": "expression", "symbol": "$slice", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 602, "role": "expression", "symbol": "$size", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 606, "role": "expression", "symbol": "$sortArray", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 610, "role": "expression", "symbol": "$split", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 614, "role": "expression", "symbol": "$sqrt", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 618, "role": "group", "symbol": "$stdDevPop", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 622, "role": "group", "symbol": "$stdDevSamp", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 626, "role": "expression", "symbol": "$strcasecmp", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 630, "role": "expression", "symbol": "$strLenBytes", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 634, "role": "expression", "symbol": "$strLenCP", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 638, "role": "expression", "symbol": "$substr", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 642, "role": "expression", "symbol": "$substrBytes", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 646, "role": "expression", "symbol": "$substrCP", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 650, "role": "expression", "symbol": "$subtract", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 654, "role": "group", "symbol": "$sum", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 658, "role": "expression", "symbol": "$switch", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 662, "role": "expression", "symbol": "$toHashedIndexKey", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 666, "role": "expression", "symbol": "$toLower", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 670, "role": "group", "symbol": "$top", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 674, "role": "group", "symbol": "$topN", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 678, "role": "expression", "symbol": "$toUpper", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 682, "role": "expression", "symbol": "$trim", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 686, "role": "expression", "symbol": "$trunc", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 690, "role": "expression", "symbol": "$type", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 694, "role": "expression", "symbol": "$tsIncrement", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 698, "role": "expression", "symbol": "$tsSecond", "v1": true, "introduced": ["6.0"], "note": ""}
+{"source": "manual/reference/stable-api-changelog.txt", "line": 702, "role": "expression", "symbol": "$zip", "v1": true, "introduced": ["5.0"], "note": ""}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 1, "role": "pipeline", "symbol": "$currentOp", "v1": false}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 2, "role": "pipeline", "symbol": "$indexStats", "v1": false}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 3, "role": "pipeline", "symbol": "$listLocalSessions", "v1": false}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 4, "role": "pipeline", "symbol": "$listSessions", "v1": false}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 5, "role": "pipeline", "symbol": "$planCacheStats", "v1": false}
+{"source": "manual/includes/aggregation/stable-api-unsupported-stages.rst", "line": 6, "role": "pipeline", "symbol": "$search", "v1": false}

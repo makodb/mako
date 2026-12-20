@@ -49,7 +49,10 @@ def execute(target, plans, deployment, report, adapter):
                             deployment.reopen()
                             env.clear()
                             connection = sockets.enter_context(wire.connect(deployment.port))
-                        wire.exchange(connection, index, step, env)
+                        matched = wire.exchange(connection, index, step, env)
+                        if step.review:
+                            report["sourceReviews"].append({"history": plan.name, "step": index,
+                                                            "rule": step.review.rule, "matched": matched})
                         passed.update(step.rules)
                         report["passedSteps"] += 1
             report["passedHistories"] += 1
@@ -81,6 +84,7 @@ def run(args):
         "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
+        "sourceReviews": [],
     }
     with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
             tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
@@ -96,6 +100,15 @@ def run(args):
         raise RuntimeError("specification changed during the run")
     print(f"{args.target} {report['passedHistories']}/{len(plans)} histories, "
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
+    reviews = report["sourceReviews"]
+    report["verdict"] = ("failed" if report["failures"] else
+                         "source-review" if reviews else "passed")
+    for rule in sorted({entry["rule"] for entry in reviews}):
+        checks = [entry for entry in reviews if entry["rule"] == rule]
+        n = sum(entry["matched"] for entry in checks)
+        print(f"Unresolved source rule {rule} matched {n}/{len(checks)} checks. No clean verdict.")
     record(report)
     if report["failures"]:
         raise SystemExit(1)
+    if reviews:
+        raise SystemExit(3)
