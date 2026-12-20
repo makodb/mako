@@ -71,6 +71,16 @@ A subsequent use of the killed identifier cannot revive a closed cursor.
 The histories exclude ownership under authentication, prepared transactions
 and clock-driven expiration.
 
+The [C session client](mongo80/session_client.py) uses the
+[public getter](https://mongoc.org/libmongoc/current/mongoc_client_session_get_lsid.html)
+to bind an explicit session's locally generated v4 UUID. Pass the session
+through the public append helper and require its identifier on each
+command. An implicit operation binds a UUID on its first event. Both
+cases retain the same session on all continuations. Permit pooled reuse
+across operations. Retryable writes are disabled for these histories.
+Enabling both snapshot and causal consistency or issuing an unacknowledged
+write in an explicit session fails before an application command is sent.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a

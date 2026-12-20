@@ -162,8 +162,12 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
     bson_destroy(&config);
 }
 
-static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
+                   const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
+    if (invoke_session(client, session, req, output)) {
+        return;
+    }
     if (!strcmp(api, "mongoc_client_set_server_api")) {
         configure_api(client, req, output);
         return;
@@ -183,7 +187,17 @@ static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
     }
     bson_t filter, opts, doc, update;
     subdoc(req, "filter", &filter);
-    subdoc(req, "opts", &opts);
+    if (bson_has_field(req, "useSession")) {
+        bson_t view;
+        subdoc(req, "opts", &view);
+        bson_copy_to(&view, &opts);
+        bson_destroy(&view);
+        if (!*session || !mongoc_client_session_append(*session, &opts, NULL)) {
+            exit(2);
+        }
+    } else {
+        subdoc(req, "opts", &opts);
+    }
     subdoc(req, "document", &doc);
     subdoc(req, "update", &update);
     bson_error_t error = {0};
@@ -264,13 +278,14 @@ int main(int argc, char **argv) {
     }
     mongoc_apm_callbacks_destroy(callbacks);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
+    mongoc_client_session_t *session = NULL;
     bool eof;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         monitor.events = &events;
         monitor.count = 0;
-        invoke(client, req, &result);
+        invoke(client, &session, req, &result);
         monitor.events = NULL;
         BSON_APPEND_ARRAY(&result, "events", &events);
         if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len || fflush(stdout)) {
@@ -280,6 +295,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    mongoc_client_session_destroy(session);
     mongoc_client_destroy(client);
     mongoc_cleanup();
     return eof ? 0 : 2;

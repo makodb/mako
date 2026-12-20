@@ -23,7 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import stable_client
-from mongo80 import concerns, replica, sessions
+from mongo80 import concerns, replica, session_client, sessions
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -195,10 +195,13 @@ def _suites():
     clients.extend(api_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
+    session_clients = list(stable_client.ordinary(session_client.histories()))
+    clients.extend(session_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs, "sessions": rs[1:], "all": plans + clients + storage}
+            "replica": rs + session_clients, "sessions": rs[1:] + session_clients,
+            "all": plans + clients + storage}
 
 
 def compile_plans(suite="wire"):

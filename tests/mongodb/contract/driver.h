@@ -6,5 +6,7 @@
 const char *text(const bson_t *req, const char *name);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
 void invoke_bulk(mongoc_client_t *client, const bson_t *req, bson_t *output);
+bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
+                    const bson_t *req, bson_t *output);
 
 #endif

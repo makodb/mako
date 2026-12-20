@@ -2,12 +2,60 @@ from dataclasses import replace
 import unittest
 
 import contract
-from mongo80.sessions import Sessions
-from mongo80.terms import Binary, Long, Ref, Unsupported, Violation, check, resolve
+from mongo80.session_client import SessionClient
+from mongo80.sessions import Sessions, UNUSED
+from mongo80.terms import Binary, Kind, Long, Ref, Unsupported, Violation, check, resolve
 import run
 
 
 class SessionTests(unittest.TestCase):
+    def test_driver_uuid_has_version_and_variant_bits(self):
+        check(Kind.UUID4, UNUSED, {})
+        for index, byte in ((6, 0x30), (8, 0xc0)):
+            data = bytearray(UNUSED.data)
+            data[index] = byte
+            wrong = Binary(bytes(data), 4)
+            check(Kind.UUID, wrong, {})
+            with self.assertRaises(Violation):
+                check(Kind.UUID4, wrong, {})
+
+    def test_explicit_and_implicit_session_identity_spans_a_cursor(self):
+        other = Binary(UNUSED.data[:15] + b"\x01", 4)
+        for explicit in (False, True):
+            c = SessionClient("cursor")
+            env = {}
+            if explicit:
+                c.start()
+                check(c.calls[-1].expect, {"success": True, "events": [],
+                                           "lsid": {"id": UNUSED}}, env)
+            c.insert([{"_id": i} for i in range(3)], many=True)
+            c.find({}, sort={"_id": 1}, batchSize=2)
+            first, more = [e["command"] for e in c.calls[-1].expect.fields["events"]]
+            event = {"find": c.collection, "sort": {"_id": 1}, "filter": {}, "batchSize": 2,
+                     "lsid": {"id": UNUSED}}
+            with self.assertRaises(Violation):
+                check(first, {**event, "txnNumber": Long(1)}, env)
+            check(first, event, env)
+            continuation = {"getMore": Long(8), "collection": c.collection, "batchSize": Long(2)}
+            for extra in ({}, {"lsid": {"id": other}}):
+                with self.assertRaises(Violation):
+                    check(more, {**continuation, **extra}, env)
+            check(more, {**continuation, "lsid": {"id": UNUSED}}, env)
+
+    def test_local_session_validation_has_no_events_or_effects(self):
+        c = SessionClient("local")
+        c.start(causalConsistency=True, snapshot=True)
+        self.assertIsNone(c.active)
+        c.start()
+        c.invalid_write()
+        self.assertEqual(c.data, {})
+        self.assertEqual(c.calls[-1].expect.fields["events"], [])
+        with self.assertRaises(Unsupported):
+            c.finish()
+        c.end()
+        with self.assertRaises(Unsupported):
+            c.invalid_write()
+
     def test_distinct_uuid_bindings_are_local_and_atomic(self):
         steps = contract.compile_plans("sessions")[0].steps
         env = {}

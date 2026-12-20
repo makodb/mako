@@ -131,7 +131,14 @@ Three session histories cover start, refresh, end, kill, mismatched
 continuations and selective termination. The setup and session cases
 passed 39 steps independently on each target. All 80 offline checks passed.
 
-Open work includes replicated concerns, client retry and session rules,
+Spec `9b6a42958240fd24` includes three further histories exercising
+libmongoc sessions. Each profile passed its own seven setup and session
+histories. The 83 offline tests include UUID version and variant checks.
+The inventory now has partial witnesses for 32 commands and 17 C calls,
+leaving 126 non-removed command pages with no raw witness.
+
+Open work includes replicated concerns, client retries, causal and snapshot
+reads, session ownership with authentication,
 transaction and change-stream state, security and replica or router profiles.
 
 ## 5. Release audit

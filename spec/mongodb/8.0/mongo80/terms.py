@@ -51,6 +51,7 @@ class Kind(Enum):
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
+    UUID4 = "BSON UUID version 4"
     DOCUMENT = "document"
     UNIT_DOUBLE = "double bounded by zero and one"
 
@@ -63,6 +64,9 @@ class Kind(Enum):
             return type(value) is ObjectId and len(value.data) == 12
         if self is Kind.UUID:
             return type(value) is Binary and value.subtype == 4 and len(value.data) == 16
+        if self is Kind.UUID4:
+            return (Kind.UUID.accepts(value) and (value.data[6] & 0xf0) == 0x40
+                    and (value.data[8] & 0xc0) == 0x80)
         if self is Kind.DOCUMENT:
             return type(value) is dict
         if self is Kind.LIVE_CURSOR:
