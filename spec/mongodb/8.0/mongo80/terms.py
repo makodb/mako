@@ -48,6 +48,7 @@ class Kind(Enum):
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
+    COUNTER = "nonnegative int64"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
@@ -71,6 +72,8 @@ class Kind(Enum):
             return type(value) is dict
         if self is Kind.LIVE_CURSOR:
             return type(value) is Long and value != 0
+        if self is Kind.COUNTER:
+            return type(value) is Long and value >= 0
         if type(value) not in (int, Long):
             return False
         return (self is Kind.INTEGER or (self is Kind.POSITIVE and value > 0)
@@ -82,6 +85,13 @@ class Bind:
     name: str
     kind: Kind
     fresh: bool = False
+
+
+@dataclass(frozen=True)
+class Increment:
+    """Exact increase of an earlier int64 counter within this history."""
+    base: Ref
+    amount: int
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,12 @@ def resolve(value, bindings):
 def _match(pattern, value, env, path):
     if type(pattern) is Ref:
         pattern = resolve(pattern, env)
+    if type(pattern) is Increment:
+        baseline = resolve(pattern.base, env)
+        if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:
+            raise Violation(f"{path} invalid counter increment")
+        if Kind.COUNTER.accepts(value) and value == baseline + pattern.amount:
+            return
     if type(pattern) is Bind:
         if pattern.name in env:
             raise Violation(f"{path} handle already bound {pattern.name}")

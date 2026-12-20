@@ -122,6 +122,24 @@ timeout or 10 seconds if omitted. The commit time limit is distinct
 from the write timeout. The next ordinary operation resets the public
 state. Automatic retry under transport failure remains open.
 
+## Retryable writes
+
+On the replica profile, the [retry transition](mongo80/retry.py) assigns
+a positive int64 transaction number per session. The first successful
+write computes a new state and a result predicate. Retain that predicate
+with its session and number. An identical retry before expiry uses the
+same predicate and leaves data unchanged. This includes a prior image
+returned by findAndModify. Neither request depends on a previous reply.
+The [retryable writes test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/retryable-writes.md#L509-L518)
+distinguishes stable results from at-most-once effects.
+
+For [serverStatus transaction counters](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.transactions.retriedCommandsCount)
+bind each initial int64 once. Check exact changes relative to that base
+within this history. Retrying a batch of N successful inserts adds one
+retried command and N retried statements. Only the first execution
+contributes a transaction-table write. Use a dedicated deployment with
+no other client traffic or migrations.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a

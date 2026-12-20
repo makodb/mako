@@ -175,6 +175,10 @@ including setup, statement options, local failures, empty transactions,
 repeated commit, state inspection and post-transaction reads. There are
 now 22 C API entry points with partial witnesses.
 
+Four raw retry histories exercise effects, original images, ordered
+and unordered batches and serverStatus counters. All 97 offline checks
+passed. Each target passed 48 retry steps including replica setup.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.

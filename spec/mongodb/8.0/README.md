@@ -139,6 +139,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite con
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
