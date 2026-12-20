@@ -3,6 +3,7 @@ import unittest
 import contract
 from mongo80.terms import Long, Unsupported, Violation, check
 from mongo80.transactions import Transactions, read, transient
+from mongo80.transaction_client import State, TransactionClient
 import run
 
 
@@ -131,3 +132,55 @@ class TransactionTests(unittest.TestCase):
         m.end(self.a, True)
         for name in ("c", "d"):
             self.assertEqual(m.committed[name].data[2]["name"], name)
+
+
+class TransactionClientTests(unittest.TestCase):
+    def test_local_errors_preserve_state_and_emit_no_commands(self):
+        c = TransactionClient("local_validation")
+        c.complete(False)
+        self.assertEqual(c.state, State.NONE)
+        c.begin()
+        c.begin()
+        self.assertEqual(c.state, State.STARTING)
+        c.complete(False)
+        c.complete(True)
+        c.complete(False)
+        self.assertEqual(c.state, State.ABORTED)
+        c.begin()
+        c.complete(True)
+        c.complete(True)
+        self.assertEqual(c.state, State.COMMITTED)
+        for call in c.calls:
+            self.assertEqual(call.expect.fields["events"], [])
+
+    def test_repeated_commit_keeps_number_and_adjusts_only_acknowledgment_policy(self):
+        for timeout in (None, 2300):
+            c = TransactionClient("repeat")
+            c.begin(level="snapshot", timeout=timeout, max_commit=9000)
+            c.insert([{"_id": 1}])
+            first = c.calls[-1].expect.fields["events"][0]["command"]
+            self.assertIs(first.fields["startTransaction"], True)
+            self.assertEqual(first.fields["readConcern"], {"level": "snapshot"})
+            c.complete(True)
+            c.complete(True)
+            initial, again = (call.expect.fields["events"][0]["command"] for call in c.calls[-2:])
+            self.assertEqual(initial.fields["txnNumber"], again.fields["txnNumber"])
+            self.assertEqual(initial.fields["lsid"], again.fields["lsid"])
+            self.assertEqual(initial.fields["writeConcern"]["w"], 1)
+            wc = again.fields["writeConcern"]
+            check(wc, {"w": "majority", "wtimeout": Long(timeout or 10000)}, {})
+            for bad in ({"w": 1}, {"w": "majority"}, {"w": "majority", "wtimeout": True}):
+                with self.assertRaises(Violation):
+                    check(wc, bad, {})
+            self.assertEqual(c.data, {1: {"_id": 1}})
+
+    def test_abort_discards_pending_client_model_changes(self):
+        c = TransactionClient("discard")
+        c.insert([{"_id": 1}])
+        c.begin()
+        c.update({"_id": 1}, {"$set": {"v": 1}})
+        self.assertIn("v", c.data[1])
+        c.complete(False)
+        self.assertEqual(c.data, {1: {"_id": 1}})
+        c.find({})
+        self.assertEqual(c.state, State.NONE)

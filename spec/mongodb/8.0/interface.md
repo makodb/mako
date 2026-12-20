@@ -110,6 +110,18 @@ can no longer publish writes. Attempted commit fails with NoSuchTransaction
 (251). Require the transient transaction label on both failures and
 forbid commit uncertainty. Other string labels are unconstrained.
 
+The [C transaction model](mongo80/transaction_client.py) observes five
+public states. Starting and in-progress transactions are active. Only
+the first statement sends the start flag. Empty commit and abort calls
+complete locally. An invalid sequence leaves the state unchanged and
+sends no command. The [C implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L1150-L1199)
+increments the transaction number before checking for unacknowledged
+write concern. A [repeated nonempty commit](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L359-L367)
+retains the same number and uses majority with the original write
+timeout or 10 seconds if omitted. The commit time limit is distinct
+from the write timeout. The next ordinary operation resets the public
+state. Automatic retry under transport failure remains open.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a

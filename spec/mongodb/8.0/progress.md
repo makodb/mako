@@ -169,6 +169,12 @@ All three still have the `api.required` source review. The scope excludes
 simultaneous writes to secondary unique keys, waiting for an outside writer
 and transaction isolation under elections.
 
+Spec `e7f3735220da6e41` adds the C transaction state machine. All
+93 offline checks passed. Each target passed its 225 transaction steps,
+including setup, statement options, local failures, empty transactions,
+repeated commit, state inspection and post-transaction reads. There are
+now 22 C API entry points with partial witnesses.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
