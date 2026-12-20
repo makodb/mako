@@ -3138,6 +3138,7 @@ impl Context {
         let mut skip = 0;
         let mut batch_size = 101;
         let mut allow_disk = self.engine.parameters.allow_disk();
+        let no_table_scan = self.engine.parameters.limits.no_table_scan();
         let mut single_batch = false;
         let mut hint = Hint::None;
         for (field, value) in command {
@@ -3759,6 +3760,29 @@ impl Context {
                     if cursor.generation.is_some() {
                         if let Some(error) = &serialization_error {
                             return Err(error.clone());
+                        }
+                        // Apply the policy to the chosen path, after automatic
+                        // indexes have had a chance to replace a natural scan.
+                        if no_table_scan
+                            && !filter.is_empty()
+                            && !literal_point
+                            && matches!(
+                                cursor.source,
+                                CursorSource::Data {
+                                    order: ScanOrder::Natural(_),
+                                    branches: None,
+                                    plan_eof: false,
+                                    ..
+                                }
+                            )
+                            && tx.tail_info(database, collection)?.is_none()
+                        {
+                            return Err(Error::new(
+                                291,
+                                "NoQueryExecutionPlans",
+                                "No indexed plan available with notablescan enabled",
+                            )
+                            .planning());
                         }
                     }
                     if let Some(request) = explain {

@@ -15,6 +15,8 @@ const CHECK_QUEUE: &str = "dbCheckMaxRunsOnQueue";
 const CHECK_RATE: &str = "maxDbCheckMBperSec";
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
+const LOG_LEVEL: &str = "logLevel";
+const NO_TABLE_SCAN: &str = "notablescan";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
 const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
 const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
@@ -38,6 +40,8 @@ pub(crate) struct TtlPolicy {
 }
 
 pub(crate) struct Limits {
+    log_level: AtomicI32,
+    no_table_scan: AtomicBool,
     check_log: AtomicI32,
     check_queue: AtomicI32,
     check_rate: AtomicI32,
@@ -59,6 +63,8 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            log_level: AtomicI32::new(0),
+            no_table_scan: AtomicBool::new(false),
             check_log: AtomicI32::new(25),
             check_queue: AtomicI32::new(5),
             check_rate: AtomicI32::new(1),
@@ -80,6 +86,10 @@ impl Default for Limits {
 }
 
 impl Limits {
+    pub(crate) fn no_table_scan(&self) -> bool {
+        self.no_table_scan.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn check_log_interval(&self) -> usize {
         self.check_log.load(Ordering::Relaxed) as usize
     }
@@ -169,6 +179,7 @@ impl Limits {
     }
     fn switch(&self, name: &str) -> Option<&AtomicBool> {
         match name {
+            NO_TABLE_SCAN => Some(&self.no_table_scan),
             NOOPS => Some(&self.noops),
             TTL_BATCH => Some(&self.ttl_batch),
             TTL_ENABLED => Some(&self.ttl_enabled),
@@ -177,6 +188,14 @@ impl Limits {
     }
 
     pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
+        if name == LOG_LEVEL {
+            let level = value
+                .parse::<i32>()
+                .map_err(|_| "logLevel must be an integer")?;
+            set_log_level(&self.log_level, level)
+                .map_err(|e| String::from_utf8_lossy(&e.message).into_owned())?;
+            return Ok(true);
+        }
         if let Some(flag) = self.switch(name) {
             let enabled = match value {
                 "true" | "1" => true,
@@ -221,6 +240,13 @@ impl Limits {
     }
 }
 
+fn set_log_level(field: &AtomicI32, level: i32) -> Result<i32> {
+    if !(0..=5).contains(&level) {
+        return Err(Error::bad_value("logLevel must be between 0 and 5"));
+    }
+    Ok(field.swap(level, Ordering::Relaxed))
+}
+
 pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
     let problem = |text: &str| Error::bad_value(format!("Failed validating {name}: {text}"));
     let nonfinite = || problem("Unable to coerce NaN/Inf to integral type");
@@ -242,7 +268,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 29] = [
+const NAMES: [&str; 31] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -252,11 +278,13 @@ const NAMES: [&str; 29] = [
     "enableTestCommands",
     FCV,
     "localLogicalSessionTimeoutMinutes",
+    LOG_LEVEL,
     "logicalSessionRefreshMillis",
     DRIFT,
     CHECK_RATE,
     "maxSessions",
     HISTORY,
+    NO_TABLE_SCAN,
     INTERVAL,
     RESHARD_DELAY,
     RESHARD_MIN,
@@ -279,6 +307,7 @@ fn available(name: &str, routed: bool) -> bool {
         || !matches!(
             name,
             HISTORY
+                | NO_TABLE_SCAN
                 | CHECK_LOG
                 | CHECK_QUEUE
                 | CHECK_RATE
@@ -303,6 +332,8 @@ fn runtime(name: &str) -> bool {
     matches!(
         name,
         DISK | CHECK_LOG
+            | LOG_LEVEL
+            | NO_TABLE_SCAN
             | CHECK_QUEUE
             | CHECK_RATE
             | HISTORY
@@ -353,6 +384,7 @@ pub(crate) fn parameter_help(name: &str, routed: bool) -> String {
 // The embedded mongos has its own process-local knobs. In particular,
 // changing writePeriodicNoops here must not pause the member's oplog.
 struct RouterSettings {
+    log_level: AtomicI32,
     authentication: Arc<crate::authorization::Settings>,
     tls: crate::tls::Listener,
     allow_disk: AtomicBool,
@@ -394,6 +426,7 @@ impl Parameters {
 
     pub fn enable_router(&mut self) {
         self.router = Some(Box::new(RouterSettings {
+            log_level: AtomicI32::new(self.limits.log_level.load(Ordering::Relaxed)),
             authentication: Arc::new(self.authentication.for_router()),
             tls: self.tls.for_router(),
             allow_disk: AtomicBool::new(self.allow_disk.load(Ordering::Relaxed)),
@@ -425,6 +458,15 @@ impl Parameters {
 
     pub fn allow_disk(&self) -> bool {
         self.flag(DISK).load(Ordering::Relaxed)
+    }
+
+    fn log_level_field(&self) -> &AtomicI32 {
+        self.router()
+            .map_or(&self.limits.log_level, |s| &s.log_level)
+    }
+
+    pub(crate) fn log_level(&self) -> i32 {
+        self.log_level_field().load(Ordering::Relaxed)
     }
 
     pub fn get(&self, command: &Document) -> Result<Document> {
@@ -476,7 +518,8 @@ impl Parameters {
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
                 DRIFT => Bson::Int64(self.limits.clock_drift()),
-                NOOPS | TTL_BATCH | TTL_ENABLED => {
+                LOG_LEVEL => Bson::Int32(self.log_level()),
+                NO_TABLE_SCAN | NOOPS | TTL_BATCH | TTL_ENABLED => {
                     Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
                 CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | INTERVAL
@@ -562,7 +605,11 @@ impl Parameters {
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}
                 }
-                DISK | NOOPS | TTL_BATCH | TTL_ENABLED => {
+                LOG_LEVEL => {
+                    let old = set_log_level(self.log_level_field(), integer(key, value)?)?;
+                    doc! {"was":old,"ok":1.0}
+                }
+                DISK | NO_TABLE_SCAN | NOOPS | TTL_BATCH | TTL_ENABLED => {
                     let enabled = crate::operation_command::truthy(value)?;
                     let previous = self.flag(key).swap(enabled, Ordering::Relaxed);
                     doc! {"was":previous,"ok":1.0}
@@ -593,6 +640,70 @@ mod tests {
         startup::Startup,
         storage::Store,
     };
+
+    #[test]
+    fn verbosity_is_bounded_and_router_local() {
+        let mut parameters = Parameters::default();
+        let limits = &parameters.limits;
+        assert!(limits.startup(LOG_LEVEL, "2").unwrap());
+        assert!(limits.startup(LOG_LEVEL, "-1").is_err());
+        assert!(limits.startup(LOG_LEVEL, "6").is_err());
+        assert_eq!(parameters.log_level(), 2);
+        parameters.enable_router();
+        {
+            let _routed = crate::router::Scope::enter(true);
+            let set = |n| doc! {"setParameter":1, "logLevel":n};
+            parameters.set(&Fields::borrowed(&set(5))).unwrap();
+            assert!(parameters.set(&Fields::borrowed(&set(6))).is_err());
+            assert_eq!(parameters.log_level(), 5);
+            assert!(!visible(NO_TABLE_SCAN));
+        }
+        assert_eq!(parameters.log_level(), 2);
+        assert!(visible(NO_TABLE_SCAN));
+    }
+
+    #[test]
+    fn startup_scan_policy_is_per_engine() {
+        let limits = Limits::default();
+        assert!(limits.startup(NO_TABLE_SCAN, "true").unwrap());
+        assert!(limits.no_table_scan());
+        assert!(limits.startup(NO_TABLE_SCAN, "invalid").is_err());
+        assert!(limits.no_table_scan());
+        assert!(!Limits::default().no_table_scan());
+    }
+
+    #[test]
+    fn scan_policy_is_checked_on_cursor_open_after_selecting_indexes() {
+        let engine = Engine::new(Store::in_memory().unwrap());
+        let mut context = Context::new(engine).unwrap();
+        let mut command = |mut cmd: Document| {
+            if !cmd.contains_key("$db") {
+                cmd.insert("$db", "settings");
+            }
+            context.execute(&cmd, 1)
+        };
+        assert_eq!(
+            command(doc! {"insert":"items","documents":[{"_id":1,"v":1}]}).get_f64("ok"),
+            Ok(1.0)
+        );
+        let query = doc! {"find":"items","filter":{"v":1},"batchSize":0};
+        assert_eq!(
+            command(doc! {"find":"items","filter":{"v":1}}).get_f64("ok"),
+            Ok(1.0)
+        );
+        let set = doc! {"setParameter":1,"notablescan":true,"$db":"admin"};
+        assert_eq!(command(set).get_f64("ok"), Ok(1.0));
+        let blocked = command(query.clone());
+        assert_eq!(blocked.get_f64("ok"), Ok(0.0));
+        assert!(!blocked.contains_key("cursor"));
+        let create = doc! {"createIndexes":"items","indexes":[{"name":"v_1","key":{"v":1}}]};
+        assert_eq!(command(create).get_f64("ok"), Ok(1.0));
+        assert_eq!(command(query).get_f64("ok"), Ok(1.0));
+        let capped = doc! {"create":"events","capped":true,"size":4096};
+        assert_eq!(command(capped).get_f64("ok"), Ok(1.0));
+        let filtered = doc! {"find":"events","filter":{"v":1}};
+        assert_eq!(command(filtered).get_f64("ok"), Ok(1.0));
+    }
 
     #[test]
     fn server_parameters_are_shared_by_clients_and_isolated_by_engine() {
