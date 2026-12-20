@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f0c674f1bf49f16a`. Regenerate with `coverage --matrix`.
+Snapshot `7bd600086b66a24e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 52 have a required successful reply, 106 lack a raw example and 3 were removed.
@@ -14,7 +14,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 93 | 0 | 671 | 537 | 268 | 2 |
-| standalone | 214 | 4 | 1195 | 414 | 265 | 0 |
+| standalone | 241 | 6 | 1344 | 456 | 302 | 0 |
 
 ### Source questions
 
@@ -27,10 +27,10 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 
 | Rule | configured | replica | standalone |
 |---|---|---|---|
-| `wire.body` | 30 | 671 | 1195 |
-| `wire.bson` | 3 | 223 | 586 |
+| `wire.body` | 30 | 671 | 1344 |
+| `wire.bson` | 3 | 223 | 660 |
 | `wire.checksum` | 0 | 0 | 1 |
-| `wire.frame` | 30 | 671 | 1195 |
+| `wire.frame` | 30 | 671 | 1344 |
 | `wire.optional` | 0 | 0 | 1 |
 | `wire.sequence` | 0 | 13 | 41 |
 | `wire.silence` | 0 | 0 | 8 |
@@ -47,19 +47,19 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|
 | `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `cloneCollectionAsCapped` | partial | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 11 | 9 | 19 | 1 | 11 | — |
+| `collMod` | partial | 0 | 11 | 9 | 19 | 1 | 12 | — |
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 15 | 19 | 33 | 1 | 3 | 9/22 |
-| `createIndexes` | partial | 0 | 5 | 26 | 28 | 2 | 3 | 6/24 |
+| `create` | partial | 0 | 15 | 26 | 40 | 1 | 3 | 10/22 |
+| `createIndexes` | partial | 0 | 5 | 35 | 36 | 3 | 5 | 7/24 |
 | `currentOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `drop` | partial | 0 | 8 | 2 | 10 | 0 | 0 | 1/2 |
 | `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `dropDatabase` | partial | 0 | 2 | 1 | 3 | 0 | 0 | 1/2 |
 | `dropIndexes` | partial | 0 | 4 | 6 | 10 | 0 | 0 | 2/3 |
 | `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 0 | 2 | 2 | 0 | 0 | 1/3 |
+| `fsync` | partial | 0 | 0 | 4 | 4 | 0 | 0 | 1/3 |
 | `fsyncUnlock` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -67,9 +67,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `getParameter` | partial | 20 | 0 | 37 | 56 | 1 | 0 | 2/2 |
 | `killCursors` | partial | 0 | 29 | 4 | 33 | 0 | 18 | 1/2 |
 | `killOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `listCollections` | partial | 0 | 18 | 7 | 25 | 0 | 0 | 2/4 |
+| `listCollections` | partial | 0 | 18 | 18 | 36 | 0 | 0 | 2/4 |
 | `listDatabases` | partial | 0 | 1 | 2 | 3 | 0 | 0 | 2/4 |
-| `listIndexes` | partial | 0 | 2 | 18 | 20 | 0 | 0 | 0/2 |
+| `listIndexes` | partial | 0 | 2 | 28 | 30 | 0 | 0 | 0/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -89,9 +89,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 45 | 28 | 68 | 5 | 45 | 8/12 |
-| `count` | partial | 0 | 1 | 3 | 3 | 1 | 0 | 4/8 |
-| `distinct` | partial | 0 | 9 | 5 | 13 | 1 | 0 | 3/7 |
+| `aggregate` | partial | 0 | 45 | 44 | 80 | 9 | 49 | 11/12 |
+| `count` | partial | 0 | 1 | 6 | 6 | 1 | 0 | 5/8 |
+| `distinct` | partial | 0 | 9 | 8 | 16 | 1 | 0 | 4/7 |
 | `mapReduce` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
 ### Atlas Search
@@ -146,7 +146,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 122 | 35 | 148 | 9 | 114 | 4/4 |
+| `getMore` | partial | 0 | 122 | 36 | 149 | 9 | 114 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -161,12 +161,12 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 1 | 9 | 10 | 0 | 16 | 12/21 |
-| `delete` | partial | 0 | 21 | 56 | 75 | 0 | 28 | 4/10 |
-| `find` | partial | 3 | 113 | 417 | 524 | 9 | 120 | 20/22 |
-| `findAndModify` | partial | 0 | 9 | 17 | 23 | 3 | 8 | 13/15 |
-| `insert` | partial | 1 | 112 | 194 | 299 | 4 | 100 | 4/6 |
-| `update` | partial | 0 | 30 | 140 | 167 | 1 | 45 | 11/16 |
+| `bulkWrite` | partial | 0 | 1 | 18 | 19 | 0 | 24 | 20/21 |
+| `delete` | partial | 0 | 21 | 58 | 77 | 0 | 29 | 5/10 |
+| `find` | partial | 3 | 113 | 463 | 570 | 9 | 131 | 21/22 |
+| `findAndModify` | partial | 0 | 9 | 18 | 24 | 3 | 9 | 14/15 |
+| `insert` | partial | 1 | 112 | 222 | 327 | 4 | 108 | 4/6 |
+| `update` | partial | 0 | 30 | 141 | 168 | 1 | 46 | 12/16 |
 
 ### Replication Commands
 
@@ -278,7 +278,7 @@ A citation can support a related rule. It does not establish complete operator s
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 38 | 170 |
+| aggregation | 39 | 169 |
 | projection | 0 | 3 |
 | query | 20 | 18 |
 | update | 21 | 1 |
@@ -296,7 +296,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 4 | 41 |
+| `mongoc-client.h` | 6 | 39 |
 | `mongoc-collection.h` | 14 | 29 |
 | `mongoc-cursor.h` | 12 | 8 |
 | `mongoc-database.h` | 2 | 24 |

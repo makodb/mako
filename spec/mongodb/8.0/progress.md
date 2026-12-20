@@ -465,6 +465,26 @@ witness. The review retained the original cells and evidence locations.
 All 155 offline checks passed and source extraction was reproducible.
 This classification does not cover fields outside recognized tables.
 
+### Full checkpoint at `7bd600086b66a24e`
+
+The [matrix](coverage.md) recorded 465 mandatory rules, 52 partial
+commands, 51 partial C entry points and 154 witnessed option paths.
+Eighty of 271 operator pages had a cited rule. The offline gate passed
+202 tests and reproduced the inventory from 660 pinned documents and
+libmongoc 2.6.1.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 329/329 | 2,980/2,980 | 16.5 s | source review |
+| Mako durable | 336/336 | 3,038/3,038 | 17.9 s | source review |
+| MongoDB 8.0.38 source check | 335/336 | 3,037/3,038 | 44.4 s | failed `capped.exempt` |
+
+Durations exclude compilation, downloads and offline checks. Memory
+omits seven recovery histories. The three separate source questions
+`api.required`, `diagnostic.host_scope` and `metadata.sparse` remain
+open. The mandatory capped collection exemption is preserved. These
+results leave the release gate open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
