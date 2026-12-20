@@ -1,4 +1,9 @@
 {"suite": "find", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-let", "testIndex": 1, "status": "other-version"}
+{"suite": "find-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "find-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "find-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
 {"suite": "updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
 {"suite": "updateOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}

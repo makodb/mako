@@ -158,6 +158,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cli
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tail
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reads
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable

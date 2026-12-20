@@ -15,7 +15,8 @@ from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
-SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse", "aggregate-let",
+SUITES = ("find", "find-let", "find-allowdiskuse", "updateOne-sort", "replaceOne-sort",
+          "aggregate", "aggregate-allowdiskuse", "aggregate-let",
           "updateOne-let", "updateMany-let", *(name + "-comment" for name in COMMENT))
 BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline")
 ATOMIC = tuple(f"findOneAnd{method}-{option}" for method in ("Update", "Replace", "Delete")
@@ -81,7 +82,14 @@ def implies(published, modeled, path):
 
 
 def audit(data, test, name):
-    initial, *other = data["initialData"]
+    if name.startswith("find-allowdiskuse[") and "initialData" not in data:
+        # Command monitoring only. There is no assertion about result rows.
+        [entity] = [e["collection"] for e in data["createEntities"] if "collection" in e]
+        initial, other = {**entity, "documents": []}, []
+        if "expectResult" in test["operations"][0] or "outcome" in test:
+            raise ValueError("data-dependent example requires initial data")
+    else:
+        initial, *other = data["initialData"]
     if other and (not name.startswith("aggregate-let[") or any(e["documents"] for e in other)):
         raise ValueError("unexpected multi-collection setup")
     [operation] = test["operations"]
@@ -298,7 +306,7 @@ def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
     for suite in (*SUITES, *ATOMIC):
         data = json.loads((folder / (suite + ".json")).read_text())
-        if data.get("runOnRequirements") and (suite not in ATOMIC or not applicable(data)):
+        if data.get("runOnRequirements") and (suite not in (*ATOMIC, "find-allowdiskuse") or not applicable(data)):
             raise ValueError(f"unexpected global guard in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}

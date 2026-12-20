@@ -113,6 +113,15 @@ durable and independent 8.0.38 runs each passed six tail histories
 with 118 steps, including three C cursor lifecycles. The contract
 has 406 mandatory rules, 45 partial C calls and 128 witnessed option paths.
 
+The first `reads` contract adds five histories with 37 observations for
+index bounds, key-only scans, opaque record identities, command variables,
+disk-use flags and an unbounded timeout. The offline audit checks four
+additional published C examples. One older-version example is excluded.
+Both Mako profiles initially stopped three histories at the first bounded
+find (20/37 observations passed in each). The independent MongoDB 8.0.38
+source check passed all 37. The rules require the range independently of
+the server's choice of physical execution plan.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

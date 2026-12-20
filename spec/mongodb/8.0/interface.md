@@ -531,6 +531,26 @@ or consults the separate source-review result.
 
 ## Reading a standalone collection
 
+The [read histories](mongo80/find_cases.py) place explicit bounds on a
+dense ascending integer index. A key `k` is in the scan when each supplied
+bound holds, `min ≤ k` and `k < max`. Intersect with the filter before
+sort and projection. Require the indicated index to exist. When the
+secondary key is bounded with no hint or primary-key equality, require a
+command error. Check [returnKey](https://www.mongodb.com/docs/v8.0/reference/method/cursor.returnKey/)
+on a forced index and a forced collection scan. In the latter case keep
+one empty document for each match. For a fixed collection, bind a fresh
+opaque int64 for each [record identity](https://www.mongodb.com/docs/v8.0/reference/method/cursor.showRecordId/)
+and reuse it by document identity on subsequent reads. Do not constrain
+the allocation order, storage format or values after writes.
+
+Bind integer `let` constants once per find. Evaluate `$expr` in that
+scope before splitting the resulting rows into batches. Small sorts
+exercise either disk-use setting and an unbounded timeout. Published C
+examples separately constrain explicit and omitted `allowDiskUse` in the
+started event. The command-only examples make no assertion about rows.
+Compound and descending bounds, multikey indexes, spilling, deadlines and
+parallel writes are outside these histories.
+
 For a quiescent, unsharded collection the [available read level](https://www.mongodb.com/docs/v8.0/reference/read-concern-available/)
 has the same effect as local. Use the current abstract data for find,
 aggregate, count and distinct. A continuation uses the existing suffix.

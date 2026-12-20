@@ -23,7 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
-from mongo80 import settings, statistics, tail, tail_client, usage
+from mongo80 import find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -296,7 +296,8 @@ def _suites():
     diagnostic.extend(meta)
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     resets = [*settings.recovery(), configured.startup(True)]
-    plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
+    find_wire = list(find_cases.histories())
+    plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     storage = [*storage_histories(), *resets, capped_reopen]
     validate(plans + storage, rules)
     ledger.options(plans + storage)
@@ -324,6 +325,8 @@ def _suites():
     clients.extend(diag_clients)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
+    find_clients = list(stable_client.ordinary(find_cases.clients()))
+    clients.extend(find_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -338,6 +341,7 @@ def _suites():
             "metadata": meta + meta_clients,
             "capped": capped_wire + tail_clients + [capped_reopen],
             "tail": tail_wire + tail_clients,
+            "reads": find_wire + find_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

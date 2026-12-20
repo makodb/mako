@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .histories import seed
 from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, require
-from . import aggregation, query, writes
+from . import aggregation, catalog, query, reads, writes
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ class Client:
         self.collection = "c_" + name
         self.calls = []
         self.data = {}
+        self.catalog = catalog.Catalog()
 
     def finish(self):
         return ClientHistory("driver-" + self.name, tuple(self.calls))
@@ -120,17 +121,22 @@ class Client:
             rows = [row for row in self.data.values() if match(row)]
             result = Bag(rows)
         else:
-            rows = query.select(list(self.data.values()), {"filter": selector, **opts}, set())
+            rows = reads.select(list(self.data.values()), {"find": self.collection, "filter": selector, **opts},
+                                set(), self.catalog.indexes)
+            require(rows is not None, "successful driver selection")
             result = rows
         cmds = [{"find": self.collection, "filter": selector, **opts}]
         rules = ("client.find",)
+        if set(opts).intersection(("allowDiskUse", "let", "min", "max", "hint", "returnKey")):
+            rules += ("client.find_options",)
         if size := opts.get("batchSize"):
             cmds[0]["batchSize"] = Number(size, True)
             for _ in range(size, len(rows), size):
                 cmds.append({"getMore": Kind.LIVE_CURSOR, "collection": self.collection,
                              "batchSize": Long(size)})
             rules += ("client.more",)
-        self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, rows=result)
+        absent = () if "allowDiskUse" in opts else ("allowDiskUse",)
+        self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, absent=absent, rows=result)
 
     def aggregate(self, stages, *, wrapped=False, **opts):
         aggregation.options(opts)
@@ -192,7 +198,7 @@ def example_call(c, name, args):
     elif name == "countDocuments":
         c.count(selector)
     elif name == "find":
-        opts = {"batchSize": args["batchSize"]} if "batchSize" in args else {}
+        opts = {key: args[key] for key in ("batchSize", "allowDiskUse", "let") if key in args}
         c.find(selector, **opts)
     else:
         raise ValueError(f"unmodeled example method {name}")
@@ -204,7 +210,7 @@ def example_call(c, name, args):
         events = []
         for started in expected["events"]:
             payload = {**started["command"].fields, "comment": args["comment"]}
-            events.append({**started, "command": Contains(payload)})
+            events.append({**started, "command": Contains(payload, started["command"].absent)})
         expected["events"] = events
         rules = (*step.rules, "client.comment")
         if len(events) > 1:

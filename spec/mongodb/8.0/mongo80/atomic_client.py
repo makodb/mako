@@ -1,6 +1,5 @@
 """Public libmongoc find-and-modify options, return images and server errors."""
 
-from .catalog import Catalog
 from .client import Client
 from .query import fields
 from .terms import Contains, Kind, require
@@ -8,10 +7,6 @@ from .writes import find_and_modify
 
 
 class AtomicClient(Client):
-    def __init__(self, name):
-        super().__init__(name)
-        self.catalog = Catalog()
-
     def setup(self, command):
         require(next(iter(command)) in ("createIndexes", "collMod"), "catalog setup only")
         self.catalog.exists |= bool(self.data)

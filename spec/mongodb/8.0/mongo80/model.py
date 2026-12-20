@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, query, writes
+from . import aggregation, catalog, query, reads, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
 from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
@@ -12,6 +12,7 @@ from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, 
 @dataclass
 class State:
     data: dict = field(default_factory=dict)
+    record_ids: dict = field(default_factory=dict)
     live: dict = field(default_factory=dict)
     closed: set = field(default_factory=set)
     handles: int = 0
@@ -53,6 +54,7 @@ class Model:
         elif flags:
             rules.add("wire.checksum" if flags == 1 else "wire.optional")
         state = deepcopy(self.state)
+        require(not state.record_ids or command == "find", "record identities require a quiescent collection")
         source = deepcopy(request)
         if reopen_before:
             require(command == "find" and state.durable and not state.live,
@@ -168,10 +170,10 @@ class Model:
             return result, None
         rows = list(state.data.values())
         if command == "find":
-            fields(request, ["find"], ["filter", "sort", "skip", "limit", "projection",
-                                       "batchSize", "singleBatch"])
+            values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids)
+            if values is None:
+                return fail(), None
             rules.add("find.read")
-            values = query.select(rows, request, rules)
             single = request.get("singleBatch", False)
             require(type(single) is bool, "singleBatch requires a boolean")
             if single:
@@ -179,6 +181,8 @@ class Model:
             if "batchSize" in request:
                 rules.add("find.batch")
             size = nat(request.get("batchSize", 101))
+            require(not state.record_ids or (len(values) < size and not state.live),
+                    "record identity requires closed batches")
             return self._batch(state, values, size, single, "firstBatch", rules)
         if command == "aggregate":
             required = ("aggregate", "pipeline", "cursor")
