@@ -48,6 +48,15 @@ pub(crate) fn validate_size_depth(document: &Document) -> Result<usize> {
 }
 
 pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Result<Prepared> {
+    prepare_with(document, clock, bypass, crate::object_id::on_member)
+}
+
+pub(crate) fn prepare_with(
+    document: &Document,
+    clock: &Clock,
+    bypass: bool,
+    generate: fn() -> ObjectId,
+) -> Result<Prepared> {
     let bytes = validate_size_depth(document)?;
     if let Some(id) = document.get("_id") {
         validate_id(id)?;
@@ -55,7 +64,7 @@ pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Resul
     let id = document
         .get("_id")
         .cloned()
-        .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
+        .unwrap_or_else(|| Bson::ObjectId(generate()));
     let generated_id = !document.contains_key("_id");
     let bytes = bytes + if generated_id { 17 } else { 0 };
     let mut document_with_id = doc! { "_id": id };

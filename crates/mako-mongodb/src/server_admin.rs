@@ -30,6 +30,8 @@ const fn command(name: &'static str, help: &'static str, admin: bool) -> Command
 pub(crate) const COMMANDS:&[Command]=&[
     command("shutdown","Shuts down the database. Must be run against the admin database and either (1) run from localhost or (2) run while authenticated with the shutdown privilege. If the node is the primary of a replica set, waits up to 'timeoutSecs' for an electable node to be caught up before stepping down. If 'force' is false and no electable node was able to catch up, does not shut down. If the node is in state SECONDARY after the attempted stepdown, any remaining time in 'timeout' is used for quiesce mode, where the database continues to allow operations to run, but directs clients to route new operations to other replica set members.",true),
     command("dropConnections","Drop egress connections to specified host and port",true),
+    command("connPoolSync","internal",false),
+    command("features","no help defined",false),
     command("connPoolStats","stats about connections between servers in a replica set or sharded cluster.",false),
     command("rotateCertificates","Rotate certificates for new SSL connections",true),
     command("logRotate","no help defined",true),
@@ -61,7 +63,10 @@ impl Command {
             let req = Request::legacy(command, raw, name, sequences)?;
             return crate::profiler::execute(command, &req, self.help, backend);
         }
-        let legacy = matches!(name, "connPoolStats" | "getLog" | "serverStatus" | "top");
+        let legacy = matches!(
+            name,
+            "connPoolStats" | "connPoolSync" | "getLog" | "serverStatus" | "top"
+        );
         let req = if legacy {
             Request::legacy(command, raw, name, sequences)?
         } else {
@@ -69,12 +74,28 @@ impl Command {
         };
         let target = req.fields.0[0].value.as_ref();
         let mut hosts = false;
+        let mut reset_oid = false;
         let mut message = None;
         let mut seen = HashSet::new();
         for field in &req.fields.0[1..] {
             let value = field.value.as_ref();
             match (name, field.name.as_str()) {
-                ("connPoolStats" | "getLog" | "serverStatus" | "top", _) => continue,
+                ("connPoolStats" | "connPoolSync" | "getLog" | "serverStatus" | "top", _) => {
+                    continue
+                }
+                ("features", Some("oidReset")) => {
+                    if field.is_null() {
+                        continue;
+                    }
+                    if value.as_bool().is_none() && crate::compare::rank(value) != 10 {
+                        return Err(wrong_types(
+                            "features.oidReset",
+                            value,
+                            "bool, double, long, decimal, int",
+                        ));
+                    }
+                    reset_oid = crate::operation_command::truthy(value)?;
+                }
                 ("shutdown", Some("force")) => {
                     if field.is_null() {
                         continue;
@@ -117,7 +138,7 @@ impl Command {
         }
         match name {
             "dropConnections" if !hosts => return Err(missing("dropConnections.hostAndPort")),
-            "connPoolStats" | "getLog" | "serverStatus" | "top" => {
+            "connPoolStats" | "connPoolSync" | "getLog" | "serverStatus" | "top" => {
                 if let Some(ns) = target.as_string_bytes() {
                     crate::deployment_command::legacy_name(ns)?;
                 }
@@ -135,6 +156,10 @@ impl Command {
             return Ok(doc! {"help":format!("help for: {name} {}",self.help),"ok":1.0});
         }
         operation::set_deadline(req.options(self.admin)?);
+        if name == "features" {
+            crate::session_cache::check_interrupt()?;
+            return Ok(crate::object_id::features(reset_oid));
+        }
         let registry = operation::registry()?;
         match name {
             "shutdown" => {
@@ -147,9 +172,9 @@ impl Command {
             "hostInfo" => return Ok(host::info(registry.host())),
             "serverStatus" => return status::describe(&registry, &req, backend),
             "top" => return Ok(registry.metrics.top()),
-            // There are no outgoing replica or shard connections on this
-            // server. Never disconnect inbound clients or resolve a target.
-            "dropConnections" => (),
+            // The embedded router has no pool of outgoing MongoDB
+            // connections. Raft and one-shot output sockets are separate.
+            "dropConnections" | "connPoolSync" => (),
             // getLog parses its typed argument only after legacy admission.
             "getLog" => {
                 for field in &req.fields.0[1..] {

@@ -5083,6 +5083,33 @@ namespace-only response permitted by nonblocking time-series statistics.
 The retry reused completed groups and verified the original binary.
 The later statistics test adjustment bounds the wait for idle metrics.
 
+## Server-generated identifiers and search index discovery
+
+At this checkpoint the direct listener advertised 133 of 287 command
+names and the router 148 of 169. `features` reports the process bytes of
+[ObjectIds](https://www.mongodb.com/docs/v8.0/reference/bson-types/#objectid).
+The reset option requires the cluster action `oidReset`. Routed inserts
+and bulk inserts use the router prefix. Upserts and terminal
+aggregation writes use the member prefix. `connPoolSync` checks the
+cluster action on the empty MongoDB egress pool. Distributed pool
+synchronization, internal identifiers and concurrent resets need more
+coverage.
+
+`listSearchIndexes` joins the other three index management commands.
+The Community profile validates the command and returns the search
+configuration error. An external search service and successful
+[search index listings](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSearchIndexes/)
+remain open. Captured traces include 985 search management cases and
+486 server status and command cases with OP_MSG sequences. Both
+storage backends passed replay. Build `1b8ab50c` passed 12,359
+comparisons in 19 live suites, 32 scripting checks, 1,167 single-member
+comparisons and 3,734 router comparisons including 1,680 authorization
+checks.
+
+The unsharding release with digest prefix `855ec9964302575a` passed
+2,296,271 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 16:20 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -1,12 +1,13 @@
 """Static validation replies plus measured changes in local server statistics."""
-from bson import BSON, Int64
+from bson import BSON, Decimal128, Int64
 
 from aggregation_replay import capture_commands, capture_wire, compare_pipeline
 from replica_commands_cases import envelopes, standalone, STRICT
 from transaction_generic_cases import rawdoc
 from transaction_generic_wire_cases import frame
+import server_features
 
-NAMES = ["hostInfo", "top", "serverStatus"]
+NAMES = ["hostInfo", "top", "serverStatus", "features", "connPoolSync"]
 DB = "server_status_tests"
 BASE = ["host", "version", "process", "service", "pid", "uptime",
         "uptimeMillis", "uptimeEstimate", "localTime"]
@@ -15,6 +16,9 @@ TOP = ["total", "readLock", "writeLock", "queries", "getmore", "insert", "update
 
 def operations():
     yield from envelopes(NAMES)
+    for i, value in enumerate([None, "yes", True, False, 0, 1, -1, Int64(3), 0.5, Decimal128("0"), {}, []]):
+        for help_requested in [True, False]:
+            yield f"reset-{i}-{help_requested}", [], {"features": 1, "oidReset": value, "help": help_requested}
     for name in NAMES:
         for i, value in enumerate([".bad", "a\0b", 0, "x", True, {}, []]):
             for j, opts in enumerate([{}, {"help": True}, {"unknown": 1}, {"maxTimeMS": -1}]):
@@ -32,6 +36,9 @@ def operations():
 
 
 def wire():
+    for i, pair in enumerate([(True, False), (0, 1), (None, True), (True, None)]):
+        command = rawdoc([("features", 1), ("oidReset", pair[0]), ("oidReset", pair[1]), ("$db", "admin")])
+        yield f"raw-oidReset-{i}", frame(command.raw, 0)
     for name in NAMES:
         for i, extra in enumerate([
             [(name, 0)], [("help", True), ("help", False)], [("comment", 1), ("comment", True)],
@@ -54,7 +61,7 @@ def capture(address, client):
     # Counters, host details, PIDs and timestamps belong to live assertions.
     def static(row):
         reply = row["expected"].get("body", row["expected"])
-        return "help" in reply or reply["ok"] == 0.0
+        return "help" in reply or reply["ok"] == 0.0 or list(reply) == ["ok"]
     return [row for row in rows if static(row)]
 
 
@@ -200,9 +207,9 @@ def server_status_cases(addresses, client):
     for i, address in enumerate(addresses):
         with client(address, compressors="zlib") as conn:
             try:
-                results.append((diagnostics(conn, bool(i)), workload(conn)))
+                results.append((diagnostics(conn, bool(i)), workload(conn), server_features.check(conn)))
                 oplog_counters(conn)
             finally:
                 conn.drop_database(DB)
     assert results[0] == results[1], results
-    return count + 6
+    return count + 6 + len(results[0][2])

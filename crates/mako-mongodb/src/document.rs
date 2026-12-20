@@ -1026,13 +1026,6 @@ impl Context {
             return crate::query_controls::execute(command, raw, has_document_sequences, name)
                 .unwrap_or_else(|error| error.response());
         }
-        if matches!(
-            name,
-            "createSearchIndexes" | "dropSearchIndex" | "updateSearchIndex"
-        ) {
-            return crate::search_index::execute(command, raw, has_document_sequences, name)
-                .unwrap_or_else(|error| error.response());
-        }
         if let Some((_, help)) = crate::storage::backup::COMMANDS
             .iter()
             .find(|(n, _)| *n == name)

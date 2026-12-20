@@ -1,15 +1,17 @@
 """Search index command envelopes when no Atlas Search service is configured."""
-from bson import Binary, Int64
+from bson import BSON, Binary, Int64
 from pymongo.errors import OperationFailure
 from pymongo.operations import SearchIndexModel
 
-from aggregation_replay import capture_commands, compare_pipeline
+from aggregation_replay import capture_commands, capture_wire, compare_pipeline
 from query_controls_cases import envelope
+from transaction_generic_wire_cases import frame
 
 DB = "search_admin_probe"
 CREATE = "createSearchIndexes"
 UPDATE = "updateSearchIndex"
 DROP = "dropSearchIndex"
+LIST = "listSearchIndexes"
 DEF = {"mappings": {"dynamic": True}}
 INDEX = {"name": "by_body", "definition": DEF}
 TYPES = [None, True, False, 1, 1.5, Int64(1), {}, [], [1], "x", "", Binary(b"x"), Binary(bytes(16), 4)]
@@ -17,7 +19,8 @@ TYPES = [None, True, False, 1, 1.5, Int64(1), {}, [], [1], "x", "", Binary(b"x")
 
 def cases():
     setup = [{"dropDatabase": 1}, {"create": "c"}, {"create": "v", "viewOn": "c", "pipeline": []}]
-    for request in [{CREATE: "c", "indexes": [INDEX]}, {UPDATE: "c", **INDEX}, {DROP: "c", "name": "by_body"}]:
+    for request in [{CREATE: "c", "indexes": [INDEX]}, {UPDATE: "c", **INDEX},
+                    {DROP: "c", "name": "by_body"}, {LIST: "c"}]:
         name = next(iter(request))
         for i, extra in enumerate(envelope()):
             yield f"{name}-envelope-{i}", setup, {**request, **extra}
@@ -28,6 +31,9 @@ def cases():
         for key in ["id", "name", "definition", "indexes", "type", "collectionUUID"]:
             for i, value in enumerate(TYPES):
                 yield f"{name}-{key}-{i}", [], {**request, key: value}
+    for i, more in enumerate([{"id": "x", "name": "by_body"}, {"cursor": {}}, {"cursor": {"batchSize": 1}},
+                              {"pipeline": []}, {"viewName": "v"}, {"name": "by_body", "help": True}]):
+        yield f"list-extra-{i}", [], {LIST: "c", **more}
     for i, model in enumerate([
         *TYPES, INDEX, {"definition": DEF}, {"name": "foo"}, {"type": "search"}, {"type": "vectorSearch"},
         {"definition": {}, "type": "bad"}, {**INDEX, "unknown": 1},
@@ -40,8 +46,17 @@ def cases():
         yield f"models-{i}", [], {CREATE: "c", "indexes": models}
 
 
+def wire():
+    for name in [LIST, CREATE, UPDATE, DROP]:
+        for i, extra in enumerate([{}, {"help": True}, {"maxTimeMS": -1}, {"indexes": [INDEX]},
+                                   {"name": "a"}, {"definition": {}}, {"unknown": 1}]):
+            request = BSON.encode({name: "c", **extra, "$db": DB})
+            for identifier in ["name", "indexes", "definition", "extra"]:
+                yield f"wire-{name}-{i}-{identifier}", frame(request, i % 2, sequence=(identifier, [INDEX]))
+
+
 def capture(address, client):
-    return capture_commands(address, client, DB, cases())
+    return capture_commands(address, client, DB, cases()) + capture_wire(address, wire())
 
 
 def search_indexes_cases(addresses, client):
@@ -55,6 +70,7 @@ def search_indexes_cases(addresses, client):
                 lambda: c.create_search_index(SearchIndexModel(**INDEX)),
                 lambda: c.update_search_index("by_body", DEF),
                 lambda: c.drop_search_index("by_body"),
+                lambda: list(c.list_search_indexes("by_body")),
             ]:
                 try:
                     operation()
@@ -63,4 +79,4 @@ def search_indexes_cases(addresses, client):
                     assert error.code == 31082, error.details
                 assert list(c.list_indexes()) == before
                 assert list(c.find({})) == [{"_id": 1, "body": "retained"}]
-    return checks + 9
+    return checks + 12

@@ -4,6 +4,7 @@ import secrets
 from command_discovery import parameter_names
 from parameter_cases import NAMES
 from retry_writes import send
+import server_features
 
 
 def parameters(conn, direct, address):
@@ -77,4 +78,4 @@ def help_replies(conn, direct, address):
 
 
 def run(conn, direct, address):
-    return parameters(conn, direct, address) + help_replies(conn, direct, address)
+    return parameters(conn, direct, address) + help_replies(conn, direct, address) + server_features.check(conn, direct)

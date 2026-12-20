@@ -9,6 +9,7 @@ from integration import client
 from javascript_cases import call, project
 from js_accumulator_cases import group, spec as accumulator
 from map_reduce_cases import mr
+import server_features
 
 
 def check(rows, db, disabled):
@@ -62,10 +63,12 @@ def observe(binary, reference, log):
                 root[DB].c.insert_one({"_id": 1, "n": 3})
                 grant(root, "reader", ["read"])
             with login(addr, "reader", DB) as reader:
+                server_features.machine(reader, scripting=False)
                 check(rows, reader[DB], True)
         with endpoint(binary, data, log, reference) as (addr, second):
             assert second == digest
             with login(addr, "reader", DB) as reader:
+                server_features.machine(reader)
                 check(rows, reader[DB], False)
     return rows, digest
 

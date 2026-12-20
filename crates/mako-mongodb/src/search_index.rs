@@ -9,14 +9,24 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
-pub(crate) fn help(name: &str) -> &'static str {
-    match name {
-        "createSearchIndexes" => "Command to create a search index. Only supported with Atlas.",
-        "dropSearchIndex" => "Command to drop a search index. Only supported with Atlas.",
-        "updateSearchIndex" => "Command to update a search index. Only supported with Atlas.",
-        _ => unreachable!(),
-    }
-}
+pub(crate) const COMMANDS: &[(&str, &str)] = &[
+    (
+        "createSearchIndexes",
+        "Command to create a search index. Only supported with Atlas.",
+    ),
+    (
+        "dropSearchIndex",
+        "Command to drop a search index. Only supported with Atlas.",
+    ),
+    (
+        "listSearchIndexes",
+        "Command to list search indexes. Only supported with Atlas.",
+    ),
+    (
+        "updateSearchIndex",
+        "Command to update a search index. Only supported with Atlas.",
+    ),
+];
 
 fn check_type(path: &str, value: &Bson, kind: &str) -> Result<bool> {
     if matches!(value, Bson::Null | Bson::Undefined) {
@@ -104,14 +114,16 @@ fn options(fields: &Fields<'_>, name: &str) -> Result<()> {
 pub(crate) fn execute(
     command: &Document,
     raw: Option<&[u8]>,
-    sequences: bool,
     name: &str,
+    help: &str,
 ) -> Result<Document> {
-    let request = Request::parse(command, raw, name, sequences)?;
+    // The IDL parser consumes only the command body. The wire decoder
+    // has already rejected collisions with document sequence names.
+    let request = Request::parse(command, raw, name, false)?;
     options(&request.fields, name)?;
     request.collection()?;
     if request.help_requested()? {
-        return Ok(doc! {"help":format!("help for: {name} {}",help(name)),"ok":1.0});
+        return Ok(doc! {"help":format!("help for: {name} {help}"),"ok":1.0});
     }
     crate::operation::set_deadline(request.options(false)?);
     Err(crate::deployment_stage::search_disabled(true))

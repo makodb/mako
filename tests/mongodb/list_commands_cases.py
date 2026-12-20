@@ -16,7 +16,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
     'listCollections', 'listCommands', 'listDatabases', 'fsync', 'fsyncUnlock', 'lockInfo',
-    'connPoolStats', 'dropConnections', 'getLog', 'logRotate', 'rotateCertificates', 'shutdown',
+    'connPoolStats', 'connPoolSync', 'features', 'dropConnections', 'getLog', 'logRotate', 'rotateCertificates', 'shutdown',
     'serverStatus', 'top', 'hostInfo',
     'mapReduce',
     'applyOps',
@@ -30,7 +30,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
     'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection', 'autoCompact', 'compact',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
-    'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'setIndexCommitQuorum',
+    'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'listSearchIndexes', 'setIndexCommitQuorum',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])
 
 

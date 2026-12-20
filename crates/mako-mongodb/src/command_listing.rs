@@ -30,7 +30,6 @@ fn catalog() -> &'static Document {
         catalog.insert("count", doc! {"help": "count objects in collection", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("create", doc! {"help": "explicitly creates a collection or view\n{\n  create: <string: collection or view name> [,\n  capped: <bool: capped collection>,\n  autoIndexId: <bool: automatic creation of _id index>,\n  idIndex: <document: _id index specification>,\n  size: <int: size in bytes of the capped collection>,\n  max: <int: max number of documents in the capped collection>,\n  storageEngine: <document: storage engine configuration>,\n  validator: <document: validation rules>,\n  validationLevel: <string: validation level>,\n  validationAction: <string: validation action>,\n  indexOptionDefaults: <document: default configuration for indexes>,\n  viewOn: <string: name of source collection or view>,\n  pipeline: <array<object>: aggregation pipeline stage>,\n  collation: <document: default collation for the collection or view>,\n  changeStreamPreAndPostImages: <document: pre- and post-images options for change streams>,\n  writeConcern: <document: write concern expression for the operation>]\n}", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("createIndexes", doc! {"help": "no help defined", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
-        catalog.insert("createSearchIndexes", doc! {"help":crate::search_index::help("createSearchIndexes"),"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("currentOp", doc! {"help": "no help defined", "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("dataSize", doc! {"help": "Determine data size for a set of data in a certain range.\nExample: { dataSize:\"blog.posts\", keyPattern:{x:1}, min:{x:10}, max:{x:55} }\n{min} and {max} parameters are optional. They must either both be included or both omitted.\n{keyPattern} is an optional parameter indicating an index pattern that would be useful for iterating over the min/max bounds.\nIf keyPattern is omitted, it is inferred from the structure of min.\nNote: This command may take a while to run.", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("dbHash", doc! {"help": "no help defined", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
@@ -40,7 +39,6 @@ fn catalog() -> &'static Document {
         catalog.insert("drop", doc! {"help": "drop a collection\n{drop : <collectionName>}", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("dropDatabase", doc! {"help": "drop (delete) this database", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("dropIndexes", doc! {"help": "drop indexes for a collection", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
-        catalog.insert("dropSearchIndex", doc! {"help":crate::search_index::help("dropSearchIndex"),"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("endSessions", doc! {"help": "end a set of logical sessions", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("explain", doc! {"help": "explain database reads and writes", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("filemd5", doc! {"help": crate::filemd5::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
@@ -73,7 +71,6 @@ fn catalog() -> &'static Document {
         catalog.insert("setQuerySettings", doc! {"help":crate::query_controls::help("setQuerySettings"),"requiresAuth":true,"secondaryOk":false,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("startSession", doc! {"help": "start a logical session", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("update", doc! {"help": "update documents", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
-        catalog.insert("updateSearchIndex", doc! {"help":crate::search_index::help("updateSearchIndex"),"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("validate", doc! {"help": crate::validate::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("validateDBMetadata", doc! {"help": crate::storage::validate_metadata::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("whatsmyuri", doc! {"help": "{whatsmyuri:1}", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
@@ -96,6 +93,9 @@ fn catalog() -> &'static Document {
         }
         for name in crate::authorization::COMMANDS.iter().chain(crate::authorization::AUTH_COMMANDS){
             catalog.insert(*name,crate::authorization::descriptor(name));
+        }
+        for &(name,help) in crate::search_index::COMMANDS {
+            catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         }
         for entry in crate::server_admin::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());

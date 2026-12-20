@@ -39,6 +39,17 @@ def run(anonymous, address):
     ]
 
     def exercise(user, conn):
+        for query in [{"features": 1}, {"features": 1, "oidReset": False}, {"features": 1, "oidReset": True},
+                      {"connPoolSync": 1}, {"listSearchIndexes": "secure"}]:
+            try:
+                code = conn.shop.command(query, check=False).get("code")
+            except OperationFailure as exc:
+                code = exc.code
+            if user == "anonymous":
+                assert code == 13, (query, code)
+            if user == "manager":
+                assert code == (31082 if "listSearchIndexes" in query else None), (query, code)
+            checks.append((user, query, code))
         for query in commands:
             try:
                 reply = conn.admin.command(query, check=False)
@@ -97,6 +108,9 @@ def run(anonymous, address):
             custom("ns_" + action, (ns, action))
         custom("registerShard", ("cluster", "addShard"))
         custom("monitorNet", ("cluster", "netstat"))
+        custom("resetIdentifiers", ("cluster", "oidReset"))
+        custom("syncPool", ("cluster", "connPoolSync"))
+        custom("listSearch", (ns, "listSearchIndexes"))
         custom("checkCluster", ("cluster", "checkMetadataConsistency"))
         custom("checkDatabase", ("shop.", "checkMetadataConsistency"))
         custom("checkNamespace", (ns, "checkMetadataConsistency"))

@@ -3696,14 +3696,14 @@ fn cluster_parameters_reference_on_mako() {
 
 #[test]
 fn server_status_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), SERVER_STATUS, 287));
+    on_worker(|| replay(Store::in_memory().unwrap(), SERVER_STATUS, 486));
 }
 
 #[test]
 fn server_status_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
-        replay(Store::open(directory.path()).unwrap(), SERVER_STATUS, 287);
+        replay(Store::open(directory.path()).unwrap(), SERVER_STATUS, 486);
     });
 }
 
@@ -4024,14 +4024,14 @@ fn geo_predicates_reference_on_mako() {
 
 #[test]
 fn search_indexes_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), SEARCH_INDEXES, 670));
+    on_worker(|| replay(Store::in_memory().unwrap(), SEARCH_INDEXES, 985));
 }
 
 #[test]
 fn search_indexes_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
-        replay(Store::open(directory.path()).unwrap(), SEARCH_INDEXES, 670);
+        replay(Store::open(directory.path()).unwrap(), SEARCH_INDEXES, 985);
     });
 }
 

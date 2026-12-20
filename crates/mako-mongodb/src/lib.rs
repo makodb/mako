@@ -78,6 +78,7 @@ mod md5;
 mod merge_slots;
 mod n_accumulator;
 mod n_selection;
+mod object_id;
 mod object_merge;
 mod operation;
 mod operation_command;

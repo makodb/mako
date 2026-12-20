@@ -164,6 +164,13 @@ pub(crate) fn execute_with_raw(
         return crate::authorization::execute(command, raw, name, None)
             .unwrap_or_else(|error| error.response());
     }
+    if let Some((_, help)) = crate::search_index::COMMANDS
+        .iter()
+        .find(|(key, _)| *key == name)
+    {
+        return crate::search_index::execute(command, raw, name, help)
+            .unwrap_or_else(|error| error.response());
+    }
     if let Some(entry) = crate::server_admin::lookup(name) {
         return entry
             .execute(command, raw, has_document_sequences, None)

@@ -377,7 +377,7 @@ impl Merge {
 
     fn filter(&self, row: &mut Document) -> Result<Document> {
         if self.on.contains("_id") && !row.contains_key("_id") {
-            row.insert("_id", bson::oid::ObjectId::new());
+            row.insert("_id", crate::object_id::on_member());
         }
         let mut filter = Document::new();
         for field in &self.on {

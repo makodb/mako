@@ -30,6 +30,10 @@ struct Operation {
 
 pub(crate) struct Scope(Option<Operation>);
 
+pub(crate) fn enabled() -> bool {
+    CURRENT.with_borrow(|slot| slot.as_ref().is_none_or(|operation| operation.enabled))
+}
+
 impl Scope {
     pub(crate) fn enter(enabled: bool) -> Self {
         Self(CURRENT.replace(Some(Operation {

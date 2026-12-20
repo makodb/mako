@@ -129,8 +129,12 @@ impl Access {
             | "configureQueryAnalyzer"
             | "compactStructuredEncryptionData"
             | "cleanupStructuredEncryptionData" => has(name),
-            "createSearchIndexes" => has("createSearchIndexes"),
-            "updateSearchIndex" | "dropSearchIndex" => has(name),
+            "createSearchIndexes"
+            | "updateSearchIndex"
+            | "dropSearchIndex"
+            | "listSearchIndexes" => has(name),
+            "features" => !on(c, "oidReset") || self.cluster("oidReset"),
+            "connPoolSync" => self.cluster("connPoolSync"),
             "renameCollection" => self.rename(c),
             "cloneCollectionAsCapped" => c.get_str("toCollection").is_ok_and(|dest| {
                 has("find")

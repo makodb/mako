@@ -352,7 +352,7 @@ impl Store {
         document: &Document,
         bypass: bool,
     ) -> Result<crate::insert::Prepared> {
-        crate::insert::prepare(document, &self.clock, bypass)
+        crate::insert::prepare_with(document, &self.clock, bypass, crate::object_id::for_insert)
     }
 
     pub(crate) fn update_clock(&self) -> &crate::update_value::Clock {
@@ -1985,7 +1985,7 @@ impl DocumentTransaction<'_> {
         let id = document
             .get("_id")
             .cloned()
-            .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
+            .unwrap_or_else(|| Bson::ObjectId(crate::object_id::on_member()));
         validate_id(&id)?;
         let mut ordered = doc! { "_id": id.clone() };
         ordered.extend(document.clone());

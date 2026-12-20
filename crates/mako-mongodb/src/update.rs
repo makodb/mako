@@ -10,7 +10,7 @@ use crate::{
     update_value::{Bitwise, Clock, CurrentDate},
     MAX_BSON_BYTES,
 };
-use bson::{doc, oid::ObjectId, Bson, Document};
+use bson::{doc, Bson, Document};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -437,7 +437,7 @@ impl Update {
         };
         let id = output
             .remove("_id")
-            .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
+            .unwrap_or_else(|| Bson::ObjectId(crate::object_id::on_member()));
         validate_id(&id)?;
         let mut ordered = doc! { "_id": id };
         ordered.extend(output);

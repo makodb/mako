@@ -2144,6 +2144,23 @@
         "Covers standalone validation and topology errors. Query analysis, sampling configuration on replica sets and routers, authorization and duplicate-field validation remain open."
       ]
     },
+    "connPoolSync": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/server_status.hex",
+        "tests/mongodb/server_status_cases.py",
+        "tests/mongodb/server_features.py",
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/replica.py"
+      ],
+      "gaps": [
+        "The embedded router has no pooled outgoing MongoDB connections. The command checks the cluster privilege, parses legacy options and leaves clients connected. Synchronizing a real remote connection pool remains open."
+      ]
+    },
     "connectionStatus": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connectionstatus/",
@@ -4617,6 +4634,25 @@
         "Time-series find and aggregate tests check expanded commands, bucket and event filters, clustered interval scans, overlaps, compound metadata trials and extended dates. More projection, sort, count, distinct, write, index selection and nested pipeline shapes need comparison."
       ]
     },
+    "features": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/bson-types/#objectid",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/server_status.hex",
+        "tests/mongodb/server_status_cases.py",
+        "tests/mongodb/server_features.py",
+        "tests/mongodb/router_security.py",
+        "tests/mongodb/router_options.py",
+        "tests/mongodb/replica.py",
+        "crates/mako-mongodb/src/object_id.rs",
+        "tests/mongodb/scripting_settings_cases.py"
+      ],
+      "gaps": [
+        "Reads and rotates the process bytes used for generated ObjectIds, including separate router and member values, scripting policy and the oidReset privilege. Additional internal identifiers, concurrent resets during failover and unusual numeric encodings need coverage."
+      ]
+    },
     "filemd5": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/filemd5/",
@@ -7018,6 +7054,21 @@
         "crates/mako-mongodb/src/geo/index.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
         "tests/mongodb/timeseries_geo_indexes_cases.py"
+      ]
+    },
+    "listSearchIndexes": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSearchIndexes/",
+      "evidence": [
+        "crates/mako-mongodb/src/search_index.rs",
+        "crates/mako-mongodb/src/command.rs",
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/tests/fixtures/search_indexes.hex",
+        "tests/mongodb/search_indexes_cases.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Community command parsing, privilege checks and SearchNotEnabled have live coverage. An external search service, index result cursors and service-specific errors remain out of coverage."
       ]
     },
     "listShards": {
