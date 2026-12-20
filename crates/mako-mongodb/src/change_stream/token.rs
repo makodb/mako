@@ -208,3 +208,42 @@ impl Start {
         })
     }
 }
+
+// A fragment ordinal is a nonnegative KeyString integer after the event
+// identifier and immediately before the end marker.
+pub(super) fn fragment(token: &Document, index: u32) -> Result<Document> {
+    let mut token = token.clone();
+    let text = token
+        .get_str("_data")
+        .map_err(|_| malformed())?
+        .strip_suffix("04")
+        .ok_or_else(malformed)?;
+    let mut end = Vec::new();
+    key::integer(&mut end, i64::from(index));
+    end.push(4);
+    token.insert("_data", format!("{}{}", text, hex(&end)));
+    Ok(token)
+}
+
+pub(super) fn parent(token: &Document) -> Option<String> {
+    let text = token.get_str("_data").ok()?.strip_suffix("04")?;
+    for width in 0..=4 {
+        let offset = text.len().checked_sub(2 + width * 2)?;
+        let prefix = text.get(..offset)?;
+        if !prefix.ends_with("0000") {
+            continue;
+        }
+        let byte = u8::from_str_radix(text.get(offset..offset + 2)?, 16).ok()?;
+        if (width == 0 && byte == 0x29)
+            || (width > 0
+                && byte == 0x2a + width as u8
+                && !text[offset + 2..].starts_with("00")
+                && u32::from_str_radix(&text[offset + 2..], 16)
+                    .ok()?
+                    .is_multiple_of(2))
+        {
+            return Some(format!("{prefix}04"));
+        }
+    }
+    None
+}

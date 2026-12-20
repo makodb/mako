@@ -4288,6 +4288,30 @@ comparisons passed across 33 focused suites. Exact background scheduling,
 very large transactions, concurrent metadata transitions and multiple
 members remain open.
 
+## Oversized change events
+
+A final [split stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStreamSplitLargeEvent/)
+packs complete top-level fields in size order. Each fragment carries
+its own identity and fragment count. Resumption skips fragments already
+delivered. If one field does not fit, the stream returns an error. The
+comparison includes an event projected into three fragments, resume
+at each fragment, and a one-byte transition between one and two parts.
+
+The image build replayed 239,466 comparisons in 185 traces in 6 minutes
+1 second. The subsequent split build `568fc4d8` passed 859 single-member
+comparisons on both drivers and strict Clippy. Additional work includes
+changed pipelines on resume, unusual identifier types, large transaction
+entries, memory pressure, secondary reads and failover.
+
+Tree `23ccabda8d5dfcd36864645a73d7398f2078304c` passed formatting, strict
+Clippy and 964 native tests. The same snapshot produced binary SHA-256
+`1a9dbf62366e96f203ef051ac1586002365c05a7ec867634be5fe7bf19e1af2b`.
+It passed 393,523 comparisons in 350 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The same binary passed 859 single-member comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

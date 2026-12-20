@@ -2482,7 +2482,8 @@ impl Context {
                     .get_document("$changeStream")
                     .map_err(|_| Error::bad_value("Invalid $changeStream options"))?;
                 crate::deployment_stage::change_stream_options(options, context.api_strict())?;
-                let stages = crate::change_stream::stages(&values[1..])?;
+                let stages = crate::change_stream::stages(&values[1..], context.api_strict())?;
+                let split = stages.len() + 1 < values.len();
                 let pipeline = crate::aggregate::Pipeline::parse_external(stages, &context, false)?;
                 if explain.is_some() {
                     return Err(Error::unsupported(
@@ -2490,7 +2491,9 @@ impl Context {
                     ));
                 }
                 let stream = self.engine.store.read_transaction(&mut self.worker, |tx| {
-                    crate::change_stream::Stream::open(tx, database, collection, options, pipeline)
+                    crate::change_stream::Stream::open(
+                        tx, database, collection, options, pipeline, split,
+                    )
                 })?;
                 let mut cursor = Cursor {
                     diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),

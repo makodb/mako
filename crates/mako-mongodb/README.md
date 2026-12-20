@@ -121,8 +121,12 @@ exact post-image even if a later update or delete has already committed.
 The `whenAvailable` mode returns null when the corresponding image is
 absent. Images expire with the log entry or through the background TTL
 pass if `changeStreamOptions.preAndPostImages.expireAfterSeconds` is set.
-Large event splitting, some BSON token encodings, internal sources and
-failover still need work.
+To receive oversized changes, end the watch pipeline with
+`{"$changeStreamSplitLargeEvent": {}}`. The server packs top-level
+fields into fragments. Each fragment has its own resume token and
+`splitEvent` sequence information. Keep that stage when resuming from
+a fragment. A single oversized field still fails. Some BSON token
+encodings, internal sources and failover still need work.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

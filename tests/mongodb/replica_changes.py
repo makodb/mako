@@ -382,3 +382,73 @@ def images(conn):
             results.append((ordinal, row["preImage"]))
         results.extend(map(canonical, events))
         return results
+
+
+def split_events(conn):
+    db = conn.changes_split
+    coll = db.rows
+    split = {"$changeStreamSplitLargeEvent": {}}
+    grow = {"$addFields": {"b": "$fullDocument.buf", "a": "$fullDocument.buf",
+                           "extra": {"$literal": 123}}}
+    opts = {"max_await_time_ms": 80, "batch_size": 1}
+    result = []
+
+    def failure(pipeline, code, **options):
+        try:
+            db.command({"aggregate": coll.name, "pipeline": [{"$changeStream": options}, *pipeline],
+                        "cursor": {"batchSize": 1}})
+        except OperationFailure as exc:
+            assert exc.code == code, (code, exc)
+            result.append((exc.code, exc.details["codeName"], exc.details.get("errorLabels")))
+        else:
+            raise AssertionError(("missing error", code))
+
+    failure([split, split], 7182802)
+    failure([split, {"$match": {}}], 7182802)
+    failure([{"$changeStreamSplitLargeEvent": {"extra": 1}}], 7182800)
+    size = 9 * 1024 * 1024
+    with coll.watch([grow, split], **opts) as stream:
+        coll.insert_one({"_id": 1, "buf": "z" * size})
+        coll.insert_one({"_id": 2, "buf": "x"})
+        fragments = [read(stream) for _ in range(3)]
+        last = read(stream)
+    assert "splitEvent" not in last and last["documentKey"] == {"_id": 2}
+    failure([grow], 10334, startAtOperationTime=fragments[0]["clusterTime"])
+    for i, row in enumerate(fragments):
+        assert row["splitEvent"] == {"fragment": i + 1, "of": 3}
+        key = row["_id"]["_data"]
+        result.append((list(row), row["splitEvent"], key[-18:]))
+        large = row.get(["a", "b", "fullDocument"][i])
+        if i == 2:
+            large = large["buf"]
+        assert len(large) == size and large.count("z") == size
+        failure([grow], 280, resumeAfter=row["_id"])
+        with coll.watch([grow, split], resume_after=row["_id"], **opts) as resumed:
+            expected = fragments[i + 1] if i < 2 else last
+            assert read(resumed) == expected
+            result.append(True)
+
+    # Only _id, a and b survive the projection. The second event is
+    # exactly one byte over the server's limit including the resume token.
+    edge = db.boundary
+    edge.insert_one({"_id": 1, "buf": "X" * (1024 * 1024)})
+    at = edge.find_one({"_id": 1}, {"_id": 1})
+    assert at == {"_id": 1}
+    timestamp = conn.local["oplog.rs"].find_one({"ns": edge.full_name, "op": "i"})["ts"]
+    for extra in (7800, 7801):
+        pair = {"a": {"$concat": ["$fullDocument.buf"] * 8},
+                "b": {"$concat": ["$fullDocument.buf"] * 8 + ["x" * extra]}}
+        with edge.watch([{"$project": pair}, split], start_at_operation_time=timestamp, **opts) as stream:
+            first = read(stream)
+            assert ("splitEvent" in first) == (extra == 7801)
+            result.append((extra, len(BSON.encode(first)), first.get("splitEvent")))
+    try:
+        db.command({"aggregate": edge.name, "pipeline": [
+            {"$changeStream": {"startAtOperationTime": timestamp}}, {"$project": {"obj": pair}}, split
+        ], "cursor": {"batchSize": 1}})
+    except OperationFailure as exc:
+        assert exc.code == 7182500, exc
+        result.append((exc.code, exc.details["errmsg"]))
+    else:
+        raise AssertionError("nested fields must never be divided across fragments")
+    return result

@@ -238,6 +238,7 @@ def run(paths, binary, log, directory, node_script):
             results += replica_changes.validation(streams)
             results += replica_changes.image_options(streams)
             results += replica_changes.images(streams)
+            results += replica_changes.split_events(streams)
         results += transactions.counters(conn, address)
         results += transactions.statements(conn, address)
         results += transactions.driver(address, SET)

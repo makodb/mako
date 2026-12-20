@@ -11,15 +11,15 @@ pub(super) enum Input {
 impl Pipeline {
     // Change streams allow only transforms that produce zero or one row.
     // Pause after the event so today's empty batch never closes the source.
-    pub(crate) fn transform_change(&mut self, event: Document) -> Result<Option<Document>> {
+    pub(crate) fn transform_change(&mut self, event: Document) -> Result<Option<Value>> {
         let mut input = Some(Value::from_document(event)?);
         let (rows, _, _) = self.page_external_input(
             1,
             || Ok(input.take().map_or(Input::Pause, Input::Value)),
             None,
-            false,
+            true,
         )?;
-        Ok(rows.documents().pop())
+        Ok(rows.values().pop())
     }
 
     pub fn page_external(
