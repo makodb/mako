@@ -29,6 +29,34 @@ fn not_primary() -> Error {
 }
 
 impl Node {
+    /// Wait before checking out a retryable statement or acquiring document
+    /// locks. Transactions admit their own first statement.
+    pub(crate) fn admit_write_time(
+        &self,
+        store: &Store,
+        name: &str,
+        command: &Document,
+    ) -> Result<()> {
+        if !matches!(
+            name,
+            "insert" | "update" | "delete" | "findAndModify" | "findandmodify"
+        ) || command.contains_key("autocommit")
+        {
+            return Ok(());
+        }
+        let Some(bound) = command
+            .get("readConcern")
+            .and_then(crate::read_metadata::write_time_bound)
+        else {
+            return Ok(());
+        };
+        if !self.initialized() {
+            return Ok(());
+        }
+        crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(bound))?;
+        self.admit_read(store, command, bound)
+    }
+
     pub(crate) fn admit_read(
         &self,
         store: &Store,

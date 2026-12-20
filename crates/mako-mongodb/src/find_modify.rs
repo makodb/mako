@@ -339,6 +339,7 @@ impl<'a> Request<'a> {
                     // The concern's contents are parsed after the full envelope.
                     object("findAndModify.writeConcern", value)?;
                 }
+                Some("readConcern") if crate::read_metadata::write_time_bound(value).is_some() => {}
                 Some("readConcern") => {
                     if let Some(concern) = object("request.readConcern", value)? {
                         for (field, value) in concern {

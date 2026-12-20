@@ -65,6 +65,7 @@ impl Context {
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| super::local::rename_boundary(name, command))
+            .and_then(|_| node.admit_write_time(store, name, command))
             .and_then(|_| {
                 target =
                     crate::router::reply::target(node, store, &mut self.worker, command, name)?;

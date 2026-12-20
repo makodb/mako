@@ -439,6 +439,50 @@ fn idle_primary_notes_use_local_time_and_obey_write_settings() {
 }
 
 #[test]
+fn causal_write_waits_for_application_and_leaves_no_effect_on_timeout() {
+    let store = Store::in_memory().unwrap();
+    let mut ctx = Context::new(primary(store.clone())).unwrap();
+    let first = ctx.execute(
+        &doc! {"insert":"c","documents":[{"_id":1,"v":0}],"$db":"data"},
+        1,
+    );
+    let at = first.get_timestamp("operationTime").unwrap();
+    let next = Timestamp {
+        time: at.time,
+        increment: at.increment + 1,
+    };
+    let mut change = doc! {
+        "update":"c", "updates":[{"q":{"_id":1},"u":{"$inc":{"v":1}}}],
+        "readConcern":{"afterClusterTime":next}, "$clusterTime":{"clusterTime":next},
+        "maxTimeMS":20, "$db":"data"
+    };
+    // Learning a later logical time does not advance the applied position.
+    assert_eq!(ctx.execute(&change, 1).get_i32("code"), Ok(50));
+    assert_eq!(store.replica.get().unwrap().last(), at);
+    change.remove("$clusterTime");
+    change.remove("maxTimeMS");
+    for invalid in [
+        doc! {"afterClusterTime": Timestamp { time: 0, increment: 0 }},
+        doc! {"afterClusterTime": "invalid"},
+        doc! {"afterClusterTime": at, "unknown": 1},
+    ] {
+        change.insert("readConcern", invalid);
+        assert_eq!(ctx.execute(&change, 1).get_f64("ok"), Ok(0.0));
+    }
+    change.insert("readConcern", doc! {"afterClusterTime":at});
+    assert_eq!(ctx.execute(&change, 1).get_i32("nModified"), Ok(1));
+    let result = ctx.execute(&doc! {"find":"c","$db":"data"}, 1);
+    assert_eq!(
+        result
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap(),
+        &[Bson::Document(doc! {"_id":1,"v":1})]
+    );
+}
+
+#[test]
 fn causal_wait_precedes_the_transaction_snapshot_and_honors_deadlines() {
     let store = Store::in_memory().unwrap();
     let engine = primary(store.clone());

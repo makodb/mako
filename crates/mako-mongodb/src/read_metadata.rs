@@ -236,6 +236,16 @@ pub(crate) fn default_concern(concern: &Fields<'_>) -> Result<()> {
     concern_ordered(concern, None, false, None)
 }
 
+/// An ordinary causal write carries a time bound without a read level.
+/// The member dispatcher admits the bound before acquiring a write batch.
+pub(crate) fn write_time_bound(value: &Bson) -> Option<&Document> {
+    let concern = value.as_document()?;
+    (crate::replica::active()
+        && concern.len() == 1
+        && concern.get_timestamp("afterClusterTime").is_ok())
+    .then_some(concern)
+}
+
 pub(crate) fn collection_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
     command_concern(command, name, raw, true, None)
 }
