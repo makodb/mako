@@ -58,6 +58,28 @@ impl Query {
         request(&self.root)
     }
 
+    pub(crate) fn text_root_or(&self) -> bool {
+        let mut root = &self.root;
+        while let Expression::And(children) = root {
+            let [only] = children.as_slice() else {
+                return false;
+            };
+            root = only;
+        }
+        matches!(root,Expression::Or(children) if children.iter().any(|term|matches!(term,Expression::Text(_))))
+    }
+
+    /// A scalar constraint above the OR can also narrow an ordinary
+    /// branch using the same key. Retain the original filter above it.
+    pub(crate) fn text_branch_bounds(self, outer: &Self, pattern: &Document) -> Self {
+        if let Expression::Field(path, Condition::Compare(..)) = &outer.root {
+            if pattern.contains_key(path.join_names(".")) {
+                return self.and(outer.clone());
+            }
+        }
+        self
+    }
+
     pub(crate) fn bind_text(&mut self, spec: &Document) -> Result<()> {
         fn bind(expr: &mut Expression, spec: &Document) -> Result<()> {
             match expr {
@@ -71,7 +93,11 @@ impl Query {
             }
             Ok(())
         }
-        bind(&mut self.root, spec)
+        bind(&mut self.root, spec)?;
+        if !self.text_alternatives().is_empty() {
+            self.root = self.root.clone().normalize_membership()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn text_score(&self, doc: &Document) -> Result<Option<f64>> {
@@ -241,6 +267,48 @@ impl Query {
         }
         result.normalize();
         result
+    }
+
+    /// Isolate the independently indexed branches and any predicate above
+    /// their union. Normalize repeated equalities in just the non-text arm.
+    pub(crate) fn split_text_or(&mut self) -> Result<(Self, Vec<Self>, Self)> {
+        fn query(root: Expression) -> Query {
+            Query {
+                root,
+                literal_id: false,
+                classic_group: false,
+            }
+        }
+        self.normalize();
+        let mut outer = match &self.root {
+            Expression::And(terms) => terms.clone(),
+            root => vec![root.clone()],
+        };
+        let pos = outer
+            .iter()
+            .position(|expr| request(expr).is_some())
+            .expect("resolved text query");
+        let Expression::Or(mut children) = outer.remove(pos) else {
+            return Err(Error::unsupported("nested text disjunction"));
+        };
+        let pos = children
+            .iter()
+            .position(|expr| request(expr).is_some())
+            .unwrap();
+        let text = query(children.remove(pos));
+        if !text.text_alternatives().is_empty() {
+            return Err(Error::unsupported("nested text disjunction"));
+        }
+        let alternatives = match Expression::Or(children).normalize() {
+            Expression::Or(terms) => terms,
+            term => vec![term],
+        };
+        let mut terms = alternatives.clone();
+        terms.push(text.root.clone());
+        let filter = query(Expression::And(outer.clone()).normalize());
+        outer.push(Expression::Or(terms));
+        self.root = Expression::And(outer).normalize();
+        Ok((text, alternatives.into_iter().map(query).collect(), filter))
     }
 
     /// Every other disjunct at each OR containing $text needs its own

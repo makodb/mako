@@ -266,7 +266,11 @@ impl Pipeline {
                     break;
                 };
                 bytes = bytes.saturating_add(self.push_source(row)?);
-                if bytes > SOURCE_BYTES
+                if self
+                    .search
+                    .as_ref()
+                    .is_some_and(search::Search::trial_drained)
+                    || bytes > SOURCE_BYTES
                     || (self.source_batch_count != 0
                         && self.source_batch.len() >= self.source_batch_count)
                 {

@@ -47,7 +47,7 @@ fn number(count: usize) -> Bson {
     i32::try_from(count).map_or_else(|_| Bson::Int64(count as i64), Bson::Int32)
 }
 
-fn needs_score(value: &Bson) -> bool {
+pub(crate) fn needs_score(value: &Bson) -> bool {
     match value {
         Bson::Document(spec)
             if spec.len() == 1
@@ -73,6 +73,19 @@ impl Cursor {
         limit: Option<usize>,
     ) -> Result<Document> {
         let started = Instant::now();
+        if !self.query.text_alternatives().is_empty() {
+            return crate::aggregate::TextFind {
+                index: self.index.as_ref().unwrap().clone(),
+                scan: *self.text.take().unwrap(),
+                query: self.query.clone(),
+                projection: self.projection.clone(),
+                allow_disk: self.allow_disk,
+                return_key: self.return_key,
+                skip: skip as u64,
+                limit: limit.map(|n| n as u64),
+            }
+            .explain(tx, namespace.split_once('.').unwrap(), request);
+        }
         let index = self.index.as_ref().expect("resolved text index");
         let scan = self.text.as_deref_mut().expect("text scan");
         let fields = request
@@ -615,10 +628,7 @@ impl TextInput {
         ns: (&str, &str),
         query: &Query,
         stats: &mut crate::explain::read::Stats,
-        mut output: impl FnMut(
-            Option<&mut DocumentTransaction<'_>>,
-            Option<crate::expression_value::Value>,
-        ) -> Result<bool>,
+        mut output: impl FnMut(&mut DocumentTransaction<'_>, Document, f64) -> Result<bool>,
     ) -> Result<()> {
         let start = Instant::now();
         let plan = TextPlan::new(&self.index, query, &self.scan, self.scored)?;
@@ -630,11 +640,7 @@ impl TextInput {
             &mut self.scan,
             &mut run,
             self.deadline,
-            |storage, doc, score, _| {
-                let row = crate::expression_value::Value::from_document(doc)?
-                    .with_text_score(Some(score));
-                output(Some(storage), Some(row))
-            },
+            |storage, doc, score, _| output(storage, doc, score),
         );
         stats.ms = start.elapsed().as_millis() as u64;
         run.elapsed_ms = stats.ms as i64;

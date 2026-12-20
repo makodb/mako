@@ -486,7 +486,14 @@ impl Pipeline {
         exists: bool,
     ) -> Result<()> {
         if let Some(source) = &mut self.search {
-            return source.resolve(tx, database, collection, hint, self.api_strict);
+            return source.resolve(
+                tx,
+                database,
+                collection,
+                hint,
+                self.api_strict,
+                &self.stages,
+            );
         }
         if let Some(prefix) = &mut self.source_prefix {
             return prefix.resolve_hint(tx, database, collection, hint, exists);

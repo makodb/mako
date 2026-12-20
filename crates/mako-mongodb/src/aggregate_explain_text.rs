@@ -1,7 +1,7 @@
 //! A $text cursor can feed a query projection, a native group or the
 //! streaming pipeline. Any of those consumers may require term scores.
 use super::*;
-use crate::{expression::Dependencies, secondary_scan::TextInput};
+use crate::expression::Dependencies;
 
 impl Pipeline {
     pub(super) fn text_plan(
@@ -67,7 +67,7 @@ impl Pipeline {
             }
         }
         let mut source = Source::eof();
-        let projection = self.cursor_projection(
+        let mut projection = self.cursor_projection(
             projection,
             &mut source,
             query,
@@ -75,16 +75,12 @@ impl Pipeline {
             sort.as_deref().filter(|_| end.is_none() && !scored),
         )?;
         search
-            .resolve_projected(
-                tx,
-                ns,
-                hint,
-                self.api_strict,
-                projection.as_ref().map(|p| &p.spec),
-            )
+            .resolve_projected(tx, ns, hint, self.api_strict, || {
+                Ok(projection.as_ref().map(|p| p.spec.clone()))
+            })
             .map_err(Error::before_execution)?;
         let search::Search::Text {
-            query,
+            mut query,
             cursor: Some(cursor),
             ..
         } = search
@@ -92,14 +88,19 @@ impl Pipeline {
             unreachable!("resolved text cursor")
         };
         let (index, scan) = *cursor;
-        let access = Access::Text(Box::new(TextInput::new(
+        let access = text_or::TextSource {
             index,
             scan,
-            &query,
             scored,
-            self.native_stage_count != 0,
-            request.deadline,
-        )?));
+            native: self.native_stage_count != 0,
+            deadline: request.deadline,
+        }
+        .access(
+            &mut query,
+            &mut projection,
+            sort.as_deref(),
+            matches!(self.source_batch, source::SourceBatch::Empty { .. }),
+        )?;
         Ok(Plan {
             access,
             source,

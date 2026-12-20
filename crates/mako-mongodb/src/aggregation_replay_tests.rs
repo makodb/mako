@@ -161,6 +161,8 @@ const EXPLAIN_FILL: &str = "explain_fill.hex";
 const WINDOW_DEMAND: &str = "window_demand.hex";
 const EXPLAIN_CURSOR_BATCHES: &str = "explain_cursor_batches.hex";
 const EXPLAIN_AGGREGATE_TEXT: &str = "explain_aggregate_text.hex";
+const EXPLAIN_TEXT_OR: &str = "explain_text_or.hex";
+const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -226,6 +228,18 @@ fn native_execution(root: &Document, logical: &Document) -> Bson {
     }
     let mut source = logical;
     while source.get_str("stage") != Ok("TEXT_MATCH") {
+        if source.get_str("stage") == Ok("OR")
+            && source.get_array("inputStages").is_ok_and(|inputs| {
+                inputs.iter().filter_map(Bson::as_document).any(|node| {
+                    node.get_str("stage") == Ok("TEXT_MATCH")
+                        || node
+                            .get_document("inputStage")
+                            .is_ok_and(|s| s.get_str("stage") == Ok("TEXT_MATCH"))
+                })
+            })
+        {
+            break;
+        }
         let Ok(input) = source.get_document("inputStage") else {
             return Bson::Document(out);
         };
@@ -266,7 +280,7 @@ fn native_execution(root: &Document, logical: &Document) -> Bson {
         }
     }
     let mut input = root;
-    while input.get_str("stage") != Ok("filter") {
+    while !matches!(input.get_str("stage"), Ok("filter" | "nlj" | "unique")) {
         input = input.get_document("inputStage").unwrap();
     }
     let mut visits = Vec::new();
@@ -1167,6 +1181,40 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn text_or_results_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_OR_RESULTS, 1584));
+}
+
+#[test]
+fn text_or_results_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TEXT_OR_RESULTS,
+            1584,
+        );
+    });
+}
+
+#[test]
+fn explain_text_or_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_TEXT_OR, 3360));
+}
+
+#[test]
+fn explain_text_or_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_TEXT_OR,
+            3360,
+        );
     });
 }
 

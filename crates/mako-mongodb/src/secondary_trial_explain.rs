@@ -167,6 +167,39 @@ impl Candidate {
 }
 
 impl Executor {
+    /// When an OR trial reaches a competing branch, the common text
+    /// prefix has consumed part of its work budget. Step the other scans
+    /// only for the remaining rounds and keep their partial counters.
+    pub(crate) fn text_branches(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+        ns: (&str, &str),
+        text: &Query,
+        rounds: u64,
+    ) -> Result<Vec<(Stats, u64)>> {
+        self.configure_sorted(indexes, ns, false);
+        let mut snapshots = Vec::new();
+        // The identifier winner already ran as part of the full query.
+        for candidate in self.candidates.iter_mut().skip(1) {
+            let index = &indexes[candidate.index_position];
+            let mut duplicates = 0;
+            for _ in 0..rounds {
+                crate::session_cache::check_interrupt()?;
+                candidate.works += 1;
+                match candidate.fetch(tx, index, &mut self.slots)? {
+                    Step::Eof => break,
+                    Step::Advanced((row, ..)) => {
+                        duplicates += u64::from(text.matches(&row)?);
+                    }
+                    Step::NeedTime => (),
+                }
+            }
+            snapshots.push((candidate.sort_input(false), duplicates));
+        }
+        Ok(snapshots)
+    }
+
     pub(crate) fn explain_sorted(
         &mut self,
         tx: &mut DocumentTransaction<'_>,

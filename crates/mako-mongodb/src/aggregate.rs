@@ -24,7 +24,7 @@ mod diagnostic;
 mod distinct;
 #[path = "aggregate_explain.rs"]
 mod explain;
-pub(crate) use explain::{FindPath, FindScan};
+pub(crate) use explain::{FindPath, FindScan, TextFind};
 #[path = "aggregate_external.rs"]
 mod external;
 #[path = "aggregate_facet.rs"]
@@ -1772,21 +1772,28 @@ impl Pipeline {
                 (query.fast_point_id().is_some() && (unprojected || query.literal_id))
                 || (unprojected && self.source_sort.is_none() && query.canonical_point_id().is_some()));
         let sorted_limit = !self.natural_hint && !self.secondary_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
+        let text_drained = self.stages.len() == 1
+            && self.source_batch.is_empty()
+            && self
+                .search
+                .as_ref()
+                .is_some_and(search::Search::trial_drained);
         if !first
             && self.pending.is_none()
-            && (self.cutoff.is_some()
-                || unique
-                || sorted_limit
-                || self.secondary_limit_exhausted()
-                || self
-                    .secondary
-                    .as_ref()
-                    .is_some_and(|source| source.trial_drained())
-                || self
-                    .source_trial
-                    .as_ref()
-                    .is_some_and(|trial| trial.drained()))
-            && self.query_plan
+            && (text_drained
+                || self.query_plan
+                    && (self.cutoff.is_some()
+                        || unique
+                        || sorted_limit
+                        || self.secondary_limit_exhausted()
+                        || self
+                            .secondary
+                            .as_ref()
+                            .is_some_and(|source| source.trial_drained())
+                        || self
+                            .source_trial
+                            .as_ref()
+                            .is_some_and(|trial| trial.drained())))
         {
             self.close_source(self.stages.len());
             self.done = true;
@@ -1870,7 +1877,14 @@ impl Pipeline {
             }
         }
         if let Some(source) = &mut self.search {
-            source.resolve(tx, database, collection, &Hint::None, self.api_strict)?;
+            source.resolve(
+                tx,
+                database,
+                collection,
+                &Hint::None,
+                self.api_strict,
+                &self.stages,
+            )?;
             source.validate(tx, database, collection)?;
         }
         if self.native_query && !self.done && generation.is_some() {

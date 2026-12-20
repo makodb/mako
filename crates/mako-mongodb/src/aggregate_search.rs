@@ -58,8 +58,48 @@ impl Search {
         collection: &str,
         hint: &Hint,
         strict: bool,
+        stages: &[Stage],
     ) -> Result<()> {
-        self.resolve_projected(tx, (database, collection), hint, strict, None)
+        let fresh = matches!(self, Self::Text { cursor: None, .. });
+        self.resolve_projected(tx, (database, collection), hint, strict, || {
+            if let Some(Stage::Transform(transform)) = stages.first() {
+                if let Transform::Project(project) = transform.as_ref() {
+                    if project.inclusion() && project.source_projection(true) {
+                        return project.explain_pipeline().map(Some);
+                    }
+                }
+            }
+            Ok(None)
+        })?;
+        if fresh {
+            if let (
+                Self::Text {
+                    cursor: Some(pair), ..
+                },
+                Some(Stage::Transform(t)),
+            ) = (self, stages.first())
+            {
+                if let Transform::Project(p) = t.as_ref() {
+                    if pair.1.competition.is_some() && p.inclusion() && p.source_projection(true) {
+                        let mut deps = crate::expression::Dependencies::default();
+                        p.clone().dependencies(&mut deps);
+                        pair.1.prepare_trial(
+                            tx,
+                            (database, collection),
+                            &pair.0,
+                            p,
+                            None,
+                            deps.text_score,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn trial_drained(&self) -> bool {
+        matches!(self, Self::Text {cursor:Some(pair),..} if pair.1.trial_drained())
     }
 
     pub(super) fn resolve_projected(
@@ -68,7 +108,7 @@ impl Search {
         (database, collection): (&str, &str),
         hint: &Hint,
         strict: bool,
-        projection: Option<&Document>,
+        projection: impl FnOnce() -> Result<Option<Document>>,
     ) -> Result<()> {
         let (query, cursor, sort, skip, limit) = match self {
             Self::Text {
@@ -95,9 +135,10 @@ impl Search {
             .text_index(database, collection, query, &policy, options)
             .map_err(|err| {
                 err.with_plan_context(|attempted| {
+                    let projection = projection()?;
                     crate::query::PlanContext {
                         sort: sort.as_ref(),
-                        projection: projection.map(crate::query::ProjectionSpec::Bson),
+                        projection: projection.as_ref().map(crate::query::ProjectionSpec::Bson),
                         limit,
                         skip,
                         collation: Some(&crate::collation::description()),

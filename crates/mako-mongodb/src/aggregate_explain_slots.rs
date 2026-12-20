@@ -129,12 +129,18 @@ impl Slots {
         let id = node.get_i32("planNodeId").unwrap();
         let kind = node.get_str("stage").unwrap();
         if kind == "TEXT_MATCH" {
-            return self.text_match(node, m);
+            return self.text_match(node, m, s);
+        }
+        if kind == "OR" {
+            return self.text_union(node, None, m, s);
         }
         if kind == "FETCH" {
             if let Ok(text) = node.get_document("inputStage") {
                 if text.get_str("stage") == Ok("TEXT_MATCH") {
-                    return self.text_residual(node, text, m);
+                    return self.text_residual(node, text, m, s);
+                }
+                if text.get_str("stage") == Ok("OR") {
+                    return self.text_union(text, Some(node), m, s);
                 }
             }
         }

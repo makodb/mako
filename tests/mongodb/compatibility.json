@@ -891,7 +891,15 @@
         "crates/mako-mongodb/src/secondary_text_explain.rs",
         "crates/mako-mongodb/src/aggregate_search.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -3617,7 +3625,14 @@
         "crates/mako-mongodb/src/aggregate_explain_slots_text.rs",
         "crates/mako-mongodb/src/aggregate_search.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -4365,7 +4380,16 @@
         "crates/mako-mongodb/src/aggregate_plan.rs",
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "findAndModify": {
@@ -7972,7 +7996,8 @@
       "gaps": [
         "collation",
         "complete BSON and parser error audit",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Text unions have result, returnKey, explain and cursor batch coverage. Check deeper nesting, additional compound bounds, more than two competing plans per branch, scoring across ties and the full plan cache life cycle."
       ],
       "evidence": [
         "tests/mongodb/query_cases.py",
@@ -7987,7 +8012,24 @@
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
         "tests/mongodb/membership_hints_cases.py",
         "tests/mongodb/hint_diagnostic_cases.py",
-        "tests/mongodb/hint_diagnostic_edge_cases.py"
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/src/aggregate_explain_slots_text.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/query_paths.rs",
+        "crates/mako-mongodb/src/aggregate_search.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "$regex": {
@@ -8069,11 +8111,20 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
         "tests/mongodb/explain_aggregate_text_cases.py",
-        "tests/mongodb/explain_aggregate_driver.mjs"
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ],
       "gaps": [
         "Audit legacy text index versions, language dictionaries, malformed input, resource limits, extremely long terms, embedded NULs and nested arrays.",
-        "Audit remaining explain plans, multi-plan and indexed OR execution, ordering without an explicit sort, cache filters, score propagation across stages and writes, and concurrent invalidation.",
+        "Indexed OR covers text, ordinary point and range alternatives and metadata projections. Test other intersections, range competitors, compound and multikey keys, nonbinary comparisons, cache validation and statistics, large trials, concurrent changes and write targets.",
         "Text aggregation explain covers ordinary, scored and native grouped plans. Extend nested Boolean branches, combined metadata, language and collation variants, score ties with early limits, profile details, resource failures and view rewrites."
       ]
     },
@@ -9847,7 +9898,18 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
         "tests/mongodb/explain_aggregate_text_cases.py",
-        "tests/mongodb/explain_aggregate_driver.mjs"
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ],
       "gaps": [
         "Remaining metadata fields including recordId, indexKey, sortKey and search metadata. Audit all paths for geographic metadata.",
@@ -12492,7 +12554,17 @@
         "crates/mako-mongodb/src/query_paths.rs",
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "$indexStats": {
@@ -12895,7 +12967,18 @@
         "crates/mako-mongodb/src/aggregate_sort.rs",
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "$merge": {
@@ -13057,7 +13140,17 @@
         "crates/mako-mongodb/src/aggregate_search.rs",
         "crates/mako-mongodb/src/query_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "$querySettings": {
@@ -13532,7 +13625,17 @@
         "crates/mako-mongodb/src/query_paths.rs",
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_text.hex",
-        "tests/mongodb/explain_aggregate_text_cases.py"
+        "tests/mongodb/explain_aggregate_text_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_trials.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_text_or.hex",
+        "tests/mongodb/explain_text_or_cases.py",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
+        "tests/mongodb/text_or_results_cases.py"
       ]
     },
     "$sortByCount": {

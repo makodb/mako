@@ -36,7 +36,7 @@ def text_work(root):
         for branch in stage.get("inputStages", []):
             visit(branch)
 
-    while root["stage"] != "filter":
+    while root["stage"] not in ("filter", "nlj", "unique"):
         root = root["inputStage"]
     visit(root)
     return visits

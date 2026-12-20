@@ -18,6 +18,9 @@ mod native;
 mod stages;
 #[path = "aggregate_explain_text.rs"]
 mod text;
+#[path = "aggregate_explain_text_or.rs"]
+mod text_or;
+pub(crate) use text_or::TextFind;
 #[path = "aggregate_explain_trial.rs"]
 mod trial;
 
@@ -26,6 +29,7 @@ enum Access {
     Express { clustered: bool },
     Scan,
     Text(Box<crate::secondary_scan::TextInput>),
+    TextOr(Box<text_or::Union>),
 }
 
 struct Project {
@@ -94,6 +98,7 @@ struct Metrics {
     spills: i64,
     spilled_bytes: i64,
     returned: u64,
+    text_rows: u64,
 }
 
 impl Pipeline {
@@ -196,7 +201,7 @@ impl Pipeline {
             return self.explain_stages(tx, ns, request, plan, reply, terminal);
         }
         reply.optimized_pipeline();
-        Ok(plan.finish(tx, ns, request, reply))
+        plan.finish(tx, ns, request, reply)
     }
 
     fn explain_distinct_group(
@@ -623,12 +628,15 @@ impl FindScan<'_> {
             started,
             plan.render(None),
         );
-        Ok(plan.finish(tx, ns, request, reply))
+        plan.finish(tx, ns, request, reply)
     }
 }
 
 impl Plan {
     fn cursor_access(&self, tx: &mut DocumentTransaction<'_>, ns: (&str, &str)) -> Result<()> {
+        if let Access::TextOr(union) = &self.access {
+            return union.cursor_access(tx, ns);
+        }
         if let Access::Text(text) = &self.access {
             text.access(tx, ns.0);
             Ok(())
@@ -643,9 +651,9 @@ impl Plan {
         ns: (&str, &str),
         request: &Request,
         mut reply: Response<'_>,
-    ) -> Document {
+    ) -> Result<Document> {
+        let mut metrics = Metrics::default();
         if request.verbosity != Verbosity::QueryPlanner {
-            let mut metrics = Metrics::default();
             let failure = self.run(tx, ns, &mut metrics, false, |_, _| Ok(true)).err();
             if failure.is_some() {
                 metrics.failed = true;
@@ -658,7 +666,8 @@ impl Plan {
                 failure,
             );
         }
-        reply.finish()
+        self.text_trials(tx, ns, request, &metrics, &mut reply)?;
+        Ok(reply.finish())
     }
 
     fn run(
@@ -689,6 +698,9 @@ impl Plan {
                     skip -= 1;
                     return Ok(true);
                 }
+                if row.as_ref().is_some_and(|row| row.text_score().is_some()) {
+                    metrics.text_rows += 1;
+                }
                 let more = output(
                     storage,
                     if before {
@@ -716,7 +728,14 @@ impl Plan {
             }
         };
         if let Access::Text(text) = &mut self.access {
-            text.visit(tx, ns, &self.query, &mut metrics.read, accept)?;
+            text.visit(tx, ns, &self.query, &mut metrics.read, |tx, doc, score| {
+                accept(
+                    Some(tx),
+                    Some(Value::from_document(doc)?.with_text_score(Some(score))),
+                )
+            })?;
+        } else if let Access::TextOr(union) = &mut self.access {
+            union.visit(tx, ns, &mut metrics.read, buffered, accept)?;
         } else {
             self.source.visit_from(
                 tx,
@@ -744,10 +763,17 @@ impl Plan {
         if matches!(self.access, Access::Express { clustered: true }) {
             metrics.read.keys = 0;
         }
+        if let Access::TextOr(union) = &self.access {
+            union.finish(metrics);
+        }
         Ok(())
     }
 
     fn render(&self, metrics: Option<&Metrics>) -> Document {
+        self.render_with_branch(metrics, None)
+    }
+
+    fn render_with_branch(&self, metrics: Option<&Metrics>, branch: Option<Document>) -> Document {
         let empty = Metrics::default();
         let m = metrics.unwrap_or(&empty);
         let s = &m.read;
@@ -771,7 +797,9 @@ impl Plan {
             }
             Access::Scan => self.source.render(stats),
             Access::Text(text) => text.render(metrics.is_some()),
+            Access::TextOr(union) => union.render(metrics, branch),
         };
+        let late_fetch = matches!(&self.access,Access::TextOr(u) if u.fetch_late);
         let cursor_eof = if self.sort.is_some() {
             m.trial_eof.unwrap_or(!s.stopped)
         } else {
@@ -786,7 +814,9 @@ impl Plan {
                 result.insert("failed", true);
                 result.insert("isEOF", 0);
             }
-            result.insert("transformBy", p.spec.clone());
+            if p.kind != "RETURN_KEY" {
+                result.insert("transformBy", p.spec.clone());
+            }
             result.insert("inputStage", child);
             result
         };
@@ -811,7 +841,9 @@ impl Plan {
             }
             sorted.insert(
                 "type",
-                if self.sort_from_keys || matches!(&self.access, Access::Text(text) if text.scored)
+                if self.sort_from_keys
+                    || matches!(&self.access, Access::Text(text) if text.scored)
+                    || matches!(&self.access, Access::TextOr(u) if u.sort_default)
                 {
                     "default"
                 } else {
@@ -824,7 +856,7 @@ impl Plan {
                     "spills":number(m.spills as u64),"spilledDataStorageSize":m.spilled_bytes},
                 );
             }
-            if self.sort_from_keys && input.get_str("stage") == Ok("FETCH") {
+            if (self.sort_from_keys || late_fetch) && input.get_str("stage") == Ok("FETCH") {
                 let child = input.remove("inputStage").unwrap();
                 sorted.insert("inputStage", child);
                 input.insert("inputStage", sorted);
@@ -836,7 +868,7 @@ impl Plan {
         if self.skip > 0 {
             let mut skip = node("SKIP", m.returned);
             skip.insert("skipAmount", number(self.skip));
-            if self.skip_keys > 0 {
+            if self.skip_keys > 0 || late_fetch {
                 skip.insert(
                     "inputStage",
                     input.remove("inputStage").expect("skip below FETCH"),
@@ -862,6 +894,18 @@ impl Plan {
             limit.insert("limitAmount", number(n));
             limit.insert("inputStage", input);
             input = limit;
+        }
+        if matches!(&self.access,Access::TextOr(u) if u.subplan) {
+            let mut wrapper = stage(
+                "SUBPLAN",
+                &Document::new(),
+                stats,
+                s.works,
+                m.returned,
+                input.get_i32("isEOF").unwrap_or(1) == 1,
+            );
+            wrapper.insert("inputStage", input);
+            input = wrapper;
         }
         root.extend(input);
         root

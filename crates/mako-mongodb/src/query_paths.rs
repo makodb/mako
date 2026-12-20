@@ -15,7 +15,7 @@ impl Query {
         self.root.dependencies(dependencies);
     }
 
-    pub fn and(self, other: Self) -> Self {
+    pub fn and(mut self, other: Self) -> Self {
         // Adjacent $match stages can repeat one comparison. Collapse
         // identical scalar predicates without comparing whole BSON objects
         // (where field order matters), or folding dynamic expressions.
@@ -57,6 +57,27 @@ impl Query {
             }
             if contains(&self.root, right) {
                 return self;
+            }
+            // (text OR (A AND B)) AND A only needs B on the second
+            // branch. If the whole branch is A the OR is always true.
+            // Simplify before requiring an index for every alternative.
+            if self.text().is_some() {
+                fn keep(
+                    expr: &mut Expression,
+                    right: (&[bson::FieldName], super::Comparison, &bson::Bson),
+                ) -> bool {
+                    match expr {
+                        Expression::And(list) => {
+                            list.retain_mut(|e| keep(e, right));
+                            !list.is_empty()
+                        }
+                        Expression::Or(list) => list.iter_mut().all(|e| keep(e, right)),
+                        _ => comparison(expr) != Some(right),
+                    }
+                }
+                if !keep(&mut self.root, right) {
+                    return other;
+                }
             }
         }
         self.combine_stages(other)

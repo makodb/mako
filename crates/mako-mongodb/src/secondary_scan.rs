@@ -25,7 +25,7 @@ pub(crate) use competition::Competition;
 
 #[path = "secondary_text_explain.rs"]
 mod text_explain;
-pub(crate) use text_explain::TextInput;
+pub(crate) use text_explain::{needs_score, TextInput};
 
 #[derive(Clone)]
 pub(crate) struct Index {
@@ -266,12 +266,27 @@ impl Cursor {
         options: crate::text_search::Options,
         return_key: bool,
     ) -> Result<()> {
-        let (index, scan) =
+        let (index, mut scan) =
             tx.text_index(database, collection, &mut self.query, policy, options)?;
+        if scan.competition.is_some() {
+            let mut deps = crate::expression::Dependencies::default();
+            self.projection.dependencies(&mut deps);
+            let scored = deps.text_score || self.sort.as_ref().is_some_and(Sort::has_text_score);
+            scan.prepare_trial(
+                tx,
+                (database, collection),
+                &index,
+                &self.projection,
+                self.sort.as_ref(),
+                scored,
+            )?;
+        }
         self.query.prepare_expression_constants(true);
         self.index = Some(index);
         self.text = Some(Box::new(scan));
-        self.return_key = return_key;
+        if return_key {
+            self.return_keys();
+        }
         Ok(())
     }
 
@@ -467,14 +482,14 @@ impl Cursor {
         if let Some(scan) = &self.text {
             scan.validate(tx, database, collection)?;
         }
-        let return_index_key = self.projection.needs_index_key() && self.text.is_none();
+        let return_index_key = self.projection.needs_index_key();
         let exact =
             index.wildcard.is_some() && self.query.count_secondary_exact(&self.bounds, index)?;
         let mut next = |tx: &mut DocumentTransaction<'_>| -> Result<Option<Fetched>> {
             if let Some(scan) = &mut self.text {
                 return Ok(scan
-                    .next(tx, database, collection, index)?
-                    .map(|(record, doc)| (doc, None, record.record_id())));
+                    .next_keyed(tx, database, collection, index, return_index_key)?
+                    .map(|(record, doc, key)| (doc, key, record.record_id())));
             }
             let scan = self.scan.as_mut().expect("resolved secondary scan");
             let Some((document, key, id)) = next_entry(scan, &mut self.positions, tx, index)?
@@ -543,6 +558,9 @@ impl Cursor {
             }
             let more = more
                 && (!self.sorted_trial || sorted.has_more())
+                && (*remaining == Some(0)
+                    || sorted.has_more()
+                    || !self.text.as_ref().is_some_and(|scan| scan.trial_drained()))
                 && (*remaining != Some(0) || (!proximity && batch.len() == batch_size));
             return Ok((batch, more));
         }
@@ -582,6 +600,9 @@ impl Cursor {
         if let Some(remaining) = remaining {
             *remaining -= batch.len();
         }
+        let exhausted = exhausted
+            || self.pending.is_none()
+                && self.text.as_ref().is_some_and(|scan| scan.trial_drained());
         let more = !exhausted && *remaining != Some(0);
         Ok((batch, more))
     }

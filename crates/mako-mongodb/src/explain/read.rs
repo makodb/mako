@@ -33,6 +33,7 @@ pub(crate) struct Stats {
     pub visited: u64,
     pub works: u64,
     pub seeks: u64,
+    pub point_probes: usize,
     pub checks: u64,
     pub duplicates: u64,
     pub ms: u64,
@@ -665,6 +666,17 @@ impl Source {
             Path::Index(index) => {
                 let fetch = index.fetch || index.materialize_key;
                 let reverse = index.reverse;
+                stats.point_probes = index.point_seeks.as_ref().map_or_else(
+                    || {
+                        usize::from(index.secondary.as_ref().map_or_else(
+                            || index.primary.is_point(),
+                            |(_, plan)| {
+                                plan.components.iter().all(|field| field.logical.is_point())
+                            },
+                        ))
+                    },
+                    |spans| spans.intervals.len(),
+                );
                 if let Some(merge) = &index.merge {
                     merge.run(tx, index, stats, skip_keys, |tx, s, doc| {
                         matched(Some(tx), s, doc)

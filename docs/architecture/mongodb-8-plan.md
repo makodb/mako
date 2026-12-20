@@ -3394,6 +3394,55 @@ It passed 264,262 comparisons in 225 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Mixed text and ordinary index branches
+
+[Text predicates](https://www.mongodb.com/docs/v8.0/reference/operator/query/text/) inside a disjunction now
+verify each branch before deduplication. A document rejected by a phrase
+can still match an ordinary index branch. A qualifying document keeps
+the first matching branch's position, score and return key. The matcher
+also combines repeated scalar equalities, folds common predicates and
+applies eligible outer bounds to an ordinary scan.
+
+Find and aggregate explain use separate term and ordinary scan profiles.
+The classic plans report duplicate checks, branch filters, fetched
+records, already available documents and deferred fetches after sorting
+or skipping. Group plans report the corresponding physical union,
+deduplication, individual seeks and filter counts.
+For a scored query with one ordinary branch bounded by both an identifier
+point and another equality, the alternatives include the second index and
+a sorted intersection. They consume the work budget left after the common
+text pass. The tests compare scores, selected and rejected plans, partial
+scan counters and empty inputs.
+
+A whole-query trial can know that its buffered rows exhaust the cursor.
+A score dependency does not add a document path to the cache shape.
+Repeated scored queries can therefore change the last batch for a later
+projection of the same input fields. Find and aggregation reuse the
+collection plan cache and retain a bounded prefix of the results.
+The comparison covers cold and warm reads, zero-size initial batches
+and mixed return keys. Large trials, additional index choices, cache
+statistics and eviction, complex Boolean expressions, locale-sensitive
+keys and concurrent invalidation need further work.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_text_or | 3,360 | `ae57560ce1dfce4fbd73de57fb41b226766e02d2d4c6d098aca6443d9478fb0a` |
+| text_or_results | 1,584 | `0b88bb8fc13f0f44c56724c565ab6f1c37ed6c695b2b3f827405123d37fe2ff1` |
+
+The in-memory replay passed 213,819 comparisons in 366 groups over 161
+traces in 305.01 seconds. The incremental binary with SHA-256
+`7644b4f825af035f7a086098d04bf77a862bdacccc4eadb416677a5e9ecea8f3`
+passed 74,495 live comparisons in 36 suites. Node.js also checked
+mixed return keys, the native grouped plan and rejected alternatives.
+
+Tree `b79339882d12b69bfece85990b1f73227a6a27ca` passed formatting, strict
+Clippy and 880 native tests. The same snapshot produced binary SHA-256
+`ceb598003a4b7011d8584edc47cb1dcc66274aeb20c95aefbb2a6a0a0d16c8b6`.
+It passed 270,565 comparisons in 228 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

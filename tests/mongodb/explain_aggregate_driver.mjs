@@ -277,6 +277,21 @@ for (const address of JSON.parse(process.argv[2])) {
                     .explain('executionStats');
                 assert.equal(groups.queryPlanner.winningPlan.queryPlan.inputStage.stage, 'TEXT_MATCH');
                 assert.equal(groups.executionStats.nReturned, 2);
+                const filter = {$or: [text.$match, {_id: 1}]};
+                const keys = await books.find(filter, {returnKey: true, batchSize: 1})
+                    .sort({_id: 1}).toArray();
+                assert.deepEqual(keys, [{}, {_id: 1}, {}, {}]);
+                const mixed = await books.aggregate([{$match: filter},
+                    {$group: {_id: '$series', n: {$sum: 1}}}]).explain('executionStats');
+                const union = mixed.queryPlanner.winningPlan.queryPlan.inputStage.inputStage;
+                assert.equal(union.stage, 'OR');
+                assert.deepEqual(union.inputStages.map(stage => stage.stage), ['TEXT_MATCH', 'IXSCAN']);
+                assert.equal(mixed.executionStats.totalDocsExamined, 4);
+                await books.createIndex({series: 1});
+                const choices = await books.find({$or: [text.$match, {_id: 1, series: 0}]},
+                    {projection: {_id: 1, score}}).explain('allPlansExecution');
+                assert.equal(choices.queryPlanner.rejectedPlans.length, 2);
+                assert.equal(choices.executionStats.allPlansExecution.length, 3);
             }
             assert.deepEqual(exactly.map(row => row.ids), Array.from({length: 7}, (_, i) =>
                 Array.from({length: 6}, (_, j) => Math.floor(i / 6) * 6 + j)));

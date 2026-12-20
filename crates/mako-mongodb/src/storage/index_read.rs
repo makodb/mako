@@ -168,25 +168,85 @@ impl DocumentTransaction<'_> {
             paths: tree.multikey_paths()?,
         };
         let mut alternatives = std::collections::VecDeque::new();
-        for sibling in query.text_alternatives() {
+        let siblings = query.text_alternatives();
+        let mut competition = None;
+        for sibling in &siblings {
             if policy.identifier() {
                 if let Some(bounds) = sibling.identifier_bounds()? {
+                    if bounds.is_point()
+                        && siblings.len() == 1
+                        && query.text_root_or()
+                        && crate::collation::matches_identifier()
+                    {
+                        competition =
+                            self.text_competition(database, collection, sibling, policy)?;
+                    }
                     alternatives
                         .push_back(Alternative::Primary(crate::index_scan::Scan::new(bounds)));
                     continue;
                 }
             }
             let Some(other) =
-                self.automatic_read_index(database, collection, &sibling, false, policy)?
+                self.automatic_read_index(database, collection, sibling, false, policy)?
             else {
-                return Err(planning("Failed to produce a solution for TEXT under OR - other non-TEXT clauses under OR have to be indexed as well."));
+                return Err(planning(if query.text_root_or() {
+                    "Failed to produce a solution for TEXT under OR - other non-TEXT clauses under OR have to be indexed as well."
+                } else {
+                    "No query solutions"
+                }));
             };
-            let plan = crate::secondary_bounds::Plan::new(&other, &sibling)?;
+            let plan = crate::secondary_bounds::Plan::new(&other, sibling)?;
             let scan = crate::secondary_step::Scan::new(plan, false, false, 0);
             alternatives.push_back(Alternative::Secondary(other, Box::new(scan)));
         }
-        let scan = crate::text_search::Scan::new(query, &index, prefix, alternatives)?;
+        let mut scan = crate::text_search::Scan::new(query, &index, prefix, alternatives)?;
+        scan.competition = competition;
         Ok((index, scan))
+    }
+
+    // A score dependency can force whole-query planning even when the
+    // ordinary branch has a unique point lookup. Keep the other eligible
+    // point scan for both cursor trials and allPlansExecution.
+    fn text_competition(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        policy: &Policy,
+    ) -> Result<Option<Box<[crate::secondary_scan::Index; 2]>>> {
+        let residual = query.identifier_residual();
+        if residual.match_all() {
+            return Ok(None);
+        }
+        let Some(other) =
+            self.automatic_read_index(database, collection, &residual, false, policy)?
+        else {
+            return Ok(None);
+        };
+        if other.dedup()
+            || other.wildcard.is_some()
+            || !other
+                .spec
+                .get_document("key")
+                .is_ok_and(|k| k.len() == 1 && k.values().all(|v| v.as_str().is_none()))
+            || !residual
+                .secondary_index_bounds(&other, 0)?
+                .bounds
+                .is_some_and(|b| b.is_point())
+            || self.record_layout(database, collection)?.1
+        {
+            return Ok(None);
+        }
+        let Some((_, id)) = self.collection_scan_identity(database, collection)? else {
+            return Ok(None);
+        };
+        let primary = crate::secondary_scan::Index {
+            id,
+            spec: crate::collation::identifier_spec(),
+            paths: Some(vec![Default::default()]),
+            wildcard: None,
+        };
+        Ok(Some(Box::new([primary, other])))
     }
 
     pub(crate) fn geographic_read_index(

@@ -201,8 +201,8 @@ impl Pipeline {
         let mut descriptions = self.prepare_explain_stages(request, terminal)?;
         plan.cursor_access(tx, ns)?;
         let start = Instant::now();
+        let mut m = Metrics::default();
         if request.runs_pipeline() {
-            let mut m = Metrics::default();
             // A zero-sized sample never asks for the first cursor batch.
             if self.source_done {
                 m.read.stopped = !matches!(plan.access, Access::Empty);
@@ -219,6 +219,7 @@ impl Pipeline {
                 reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
             }
         }
+        plan.text_trials(tx, ns, request, &m, &mut reply)?;
         self.finish_descriptions(&mut descriptions, request, Some((tx, ns.0)))?;
         Ok(reply.pipeline(
             descriptions,
