@@ -4,6 +4,7 @@ use super::*;
 use bson::{Timestamp, Uuid};
 mod balancing;
 mod chunks;
+mod consistency;
 mod refine;
 pub(crate) mod replacement;
 mod reshard;

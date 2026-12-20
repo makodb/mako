@@ -4,6 +4,7 @@ use crate::{
     startup::Startup,
 };
 use std::sync::Arc;
+mod consistency;
 mod resharding;
 
 fn startup() -> Startup {

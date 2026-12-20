@@ -3751,10 +3751,11 @@ impl Context {
     ) -> Result<Document> {
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
-        let catalog = matches!(cursor.source, CursorSource::Catalog { .. });
         let token = cursor.resume_token();
+        let header_first = matches!(cursor.source, CursorSource::Catalog { .. })
+            || (cursor.diagnostic.routed_aggregate() && token.is_none());
         let id = self.register_cursor(cursor, batch.len(), more)?;
-        if catalog {
+        if header_first {
             return Ok(
                 doc! {"cursor":{"id":id, "ns":format!("{database}.{collection}"), "firstBatch":batch}, "ok":1.0},
             );
@@ -4291,13 +4292,22 @@ fn cursor_response(
     batch: Vec<Document>,
     token: Option<Document>,
 ) -> Document {
+    // Mongos writes continuation headers before the batch. A find's
+    // initial response and a change stream retain the member field order.
+    let routed_more = crate::router::active() && batch_field == "nextBatch";
     let mut cursor = Document::new();
+    if routed_more {
+        cursor.insert("id", id);
+        cursor.insert("ns", format!("{database}.{collection}"));
+    }
     cursor.insert(batch_field, batch);
     if let Some(token) = token {
         cursor.insert("postBatchResumeToken", token);
     }
-    cursor.insert("id", id);
-    cursor.insert("ns", format!("{database}.{collection}"));
+    if !routed_more {
+        cursor.insert("id", id);
+        cursor.insert("ns", format!("{database}.{collection}"));
+    }
     doc! { "cursor": cursor,"ok": 1.0 }
 }
 

@@ -73,8 +73,12 @@ impl Context {
             error.response()
         } else if crate::router::handles(store, name) {
             let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
-            crate::router::execute(node, store, &mut self.worker, command, raw, sequences)
-                .unwrap_or_else(|err| err.response())
+            if name == crate::router::consistency::NAME {
+                self.metadata_consistency(command, raw, sequences)
+            } else {
+                crate::router::execute(node, store, &mut self.worker, command, raw, sequences)
+            }
+            .unwrap_or_else(|err| err.response())
         } else if let Some(entry) =
             crate::deployment_command::lookup(name).filter(|_| Node::handles(name))
         {
@@ -182,6 +186,45 @@ impl Context {
 }
 
 impl Context {
+    fn metadata_consistency(
+        &mut self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        sequences: bool,
+    ) -> Result<Document> {
+        use crate::router::consistency::{Check, NAME};
+        let request = crate::administrative::Request::parse(command, raw, NAME, sequences)?;
+        let check = Check::parse(&request)?;
+        if request.help_requested()? {
+            return Ok(doc! {"help":format!("help for: {NAME} no help defined"),"ok":1.0});
+        }
+        crate::operation::set_deadline(request.check_options(false, false)?);
+        let scope = check.scope()?;
+        let snapshot = self.engine.store.read_transaction(&mut self.worker, |tx| {
+            tx.check_routing_catalog(check.database, scope, check.indexes)
+        })?;
+        let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+            database: check.database.to_owned(),
+            collection: check.collection.to_owned(),
+            api: command::ApiParameters::from_validated(command),
+            collation: crate::collation::current(),
+            session: request.metadata.session.id.clone(),
+            generation: None,
+            identifier: None,
+            source: CursorSource::Catalog { snapshot },
+            remaining: None,
+            skip: 0,
+            remaining_time: None,
+            touched: Instant::now(),
+        };
+        if check.batch_size == 0 {
+            return self.first_batch(cursor, vec![], true);
+        }
+        let (batch, more) = self.page(&mut cursor, check.batch_size)?;
+        self.first_batch(cursor, batch, more)
+    }
+
     pub(super) fn member_read(
         &mut self,
         command: &Document,

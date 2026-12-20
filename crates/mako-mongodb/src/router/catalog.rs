@@ -220,6 +220,7 @@ pub(super) fn handles(name: &str) -> bool {
             | "cleanupReshardCollection"
             | "commitReshardCollection"
             | "reshardCollection"
+            | "checkMetadataConsistency"
     )
 }
 
@@ -235,9 +236,9 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "balancerCollectionStatus" | "configureCollectionBalancing" => "command to check whether the chunks of a given collection are in a quiesced state or there are any which need to be moved because of (1) draining shards, (2) zone violation or (3) imbalance between shards",
         "balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
         "changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
+        "checkMetadataConsistency" | "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
         "cleanupReshardCollection" => "Abort and cleanup any in-progress resharding operations for this collection.",
         "clearJumboFlag" => "clears the jumbo flag of the chunk that contains the key\n   { clearJumboFlag : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n",
-        "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
         "commitReshardCollection" => "Allow a resharding operation in progress to commit as soon as possible. This may mean a longer critical interval during which writes are blocked.",
         "configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
         "enableSharding" => "Create a database with the provided options.",
@@ -317,6 +318,7 @@ pub(crate) fn listing() -> Document {
                 ("cleanupReshardCollection", false, true),
                 ("commitReshardCollection", false, true),
                 ("reshardCollection", false, true),
+                ("checkMetadataConsistency", false, false),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

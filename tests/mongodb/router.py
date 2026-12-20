@@ -18,6 +18,7 @@ import router_moves
 import router_security
 import router_replacement
 import router_reshard
+import router_consistency
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -239,6 +240,7 @@ def run(paths, root, binary, log, script, digests):
                 checks += router_moves.run(conn, address, f"{SET}/{member}")
                 checks += router_replacement.run(conn, direct, address)
                 checks += router_reshard.run(conn, direct, address)
+                checks += router_consistency.run(conn, direct, address)
                 shard, = admin.command("listShards")["shards"]
                 assert shard == config.shards.find_one()
             else:

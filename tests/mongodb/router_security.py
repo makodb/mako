@@ -50,6 +50,15 @@ def run(anonymous, address):
             if user == "manager":
                 assert result[1] != 13, (query, result)
             checks.append((user, next(iter(query)), result))
+        for database, target in [("admin", 1), ("shop", 1), ("shop", "secure"), ("shop", "other"),
+                                 ("shop", "system.views"), ("shop", "$cmd.aggregate"), ("config", 1)]:
+            try:
+                reply = conn[database].command({"checkMetadataConsistency": target}, check=False)
+                code = reply.get("code")
+            except OperationFailure as exc:
+                code = exc.code
+            assert code is None or code == 13
+            checks.append((user, "checkMetadataConsistency", database, target, code))
 
     with connect("manager") as root:
         admin = root.admin
@@ -83,6 +92,9 @@ def run(anonymous, address):
         for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk",
                        "clearJumboFlag", "refineCollectionShardKey", "getShardVersion", "unshardCollection", "reshardCollection"):
             custom("ns_" + action, (ns, action))
+        custom("checkCluster", ("cluster", "checkMetadataConsistency"))
+        custom("checkDatabase", ("shop.", "checkMetadataConsistency"))
+        custom("checkNamespace", (ns, "checkMetadataConsistency"))
         custom("otherCollection", ("shop.other", "moveChunk splitChunk enableSharding"))
         custom("database", ("shop.", "enableSharding moveChunk getDatabaseVersion"))
         custom("clusterEnable", ("cluster", "enableSharding"))

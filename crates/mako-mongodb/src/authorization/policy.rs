@@ -149,6 +149,15 @@ impl Access {
             "currentOp" => on(c, "$ownOps") || self.cluster("inprog"),
             "killOp" => self.cluster("killop"),
             "isdbgrid" if crate::router::active() => true,
+            "checkMetadataConsistency" if crate::router::active() => {
+                self.cluster(name)
+                    || (db != "admin"
+                        && if coll.is_empty() || coll.starts_with("$cmd.") {
+                            database(name)
+                        } else {
+                            has(name)
+                        })
+            }
             "listShards" | "listshards" => self.cluster("listShards"),
             "enableSharding" | "enablesharding" => self.database(coll, "enableSharding"),
             "getDatabaseVersion" => self.database(coll, name),

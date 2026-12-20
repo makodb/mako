@@ -4958,6 +4958,29 @@ The sharding release with digest prefix `48c710bdfc7e97e9` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 14:28 UTC on 2026-12-20.
 
+## Check routing catalog consistency
+
+[checkMetadataConsistency](https://www.mongodb.com/docs/v8.0/reference/command/checkMetadataConsistency/)
+reads the catalog, chunks, zone ranges and local metadata in a single
+snapshot. It supports cluster, database and namespace scopes. A cursor
+owns the initial results even if later DDL changes the problem. Tests
+inject gaps, overlaps, missing indexes, UUID mismatches and missing
+local collections. The `checkIndexes` option is parsed and authorized.
+Cross-owner comparison needs additional shards.
+
+The build with digest prefix `b255ed50` passed strict Clippy, 22 focused
+native tests and 2,560 router comparisons including 1,200 authorization
+checks. These cover empty initial batches, getMore, cursor cancellation,
+hashed keys, user privileges and restart. Routed aggregate and getMore
+replies put the cursor identifier and namespace before the batch. Tests
+of [listCollections](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/)
+check field order inside every reply, drain every batch and compare the
+full set of names and types. The collection order is unspecified.
+
+The diagnostics release with digest prefix `4f0c1fca2730ce16` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 14:46 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

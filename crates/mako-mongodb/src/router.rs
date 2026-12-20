@@ -15,6 +15,7 @@ pub(crate) mod balancing;
 pub(crate) mod catalog;
 pub(crate) mod chunk;
 pub(crate) mod collection;
+pub(crate) mod consistency;
 pub(crate) mod metadata;
 mod placement;
 pub(crate) mod replacement;
@@ -106,7 +107,7 @@ pub(crate) fn admit(
         ));
     }
     let db = command.get_str("$db").unwrap_or("admin");
-    if db == "local" {
+    if db == "local" && name != consistency::NAME {
         return Err(local_error());
     }
     if name == "bulkWrite"

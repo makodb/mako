@@ -1062,7 +1062,8 @@
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/replica/read.rs",
         "crates/sto-rocksdb/tests/behavior.rs",
-        "crates/mako-mongodb/src/document_local.rs"
+        "crates/mako-mongodb/src/document_local.rs",
+        "tests/mongodb/router_consistency.py"
       ]
     },
     "analyzeShardKey": {
@@ -1547,12 +1548,22 @@
       ]
     },
     "checkMetadataConsistency": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/checkmetadataconsistency/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/consistency.rs",
+        "crates/mako-mongodb/src/storage/routing/consistency.rs",
+        "crates/mako-mongodb/src/router/tests/consistency.rs",
+        "crates/mako-mongodb/src/document_replica.rs",
+        "tests/mongodb/router_consistency.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config-shard router audits a consistent snapshot at cluster, database and collection scope. Cross-shard index and collection comparisons, routing cache disagreement, misplaced collections, concurrent distributed DDL and precise diagnostics for every inconsistency require more work.",
+        "The checkIndexes flag is validated. A single data owner has no peers for comparing index definitions. Local shard-key index eligibility is checked even without that flag. Result paging uses the catalog cursor and an initial zero-sized batch reserves a cursor."
       ]
     },
     "cleanupOrphaned": {
@@ -9561,7 +9572,8 @@
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/replica/read.rs",
         "crates/sto-rocksdb/tests/behavior.rs",
-        "crates/mako-mongodb/src/document_local.rs"
+        "crates/mako-mongodb/src/document_local.rs",
+        "tests/mongodb/router_consistency.py"
       ]
     }
   },

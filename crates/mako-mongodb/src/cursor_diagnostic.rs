@@ -17,6 +17,15 @@ pub(crate) struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn routed_aggregate(&self) -> bool {
+        self.routed
+            && self
+                .command
+                .keys()
+                .next()
+                .is_some_and(|name| name == "aggregate")
+    }
+
     pub(crate) fn no_timeout(&self) -> bool {
         self.command.get_bool("noCursorTimeout") == Ok(true)
     }
