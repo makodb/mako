@@ -182,8 +182,10 @@ targets. A memory verdict records these histories as inapplicable.
 
 Each standalone history containing setParameter runs in its own process
 and temporary directory. This prevents a failed setting change from
-affecting another history. The settings suite includes a controlled
-restart in the persistent profiles.
+affecting another history. The [configured standalone profile](mongo80/configured.py)
+passes a fixed set of server parameters to the owned process.
+The settings suite checks controlled restarts with and without
+startup overrides in the persistent profiles.
 
 The [replica profile](mongo80/replica.py) uses one local member. Its
 setup is itself a checked history. A filtered case includes the required

@@ -41,7 +41,7 @@ def selected(suite, case):
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
-    for plan in plans:
+    for position, plan in enumerate(plans):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
         env = {"member": f"localhost:{deployment.port}"} if plan.profile == "replica" else {}
@@ -76,14 +76,14 @@ def execute(target, plans, deployment, report, adapter):
                             report["passedSteps"] += 1
                         pending.clear()
             report["passedHistories"] += 1
-        except (Violation, OSError, ValueError) as error:
+        except (Violation, OSError, ValueError, targets.StartupError) as error:
             failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                        "obligations": list(step.rules), "reason": str(error)[:600],
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {error}", flush=True)
-            if plan.name == replica.BOOTSTRAP:
-                report["blocked"] = [h.name for h in plans if h.name != replica.BOOTSTRAP]
+            if plan.name == replica.BOOTSTRAP or isinstance(error, targets.StartupError):
+                report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
     report["passingWitnesses"] = dict(passed)
 
@@ -110,6 +110,21 @@ def deployments(plans):
             yield profile, shared
 
 
+def run_group(target, binary, profile, group, report, adapter):
+    with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, ExitStack() as processes:
+        try:
+            deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
+        except targets.StartupError as error:
+            # Keep local diagnostics on the console, never in a verdict.
+            print(f"{target} {profile} startup failed: {error.__cause__}", flush=True)
+            report["failures"].append({"type": "startup", "profile": profile,
+                                       "reason": str(error), "history": group[0].name,
+                                       "step": 0, "obligations": [], "command": None})
+            report["blocked"].extend(h.name for h in group)
+            return
+        execute(target, group, deployment, report, adapter)
+
+
 def run(args):
     version = contract.contract_id()
     plans = selected(args.suite, args.case)
@@ -134,9 +149,7 @@ def run(args):
             report["driverSHA256"] = targets.binary_id(adapter)
         start = time.monotonic()
         for profile, group in deployments(plans):
-            with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
-                    targets.Deployment(args.target, binary, Path(tmp), profile) as deployment:
-                execute(args.target, group, deployment, report, adapter)
+            run_group(args.target, binary, profile, group, report, adapter)
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")

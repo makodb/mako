@@ -681,6 +681,21 @@ changes later reads. A strict API request or a lifetime below one
 second fails and leaves state intact. Restart without an override to
 return to the default.
 
+The wildcard and `allParameters` selectors must include the documented
+defaults for logLevel, allowDiskUseByDefault, transactionLifetimeLimitSeconds
+and localLogicalSessionTimeoutMinutes. Check those four entries only.
+The [8.0 setAt filter](https://www.mongodb.com/docs/v8.0/reference/command/getParameter/)
+includes the first three at both startup and runtime. The last is
+startup-only and must disappear from runtime results.
+
+The [configured profile](mongo80/configured.py) starts a separate
+standalone process with explicit disk, scan and nested verbosity
+settings. Derive the command-line arguments and initial state from the
+same fixed input. Verify detailed reads and scan eligibility. Change
+all three settings at runtime. Reopen persistent targets with the
+original arguments. Overrides from the command line apply again,
+and components changed only at runtime return to their defaults.
+
 The [logging model](mongo80/logging.py) reads the [recent event
 buffers](https://www.mongodb.com/docs/v8.0/reference/command/getLog/).
 Require at most 1,024 records, a cumulative count per buffer and

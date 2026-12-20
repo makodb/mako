@@ -338,6 +338,15 @@ formatting and Clippy passed. Debug records contain a static outcome,
 connection ID, category and severity. Query contents and namespaces
 are excluded. Startup component settings still need a separate rule.
 
+Spec `4dc448fc6db59aff` adds the configured standalone profile, recovery
+with explicit overrides and the 8.0 parameter selectors. Source verification
+passed for 629 documents and the C driver. All 153 offline checks passed.
+Independent 8.0.38 validation passed 12 settings histories with 104 steps.
+Memory Mako passed nine histories and blocked one because it did not
+accept the startup verbosity document. Startup failures retain a failed
+verdict and identify blocked histories without saving startup logs.
+There are 363 mandatory rules.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

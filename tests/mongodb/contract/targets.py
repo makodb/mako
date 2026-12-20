@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from sources import CACHE, HOME, obtain
+from mongo80 import configured
 from mongo80.replica import SET_NAME
 
 
@@ -105,6 +106,10 @@ class Endpoint:
     interrupted: bool = False
 
 
+class StartupError(RuntimeError):
+    """A newly started or restarted process could not serve the next step."""
+
+
 class Deployment:
     """Own one child at a time. Only its private directory survives interruption."""
 
@@ -121,7 +126,10 @@ class Deployment:
 
     def _start(self):
         child = server(self.target, self.binary, self.data, self.profile)
-        self.endpoint = self.stack.enter_context(child)
+        try:
+            self.endpoint = self.stack.enter_context(child)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            raise StartupError("owned process did not start") from error
 
     def __exit__(self, *exc):
         return self.stack.__exit__(*exc)
@@ -161,6 +169,8 @@ def server(target, binary, data, profile):
         raise ValueError("unknown target")
     if profile == "replica":
         args.extend(["--replSet", SET_NAME, "--oplogSize", "64"])
+    elif profile == "configured":
+        args.extend(configured.arguments())
     elif profile != "standalone":
         raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(

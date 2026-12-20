@@ -29,17 +29,20 @@ class Logging(Settings):
             reply = ok(totalLinesWritten=size, log=LogEntries(self.lines[name]))
         self.m.steps.append(Step((*WIRE, rule), request, reply))
 
-    def components(self):
-        request = {"getParameter": 1, "logComponentVerbosity": 1, "$db": "admin"}
+    def components(self, details=False):
+        request = {"getParameter": {"showDetails": True} if details else 1,
+                   "logComponentVerbosity": 1, "$db": "admin"}
         snapshot = {"verbosity": self.values["logLevel"]}
         for name in ("query", "command"):
             snapshot[name] = Contains({"verbosity": self.levels[name]})
         journal = Contains({"verbosity": self.levels["storage.journal"]})
         snapshot["storage"] = Contains({"verbosity": self.levels["storage"], "journal": journal})
-        self.m.steps.append(Step((*WIRE, "log.components"), request,
-                                 ok(logComponentVerbosity=Contains(snapshot))))
+        result = Contains(snapshot)
+        if details:
+            result = Contains({"value": result, "settableAtStartup": True, "settableAtRuntime": True})
+        self.m.steps.append(Step((*WIRE, "log.components"), request, ok(logComponentVerbosity=result)))
 
-    def configure(self, change):
+    def apply(self, change):
         def apply(settings, parent=""):
             require(type(settings) is dict and settings, "verbosity controls")
             for key, level in settings.items():
@@ -54,6 +57,9 @@ class Logging(Settings):
                     else:
                         self.values["logLevel"] = level
         apply(change)
+
+    def configure(self, change):
+        self.apply(change)
         request = {"setParameter": 1, "logComponentVerbosity": deepcopy(change), "$db": "admin"}
         self.m.steps.append(Step((*WIRE, "log.configure"), request, ok()))
 

@@ -1,20 +1,37 @@
 import unittest
+from unittest.mock import patch
 
 import contract
+from mongo80 import configured
 from mongo80.fields import values
 from mongo80.settings import Settings
 from mongo80.terms import Violation, check
 import run
+import targets
 
 
 class SettingsTests(unittest.TestCase):
+    def test_startup_failure_preserves_finished_histories_and_does_not_save_logs(self):
+        report = {"passedHistories": 7, "failures": [], "blocked": ["earlier"]}
+        plans = [configured.startup(False), configured.startup(True)]
+        with patch.object(targets, "server", return_value=unittest.mock.MagicMock()) as mock_server, \
+                patch("builtins.print"), patch.object(run, "execute") as execute:
+            mock_server.return_value.__enter__.side_effect = RuntimeError("test marker")
+            run.run_group("memory", None, "configured", plans, report, None)
+            execute.assert_not_called()
+        self.assertEqual(report["passedHistories"], 7)
+        self.assertEqual(report["blocked"], ["earlier", *(p.name for p in plans)])
+        self.assertEqual(report["failures"][0]["type"], "startup")
+        self.assertNotIn("test marker", str(report))
+
     def test_mutations_are_isolated_from_all_other_histories(self):
         plans = contract.compile_plans("all")
         groups = list(run.deployments(plans))
         self.assertEqual(set(p.name for p in plans), {p.name for _, group in groups for p in group})
         for profile, group in groups:
             if any(step.command == "setParameter" for h in group for step in h.steps):
-                self.assertEqual((profile, len(group)), ("standalone", 1))
+                self.assertIn(profile, ("standalone", "configured"))
+                self.assertEqual(len(group), 1)
         restart = next(h for h in plans if h.name == "settings_restart")
         self.assertTrue(restart.steps[-1].reopen_before)
         self.assertIn(restart, contract.compile_plans("storage"))
@@ -41,3 +58,36 @@ class SettingsTests(unittest.TestCase):
                          [True, False, False, False, True, False])
         with self.assertRaises(Violation):
             check(queries[0].expect, {"ok": 1, "cursor": {"firstBatch": []}}, {})
+
+    def test_configured_restart_restores_startup_values_and_nested_defaults(self):
+        self.assertEqual(configured.arguments(), (
+            "--setParameter", "allowDiskUseByDefault=false", "--setParameter", "notablescan=true",
+            "--setParameter", "logComponentVerbosity={command: 3, storage: {journal: 1}}"))
+        plan = configured.startup(True)
+        self.assertEqual(plan.profile, "configured")
+        self.assertIn(plan, contract.compile_plans("storage"))
+        self.assertEqual([s.reopen_before for s in plan.steps[-4:]], [True, False, False, False])
+        settings = {"verbosity": 0, "query": {"verbosity": -1}, "command": {"verbosity": 3},
+                    "storage": {"verbosity": -1, "journal": {"verbosity": 1}}}
+        detail = {"value": settings, "settableAtRuntime": True, "settableAtStartup": True}
+        for step in (plan.steps[0], plan.steps[-4]):
+            check(step.expect, {"ok": 1, "logComponentVerbosity": detail}, {})
+            for stale in ({"verbosity": 1}, {"command": {"verbosity": -1}}, {"query": {"verbosity": 2}}):
+                with self.assertRaises(Violation):
+                    check(step.expect, {"ok": 1, "logComponentVerbosity": {
+                        **detail, "value": {**settings, **stale}}}, {})
+
+    def test_runtime_parameter_filter_excludes_startup_only_timeout(self):
+        wildcard, all_values, details, startup, runtime = configured.selections().steps
+        both = {"ok": 1, "logLevel": 0, "transactionLifetimeLimitSeconds": 60,
+                "allowDiskUseByDefault": True}
+        full = {**both, "localLogicalSessionTimeoutMinutes": 30}
+        for step in (wildcard, all_values, startup):
+            check(step.expect, full, {})
+            with self.assertRaises(Violation):
+                check(step.expect, both, {})
+        check(runtime.expect, both, {})
+        with self.assertRaises(Violation):
+            check(runtime.expect, full, {})
+        with self.assertRaises(Violation):
+            check(details.expect, full, {})
