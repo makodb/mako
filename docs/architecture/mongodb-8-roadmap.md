@@ -82,5 +82,9 @@ inferred from the number of passing examples.
 
 Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
 runnable commands, covered domains, exclusions and the next open work.
+Use the [profile matrix](../../spec/mongodb/8.0/coverage.md) to choose
+the next missing behavior. Regenerate it with `coverage --matrix` at
+each review checkpoint. Read target verdicts separately in the
+[milestone log](../../spec/mongodb/8.0/progress.md).
 The old checkpoint's pending `dbCheck` and `waitForFailPoint` work must
 also pass through source review before receiving any credit.

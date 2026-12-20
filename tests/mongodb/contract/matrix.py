@@ -1,0 +1,192 @@
+"""Profile-specific obligations in a compiled contract. Never reads run reports."""
+
+from collections import Counter, defaultdict
+
+from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf
+import sources
+
+
+def outcome(pattern):
+    """Classify command envelopes. A successful envelope may contain item errors."""
+    if pattern is None:
+        return "silent"
+    if isinstance(pattern, OneOf):
+        variants = {outcome(choice) for choice in pattern.choices}
+        return variants.pop() if len(variants) == 1 else "alternative"
+    if isinstance(pattern, (ByteCount, CommandList)):
+        return "ok"
+    if isinstance(pattern, Contains):
+        ok = pattern.fields.get("ok")
+        if ok == Number(1):
+            return "ok"
+        if ok == Number(0):
+            return "error"
+    raise ValueError("unclassified command reply predicate")
+
+
+def disposition(row):
+    if row["removed"]:
+        if row["wire"] or row["events"] or row["optionalEvents"]:
+            raise ValueError("a removed command has a witness")
+        return "removed"
+    if not row["wire"]:
+        return "open"
+    if set(row["outcomes"]) == {"error"}:
+        return "rejection only"
+    if not row["outcomes"]["ok"]:
+        return "no required success"
+    return "partial"
+
+
+def collect(plans, fields):
+    """Count raw requests, C API calls and required APM events independently."""
+    stable = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
+    rows = {}
+    for row in sources.rows("commands"):
+        name = row["command"]
+        items = fields[name]["fields"]
+        options = [f for f in items if f["role"] == "option"]
+        rows[name] = {
+            "declaration": f"manual/reference/command/{name}.txt#L{row['line']}",
+            "index": row["index"], "removed": row["removed"], "listedInV1": name in stable,
+            "wire": Counter(), "events": Counter(), "optionalEvents": Counter(),
+            "outcomes": Counter(), "recoverySteps": 0, "sourceReviews": Counter(),
+            "tableCount": len(row["tables"]),
+            "openOptions": [f["path"] for f in options if f["status"] == "open"],
+            "suppliedOptions": [f["path"] for f in options if f["status"] == "witnessed"],
+        }
+    functions = {}
+    for header in sources.rows("client"):
+        for name, line in header["exports"].items():
+            if name in functions:
+                raise ValueError(f"ambiguous C declaration {name}")
+            functions[name] = {"header": header["header"], "line": line, "calls": Counter()}
+    by_profile = defaultdict(Counter)
+    rules = defaultdict(Counter)
+    for plan in plans:
+        profile = plan.profile
+        counts = by_profile[profile]
+        counts["histories"] += 1
+        recovery = any(getattr(s, "reopen_before", False) for s in plan.steps)
+        counts["recoveryHistories"] += int(recovery)
+        for step in plan.steps:
+            for key in step.rules:
+                rules[key][profile] += 1
+            if "api" in step.request:
+                counts["clientCalls"] += 1
+                functions[step.request["api"]]["calls"][profile] += 1
+                for event in step.expect.fields["events"]:
+                    optional = isinstance(event, IfPresent)
+                    name = (event.pattern if optional else event)["name"]
+                    group = "optionalEvents" if optional else "events"
+                    rows[name][group][profile] += 1
+                    counts[group] += 1
+                continue
+            counts["wireSteps"] += 1
+            row = rows[step.command]
+            row["wire"][profile] += 1
+            row["recoverySteps"] += int(recovery)
+            row["outcomes"][outcome(step.expect)] += 1
+            if step.review:
+                row["sourceReviews"][step.review.rule] += 1
+    for name, row in rows.items():
+        if sum(row["wire"].values()) != fields[name]["rawOperations"]:
+            raise ValueError(f"inconsistent raw operation count for {name}")
+        row["status"] = disposition(row)
+    return {"profiles": dict(by_profile), "commands": rows, "publicFunctions": functions,
+            "ruleWitnesses": dict(sorted(rules.items()))}
+
+def table(header, rows):
+    yield "| " + " | ".join(header) + " |"
+    yield "|" + "---|" * len(header)
+    for row in rows:
+        if len(row) != len(header):
+            raise ValueError("inconsistent table width")
+        yield "| " + " | ".join(str(x) for x in row) + " |"
+    yield ""
+
+
+def markdown(report):
+    """Generate a standalone, deterministic snapshot for the versioned guide."""
+    data = report["matrix"]
+    profiles = sorted(data["profiles"])
+    rows = data["commands"]
+    stats = Counter(row["status"] for row in rows.values())
+    yield "# MongoDB 8.0 contract coverage"
+    yield ""
+    yield f"Snapshot `{report['specSHA256'][:16]}`. Regenerate with `coverage --matrix`."
+    yield "These counts describe generated checks. A verdict for an individual target requires a separate run."
+    yield ""
+    yield (f"Of {len(rows)} command pages, {stats['partial']} have a required successful reply, "
+           f"{stats['open']} lack a raw example and {stats['removed']} were removed.")
+    if stats['rejection only'] or stats['no required success']:
+        yield (f"Another {stats['rejection only']} have only rejections and "
+               f"{stats['no required success']} have other checks without required success.")
+    yield "No command is certified complete."
+    yield ""
+    yield "## Deployment profiles"
+    yield ""
+    yield ("Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting "
+           "member. Recovery histories require persistent storage and are included in the totals.")
+    yield ""
+    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "C calls",
+                      "Required C events", "Optional C events"],
+                     ([key, c["histories"], c["recoveryHistories"], c["wireSteps"],
+                       c["clientCalls"], c["events"], c["optionalEvents"]]
+                      for key, c in sorted(data["profiles"].items())))
+    yield "### Source questions"
+    yield ""
+    for key, review in sorted(report["sourceReviews"].items()):
+        yield f"- `{key}` has {review['witnesses']} checks under review. {review['reason']}"
+    if not report["sourceReviews"]:
+        yield "No separate review predicates are registered."
+    yield ""
+    yield "### Wire rules"
+    yield ""
+    yield from table(["Rule", *profiles], ([f"`{name}`", *(c[p] for p in profiles)]
+                     for name, c in data["ruleWitnesses"].items() if name.startswith("wire.")))
+    yield "## Command obligations"
+    yield ""
+    yield ("The profile columns count raw requests. **OK** and **Error** count required command outcomes. "
+           "A successful command can include individual write errors. Silent writes and variable outcomes "
+           "appear only in the profile counts. **C events** counts required command-started events separately.")
+    yield ""
+    yield ("**Options** counts supplied paths over candidate request options in recognized tables. "
+           "A dash means no such rows were extracted. See `coverage --command NAME` for source positions "
+           "and open paths. The categories come from the manual index.")
+    yield ""
+    sections = defaultdict(dict)
+    for name, row in rows.items():
+        sections[row["index"] or "Outside the command index"][name] = row
+    for title, commands in sorted(sections.items()):
+        yield f"### {title}"
+        yield ""
+        entries = []
+        for name, item in sorted(commands.items()):
+            shown = len(item["suppliedOptions"])
+            count = shown + len(item["openOptions"])
+            status = "removed in " + item["removed"] if item["removed"] else item["status"]
+            entries.append([f"`{name}`", status, *(item["wire"][p] for p in profiles),
+                            item["outcomes"]["ok"], item["outcomes"]["error"],
+                            sum(item["events"].values()), f"{shown}/{count}" if count else "—"])
+        yield from table(["Command", "Status", *profiles, "OK", "Error", "C events", "Options"], entries)
+    yield "## Operator pages"
+    yield ""
+    yield "A citation can support a related rule. It does not establish complete operator semantics."
+    yield ""
+    pages = defaultdict(Counter)
+    for name, ids in report["operatorSources"].items():
+        pages[name.split("/")[0]]["cited" if ids else "open"] += 1
+    yield from table(["Family", "Cited", "Without a citation"],
+                     ([name, counts["cited"], counts["open"]] for name, counts in sorted(pages.items())))
+    yield "## C driver entry points"
+    yield ""
+    yield ("Each explicitly modeled call counts once, even if the driver rejects it locally or sends "
+           "multiple commands. Internal calls by the adapter do not count. Use `coverage --details` "
+           "for each declaration, its source location and counts by profile.")
+    yield ""
+    headers = defaultdict(Counter)
+    for item in data["publicFunctions"].values():
+        headers[item["header"]]["selected" if item["calls"] else "open"] += 1
+    yield from table(["Header", "With a call", "Without a call"],
+                     ([f"`{name}`", c["selected"], c["open"]] for name, c in sorted(headers.items())))

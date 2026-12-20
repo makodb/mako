@@ -28,6 +28,7 @@ from mongo80 import stream_expanded, stream_image_client, stream_images, stream_
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, Elements, IfPresent, OneOf, Ref
 import ledger
+import matrix
 
 
 def contract_id():
@@ -337,6 +338,7 @@ def coverage(details=False, command=None):
                             "partialClientCalls": apis,
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
+        result["matrix"] = matrix.collect(plans, entries)
         result["fields"] = entries
         result["operatorSources"] = operators
         result["driverOptionOccurrences"] = ledger.driver_options(plans)

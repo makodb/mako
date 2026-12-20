@@ -1,0 +1,61 @@
+from collections import Counter
+import unittest
+
+import contract
+import matrix
+from mongo80.terms import Contains, OneOf, fail, ok
+
+
+class MatrixTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = contract.coverage(details=True)
+        cls.data = cls.report["matrix"]
+
+    def test_every_profile_reconciles_without_double_counting_driver_events(self):
+        total = self.report["generated"]
+        profiles = self.data["profiles"]
+        self.assertEqual(sum(p["histories"] for p in profiles.values()), total["histories"])
+        self.assertEqual(sum(p["clientCalls"] + p["wireSteps"] for p in profiles.values()), total["steps"])
+        commands = list(self.data["commands"].values())
+        apis = list(self.data["publicFunctions"].values())
+        self.assertEqual(len(commands), self.report["inventory"]["commandPages"])
+        self.assertEqual(len(apis), self.report["inventory"]["publicFunctions"])
+        for name, counts in profiles.items():
+            self.assertEqual(sum(c["wire"][name] for c in commands), counts["wireSteps"])
+            for kind in ("events", "optionalEvents"):
+                self.assertEqual(sum(c[kind][name] for c in commands), counts[kind])
+            self.assertEqual(sum(api["calls"][name] for api in apis), counts["clientCalls"])
+        per_rule = {k: sum(p.values()) for k, p in self.data["ruleWitnesses"].items()}
+        self.assertEqual(per_rule, self.report["witnessesByRule"])
+        self.assertTrue(set(self.report["sourceReviews"]).isdisjoint(per_rule))
+
+    def test_command_classification_preserves_removed_and_partial_status(self):
+        commands = self.data["commands"]
+        self.assertEqual(commands["getLastError"]["status"], "removed")
+        self.assertEqual(commands["find"]["status"], "partial")
+        self.assertGreater(commands["find"]["wire"]["standalone"], 0)
+        self.assertGreater(commands["getMore"]["events"]["replica"], 0)
+        self.assertGreater(commands["killCursors"]["optionalEvents"]["replica"], 0)
+        self.assertGreater(commands["getParameter"]["recoverySteps"], 0)
+        self.assertIn("updates[].sort", commands["update"]["suppliedOptions"])
+        self.assertEqual(sum(c["status"] == "open" for c in commands.values()),
+                         self.report["generated"]["withoutHistory"])
+        row = {**commands["find"], "outcomes": Counter(error=1)}
+        self.assertEqual(matrix.disposition(row), "rejection only")
+        with self.assertRaisesRegex(ValueError, "removed"):
+            matrix.disposition({**row, "removed": "5.0"})
+
+    def test_outcomes_describe_envelopes_only(self):
+        self.assertEqual(matrix.outcome(OneOf((ok(), ok(value=3)))), "ok")
+        self.assertEqual(matrix.outcome(OneOf((ok(), fail()))), "alternative")
+        self.assertEqual(matrix.outcome(None), "silent")
+        self.assertEqual(matrix.outcome(fail(2)), "error")
+        with self.assertRaises(ValueError):
+            matrix.outcome(Contains({}))
+
+    def test_summary_renders_every_command_exactly_once(self):
+        output = "\n".join(matrix.markdown(self.report))
+        self.assertIn(self.report["specSHA256"][:16], output)
+        for name in self.data["commands"]:
+            self.assertEqual(output.count(f"| `{name}` |"), 1, name)

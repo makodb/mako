@@ -20,8 +20,10 @@ def main():
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("check", help="check the specification offline (default)")
     coverage = actions.add_parser("coverage", help="report the source inventory and open work")
-    coverage.add_argument("--details", action="store_true")
-    coverage.add_argument("--command", help="show field locations and witnesses for this command")
+    views = coverage.add_mutually_exclusive_group()
+    views.add_argument("--details", action="store_true")
+    views.add_argument("--matrix", action="store_true", help="emit a Markdown snapshot by deployment")
+    views.add_argument("--command", help="show field locations and witnesses for this command")
     fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
     fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
     fetch.add_argument("--write-inventory", action="store_true",
@@ -40,7 +42,11 @@ def main():
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "coverage":
-        print(json.dumps(contract.coverage(args.details, args.command), indent=2))
+        report = contract.coverage(args.details or args.matrix, args.command)
+        if args.matrix:
+            print("\n".join(contract.matrix.markdown(report)).rstrip())
+        else:
+            print(json.dumps(report, indent=2))
     elif args.action == "driver":
         import build_driver
         build_driver.build(args.offline)

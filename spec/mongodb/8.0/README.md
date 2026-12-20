@@ -7,7 +7,8 @@ for milestones, scope and the rule for handling disagreements.
 Read the [formal semantics](interface.md), [clause registry](rules.json)
 and [executable histories](mongo80/histories.py) together. The default
 check verifies their consistency and runs rejecting examples. Use
-`coverage --details` for rule witnesses and uncovered commands. Coverage
+`coverage --details` for rule witnesses and uncovered commands. See the
+[profile matrix](coverage.md) for a snapshot. Coverage
 reports describe the model independently of any endpoint verdict.
 
 ## Evidence
@@ -88,6 +89,7 @@ changes before committing. No command generates expected outcomes from a run.
 ```sh
 scripts/mongodb_container.sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --matrix
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --command update
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
@@ -130,6 +132,14 @@ any of those inputs invalidates the review.
 operator pages to rules and occurrences of known C parser keys. Some
 pages lack field tables. Some operators have multiple roles. A cited page
 can supply context without every operator on it having a witness.
+
+The `matrix` object in that output links commands to declarations, profiles,
+reply categories, command-started events and open option paths. It lists
+all extracted public C declarations and their explicitly modeled calls.
+It counts optional events separately from required ones. Local validation
+can produce a C call without sending a command. `coverage --matrix`
+renders a Markdown summary from those inputs. Refresh `coverage.md` at
+review checkpoints and use its digest to identify the source snapshot.
 
 ## Checking a target
 
