@@ -349,7 +349,26 @@ impl Collection {
         let options = if version >= 3 {
             let information = document.get_document("options").map_err(|_| invalid())?;
             let mut parsed = crate::collection_validation_options::Options::default();
+            if let Some(value) = information.get("timeseries") {
+                if version != 6 {
+                    return Err(invalid());
+                }
+                let series = crate::timeseries::Series::parse(value).map_err(|_| invalid())?;
+                series.validate_names("", "bucket").map_err(|_| invalid())?;
+                parsed.series = Some(series);
+            }
             for (field, value) in information {
+                if parsed.series.is_some() {
+                    match field.as_str() {
+                        Some("timeseries") => continue,
+                        Some(name @ ("storageEngine" | "indexOptionDefaults")) => {
+                            crate::timeseries::create::storage(name, value, &mut parsed.storage)
+                                .map_err(|_| invalid())?;
+                            continue;
+                        }
+                        _ => (),
+                    }
+                }
                 if field == "temp"
                     && value.as_bool() == Some(true)
                     && information.get_bool("capped") == Ok(true)
@@ -489,6 +508,11 @@ impl Collection {
     pub fn information(&self, name: &str) -> Document {
         let mut info = doc! { "name": name, "type": "collection", "options": &self.options,
         "info": { "readOnly": false, "uuid": self.uuid }};
+        if self.options.contains_key("timeseries") {
+            info.get_document_mut("options")
+                .expect("collection options")
+                .insert("clusteredIndex", true);
+        }
         if name != crate::profiler::COLLECTION && !self.clustered() {
             info.insert("idIndex", self.identifier_spec());
         }

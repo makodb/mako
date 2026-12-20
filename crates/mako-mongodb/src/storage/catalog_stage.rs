@@ -110,7 +110,7 @@ impl Request {
         })?;
         for view in tx.view_definitions(database)?.values() {
             crate::session_cache::check_interrupt()?;
-            self.push(writer, database, view.information(false))?;
+            self.push(writer, database, tx.view_information(database, view)?)?;
         }
         Ok(())
     }
@@ -144,6 +144,8 @@ impl Store {
             let mut views = 0_i32;
             let mut profile = 0_i32;
             let mut capped = 0;
+            let mut clustered = 0;
+            let mut timeseries = 0;
             let mut start = vec![0];
             while let Some(database) = tx.next_catalog_database(&start)? {
                 crate::session_cache::check_interrupt()?;
@@ -157,19 +159,23 @@ impl Store {
                     } else {
                         collections += 1;
                         capped += i32::from(metadata.capped());
+                        clustered += i32::from(metadata.clustered());
                     }
                     Ok(())
                 })?;
-                let count = tx.view_definitions(&database)?.len() as i32;
-                if system {
-                    internal_views += count;
-                } else {
-                    views += count;
+                for view in tx.view_definitions(&database)?.values() {
+                    if system {
+                        internal_views += 1;
+                    } else if tx.bucket_for_view(&database, view)?.is_some() {
+                        timeseries += 1;
+                    } else {
+                        views += 1;
+                    }
                 }
                 start = prefix_successor(&catalog_prefix(&database)?);
             }
             Ok(
-                doc! {"collections":collections,"capped":capped,"clustered":0,"timeseries":0,
+                doc! {"collections":collections,"capped":capped,"clustered":clustered,"timeseries":timeseries,
                 "views":views,"internalCollections":internal,"internalViews":internal_views,
                 "csfle":0,"queryableEncryption":0,"systemProfile":profile},
             )

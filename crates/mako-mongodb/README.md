@@ -834,8 +834,17 @@ and exact syntax and stack diagnostics remain open.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate
-  from `$listClusterCatalog`. Engine-specific fields, time series buckets
-  and concurrent catalog changes still need testing.
+  from `$listClusterCatalog`. Engine-specific fields and concurrent
+  catalog changes still need testing.
+- Time-series creation commits the clustered `system.buckets` collection,
+  generated schema, default metadata and time index when applicable,
+  and `system.views` entry together. `collMod` changes the granularity,
+  paired custom intervals or expiry. Logical and physical listings,
+  index statistics, validation, compaction and drop use the same
+  durable collection. Stored WiredTiger option strings have no effect
+  on Mako's storage engine. Measurement execution, secondary index
+  options, expiration and concurrent catalog changes need further work.
+  Run `bash scripts/test_mongodb.sh compare timeseries_catalog_cases timeseries_changes_cases timeseries_diagnostics_cases node_timeseries`.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.
@@ -1365,7 +1374,7 @@ and exact syntax and stack diagnostics remain open.
   optional build-info wrapping, numeric build flags and their Stable API
   restrictions. Its snapshot survives collection or database drop and rename.
   UUID lookup ignores stale database generations. Remaining catalog formats,
-  time-series, positive command deadlines and causal read concerns need further
+  time-series index options, positive command deadlines and causal read concerns need further
   coverage.
 - `setIndexCommitQuorum` validates quorum values and index names. Standalone
   builds have no adjustable replica-set quorum. `createIndexes` rejects a

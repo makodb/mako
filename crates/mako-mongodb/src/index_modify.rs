@@ -85,6 +85,7 @@ impl Change {
 
 pub(crate) struct Request {
     pub view: crate::view::Options,
+    pub series: Option<crate::timeseries::WindowOptions>,
     pub index: Option<Change>,
     pub dry_run: bool,
     pub strict: bool,
@@ -96,6 +97,7 @@ impl Request {
         let strict = command.get_bool("apiStrict").unwrap_or(false);
         let mut request = Self {
             view: crate::view::Options::default(),
+            series: None,
             index: None,
             dry_run: false,
             strict,
@@ -107,6 +109,7 @@ impl Request {
                 field,
                 &[
                     "collMod",
+                    "timeseries",
                     "cappedSize",
                     "cappedMax",
                     "expireAfterSeconds",
@@ -121,7 +124,13 @@ impl Request {
                     "dryRun",
                 ],
             )?;
-            if field == "index" {
+            if field == "timeseries" {
+                if !matches!(value, Bson::Null | Bson::Undefined) {
+                    request.series = Some(crate::timeseries::WindowOptions::parse_change(
+                        value, strict,
+                    )?);
+                }
+            } else if field == "index" {
                 if !matches!(value, Bson::Null | Bson::Undefined) {
                     request.index = Some(Change::parse(
                         value.as_document().ok_or_else(|| {
@@ -151,6 +160,14 @@ impl Request {
     }
 
     pub fn validate_mode(&self) -> Result<()> {
+        if self.series.is_some()
+            && (self.index.is_some()
+                || self.validation.changed()
+                || self.view.source.is_some()
+                || self.view.pipeline.is_some())
+        {
+            return Err(invalid("Cannot combine timeseries option with other modification options in a single collMod command. Send separate collMod commands for timeseries and other options."));
+        }
         if self.dry_run {
             let index = self
                 .index
@@ -166,6 +183,11 @@ impl Request {
     }
 
     pub fn collection_options(&self) -> Result<()> {
+        if self.series.is_some() {
+            return Err(invalid(
+                "option only supported on a time-series collection: timeseries",
+            ));
+        }
         let field = if self.view.source.is_some() {
             Some("viewOn")
         } else if self.view.pipeline.is_some() {

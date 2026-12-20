@@ -64,6 +64,7 @@ pub(crate) mod reindex;
 mod sessions;
 #[cfg(test)]
 mod snapshot_read;
+mod timeseries;
 pub(crate) mod ttl;
 mod validate;
 mod views;
@@ -703,6 +704,14 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<Option<Collection>> {
+        let metadata = self.catalog_entry(database, collection)?;
+        if metadata.is_none() {
+            self.reject_view(database, collection)?;
+        }
+        Ok(metadata)
+    }
+
+    fn catalog_entry(&mut self, database: &str, collection: &str) -> Result<Option<Collection>> {
         // Catalog reads accept '$' and long names that creation rejects.
         let mut key = catalog_prefix(database)?;
         key.extend(collection.as_bytes());
@@ -711,12 +720,10 @@ impl DocumentTransaction<'_> {
         }
         let epoch = self.database_epoch(database)?;
         let Some(bytes) = self.inner.get(self.table, &key)? else {
-            self.reject_view(database, collection)?;
             return Ok(None);
         };
         let metadata = Collection::decode(&bytes)?;
         if metadata.database_epoch != epoch {
-            self.reject_view(database, collection)?;
             return Ok(None);
         }
         Ok(Some(metadata))
@@ -763,6 +770,16 @@ impl DocumentTransaction<'_> {
         collection: &str,
         create: bool,
     ) -> Result<Option<Collection>> {
+        self.metadata_for_create(database, collection, create, false)
+    }
+
+    fn metadata_for_create(
+        &mut self,
+        database: &str,
+        collection: &str,
+        create: bool,
+        timeseries: bool,
+    ) -> Result<Option<Collection>> {
         let key = catalog_key(database, collection)?;
         let epoch = self.database_epoch(database)?;
         if let Some(value) = self.inner.get(self.table, &key)? {
@@ -778,6 +795,9 @@ impl DocumentTransaction<'_> {
         self.reject_view(database, collection)?;
         if !create {
             return Ok(None);
+        }
+        if !timeseries && crate::timeseries::is_bucket(collection) {
+            return Err(crate::timeseries::reserved());
         }
         let mut metadata = Collection::new();
         metadata.database_epoch = epoch;
@@ -999,6 +1019,23 @@ impl DocumentTransaction<'_> {
         target: (&str, &str),
         drop_target: bool,
     ) -> Result<()> {
+        let from_bucket = crate::timeseries::is_bucket(source.1);
+        let to_bucket = crate::timeseries::is_bucket(target.1);
+        if from_bucket != to_bucket {
+            let (from, to) = if from_bucket {
+                ("timeseries buckets", "non timeseries buckets")
+            } else {
+                ("non timeseries buckets", "timeseries buckets")
+            };
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                format!(
+                    "Cannot rename {from} collection '{}.{}' to a {to} namespace '{}.{}'.",
+                    source.0, source.1, target.0, target.1
+                ),
+            ));
+        }
         if self.view_definition(source.0, source.1)?.is_some() {
             return Err(Error::new(
                 166,
@@ -1135,26 +1172,43 @@ impl DocumentTransaction<'_> {
             &crate::expression::Context::with_cluster_time(self.clock.current()),
         )?;
         let mut snapshot = SnapshotWriter::new()?;
-        self.visit_collections(database, |_, name, metadata| {
-            if !crate::authorization::access::may_see_collection(database, name) {
-                return Ok(());
-            }
-            let mut information = metadata.information(name);
-            if !query.matches(&information)? {
-                return Ok(());
-            }
-            if name_only {
-                information = doc! { "name": name, "type": "collection" };
-            }
-            snapshot.push(&information)
-        })?;
-        for view in self.view_definitions(database)?.values() {
-            if !crate::authorization::access::may_see_collection(database, &view.name) {
-                continue;
-            }
-            let information = view.information(false);
+        let mut emit = |mut information: Document| -> Result<()> {
             if query.matches(&information)? {
-                snapshot.push(&view.information(name_only))?;
+                if name_only {
+                    information.remove("options");
+                    information.remove("info");
+                    information.remove("idIndex");
+                }
+                snapshot.push(&information)?;
+            }
+            Ok(())
+        };
+        // An exact binary name is a pair of point reads. Avoid decoding the
+        // validators and index catalogs of unrelated collections on each poll.
+        let visible = |name: &str| crate::authorization::access::may_see_collection(database, name);
+        if let Some(name) = filter
+            .get_str("name")
+            .ok()
+            .filter(|_| crate::collation::simple())
+        {
+            if visible(name) {
+                if let Some(view) = self.view_definition(database, name)? {
+                    emit(self.view_information(database, &view)?)?;
+                } else if let Some(metadata) = self.catalog_entry(database, name)? {
+                    emit(metadata.information(name))?;
+                }
+            }
+        } else {
+            self.visit_collections(database, |_, name, metadata| {
+                if visible(name) {
+                    emit(metadata.information(name))?;
+                }
+                Ok(())
+            })?;
+            for view in self.view_definitions(database)?.values() {
+                if visible(&view.name) {
+                    emit(self.view_information(database, view)?)?;
+                }
             }
         }
         snapshot.finish()
@@ -1228,18 +1282,27 @@ impl DocumentTransaction<'_> {
         target: &crate::index_catalog::Target,
         build_info: bool,
     ) -> Result<(String, Snapshot)> {
-        let (name, metadata) = self
-            .resolve_collection_target(database, target)?
-            .ok_or_else(|| {
+        let logical = match target {
+            crate::index_catalog::Target::Name(name) => self
+                .index_bucket(database, name)?
+                .map(|bucket| (name.clone(), bucket)),
+            crate::index_catalog::Target::Uuid(_) => None,
+        };
+        let (name, metadata, series) = if let Some((name, bucket)) = logical {
+            (name, bucket.metadata, Some(bucket.series))
+        } else {
+            let Some((name, metadata)) = self.resolve_collection_target(database, target)? else {
                 let crate::index_catalog::Target::Name(name) = target else {
                     unreachable!("missing UUID targets fail during resolution")
                 };
-                Error::new(
+                return Err(Error::new(
                     26,
                     "NamespaceNotFound",
                     format!("ns does not exist: {database}.{name}"),
-                )
-            })?;
+                ));
+            };
+            (name, metadata, None)
+        };
         let root = Tree::new(&mut self.inner, self.table, metadata.identifier, true).root()?;
         if !root.is_some_and(|root| root.ready) {
             return Err(Error::new(
@@ -1249,7 +1312,7 @@ impl DocumentTransaction<'_> {
             ));
         }
         let mut snapshot = SnapshotWriter::new()?;
-        if name != crate::profiler::COLLECTION {
+        if name != crate::profiler::COLLECTION && !metadata.options.contains_key("timeseries") {
             let spec = metadata.identifier_spec();
             snapshot.push(&if build_info {
                 doc! { "spec": spec }
@@ -1267,7 +1330,16 @@ impl DocumentTransaction<'_> {
                     "inconsistent secondary index readiness",
                 ));
             }
-            let spec = index.information();
+            let spec = match &series {
+                Some(_) if build_info => continue,
+                Some(series) => {
+                    let Some(spec) = series.logical_index(index.information()) else {
+                        continue;
+                    };
+                    spec
+                }
+                None => index.information(),
+            };
             snapshot.push(&if build_info {
                 doc! {"spec": spec}
             } else {

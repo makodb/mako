@@ -22,8 +22,8 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn reject_view(&mut self, database: &str, collection: &str) -> Result<()> {
-        if self.view_definition(database, collection)?.is_some() {
-            Err(crate::view::read_only(database, collection))
+        if let Some(view) = self.view_definition(database, collection)? {
+            Err(view.read_only_error(database))
         } else {
             Ok(())
         }
@@ -212,8 +212,8 @@ impl Store {
             }
         }
         if let Some(bytes) = found {
-            Definition::decode(database, &decode_document(&bytes)?)?;
-            return Err(crate::view::read_only(database, collection));
+            let view = Definition::decode(database, &decode_document(&bytes)?)?;
+            return Err(view.read_only_error(database));
         }
         Ok(())
     }

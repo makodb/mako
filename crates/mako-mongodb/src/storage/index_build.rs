@@ -329,18 +329,30 @@ impl DocumentTransaction<'_> {
                 .into_iter()
                 .map(|index| index.spec)
                 .collect();
-            if !specs.is_empty() {
-                let started = self.start_indexes(database, &temporary, &specs)?;
-                if !started.builds.is_empty() {
-                    return Err(Error::new(
-                        1,
-                        "InternalError",
-                        "unexpected nonempty staging collection",
-                    ));
-                }
-            }
+            self.create_empty_indexes(database, &temporary, &specs)?;
         }
         Ok(temporary)
+    }
+
+    pub(super) fn create_empty_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        specs: &[Document],
+    ) -> Result<()> {
+        if !specs.is_empty()
+            && !self
+                .start_indexes(database, collection, specs)?
+                .builds
+                .is_empty()
+        {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "unexpected nonempty staging collection",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn insert_output(

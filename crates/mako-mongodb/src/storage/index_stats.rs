@@ -63,6 +63,17 @@ impl Registry {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn index_stats_source(
+        &mut self,
+        db: &str,
+        name: &str,
+    ) -> Result<(String, Vec<Bson>)> {
+        if self.logical_bucket(db, name)?.is_some() {
+            return Ok((name.to_owned(), Vec::new()));
+        }
+        self.resolve_view(db, name)
+    }
+
     pub(super) fn register_indexes(&mut self, database: &str, metadata: &Collection) {
         self.index_changes
             .push(Change::Register(database.into(), metadata.identifier));
@@ -107,8 +118,13 @@ impl DocumentTransaction<'_> {
 
     pub(crate) fn index_stats(&mut self, database: &str, collection: &str) -> Result<Snapshot> {
         let mut writer = SnapshotWriter::new()?;
-        let Some(metadata) = self.lookup_collection(database, collection)? else {
-            return writer.finish();
+        let (metadata, series) = if let Some(bucket) = self.logical_bucket(database, collection)? {
+            (bucket.metadata, Some(bucket.series))
+        } else {
+            let Some(metadata) = self.lookup_collection(database, collection)? else {
+                return writer.finish();
+            };
+            (metadata, None)
         };
         let operation = crate::operation::registry()?;
         let host = operation.host();
@@ -133,6 +149,14 @@ impl DocumentTransaction<'_> {
         };
         let mut push = |spec: Document, counter: Counter, building: bool| -> Result<()> {
             crate::session_cache::check_interrupt()?;
+            let spec = if let Some(series) = &series {
+                let Some(logical) = series.logical_index(spec) else {
+                    return Ok(());
+                };
+                logical
+            } else {
+                spec
+            };
             let mut item = doc! {
                 "name":spec.get_str("name").expect("normalized name"),
                 "key":spec.get_document("key").expect("normalized pattern"),
@@ -140,6 +164,11 @@ impl DocumentTransaction<'_> {
                 "accesses":{"ops":counter.ops,"since":counter.since},
                 "spec":spec,
             };
+            if series.is_some() {
+                let key = item.get("key").expect("normalized pattern").clone();
+                item.remove("key");
+                item.insert("key", key);
+            }
             if building {
                 item.insert("building", true);
             }

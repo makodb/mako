@@ -131,7 +131,13 @@ fn collection_row(
     }
     use crate::catalog::CatalogOrder;
     let mut row = doc! {"db":database,"name":collection,"type":"collection"};
-    let md = doc! {"ns":&ns,"options":options,"indexes":indexes};
+    let mut md = doc! {"ns":&ns,"options":options,"indexes":indexes};
+    if metadata.options.contains_key("timeseries") {
+        md.get_document_mut("options")
+            .expect("catalog options")
+            .insert("clusteredIndex", true);
+        md.insert("timeseriesBucketsMayHaveMixedSchemaData", false);
+    }
     let ident = ident("collection", metadata.id);
     match metadata.order {
         CatalogOrder::Initial => row.extend(doc! {"ns":ns,"ident":ident,"md":md}),
@@ -194,7 +200,13 @@ pub(crate) fn open(
                 writer.push(&collection_row(tx, &db, name, &metadata)?)
             })?;
             for view in tx.view_definitions(&db)?.values() {
-                let mut row = doc! {"db":&db,"name":&view.name,"type":"view","ns":format!("{db}.{}",view.name)};
+                let kind = if tx.bucket_for_view(&db, view)?.is_some() {
+                    "timeseries"
+                } else {
+                    "view"
+                };
+                let mut row =
+                    doc! {"db":&db,"name":&view.name,"type":kind,"ns":format!("{db}.{}",view.name)};
                 row.extend(view.document(&db));
                 writer.push(&row)?;
             }

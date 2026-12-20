@@ -166,6 +166,9 @@ const EXPLAIN_PROXIMITY: &str = "explain_proximity.hex";
 const EXPLAIN_SEARCH_COMMANDS: &str = "explain_search_commands.hex";
 const EXPLAIN_GEO_INDEXES: &str = "explain_geo_indexes.hex";
 const GEO_INDEX_RESULTS: &str = "geo_index_results.hex";
+const TIMESERIES_CATALOG: &str = "timeseries_catalog.hex";
+const TIMESERIES_CHANGES: &str = "timeseries_changes.hex";
+const TIMESERIES_DIAGNOSTICS: &str = "timeseries_diagnostics.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -824,7 +827,7 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         assert!(command.contains_key("listCollections"));
         for row in &mut rows {
             let entry = row.as_document_mut().unwrap();
-            let view = entry.get_str("type") == Ok("view");
+            let view = matches!(entry.get_str("type"), Ok("view" | "timeseries"));
             let info = entry.get_document_mut("info").unwrap();
             if view {
                 assert!(!info.contains_key("uuid"));
@@ -1301,6 +1304,57 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn timeseries_diagnostics_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_DIAGNOSTICS, 652));
+}
+
+#[test]
+fn timeseries_diagnostics_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_DIAGNOSTICS,
+            652,
+        );
+    });
+}
+
+#[test]
+fn timeseries_changes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_CHANGES, 1123));
+}
+
+#[test]
+fn timeseries_changes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_CHANGES,
+            1123,
+        );
+    });
+}
+
+#[test]
+fn timeseries_catalog_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TIMESERIES_CATALOG, 1282));
+}
+
+#[test]
+fn timeseries_catalog_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            TIMESERIES_CATALOG,
+            1282,
         );
     });
 }

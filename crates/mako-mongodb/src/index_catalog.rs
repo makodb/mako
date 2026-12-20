@@ -50,7 +50,7 @@ impl Request {
                             return Err(Error::new(
                                 323,
                                 "APIStrictError",
-                                format!("{field} is not in API Version 1"),
+                                format!("BSON field 'listIndexes.{field}' is not allowed with apiStrict:true."),
                             ));
                         }
                         if field == "includeBuildUUIDs" {

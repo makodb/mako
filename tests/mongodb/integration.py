@@ -433,6 +433,9 @@ from explain_proximity_cases import explain_proximity_cases
 from explain_search_commands_cases import explain_search_commands_cases
 from explain_geo_indexes_cases import explain_geo_indexes_cases
 from geo_index_results_cases import geo_index_results_cases
+from timeseries_catalog_cases import timeseries_catalog_cases
+from timeseries_changes_cases import timeseries_changes_cases
+from timeseries_diagnostics_cases import timeseries_diagnostics_cases
 from text_or_results_cases import text_or_results_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
@@ -1873,6 +1876,9 @@ def main():
                     explain_search_commands_checks = explain_search_commands_cases(addresses, client)
                     explain_geo_indexes_checks = explain_geo_indexes_cases(addresses, client)
                     geo_index_results_checks = geo_index_results_cases(addresses, client)
+                    timeseries_catalog_checks = timeseries_catalog_cases(addresses, client)
+                    timeseries_changes_checks = timeseries_changes_cases(addresses, client)
+                    timeseries_diagnostics_checks = timeseries_diagnostics_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
@@ -2094,6 +2100,9 @@ def main():
                               "python_explain_search_commands_cases": explain_search_commands_checks,
                               "python_explain_geo_indexes_cases": explain_geo_indexes_checks,
                               "python_geo_index_results_cases": geo_index_results_checks,
+                              "python_timeseries_catalog_cases": timeseries_catalog_checks,
+                              "python_timeseries_changes_cases": timeseries_changes_checks,
+                              "python_timeseries_diagnostics_cases": timeseries_diagnostics_checks,
                               "python_text_or_results_cases": text_or_results_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
@@ -2104,6 +2113,7 @@ def main():
                               "node_explain_aggregate_scenarios": 1,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
+                              "node_timeseries_scenarios": 1,
                               "node_text_scenarios": 1,
                               "node_reindex_scenarios": 1,
                               "node_maintenance_scenarios": 1,

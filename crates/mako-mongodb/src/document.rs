@@ -1530,24 +1530,13 @@ impl Context {
         }
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
-        let (view, indexes) = self
-            .engine
+        self.engine
             .profiler
             .drop_collection(database, collection, || {
                 self.engine.store.transaction(&mut self.worker, |tx| {
-                    if tx.drop_view(database, collection)? {
-                        return Ok((true, None));
-                    }
-                    Ok((false, tx.drop_collection_index_count(database, collection)?))
+                    tx.drop_namespace(database, collection)
                 })
-            })?;
-        Ok(if view {
-            doc! {"ok":1.0,"ns":format!("{database}.{collection}")}
-        } else if let Some(indexes) = indexes {
-            doc! { "nIndexesWas": indexes as i32, "ns": format!("{database}.{collection}"),"ok":1.0 }
-        } else {
-            doc! { "ok": 1.0 }
-        })
+            })
     }
 
     fn rename_collection(&mut self, command: &Document) -> Result<Document> {
@@ -2470,10 +2459,17 @@ impl Context {
                 DocumentInput::ClusterCatalog(catalog),
             ))
         } else if let Some((kind, name, pipeline)) = collection_stats {
-            let (source, prefix) = self
-                .engine
-                .store
-                .read_transaction(&mut self.worker, |tx| tx.resolve_view(database, name))?;
+            let (source, prefix) =
+                self.engine
+                    .store
+                    .read_transaction(&mut self.worker, |tx| match kind {
+                        crate::collection_source::Kind::Index => {
+                            tx.index_stats_source(database, name)
+                        }
+                        crate::collection_source::Kind::PlanCache => {
+                            tx.resolve_view(database, name)
+                        }
+                    })?;
             if !prefix.is_empty() {
                 return Err(kind.placement());
             }

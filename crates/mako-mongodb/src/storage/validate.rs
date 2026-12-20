@@ -276,6 +276,18 @@ impl DocumentTransaction<'_> {
         refresh: bool,
     ) -> Result<Option<Document>> {
         let database = request.database;
+        let physical;
+        let resolved;
+        let request = if self.logical_bucket(database, request.collection)?.is_some() {
+            physical = format!("{}{}", crate::timeseries::PREFIX, request.collection);
+            resolved = Request {
+                collection: &physical,
+                ..*request
+            };
+            &resolved
+        } else {
+            request
+        };
         let name = request.collection;
         let collection = match self.lookup_collection(database, name) {
             Ok(Some(collection)) => collection,

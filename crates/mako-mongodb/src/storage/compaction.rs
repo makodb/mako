@@ -117,6 +117,9 @@ impl Store {
         let opts = options(&req, "compact")?;
         self.await_write_access()?;
         let collection = self.read_transaction(worker, |tx| {
+            if let Some(bucket) = tx.logical_bucket(target.database, target.collection)? {
+                return Ok(bucket.metadata);
+            }
             tx.lookup_collection(target.database, target.collection)
                 .map_err(|error| {
                     if error.code == 166 {

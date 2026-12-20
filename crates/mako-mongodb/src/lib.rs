@@ -122,6 +122,7 @@ mod sort;
 pub mod startup;
 pub mod storage;
 mod text_search;
+mod timeseries;
 mod tls;
 mod transaction_command;
 mod update;

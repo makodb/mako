@@ -9,6 +9,8 @@ use bson::{Bson, Document};
 pub(crate) struct Options {
     pub capped: crate::capped::Options,
     pub clustered: crate::clustered::Options,
+    pub series: Option<crate::timeseries::Series>,
+    pub storage: Document,
     pub identifier_version: Option<i32>,
     pub collation: Option<Document>,
     pub validator: Option<Document>,
@@ -87,6 +89,10 @@ impl Options {
     /// field materializes both defaults, including an explicitly empty validator.
     pub fn information(&self, previous: Option<&Document>) -> Document {
         let mut values = previous.cloned().unwrap_or_default();
+        values.extend(self.storage.clone());
+        if let Some(series) = &self.series {
+            values.insert("timeseries", series.options());
+        }
         self.capped.write(&mut values);
         self.clustered.write(&mut values);
         if let Some(locale) = &self.collation {
@@ -122,12 +128,15 @@ impl Options {
             "max",
             "autoIndexId",
             "temp",
+            "storageEngine",
+            "indexOptionDefaults",
             "validator",
             "validationLevel",
             "validationAction",
             "collation",
             "clusteredIndex",
             "expireAfterSeconds",
+            "timeseries",
         ] {
             if let Some(value) = values.remove(field) {
                 result.insert(field, value);

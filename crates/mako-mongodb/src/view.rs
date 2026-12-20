@@ -69,6 +69,26 @@ impl Options {
 }
 
 impl Definition {
+    pub(crate) fn read_only_error(&self, database: &str) -> Error {
+        if self.source.strip_prefix(crate::timeseries::PREFIX) == Some(self.name.as_str())
+            && self
+                .pipeline
+                .first()
+                .and_then(Bson::as_document)
+                .is_some_and(|stage| stage.contains_key("$_internalUnpackBucket"))
+        {
+            return Error::new(
+                166,
+                "CommandNotSupportedOnView",
+                format!(
+                    "Taking {database}.{} lock for timeseries is not allowed",
+                    self.name
+                ),
+            );
+        }
+        read_only(database, &self.name)
+    }
+
     pub fn validate_source(&self) -> Result<()> {
         if self.source.contains(['$', '\0']) || self.source.starts_with('.') {
             return Err(Error::new(

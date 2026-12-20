@@ -12,28 +12,37 @@ impl Context {
         uuid: Option<bson::Uuid>,
         report_existing: bool,
     ) -> Result<Document> {
-        crate::ddl_request::fields(
-            command,
+        let series = command
+            .get("timeseries")
+            .filter(|v| !matches!(v, Bson::Null | Bson::Undefined))
+            .map(crate::timeseries::Series::parse)
+            .transpose()?;
+        let fields = &[
             "create",
-            &[
-                "create",
-                "capped",
-                "size",
-                "max",
-                "autoIndexId",
-                "idIndex",
-                "clusteredIndex",
-                "expireAfterSeconds",
-                "collation",
-                "viewOn",
-                "pipeline",
-                "writeConcern",
-                "maxTimeMS",
-                "validator",
-                "validationLevel",
-                "validationAction",
-            ],
-        )?;
+            "timeseries",
+            "capped",
+            "size",
+            "max",
+            "autoIndexId",
+            "idIndex",
+            "clusteredIndex",
+            "expireAfterSeconds",
+            "collation",
+            "viewOn",
+            "pipeline",
+            "writeConcern",
+            "maxTimeMS",
+            "validator",
+            "validationLevel",
+            "validationAction",
+        ];
+        if series.is_some() {
+            let mut allowed = fields.to_vec();
+            allowed.extend_from_slice(crate::timeseries::create::EXTRA_FIELDS);
+            crate::ddl_request::fields(command, "create", &allowed)?;
+        } else {
+            crate::ddl_request::fields(command, "create", fields)?;
+        }
         let collection = crate::ddl_request::collection(command, "create")?;
         let deadline = crate::read_metadata::deadline(command)?;
         crate::operation::set_deadline(deadline);
@@ -43,6 +52,11 @@ impl Context {
         let mut id_index = None;
         let strict = command.get_bool("apiStrict").unwrap_or(false);
         for (field, value) in command {
+            if series.is_some()
+                && crate::timeseries::create::field(field, value, strict, &mut validation)?
+            {
+                continue;
+            }
             if field == "idIndex" && !matches!(value, Bson::Null | Bson::Undefined) {
                 id_index = Some(value.as_document().ok_or_else(|| {
                     crate::ddl_request::wrong_type("create.idIndex", value, "object")
@@ -62,6 +76,27 @@ impl Context {
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         if options.source.is_none() && validation.clustered.index.is_none() {
             validation.capped.validate()?;
+        }
+        if let Some(series) = series {
+            if uuid.is_some() {
+                return Err(Error::unsupported(
+                    "cannot assign a collection UUID to a time-series view",
+                ));
+            }
+            crate::timeseries::create::configure(
+                command,
+                database,
+                collection,
+                &series,
+                &mut validation,
+            )?;
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_timeseries(database, collection, &series, &validation, &context)
+            })?;
+            return Ok(doc! {"ok":1.0});
+        }
+        if crate::timeseries::is_bucket(collection) {
+            return Err(crate::timeseries::reserved());
         }
         if let Some(spec) = id_index {
             validation.identifier_version = Some(crate::index_spec::identifier::create(
@@ -145,6 +180,9 @@ impl Context {
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
+        if collection.starts_with(crate::timeseries::PREFIX) {
+            return Err(Error::new(73, "InvalidNamespace", "collMod on a time-series collection's underlying buckets collection is not supported."));
+        }
         request.validate_mode()?;
         let context = self
             .engine
@@ -156,6 +194,14 @@ impl Context {
             let Some(mut definition) = tx.view_definition(database, collection)? else {
                 return tx.modify_collection(database, collection, &request);
             };
+            if let Some(reply) = tx.modify_timeseries(database, &definition, &request)? {
+                return Ok(reply);
+            }
+            if request.series.is_some() {
+                return Err(crate::index_modify::invalid(
+                    "option only supported on a time-series collection: timeseries",
+                ));
+            }
             if request
                 .index
                 .as_ref()

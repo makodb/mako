@@ -1323,9 +1323,10 @@
         "Incompatible wildcard index options are rejected before catalog changes. Exact option interactions and diagnostics remain open.",
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Clustered metadata, collection expiry, validation and options have standalone coverage. Time series buckets, concurrent DDL, replication and all interactions between options remain open.",
+        "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
-        "Clustered copies include suffix selection, retained expiry and updates to capped limits. Copy estimates on storage engines with different accounting, interruptions and concurrent DDL remain open."
+        "Clustered copies include suffix selection, retained expiry and updates to capped limits. Copy estimates on storage engines with different accounting, interruptions and concurrent DDL remain open.",
+        "Time-series changes to expiry and interval settings have standalone coverage. More index modifications, state changes during writes and concurrency still need comparison."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1489,7 +1490,12 @@
         "tests/mongodb/clustered_indexes_cases.py",
         "crates/mako-mongodb/src/storage/capped_conversion.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_conversion.hex",
-        "tests/mongodb/clustered_conversion_cases.py"
+        "tests/mongodb/clustered_conversion_cases.py",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_changes.hex",
+        "tests/mongodb/timeseries_changes_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "collStats": {
@@ -1597,11 +1603,13 @@
         "crates/mrx-rocks/src/lib.rs",
         "crates/sto-rocksdb/src/disk_usage.rs",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "Reclamation and dry-run byte counts are local SST estimates. Compression, shared blocks, snapshots and ongoing writes can change the result. Native range compaction exposes no status and cannot be interrupted inside a RocksDB call.",
-        "Additional concurrency, timeouts, authorization, replication, special collections, resource accounting, unusual numeric values and malformed input require further coverage."
+        "Additional concurrency, timeouts, authorization, replication, special collections, resource accounting, unusual numeric values and malformed input require further coverage.",
+        "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage."
       ]
     },
     "compactStructuredEncryptionData": {
@@ -2033,13 +2041,13 @@
       "gaps": [
         "collection options",
         "validation",
-        "Capped collection limits support ordinary local writes. Additional tailable behavior, server-owned namespaces, time series collections, concurrency and exact size edge cases need further coverage.",
-        "time series",
+        "Capped collection limits support ordinary local writes. Additional tailable behavior, server-owned namespaces, concurrency and exact size edge cases need further coverage.",
         "remaining view options, validation, resource and collation audits",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Explicit idIndex specifications include v1 and v2, name normalization, locale checks, catalog reads and rebuild behavior. Additional duplicate BSON fields, option interactions and specialized collection types remain open.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Clustered metadata, collection expiry, validation and options have standalone coverage. Time series buckets, concurrent DDL, replication and all interactions between options remain open."
+        "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2143,7 +2151,14 @@
         "crates/mako-mongodb/src/storage/ttl.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_collections.hex",
         "tests/mongodb/clustered_collections_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
+        "tests/mongodb/timeseries_catalog_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "createIndexes": {
@@ -2490,7 +2505,8 @@
         "remaining generic/internal options, raw BSON namespaces and complete validation-order/error-context audit",
         "full concurrent index-build/drop, interruption, legacy-catalog, large-data and resource audit",
         "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan",
-        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
+        "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/data_size.rs",
@@ -2526,7 +2542,8 @@
         "tests/mongodb/clustered_metrics_cases.py",
         "tests/mongodb/database_hash_cases.py",
         "tests/mongodb/collection_stats_cases.py",
-        "tests/mongodb/database_stats_cases.py"
+        "tests/mongodb/database_stats_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "dbHash": {
@@ -3073,7 +3090,8 @@
         "protected namespaces",
         "remaining view options and time series",
         "change streams",
-        "replicated catalog operations"
+        "replicated catalog operations",
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -3106,7 +3124,16 @@
         "crates/mako-mongodb/src/storage/views.rs",
         "crates/mako-mongodb/src/document_views.rs",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
+        "tests/mongodb/timeseries_catalog_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -5367,12 +5394,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/",
       "gaps": [
         "remaining query operators and filter validation",
-        "remaining view options and time series metadata",
+        "remaining view options",
         "full coverage of metadata filters and catalog changes during authenticated cursor continuation",
         "remaining command options",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Clustered metadata, collection expiry, validation and options have standalone coverage. Time series buckets, concurrent DDL, replication and all interactions between options remain open."
+        "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -5466,7 +5494,13 @@
         "crates/mako-mongodb/src/storage/ttl.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_collections.hex",
         "tests/mongodb/clustered_collections_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
+        "tests/mongodb/timeseries_catalog_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "listCommands": {
@@ -5536,12 +5570,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/",
       "gaps": [
         "replicated build UUID/state metadata and remaining concurrent build-visibility audits",
-        "views, time-series and specialized namespaces",
+        "views and specialized namespaces",
         "positive maxTimeMS deadlines, causal concerns and remaining generic options",
         "authorization, sessions, topology and full validation/error-order audit",
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
-        "Clustered metadata, collection expiry, validation and options have standalone coverage. Time series buckets, concurrent DDL, replication and all interactions between options remain open.",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_catalog.rs",
@@ -5683,7 +5718,13 @@
         "crates/mako-mongodb/src/storage/index_stats.rs",
         "crates/mako-mongodb/src/storage/collection_stats.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_indexes.hex",
-        "tests/mongodb/clustered_indexes_cases.py"
+        "tests/mongodb/clustered_indexes_cases.py",
+        "crates/mako-mongodb/src/timeseries.rs",
+        "crates/mako-mongodb/src/timeseries/create.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_catalog.hex",
+        "tests/mongodb/timeseries_catalog_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "listShards": {
@@ -6227,7 +6268,8 @@
         "protected namespaces and special collection types",
         "index build coordination",
         "change streams",
-        "distributed catalog operations"
+        "distributed catalog operations",
+        "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -6258,7 +6300,15 @@
         "crates/mako-mongodb/src/storage/views.rs",
         "crates/mako-mongodb/src/document_views.rs",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/catalog_stage.rs",
+        "crates/mako-mongodb/src/storage/list_catalog.rs",
+        "crates/mako-mongodb/src/storage/index_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_diagnostics.hex",
+        "tests/mongodb/timeseries_diagnostics_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ]
     },
     "replSetAbortPrimaryCatchUp": {
@@ -6607,11 +6657,18 @@
         "tests/mongodb/tls_driver.mjs",
         "crates/mako-mongodb/src/authorization/settings.rs",
         "tests/mongodb/authentication_settings_cases.py",
-        "crates/mako-mongodb/src/authorization/metrics.rs"
+        "crates/mako-mongodb/src/authorization/metrics.rs",
+        "crates/mako-mongodb/src/storage/list_catalog.rs",
+        "crates/mako-mongodb/src/storage/index_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_diagnostics.hex",
+        "tests/mongodb/timeseries_diagnostics_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
-        "Section selection and nested metric exclusions are partial. Failed or interrupted login timing, clusters, replication, sharding, allocator and engine-specific data still require coverage."
+        "Section selection and nested metric exclusions are partial. Failed or interrupted login timing, clusters, replication, sharding, allocator and engine-specific data still require coverage.",
+        "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification."
       ]
     },
     "setAllowMigrations": {
@@ -7484,13 +7541,15 @@
         "crates/mako-mongodb/src/identifier_index/unique.rs",
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
-        "tests/mongodb/clustered_writes_cases.py"
+        "tests/mongodb/clustered_writes_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",
         "Mako uses snapshot scans and has no separate fast count or WiredTiger table verification. Background validation on replica sets, time series, unsupported indexes, authorization and concurrency remain open.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage."
       ]
     },
     "validateDBMetadata": {
@@ -12817,12 +12876,19 @@
         "tests/mongodb/clustered_driver.mjs",
         "tests/mongodb/explain_sources_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_sources.hex",
-        "crates/mako-mongodb/src/document_input.rs"
+        "crates/mako-mongodb/src/document_input.rs",
+        "crates/mako-mongodb/src/storage/catalog_stage.rs",
+        "crates/mako-mongodb/src/storage/list_catalog.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_diagnostics.hex",
+        "tests/mongodb/timeseries_diagnostics_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "Access counts depend on Mako's selected plans. Competing and compound plans, foreign pipelines, errors, write retries, in-progress builds, DDL races and multikey optimizations need further comparison.",
-        "Nested sources, nontrivial views, time series, natural row order, explain, authorization, distributed counters and exact resource limits.",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Nested sources, nontrivial views, natural row order, explain, authorization, distributed counters and exact resource limits.",
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification."
       ]
     },
     "$limit": {
@@ -12883,10 +12949,17 @@
         "tests/mongodb/authorization_cases.py",
         "tests/mongodb/explain_sources_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_sources.hex",
-        "crates/mako-mongodb/src/document_input.rs"
+        "crates/mako-mongodb/src/document_input.rs",
+        "crates/mako-mongodb/src/storage/catalog_stage.rs",
+        "crates/mako-mongodb/src/storage/index_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_diagnostics.hex",
+        "tests/mongodb/timeseries_diagnostics_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
-        "Physical storage identifiers are generated locally. Additional engine-specific fields, time series metadata, skipped namespaces, view definitions, concurrent DDL and distributed behavior need verification."
+        "Physical storage identifiers are generated locally. Additional engine-specific fields, skipped namespaces, view definitions, concurrent DDL and distributed behavior need verification.",
+        "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification."
       ]
     },
     "$listClusterCatalog": {
@@ -12899,11 +12972,18 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/catalog_stage.hex",
         "tests/mongodb/catalog_stage_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/storage/list_catalog.rs",
+        "crates/mako-mongodb/src/storage/index_stats.rs",
+        "crates/mako-mongodb/src/storage/timeseries.rs",
+        "crates/mako-mongodb/tests/fixtures/timeseries_diagnostics.hex",
+        "tests/mongodb/timeseries_diagnostics_cases.py",
+        "tests/mongodb/timeseries_driver.mjs"
       ],
       "gaps": [
         "Only active namespaces stored by Mako are visible. Server-owned namespaces, time series and other unsupported collection types, sharded routing, tracking and balancing metadata remain incomplete.",
-        "Explain and expanded stage limits, unsorted traversal order, compound error precedence, cancellation under concurrent DDL, authorization and distributed behavior."
+        "Explain and expanded stage limits, unsorted traversal order, compound error precedence, cancellation under concurrent DDL, authorization and distributed behavior.",
+        "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification."
       ]
     },
     "$listLocalSessions": {

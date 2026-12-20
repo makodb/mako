@@ -78,7 +78,7 @@ impl DocumentTransaction<'_> {
             Validator::parse(validator, context)?;
         }
         let mut metadata = self
-            .metadata(database, collection, true)?
+            .metadata_for_create(database, collection, true, options.series.is_some())?
             .expect("created collection");
         if let Some(version) = options.identifier_version {
             metadata.identifier_version = version;

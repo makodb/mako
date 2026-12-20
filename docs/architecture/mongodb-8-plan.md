@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage and tailable reads. View defaults, nested dependencies and mixed-locale joins have standalone coverage. Time series remains open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Time-series catalogs and granularity changes have standalone coverage. Measurement execution remains open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -3512,6 +3512,52 @@ Tree `11b1b23d58989afbde179a50df0b2c80cff99f9f` passed formatting, strict
 Clippy and 889 native tests. The same snapshot produced binary SHA-256
 `2648c257ba69b494a591f54c6351faacd51c2171fddb668bf870c42af18bfab5`.
 It passed 281,369 comparisons in 237 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
+## Time-series catalog and collection lifecycle
+
+[Time-series collections](https://www.mongodb.com/docs/v8.0/core/timeseries-collections/) use a clustered
+`system.buckets` collection and a definition in `system.views`. Creation
+installs the physical validator, paired view and optional default index in
+one transaction. The logical name has no UUID. The physical name owns
+the UUID and exposes a boolean clustered index flag. The logical index
+key displays the measurement paths. The bucket index stores metadata
+and both endpoints of the time interval. Name-filtered catalog reads
+use the exact name to avoid decoding unrelated metadata.
+
+[Granularity changes](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-granularity/) enforce both the
+maximum bucket span and the rounding interval. Changes to expiry and
+granularity require separate commands. Expiration metadata remains a
+BSON long. The restart test reopens the collection, changes its window
+and drops it in a deliberately aborted transaction, then verifies the
+original window, UUID, index and view on another reopen.
+
+The Node.js test checks the logical and physical names, index
+statistics, catalog counters, validation, compaction estimates, UUID
+preservation across `collMod`, paired drop and forbidden implicit
+bucket creation. The three traces compare field order, API strictness,
+diagnostics, cursor batches and state after rejected changes.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `timeseries_catalog` | 1,282 | `a860425c66fdc53eff6b92562d37789827297167f50f864f2baaed3b7a1d5d8e` |
+| `timeseries_changes` | 1,123 | `739b57236cb9598ae23cbd8eefe102c7296ad4b6a920a6b1f3927ace58c67b0c` |
+| `timeseries_diagnostics` | 652 | `e7a9e587c152a7b414cc85bb4c6eb66c90a58a2af4c13b4eb2a5259c8f3d9c96` |
+
+All 222,126 cases across 168 in-memory traces passed in 396 groups
+in 301.38 seconds. The incremental binary with SHA-256
+`74b0a2b9de79b8493df27bf151473e65e19d8bf8d175f6e66c4572e61095156b`
+passed 20,491 live comparisons across 29 suites. The catalog checkpoint
+leaves measurement storage and reads, additional indexes, bucket
+expiration, concurrency, access checks and distributed behavior open.
+WiredTiger option strings are retained as metadata only.
+
+Tree `6ee40220818f0ad179322d22e6ff4aa88c6bdcbc` passed formatting, strict
+Clippy and 896 native tests. The same snapshot produced binary SHA-256
+`642ac0136c60812069af3470a7df7f10fa638a2e2beeb5e0edc6171e9ba3b23c`.
+It passed 290,036 comparisons in 253 live suites against MongoDB
 8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.

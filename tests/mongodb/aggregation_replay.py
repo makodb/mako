@@ -35,10 +35,10 @@ def normalize_collection_uuids(records):
     from bson import Binary
 
     for row in records:
-        if "listCollections" in row["command"]:
+        if "listCollections" in row["command"] and not row["command"].get("nameOnly"):
             row["normalizeCollectionUUID"] = True
             for entry in row["expected"]["rows"]:
-                if entry["type"] == "view":
+                if entry["type"] in ("view", "timeseries"):
                     assert "uuid" not in entry["info"]
                     continue
                 uuid = entry["info"]["uuid"]
