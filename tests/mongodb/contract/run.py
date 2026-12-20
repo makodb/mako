@@ -89,13 +89,21 @@ def execute(target, plans, deployment, report, adapter):
 
 
 def deployments(plans):
-    """Isolate process settings and all-database metadata reads, including on failure."""
+    """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
         if profile == "replica":
             if group[0].name != replica.BOOTSTRAP:
                 raise ValueError("replica bootstrap missing or out of order")
-            yield profile, group
+            primary, *rest = group
+            shared, private = [], []
+            for plan in rest:
+                isolated = any(step.command == "setDefaultRWConcern" for step in plan.steps)
+                (private if isolated else shared).append(plan)
+            if shared or not private:
+                yield profile, [primary, *shared]
+            for plan in private:
+                yield profile, [primary, plan]
             continue
         shared = []
         for plan in group:
@@ -134,15 +142,18 @@ def run(args):
         plans = [p for p in plans if p.name not in excluded]
         if not plans:
             raise ValueError("recovery histories require a persistent target")
+    groups = list(deployments(plans))
+    scheduled = [plan for _, group in groups for plan in group]
     mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
     binary = targets.binary_for(args.target, args.offline)
     report = {
         "target": args.target, "suite": args.suite, "binarySHA256": targets.binary_id(binary),
         "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
-        "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
+        "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
+        "additionalReplicaBootstraps": len(scheduled) - len(plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
         "mandatoryReviews": mandatory_reviews,
-        "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in plans)),
+        "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in scheduled)),
     }
     with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
         adapter = None
@@ -150,12 +161,12 @@ def run(args):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
         start = time.monotonic()
-        for profile, group in deployments(plans):
+        for profile, group in groups:
             run_group(args.target, binary, profile, group, report, adapter)
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")
-    print(f"{args.target} {report['passedHistories']}/{len(plans)} histories, "
+    print(f"{args.target} {report['passedHistories']}/{len(scheduled)} histories, "
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
     reviews = report["sourceReviews"]
     report["verdict"] = ("failed" if report["failures"] else

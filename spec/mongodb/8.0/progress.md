@@ -470,6 +470,26 @@ Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
 
+### Global concern defaults
+
+At `b776a7259d2a8e89` all 263 offline tests passed. The source gate
+verified 689 documents and libmongoc. Memory, durable and independent
+MongoDB 8.0.38 runs each passed ten histories and 72 mandatory steps.
+These totals include five fresh replica deployments. Each run exited
+with 3 for an unresolved omission requirement. The two new commands
+have all six extracted option paths witnessed and remain partial.
+
+**Open source review for `defaults.omission`.** The
+[getter documentation](https://www.mongodb.com/docs/v8.0/reference/command/getDefaultRWConcern/#output)
+describes missing fields for unconfigured defaults. The
+[reset example](https://www.mongodb.com/docs/v8.0/reference/command/setDefaultRWConcern/#unset-global-default-read-and-write-concern)
+shows an implicit local value after removing a global default. The
+absence prediction failed five independent 8.0.38 checks. Keep the
+original absence predicate, require the correct origin, and verify
+the documented implicit value when a field is present. The
+[C command assembly](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799)
+also distinguishes direct replica connections from standalone servers.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and

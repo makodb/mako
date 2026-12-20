@@ -174,6 +174,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joi
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite defaults
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
@@ -211,7 +212,8 @@ even if the current deployment meets the disputed requirement. See the
 open reviews for [Stable API](progress.md#4-sessions-and-deployments),
 [hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation)
 [merge actions](progress.md#merge-action-combinations) and
-[standard views](progress.md#standard-views).
+[standard views](progress.md#standard-views), plus
+[global concern defaults](progress.md#global-concern-defaults).
 For a direct source conflict with no documented alternative, a
 `mandatoryReview` keeps the original rule in the required set. Its
 failure returns 1. A run that passes the rule still returns 3 while
@@ -219,6 +221,11 @@ the conflict is open. See [capped collections](progress.md#capped-collections)
 and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.
+
+Every history changing cluster-wide concerns runs on a private replica
+set. The verdict includes all setup attempts and steps in its totals and
+records repeated setup histories as `additionalReplicaBootstraps`. The
+coverage inventory counts each generated history once.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

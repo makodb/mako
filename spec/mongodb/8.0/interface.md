@@ -52,6 +52,35 @@ primary with the declared set, host list and session timeout before
 checking the configuration and [PRIMARY state](https://www.mongodb.com/docs/v8.0/reference/replica-states/).
 Only the complete setup permits further histories in this profile.
 
+### Global concern defaults
+
+The [settings state](mongo80/defaults.py) consists of two independently
+optional defaults and a revision. A successful
+[`setDefaultRWConcern`](https://www.mongodb.com/docs/v8.0/reference/command/setDefaultRWConcern/)
+changes only supplied defaults. Clearing a configured write concern is
+forbidden. Clearing the read concern restores the implicit local level.
+Reject unsupported read levels, unacknowledged defaults and requests
+with neither setting. A rejected request preserves both defaults and
+the last update metadata.
+
+[`getDefaultRWConcern`](https://www.mongodb.com/docs/v8.0/reference/command/getDefaultRWConcern/)
+selects disk by default or cache on request. On a single primary,
+check each origin and bind the modification timestamp and date on
+the first read of a revision. Require both values again on later
+reads of that revision. Local cache refresh dates vary. The
+[omission review](progress.md#global-concern-defaults) concerns the
+presence of implicitly selected settings. If present, their values
+must be local reads and majority writes in this profile.
+
+For an insert, an explicit write concern takes precedence over the
+global one. Two acknowledgments cannot be satisfied by one member.
+Require a write concern error, its effective settings and any reported
+provenance, then verify the successful insertion by reading the data.
+The C simple command returns settings on `admin`. The
+[direct OP_MSG connection](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L794-L810)
+to a replica member uses `primaryPreferred` for these generic calls.
+Multi-member propagation, read isolation and restarts remain open.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)
