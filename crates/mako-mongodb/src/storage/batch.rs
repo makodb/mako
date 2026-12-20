@@ -1,11 +1,53 @@
 //! Atomic publication across a sequence of document operations.
-//! The session owns only a retained snapshot, pending keys and deferred
-//! effects. The gate and the native write transaction are acquired afresh
-//! at publication, so a disconnected client can never leave them locked.
+//! The session retains a snapshot, document claims and deferred effects.
+//! No native transaction or gate guard lives across requests.
 use super::*;
+
+// A natural RecordId can be allocated independently by two snapshots. Use
+// the primary index identity and its canonical comparison key instead.
+pub(super) type DocumentKey = ([u8; 12], Vec<u8>);
+pub(super) type ClaimTable = Mutex<BTreeSet<Arc<DocumentKey>>>;
+
+struct Claims {
+    table: Arc<ClaimTable>,
+    owned: BTreeSet<Arc<DocumentKey>>,
+}
+
+impl Claims {
+    fn reserve(&mut self, keys: &mut Vec<DocumentKey>) -> Result<()> {
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        if keys
+            .iter()
+            .any(|k| table.contains(k) && !self.owned.contains(k))
+        {
+            return Err(sto_rocksdb::Error::Conflict.into());
+        }
+        for key in keys.drain(..) {
+            if !self.owned.contains(&key) {
+                let key = Arc::new(key);
+                table.insert(Arc::clone(&key));
+                self.owned.insert(key);
+            }
+        }
+        Ok(())
+    }
+}
+
+// All exits drop the pending batch, including statement errors, expiry,
+// interrupted sessions and failed commits. Hold no participant references.
+impl Drop for Claims {
+    fn drop(&mut self) {
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        for key in &self.owned {
+            table.remove(key);
+        }
+    }
+}
 
 pub(crate) struct Pending {
     pub(crate) number: Option<i64>,
+    pub(super) unclaimed: Vec<DocumentKey>,
+    claims: Option<Claims>,
     pub(super) point: Option<history::Point>,
     pub(super) view: backend::View,
     pub(super) entries: Vec<Document>,
@@ -21,6 +63,8 @@ impl Pending {
     pub(super) fn new(view: backend::View) -> Box<Self> {
         Box::new(Self {
             number: None,
+            unclaimed: Vec::new(),
+            claims: None,
             point: None,
             view,
             entries: Vec::new(),
@@ -69,6 +113,15 @@ impl Worker {
 }
 
 impl DocumentTransaction<'_> {
+    pub(super) fn note_document_write(&mut self, meta: &Collection, row: &Document) -> Result<()> {
+        if let Some(keys) = &mut self.touched {
+            let tree = Tree::primary(&mut self.inner, self.table, meta, false)?;
+            let key = tree.identifier_key(row.get("_id").expect("stored document identifier"))?;
+            keys.push((meta.identifier, key));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_transaction_write(
         &mut self,
         db: &str,
@@ -155,10 +208,18 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn validate_batch(&self, worker: &mut Worker, pending: &Pending) -> Result<()> {
+    pub(crate) fn validate_batch(&self, worker: &mut Worker, pending: &mut Pending) -> Result<()> {
         self.database.check_worker(worker)?;
         let _gate = self.lock_catalog()?;
-        self.check_batch(worker, &pending.view)
+        self.check_batch(worker, &pending.view)?;
+        if !pending.unclaimed.is_empty() {
+            let claims = pending.claims.get_or_insert_with(|| Claims {
+                table: Arc::clone(&self.document_claims),
+                owned: BTreeSet::new(),
+            });
+            claims.reserve(&mut pending.unclaimed)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn commit_batch<T>(
@@ -234,6 +295,43 @@ mod tests {
                 .map(|(_, d)| d.get_i32("_id").unwrap())
                 .collect())
         })
+    }
+
+    #[test]
+    fn document_claims_follow_pending_batches_and_release_on_all_exits() {
+        both(|store, w| {
+            for name in ["a", "b"] {
+                store.transaction(w, |tx| tx.insert("db", name, &doc! {"_id":0}))?;
+            }
+            let insert = |w: &mut Worker, coll: &str, id: Bson| -> Result<Box<Pending>> {
+                let mut p = store.begin_batch(w)?;
+                p.number = Some(1);
+                w.attach_batch(p);
+                store.transaction(w, |t| t.insert("db", coll, &doc! {"_id":id}))?;
+                let mut p = w.take_batch();
+                store.validate_batch(w, &mut p)?;
+                Ok(p)
+            };
+            let a = insert(w, "a", 1.into())?;
+            assert_eq!(insert(w, "a", 1_i64.into()).err().unwrap().code, 112);
+            let b = insert(w, "b", 1.into())?;
+            let other = insert(w, "a", 2.into())?;
+            assert_eq!(store.document_claims.lock().unwrap().len(), 3);
+            drop((b, other));
+            w.attach_batch(a);
+            store.transaction(w, |t| t.delete("db", "a", &1.into()))?;
+            let mut a = w.take_batch();
+            store.validate_batch(w, &mut a)?;
+            assert_eq!(insert(w, "a", 1.into()).err().unwrap().code, 112);
+            drop(a);
+            let a = insert(w, "a", 1.into())?;
+            let failure = store.commit_batch(w, a, |t| t.insert("db", "a", &doc! {"_id":0}));
+            assert_eq!(failure.unwrap_err().code, 11000);
+            let a = insert(w, "a", 1.into())?;
+            store.commit_batch(w, a, |_| Ok(()))?;
+            assert!(store.document_claims.lock().unwrap().is_empty());
+            Ok(())
+        });
     }
 
     #[test]

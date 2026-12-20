@@ -356,7 +356,7 @@ impl Context {
                         | "createIndexes"
                 )
             {
-                store.validate_batch(&mut self.worker, &active.pending).map_err(|err|{
+                store.validate_batch(&mut self.worker, &mut active.pending).map_err(|err|{
                     if err.code==112 {
                         Error::new(112,"WriteConflict","Caused by :: Write conflict during plan execution and yielding is disabled. :: Please retry your operation or multi-document transaction.")
                     }else{err}

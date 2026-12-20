@@ -110,6 +110,7 @@ pub struct Store {
     has_collations: AtomicBool,
     has_clustered: AtomicBool,
     open_buckets: Mutex<timeseries_insert::Directory>,
+    document_claims: Arc<batch::ClaimTable>,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -261,6 +262,7 @@ impl Store {
             has_collations: AtomicBool::new(replicated),
             has_clustered: AtomicBool::new(replicated),
             open_buckets: Mutex::default(),
+            document_claims: Arc::default(),
             table,
             gate: Mutex::new(BTreeSet::new()),
             clock,
@@ -401,6 +403,8 @@ impl Store {
         open_databases: &mut std::sync::MutexGuard<'_, BTreeSet<String>>,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
+        let mut touched = Vec::new();
+        let transactional = worker.transaction_number().is_some();
         let (
             result,
             cache_invalidations,
@@ -413,6 +417,7 @@ impl Store {
             let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
+                touched: transactional.then_some(&mut touched),
                 placement: &self.placement,
                 journal: journal::Journal::new(self.replica.get().map(|node| node.log_term())),
                 oplog: crate::replica::oplog::Pending {
@@ -504,6 +509,7 @@ impl Store {
             node.committed(at);
         }
         if let Some(batch) = &mut worker.1 {
+            batch.unclaimed.extend(touched);
             let base = batch.entries.len();
             batch.images.extend(
                 journal
@@ -589,6 +595,7 @@ impl Store {
         let (result, opened) = {
             let mut transaction = DocumentTransaction {
                 inner,
+                touched: None,
                 placement: &self.placement,
                 journal: journal::Journal::default(),
                 oplog: Default::default(),
@@ -674,6 +681,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
+    touched: Option<&'worker mut Vec<batch::DocumentKey>>,
     placement: &'worker Placement,
     journal: journal::Journal,
     oplog: crate::replica::oplog::Pending,
@@ -1864,6 +1872,7 @@ impl DocumentTransaction<'_> {
         previous: Option<&Document>,
     ) -> Result<()> {
         self.insert_secondary_indexes(database, collection, metadata, document, record, previous)?;
+        self.note_document_write(metadata, document)?;
         if !metadata.extended_range && metadata.options.contains_key("timeseries") {
             self.check_bucket_time(database, collection, metadata, document)?;
         }
@@ -1944,6 +1953,7 @@ impl DocumentTransaction<'_> {
     ) -> Result<()> {
         self.writable_record(database, collection, document)?;
         self.erase_record_data(metadata, document, record)?;
+        self.note_document_write(metadata, document)?;
         self.journal
             .delete(database, collection, metadata, document);
         if metadata.capped() {
