@@ -184,6 +184,7 @@ class Step:
     expect: Contains
     sequence: str | None = None
     flags: int = 0
+    reopen_before: bool = False
 
     @property
     def command(self):

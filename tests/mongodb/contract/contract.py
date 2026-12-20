@@ -13,7 +13,7 @@ import sources
 
 sys.path.insert(0, str(sources.SPEC))
 
-from mongo80.histories import histories
+from mongo80.histories import histories, storage_histories
 from mongo80.client import histories as client_histories
 from mongo80.terms import Bind, Ref
 
@@ -142,10 +142,12 @@ def compile_plans(suite="wire"):
     isolated()
     rules = rulebook()
     plans = histories()
-    validate(plans, rules)
+    storage = list(storage_histories())
+    validate(plans + storage, rules)
     clients = list(client_histories())
     validate(clients, rules, "client")
-    return {"wire": plans, "client": clients, "all": plans + clients}[suite]
+    return {"wire": plans, "storage": storage, "client": clients,
+            "all": plans + clients + storage}[suite]
 
 
 def coverage(details=False):

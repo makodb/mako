@@ -1,11 +1,13 @@
 """Start exactly one isolated target and own its process for the whole run."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import selectors
+import signal
 import shutil
 import socket
 import subprocess
@@ -92,6 +94,45 @@ def wait_for_mongodb(proc, port):
     raise RuntimeError("isolated MongoDB startup failed")
 
 
+@dataclass
+class Endpoint:
+    proc: subprocess.Popen
+    port: int
+    interrupted: bool = False
+
+
+class Deployment:
+    """Own one child at a time. Only its private directory survives interruption."""
+
+    def __init__(self, target, binary, data):
+        self.target = target
+        self.binary = binary
+        self.data = data
+        self.stack = ExitStack()
+
+    def __enter__(self):
+        self.endpoint = self.stack.enter_context(server(self.target, self.binary, self.data))
+        return self
+
+    def __exit__(self, *exc):
+        return self.stack.__exit__(*exc)
+
+    @property
+    def port(self):
+        return self.endpoint.port
+
+    def reopen(self):
+        if self.target == "memory":
+            raise ValueError("in-memory storage has no recovery profile")
+        proc = self.endpoint.proc
+        proc.kill()
+        if proc.wait(timeout=15) != -signal.SIGKILL:
+            raise RuntimeError("expected controlled interruption of the owned child process")
+        self.endpoint.interrupted = True
+        self.stack.close()
+        self.endpoint = self.stack.enter_context(server(self.target, self.binary, self.data))
+
+
 @contextmanager
 def server(target, binary, data):
     """Each target gets an empty temporary directory, never the user's data."""
@@ -119,8 +160,9 @@ def server(target, binary, data):
                 if (data / "mongod.log").exists():
                     details += (data / "mongod.log").read_text()[-1500:]
                 raise RuntimeError(f"{error}\n{details}") from error
-            yield ready
-            if proc.poll() is not None:
+            endpoint = Endpoint(proc, ready)
+            yield endpoint
+            if not endpoint.interrupted and proc.poll() is not None:
                 raise RuntimeError(f"target exited during run ({proc.returncode})")
         finally:
             proc.stdin.close()

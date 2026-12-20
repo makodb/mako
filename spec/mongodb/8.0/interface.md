@@ -117,6 +117,17 @@ and the value read back. Ordering among fields in the observation predicate
 establishes binding scope. All calls in a C history are prepared in advance.
 No value from an endpoint is used to author an expectation.
 
+## Persistent profile
+
+A journal-acknowledged write with `w: 1, j: true` or a successful unlocked
+`fsync` establishes a durability boundary. Any subsequent ordinary write
+clears the model's guarantee until another such boundary. A recovery
+transition requires a boundary and no live cursors. The controller
+interrupts only its owned child process and reopens the same private
+store. Document state persists and connection-local bindings expire.
+The next read must return the pre-interruption rows. This checks process
+recovery. Host power loss and replica rollback have separate requirements.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

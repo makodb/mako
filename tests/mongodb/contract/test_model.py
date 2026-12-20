@@ -144,3 +144,20 @@ class ContractTests(unittest.TestCase):
         self.assertIsNone(handle)
         self.assertEqual(m.state.live, {})
         m.finish()
+
+    def test_recovery_requires_a_documented_durability_boundary(self):
+        m = Model("recovery", "c")
+        m.issue({"insert": "c", "documents": [{"_id": 1}]})
+        read = {"find": "c", "filter": {"_id": 1}}
+        with self.assertRaisesRegex(Unsupported, "durable boundary"):
+            m.issue(read, reopen_before=True)
+        with self.assertRaisesRegex(Unsupported, "journaled"):
+            m.issue({"delete": "c", "deletes": [{"q": {}, "limit": 0}],
+                     "writeConcern": {"w": 1, "j": False}})
+        m.issue({"fsync": 1, "lock": False})
+        self.assertEqual(m.steps[-1].request["$db"], "admin")
+        m.issue(read, reopen_before=True)
+        self.assertIn("storage.recover", m.steps[-1].rules)
+        with self.assertRaises(Violation):
+            check(m.steps[-1].expect, {"ok": 1, "cursor": {
+                "id": Long(0), "ns": "contract.c", "firstBatch": []}}, {})

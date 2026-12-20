@@ -14,6 +14,7 @@ class State:
     live: dict = field(default_factory=dict)
     closed: set = field(default_factory=set)
     handles: int = 0
+    durable: bool = False
 
 
 class Model:
@@ -28,7 +29,7 @@ class Model:
         require(self.steps and not self.state.live, "empty history or leaked cursors")
         return History(self.name, tuple(self.steps))
 
-    def issue(self, request, *, sequence=None, flags=0):
+    def issue(self, request, *, sequence=None, flags=0, reopen_before=False):
         require(type(request) is dict and request, "command document required")
         command = next(iter(request))
         require("$db" not in request, "database supplied by the model")
@@ -44,9 +45,29 @@ class Model:
             rules.add("wire.checksum" if flags == 1 else "wire.optional")
         state = deepcopy(self.state)
         source = deepcopy(request)
-        expect, handle = self._transition(state, source, rules)
-        body = {**source, "$db": self.database}
-        self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags))
+        if reopen_before:
+            require(command == "find" and state.durable and not state.live,
+                    "recovery needs a durable boundary and a fresh read")
+            rules.add("storage.recover")
+            state.closed.clear()
+        if command == "fsync":
+            require(source == {"fsync": 1, "lock": False} and type(source["lock"]) is bool
+                    and type(source[command]) is int, "only unlocked fsync")
+            rules.add("storage.flush")
+            state.durable = True
+            expect, handle = ok(), None
+        else:
+            if command in ("insert", "update", "delete"):
+                state.durable = "writeConcern" in source
+                if state.durable:
+                    wc = source.pop("writeConcern")
+                    fields(wc, ["w", "j"])
+                    require(type(wc["w"]) is int and wc["w"] == 1 and wc["j"] is True,
+                            "only journaled standalone acknowledgment")
+                    rules.add("storage.journal")
+            expect, handle = self._transition(state, source, rules)
+        body = {**deepcopy(request), "$db": "admin" if command == "fsync" else self.database}
+        self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags, reopen_before))
         self.state = state
         return handle
 

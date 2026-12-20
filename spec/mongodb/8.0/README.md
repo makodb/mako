@@ -95,6 +95,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cli
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite storage
 
 # Independently check the published obligations against the pinned 8.0 binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
@@ -107,6 +108,10 @@ artifacts. A run writes one fresh JSON verdict under
 counts and failing obligations, with no response corpus. An adapter failure
 requires diagnosis before attributing a violation to a server. Passing the
 in-memory lane says nothing about persistence.
+
+The storage suite checks journaled writes and explicit flushes across
+controlled process interruption and restart. It runs only on persistent
+targets. A memory verdict records these histories as inapplicable.
 
 The default target suite runs both raw OP_MSG and the pinned C driver.
 `--suite wire` skips the driver build. `--suite client` exercises

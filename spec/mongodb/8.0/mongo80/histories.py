@@ -124,3 +124,22 @@ def bounded(depth=3):
 
 def histories():
     return [*smoke(), *batches(), *reads(), *bounded()]
+
+
+def storage_histories():
+    m = Model("reopen-journal", "journal")
+    c = m.collection
+    wc = {"w": 1, "j": True}
+    m.issue({"insert": c, "documents": seed(), "writeConcern": wc}, sequence="documents")
+    m.issue({"find": c, "sort": {"_id": 1}}, reopen_before=True)
+    m.issue({"update": c, "updates": [{"q": {"_id": 3}, "u": {"$inc": {"v": 7}}}],
+             "writeConcern": wc})
+    m.issue({"delete": c, "deletes": [{"q": {"group": 0}, "limit": 0}], "writeConcern": wc})
+    m.issue({"find": c, "sort": {"_id": 1}}, reopen_before=True)
+    yield m.finish()
+
+    m = Model("reopen-flush", "flushed")
+    m.issue({"insert": m.collection, "documents": [{"_id": 1, "v": Long(9)}]})
+    m.issue({"fsync": 1, "lock": False})
+    m.issue({"find": m.collection, "filter": {"_id": 1}}, reopen_before=True)
+    yield m.finish()
