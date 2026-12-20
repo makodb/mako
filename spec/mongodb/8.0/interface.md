@@ -132,6 +132,17 @@ produces no document, from a group of documents with no numeric inputs.
 Decimal128, cancellation across overflow, non-finite input and capacity
 limits remain open.
 
+Each [reshaping stage](mongo80/reshape.py) reads its entire input row
+before it publishes the next row. The [expression evaluator](mongo80/expressions.py)
+distinguishes missing from null. A constructed array uses null for a
+missing field path. A projected `$$REMOVE` omits the field.
+[Command variables](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/)
+are constant across rows. A nested [let expression](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/let/)
+evaluates its assignments in the outer scope. Its body sees the new
+bindings. For [rand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rand/)
+check the type and bounds of one projected value. Repeated evaluation,
+distribution and statistical properties remain open.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a

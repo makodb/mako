@@ -24,7 +24,7 @@ def total(numbers):
     return pos + neg
 
 
-def fold(rows, accumulator, ordered, rules):
+def fold(rows, accumulator, ordered, rules, scope):
     require(type(accumulator) is dict and len(accumulator) == 1, "one accumulator per field")
     name, arg = next(iter(accumulator.items()))
     if name == "$count":
@@ -36,7 +36,7 @@ def fold(rows, accumulator, ordered, rules):
         n = nat(arg["n"])
         require(n > 0, "positive n required")
         arg = arg["input"]
-    values = [value(arg, row, rules) for row in rows]
+    values = [value(arg, row, rules, scope) for row in rows]
     rules.add("acc." + name[1:].lower())
     if name in ("$sum", "$avg"):
         numbers = [x for x in values if type(x) in NUMBERS]
@@ -70,11 +70,11 @@ def fold(rows, accumulator, ordered, rules):
     require(False, f"unknown accumulator {name}")
 
 
-def group(rows, spec, ordered, rules):
+def group(rows, spec, ordered, rules, scope):
     require(type(spec) is dict and "_id" in spec, "group key required")
     buckets = {}
     for row in rows:
-        key = value(spec["_id"], row, rules)
+        key = value(spec["_id"], row, rules, scope)
         require(key is None or type(key) in (int, str), "group key must be present and scalar")
         buckets.setdefault(key, []).append(row)
     output = []
@@ -82,6 +82,6 @@ def group(rows, spec, ordered, rules):
         item = {"_id": key}
         for field, expression in spec.items():
             if field != "_id":
-                item[simple(field)] = fold(members, expression, ordered, rules)
+                item[simple(field)] = fold(members, expression, ordered, rules, scope)
         output.append(item)
     return output

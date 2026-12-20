@@ -153,14 +153,14 @@ class Model:
             return self._batch(state, values, size, single, "firstBatch", rules)
         if command == "aggregate":
             required = ("aggregate", "pipeline", "cursor")
-            fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS"])
+            fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS", "let"])
             opts = {key: v for key, v in request.items() if key not in required}
             if opts:
                 aggregation.options(opts)
                 rules.add("aggregate.options")
             fields(request["cursor"], [], ["batchSize"])
             rules.add("aggregate.read")
-            values = aggregation.pipeline(rows, request["pipeline"], rules)
+            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"))
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):

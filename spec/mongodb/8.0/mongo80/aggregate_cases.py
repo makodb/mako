@@ -69,3 +69,52 @@ def histories():
                      "wide": {"$sum": "$big"}, "floating": {"$sum": "$mixed"},
                      "absent": {"$sum": "$other"}, "empty": {"$avg": "$other"}}}],
         [{"$match": {"_id": {"$lt": 3}}}, {"$group": {"_id": 1, "wide": {"$sum": "$mixed"}}}]])
+
+    yield from reshape_histories()
+
+
+def reshape_histories():
+    docs = [
+        {"_id": 1, "n": 1, "opt": None, "address": {"city": "A"}},
+        {"_id": 2, "n": 4, "opt": False, "address": {"city": "B"}},
+        {"_id": 3, "n": 7, "address": {"city": "C"}},
+    ]
+    yield run("transform", docs, [
+        [{"$sort": {"_id": 1}},
+         {"$addFields": {"n": 5, "old": "$n", "name": "$address.city"}},
+         {"$set": {"new": "$n", "opt": {"$ifNull": ["$opt", "$missing", "fallback"]}}},
+         {"$unset": ["n", "address"]}],
+        [{"$sort": {"_id": 1}},
+         {"$project": {"_id": 0, "constant": {"$literal": 1}, "path": {"$literal": "$n"},
+                       "copy": "$$CURRENT.address", "pair": ["$_id", "$absent"],
+                       "optional": {"$cond": [{"$gt": ["$n", 2]}, "$$ROOT.n", "$$REMOVE"]}}}],
+        [{"$sort": {"_id": 1}}, {"$replaceRoot": {"newRoot": "$address"}}],
+        [{"$sort": {"_id": 1}}, {"$replaceWith": {"v": "$n", "city": "$address.city"}}],
+        [{"$unset": "address"}, {"$sort": {"_id": 1}}],
+    ])
+    yield run("conditional", docs, [
+        [{"$sort": {"_id": 1}}, {"$project": {
+            "sign": {"$cmp": ["$n", 4]}, "null": {"$eq": ["$opt", None]},
+            "notNull": {"$ne": ["$opt", None]}, "lt": {"$lt": ["$n", 4]},
+            "le": {"$lte": ["$n", 4]}, "gt": {"$gt": ["$n", 4]}, "ge": {"$gte": ["$n", 4]},
+            "choice": {"$cond": {"if": {"$eq": ["$n", 4]}, "then": False, "else": "$n"}},
+            "class": {"$switch": {"branches": [
+                {"case": {"$gt": ["$n", 4]}, "then": "high"},
+                {"case": {"$gte": ["$n", 4]}, "then": "mid"}], "default": "low"}},
+        }}],
+    ])
+    m = Model("aggregate-scope", "agg_scope")
+    c = m.collection
+    m.issue({"insert": c, "documents": docs})
+    m.issue({"aggregate": c, "cursor": {}, "let": {"sample": {"$rand": {}}},
+             "pipeline": [{"$match": {"_id": 1}}, {"$project": {"random": "$$sample"}}]})
+    m.issue({"aggregate": c, "cursor": {}, "let": {"threshold": 4, "prefix": {"$literal": "$x"}},
+             "pipeline": [
+                 {"$match": {"$expr": {"$gte": ["$n", "$$threshold"]}}},
+                 {"$sort": {"_id": 1}},
+                 {"$project": {"prefix": "$$prefix", "outer": "$$threshold", "local": {
+                     "$let": {"vars": {"threshold": 0, "old": "$$threshold"},
+                              "in": ["$$old", "$$threshold", "$n"]}}}},
+             ]})
+    m.issue({"find": c, "sort": {"_id": 1}})
+    yield m.finish()

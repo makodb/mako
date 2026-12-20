@@ -12,7 +12,7 @@ from mongo80.terms import Bag, Contains, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
-SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse",
+SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse", "aggregate-let",
           *(name + "-comment" for name in COMMENT))
 BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options")
 
@@ -42,6 +42,8 @@ def implies(published, modeled, path):
         return
     if modeled is Kind.LIVE_CURSOR and published == {"$$type": ["int", "long"]}:
         return
+    if modeled is Kind.UNIT_DOUBLE and published == {"$$type": "double"}:
+        return
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
             if value == {"$$exists": False}:
@@ -67,7 +69,9 @@ def implies(published, modeled, path):
 
 
 def audit(data, test, name):
-    [initial] = data["initialData"]
+    initial, *other = data["initialData"]
+    if other and (not name.startswith("aggregate-let[") or any(e["documents"] for e in other)):
+        raise ValueError("unexpected multi-collection setup")
     [operation] = test["operations"]
     if "expectError" in operation:
         raise ValueError("unsupported error example")
@@ -148,6 +152,9 @@ def extract(root):
             raise ValueError(f"unexpected global guard in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}
+            if suite == "aggregate-let" and index == 2:
+                yield {**record, "status": "open"}
+                continue
             if not applicable(test):
                 yield {**record, "status": "other-version"}
             else:

@@ -68,6 +68,14 @@ and comment propagation during cursor iteration. The source audit checks
 46 driver examples in 19 files. Resource limits and actual disk spill
 are still open.
 
+Spec `2c162c83ca1073d8` covers computed projections, document replacement,
+conditional expressions and command and local variables. Its 157 rules
+cite 78 operator pages. All 56 offline checks passed. The memory target
+passed 126 histories and durable Mako passed 128. MongoDB 8.0.38 passed
+128 independent source checks. Each persistent profile includes two
+controlled recovery histories. The C source audit now checks 47 examples
+in 20 files. Four examples in selected files are open.
+
 ## 4. Sessions and deployments
 
 Open work includes read and write concerns, client retry and session rules,

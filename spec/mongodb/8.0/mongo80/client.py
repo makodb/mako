@@ -130,10 +130,12 @@ class Client:
                    **{k: v for k, v in opts.items() if k != "batchSize"}}
         args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
         rules = ["client.aggregate", "client.agg_disk"]
+        if "let" in opts:
+            rules.append("client.agg_let")
         if "comment" in opts:
             rules.append("client.comment")
         absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
-        rows = aggregation.pipeline(list(self.data.values()), stages, set())
+        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"))
         commands = [command]
         if size := opts.get("batchSize"):
             length = len(rows.members) if type(rows) is Bag else len(rows)
@@ -246,6 +248,13 @@ def histories():
                 wrapped=True, allowDiskUse=False)
     c.aggregate([{"$match": {"v": {"$gt": 5}}}, {"$count": "total"}],
                 allowDiskUse=True, hint="_id_")
+    yield c.finish()
+
+    c = Client("aggregate_vars")
+    c.insert([{"_id": 3}])
+    c.aggregate([{"$match": {"$expr": {"$eq": ["$_id", "$$selector"]}}},
+                 {"$project": {"_id": 0, "label": "$$label", "value": "$$sample"}}],
+                let={"selector": 3, "label": {"$literal": "$label"}, "sample": {"$rand": {}}})
     yield c.finish()
     c = Client("identity")
     doc = {"tag": "generated"}

@@ -3,10 +3,44 @@ import unittest
 import contract
 from mongo80.accumulators import total
 from mongo80.aggregation import pipeline
-from mongo80.terms import Bag, Long, Unsupported, Violation, check
+from mongo80.expressions import value
+from mongo80.terms import Bag, Kind, Long, Unsupported, Violation, check
 
 
 class AggregationTests(unittest.TestCase):
+    def test_same_stage_reads_and_nested_scope(self):
+        rows = [{"_id": 1, "v": 4}]
+        stages = [{"$set": {"v": 3, "old": "$v", "n": "$$n"}},
+                  {"$addFields": {"new": "$v", "values": {
+                      "$let": {"vars": {"n": 1, "previous": "$$n"},
+                               "in": ["$$n", "$$previous"]}}}},
+                  {"$set": {"after": "$$n"}}]
+        result = pipeline(rows, stages, set(), {"n": 7})
+        check([{"_id": 1, "v": 3, "old": 4, "new": 3, "n": 7, "values": [1, 7], "after": 7}],
+              result, {})
+        self.assertEqual(rows, [{"_id": 1, "v": 4}])
+        with self.assertRaises(Unsupported):
+            pipeline(rows, stages, set(), {"n": "$v"})
+
+    def test_conditional_absence_and_false(self):
+        rows = [{"_id": 1, "v": None}, {"_id": 2, "v": False}, {"_id": 3}]
+        spec = {"_id": 0, "a": {"$ifNull": ["$v", "fallback"]},
+                "b": {"$cond": [{"$eq": ["$v", None]}, "null", "$$REMOVE"]},
+                "c": ["$v", {"$literal": "$v"}]}
+        result = pipeline(rows, [{"$sort": {"_id": 1}}, {"$project": spec}], set())
+        check([{"a": "fallback", "b": "null", "c": [None, "$v"]},
+               {"a": False, "c": [False, "$v"]},
+               {"a": "fallback", "c": [None, "$v"]}], result, {})
+
+    def test_unpredictable_double_is_constrained(self):
+        pattern = value({"$rand": {}}, {}, set())
+        self.assertIs(pattern, Kind.UNIT_DOUBLE)
+        for number in (0.03, 0.98):
+            check(pattern, number, {})
+        for invalid in (None, 0, False, -0.1, 1.1, float("nan")):
+            with self.assertRaises(Violation):
+                check(pattern, invalid, {})
+
     def test_fold_order_is_not_group_order(self):
         rows = [{"_id": i, "k": i % 2} for i in range(5)]
         group = {"$group": {"_id": "$k", "order": {"$push": "$_id"}, "keys": {"$addToSet": "$k"}}}

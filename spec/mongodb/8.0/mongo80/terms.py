@@ -51,8 +51,11 @@ class Kind(Enum):
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     DOCUMENT = "document"
+    UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
+        if self is Kind.UNIT_DOUBLE:
+            return type(value) is float and 0.0 <= value <= 1.0
         if self is Kind.NONEMPTY:
             return type(value) is str and len(value) > 0
         if self is Kind.OBJECT_ID:

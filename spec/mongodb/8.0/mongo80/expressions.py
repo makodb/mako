@@ -2,8 +2,9 @@
 
 from enum import Enum
 
-from .query import simple
-from .terms import Bag, Long, require
+from .predicate import NUMBERS, equals
+from .query import fields, simple
+from .terms import Bag, Kind, Long, require
 
 
 class Missing(Enum):
@@ -13,17 +14,106 @@ class Missing(Enum):
 MISSING = Missing.VALUE
 
 
-def value(expr, row, rules):
+def path(current, parts):
+    for part in parts:
+        simple(part)
+        require(type(current) is not list, "field paths through arrays")
+        if type(current) is not dict or part not in current:
+            return MISSING
+        current = current[part]
+    require(type(current) is not Bag, "downstream use of unordered arrays")
+    return current
+
+
+def bindings(spec, row, rules, scope):
+    require(type(spec) is dict, "variable document")
+    result = dict(scope)
+    for name, expr in spec.items():
+        simple(name)
+        require(name.isascii() and name[0].islower()
+                and all(c.isalnum() or c == "_" for c in name), "ASCII user variable")
+        result[name] = value(expr, row, rules, scope)
+    return result
+
+
+def compare(name, left, right):
+    if name in ("$eq", "$ne"):
+        return equals(left, right) == (name == "$eq")
+    require(type(left) in NUMBERS and type(right) in NUMBERS
+            or type(left) is str and type(right) is str, "comparable scalar operands")
+    return {"$gt": left > right, "$gte": left >= right,
+            "$lt": left < right, "$lte": left <= right,
+            "$cmp": (left > right) - (left < right)}[name]
+
+
+def truth(condition):
+    require(type(condition) is bool, "boolean predicate required")
+    return condition
+
+
+def value(expr, row, rules, scope=None):
+    if scope is None:
+        scope = {}
+
+    def evaluate(expression):
+        return value(expression, row, rules, scope)
+
+    if type(expr) is str and expr.startswith("$$"):
+        rules.add("expr.variables")
+        name, *parts = expr[2:].split(".")
+        if name == "REMOVE":
+            require(not parts, "REMOVE has no fields")
+            return MISSING
+        if name in ("ROOT", "CURRENT"):
+            require(row is not None, "command expression cannot depend on a row")
+            return path(row, parts)
+        require(name in scope, "unbound variable")
+        return path(scope[name], parts)
     if type(expr) is str and expr.startswith("$"):
+        require(row is not None, "command expression cannot depend on a row")
         rules.add("expr.path")
-        current = row
-        for part in expr[1:].split("."):
-            simple(part)
-            require(type(current) is not list, "field paths through arrays")
-            if type(current) is not dict or part not in current:
-                return MISSING
-            current = current[part]
-        require(type(current) is not Bag, "downstream use of unordered arrays")
-        return current
-    require(expr is None or type(expr) in (int, str, bool, Long, float), "literal or field path")
-    return expr
+        return path(row, expr[1:].split("."))
+    if type(expr) is list:
+        return [None if v is MISSING else v for v in map(evaluate, expr)]
+    if type(expr) is not dict:
+        require(expr is None or type(expr) in (int, str, bool, Long, float), "literal or field path")
+        return expr
+    if not any(k.startswith("$") for k in expr):
+        return {simple(k): item for k, e in expr.items() if (item := evaluate(e)) is not MISSING}
+    require(len(expr) == 1, "one expression per operator document")
+    name, arg = next(iter(expr.items()))
+    if name in ("$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp"):
+        require(type(arg) is list and len(arg) == 2, "two comparison arguments")
+        rules.add("expr.compare")
+        return compare(name, *map(evaluate, arg))
+    rules.add("expr." + name[1:].lower())
+    if name == "$literal":
+        return arg
+    if name == "$rand":
+        fields(arg, [])
+        return Kind.UNIT_DOUBLE
+    if name == "$let":
+        fields(arg, ["vars", "in"])
+        return value(arg["in"], row, rules, bindings(arg["vars"], row, rules, scope))
+    if name == "$ifNull":
+        require(type(arg) is list and len(arg) >= 2, "a fallback is required")
+        for candidate in arg[:-1]:
+            item = evaluate(candidate)
+            if item is not MISSING and item is not None:
+                return item
+        return evaluate(arg[-1])
+    if name == "$cond":
+        if type(arg) is dict:
+            fields(arg, ["if", "then", "else"])
+            arg = [arg["if"], arg["then"], arg["else"]]
+        require(type(arg) is list and len(arg) == 3, "three conditional arguments")
+        return evaluate(arg[1] if truth(evaluate(arg[0])) else arg[2])
+    if name == "$switch":
+        fields(arg, ["branches", "default"])
+        require(type(arg["branches"]) is list and arg["branches"], "nonempty branches")
+        for branch in arg["branches"]:
+            fields(branch, ["case", "then"])
+            if truth(evaluate(branch["case"])):
+                return evaluate(branch["then"])
+        return evaluate(arg["default"])
+    require(False, f"unknown expression {name}")

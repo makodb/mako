@@ -12,6 +12,10 @@
 {"suite": "aggregate-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"]}
 {"suite": "aggregate-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
 {"suite": "aggregate-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "aggregate-let", "testIndex": 1, "status": "other-version"}
+{"suite": "aggregate-let", "testIndex": 2, "status": "open"}
+{"suite": "aggregate-let", "testIndex": 3, "status": "other-version"}
 {"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
 {"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}
