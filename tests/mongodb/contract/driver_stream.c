@@ -7,17 +7,26 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
                    const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
     bool ok = true;
-    if (!strcmp(api, "mongoc_collection_watch")) {
+    if (!strcmp(api, "mongoc_collection_watch") || !strcmp(api, "mongoc_database_watch") ||
+        !strcmp(api, "mongoc_client_watch")) {
         if (*stream) {
             exit(2);
         }
         bson_t pipeline, opts;
         subdoc(req, "pipeline", &pipeline);
         subdoc(req, "opts", &opts);
-        mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
-        *stream = mongoc_collection_watch(coll, &pipeline, &opts);
+        if (!strcmp(api, "mongoc_collection_watch")) {
+            mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+            *stream = mongoc_collection_watch(coll, &pipeline, &opts);
+            mongoc_collection_destroy(coll);
+        } else if (!strcmp(api, "mongoc_database_watch")) {
+            mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
+            *stream = mongoc_database_watch(db, &pipeline, &opts);
+            mongoc_database_destroy(db);
+        } else {
+            *stream = mongoc_client_watch(client, &pipeline, &opts);
+        }
         ok = *stream != NULL;
-        mongoc_collection_destroy(coll);
         bson_destroy(&opts);
         bson_destroy(&pipeline);
     } else if (!*stream) {

@@ -113,7 +113,8 @@ def driver_events(plan, step, seen, drops):
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
     resume = "client.stream_resume" in step.rules
-    stream = resume or bool({"client.stream_watch", "client.stream_event", "client.stream_empty"}.intersection(step.rules))
+    stream = resume or bool({"client.stream_watch", "client.database_watch", "client.cluster_watch",
+                             "client.stream_event", "client.stream_empty"}.intersection(step.rules))
     if (stream != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
                            or plan.profile != "replica" or clock)):

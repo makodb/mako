@@ -49,7 +49,7 @@ static void cursor_metadata(const bson_t *reply, bson_t *fields) {
     }
     while (bson_iter_next(&cursor)) {
         const char *key = bson_iter_key(&cursor);
-        if (!strcmp(key, "id") || !strcmp(key, "postBatchResumeToken")) {
+        if (!strcmp(key, "id") || !strcmp(key, "postBatchResumeToken") || !strcmp(key, "ns")) {
             bson_append_iter(fields, NULL, 0, &cursor);
         } else if ((!strcmp(key, "firstBatch") || !strcmp(key, "nextBatch")) &&
                    BSON_ITER_HOLDS_ARRAY(&cursor)) {

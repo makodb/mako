@@ -12,6 +12,25 @@ import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_driver_uses_the_returned_namespace_for_each_watch_scope(self):
+        for scope, db in (("database", "contract"), ("client", "admin")):
+            plan = run.selected("streams", "driver-stream_" + scope)[-1]
+            open_call = next(s for s in plan.steps if s.command == "aggregate")
+            self.assertEqual(open_call.request["api"], "mongoc_" + scope + "_watch")
+            [metadata] = open_call.expect.fields["batches"]
+            [started] = open_call.expect.fields["events"]
+            self.assertEqual(started["database"], db)
+            stage = started["command"].fields["pipeline"][0]["$changeStream"]
+            self.assertEqual(stage, {"allChangesForCluster": True} if scope == "client" else {})
+            ns = metadata["ns"]
+            self.assertEqual(ns.kind, NamespaceIn(db))
+            for call in plan.steps:
+                if call.command in ("getMore", "killCursors"):
+                    [entry] = call.expect.fields["events"]
+                    self.assertEqual(entry["database"], db)
+                    key = "collection" if call.command == "getMore" else "killCursors"
+                    self.assertEqual(entry["command"].fields[key], CollectionOf(Ref(ns.name), db))
+
     def test_invalidation_requires_closure_and_a_new_start_after_watch(self):
         stream = CatalogStream("drop")
         stream.open()

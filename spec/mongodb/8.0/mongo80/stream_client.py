@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .client import Call, Client, event
 from .streams import Change, event as change_event
-from .terms import Bind, Contains, IfPresent, Kind, Long, Ref, fail, ok, require
+from .terms import Bind, CollectionOf, Contains, IfPresent, Kind, Long, NamespaceIn, Ref, fail, ok, require
 
 
 class WatchClient(Client):
@@ -23,9 +23,15 @@ class WatchClient(Client):
         expected = Contains({"events": list(commands), "success": success, **result}, ("error", *absent))
         self.calls.append(Call(rules, command, body, expected))
 
-    def batch(self, cursor, count):
+    def batch(self, cursor, count, *, opening=False):
         self.token = Ref("batch" + str(len(self.calls)))
-        return [{"id": cursor, "count": count, "postBatchResumeToken": Bind(self.token.name, Kind.TOKEN)}]
+        ns = self.ns
+        if opening and type(ns) is Ref:
+            ns = Bind(ns.name, NamespaceIn(self.db))
+        return [{"id": cursor, "ns": ns, "count": count, "postBatchResumeToken": Bind(self.token.name, Kind.TOKEN)}]
+
+    def command(self, cmd, absent=()):
+        return {**event(cmd, absent), "database": self.db}
 
     def check_token(self):
         require(self.opened and self.token, "no cached position")
@@ -39,22 +45,35 @@ class WatchClient(Client):
             self.stream("change_stream_error_document", "client.stream_status", hasError=False,
                         absent=("message", "reply"))
 
-    def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1):
+    def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1, scope="collection"):
         require(not self.opened, "one live stream")
+        require(scope in ("collection", "database", "client"), "public watch scope")
+        self.db = "admin" if scope == "client" else "contract"
+        self.ns = self.db + "." + self.collection if scope == "collection" else Ref("watchNamespace")
+        self.source = self.collection if scope == "collection" else CollectionOf(self.ns, self.db)
         require(type(batch_size) is int and batch_size in (0, 1), "zero or one initial batch")
         self.batch_size = batch_size
         stage = {"fullDocument": "updateLookup"} if lookup else {}
         opts = {**stage, "batchSize": batch_size, "maxAwaitTimeMS": Long(250)}
         pipeline = extra or []
-        cmd = {"aggregate": self.collection, "pipeline": [{"$changeStream": stage}, *pipeline],
+        if scope == "client":
+            stage["allChangesForCluster"] = True
+        cmd = {"aggregate": self.collection if scope == "collection" else 1,
+               "pipeline": [{"$changeStream": stage}, *pipeline],
                "cursor": {"batchSize": batch_size}, "lsid": {"id": Bind(self.lsid.name, Kind.UUID4)}}
-        args = {"collection": self.collection, "pipeline": pipeline, "opts": opts}
+        args = {"pipeline": pipeline, "opts": opts}
+        if scope == "collection":
+            args["collection"] = self.collection
+        elif scope == "database":
+            args["database"] = self.db
         expected = {}
         if not invalid:
             args["observeStream"] = True
-            expected["batches"] = self.batch(Bind(self.cursor.name, Kind.LIVE_CURSOR), 0)
-        self.stream("collection_watch", "client.stream_bad_stage" if invalid else "client.stream_watch",
-                    request=args, commands=[event(cmd, ("maxTimeMS", "maxAwaitTimeMS"))], **expected)
+            expected["batches"] = self.batch(Bind(self.cursor.name, Kind.LIVE_CURSOR), 0, opening=True)
+        rule = {"collection": "client.stream_watch", "database": "client.database_watch",
+                "client": "client.cluster_watch"}[scope]
+        self.stream(scope + "_watch", "client.stream_bad_stage" if invalid else rule,
+                    request=args, commands=[self.command(cmd, ("maxTimeMS", "maxAwaitTimeMS"))], **expected)
         self.opened = True
         self.lookup = lookup
         self.status(invalid)
@@ -62,14 +81,14 @@ class WatchClient(Client):
             self.check_token()
 
     def continuation(self, cursor):
-        cmd = {"getMore": cursor, "collection": self.collection,
+        cmd = {"getMore": cursor, "collection": self.source,
                "maxTimeMS": Long(250), "lsid": {"id": self.lsid}}
         absent = ["maxAwaitTimeMS", "readConcern"]
         if self.batch_size:
             cmd["batchSize"] = Long(self.batch_size)
         else:
             absent.append("batchSize")
-        return event(cmd, tuple(absent))
+        return self.command(cmd, tuple(absent))
 
     def next(self, change=None):
         require(self.opened and self.token, "no live cursor")
@@ -100,7 +119,7 @@ class WatchClient(Client):
         self.cursor = Ref("resumed")
         commands = [self.continuation(previous), IfPresent(cleanup), reopen,
                     self.continuation(Bind(self.cursor.name, Kind.LIVE_CURSOR))]
-        first = {"id": self.cursor, "count": 0, "postBatchResumeToken": Kind.TOKEN}
+        first = {"id": self.cursor, "ns": self.ns, "count": 0, "postBatchResumeToken": Kind.TOKEN}
         self.stream("change_stream_next", "client.stream_resume", commands=commands,
                     request={"observeStream": True, "dropReply": "getMore"},
                     interruptedReply=reply, event=change_event(change, ns, Ref("lostToken"), Ref("lostTime")),
@@ -111,8 +130,8 @@ class WatchClient(Client):
     def finish(self):
         require(self.opened, "watch before closing")
         if self.token:
-            cmd = {"killCursors": self.collection, "cursors": [self.cursor], "lsid": {"id": self.lsid}}
-            self.stream("change_stream_destroy", "client.stream_close", commands=[event(cmd)])
+            cmd = {"killCursors": self.source, "cursors": [self.cursor], "lsid": {"id": self.lsid}}
+            self.stream("change_stream_destroy", "client.stream_close", commands=[self.command(cmd)])
         else:
             self.stream("change_stream_destroy", "client.stream_error")
         self.opened = False
@@ -121,6 +140,15 @@ class WatchClient(Client):
 
 
 def histories():
+    for scope in ("database", "client"):
+        c = WatchClient(scope)
+        c.watch(scope=scope)
+        row = {"_id": 1, "region": "east"}
+        c.insert([row])
+        c.next(Change("insert", 1, None, row))
+        c.next()
+        yield c.finish()
+
     c = WatchClient("resume")
     c.watch(batch_size=0)
     row = {"_id": 1, "v": 3}

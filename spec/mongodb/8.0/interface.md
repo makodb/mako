@@ -130,6 +130,8 @@ runs on admin with `allChangesForCluster`. Require a cursor namespace
 under the requested database. Derive the getMore and killCursors
 collection from that namespace, preserving dots in the suffix. Check
 membership with writes to three collections in two user databases.
+The database and client watch helpers must use that same suffix and
+their opening command's session for getMore and cursor destruction.
 
 The [catalog transition](mongo80/stream_catalog.py) reports a drop
 or rename before invalidating a collection watch. Dropping the
