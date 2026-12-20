@@ -4312,6 +4312,38 @@ It passed 393,523 comparisons in 350 live suites against MongoDB
 checks and 31 TLS comparisons.
 The same binary passed 859 single-member comparisons.
 
+## Oplog capacity and retention
+
+A member takes its first log size from `--oplogSize` or five percent of
+available storage within the 990 MiB and 50 GiB default bounds. The
+[resize command](https://www.mongodb.com/docs/v8.0/reference/command/replSetResizeOplog/)
+accepts fractional megabytes, enforces its 990 MiB minimum and persists
+the new capacity in the catalog. A [minimum retention period](https://www.mongodb.com/docs/v8.0/core/replica-set-oplog/)
+can be set at startup or changed on a running member. A restart reapplies
+the configured period. The change takes effect at commit. A log can
+exceed the size threshold while the oldest row is still protected.
+
+The storage path removes an expired prefix and its matching change
+images on append. A durable starting position distinguishes missing
+history from an untruncated log even when a user appends a message
+identical to the initiation note. A resume before retained history
+returns error 286 with the non-resumable label. The driver and native
+tests cover metadata, failed changes, restart and rollover. Truncation
+scheduling and physical space reclamation differ from WiredTiger.
+Older stores without an origin marker conservatively reject requests
+that predate their earliest surviving record.
+
+Build `9023e6b4` passed 911 replica comparisons, 56,169 live comparisons
+in 91 focused suites, 17 native replica tests and strict Clippy. The
+in-memory suite replayed 239,466 checks in 185 traces in 6 minutes
+20 seconds. Multiple replicas, slow consumers under load and recovery
+around simultaneous checkpoint and retention changes still need tests.
+
+The earlier retryable-write release completed its same-binary rerun
+on 2026-12-20 at 08:48 UTC with digest prefix `1509bde120f9f3a8`.
+After the Node driver test correction the run covered 2,295,648
+Python comparisons and 110 Node scenarios across 107 scripts.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

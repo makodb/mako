@@ -4,25 +4,44 @@ use super::*;
 
 fn missing() -> Error {
     Error::new(286,"ChangeStreamHistoryLost","Resume of change stream was not possible, as the resume point may no longer be in the oplog.")
+        .with_details(doc!{"errorLabels":["NonResumableChangeStreamError"]})
+}
+
+fn timestamp(sequence: &[u8]) -> Result<Timestamp> {
+    if sequence.len() != 12 || sequence[..4] != [0; 4] {
+        return Err(missing());
+    }
+    Ok(Timestamp {
+        time: u32::from_be_bytes(sequence[4..8].try_into().unwrap()),
+        increment: u32::from_be_bytes(sequence[8..].try_into().unwrap()),
+    })
 }
 
 impl DocumentTransaction<'_> {
     pub(crate) fn log_head(&mut self) -> Result<([u8; 12], Timestamp)> {
         let info = self.tail_info("local", OPLOG)?.ok_or_else(missing)?;
-        let (lo, hi) = scan_range(&info.id, None)?;
-        let mut last = None;
+        let last = self
+            .inner
+            .get_read_only(self.table, &record_address::counter_key(&info.id))?
+            .ok_or_else(missing)?;
+        Ok((info.id, timestamp(&last)?))
+    }
+
+    fn first_log_key(&mut self, id: &[u8; 12]) -> Result<[u8; 12]> {
+        let (lo, hi) = scan_range(id, None)?;
+        let mut first = None;
         self.inner
-            .visit_read_only(self.table, &lo, Some(&hi), true, |key, _| {
-                last = (|| {
-                    let suffix = key.get(lo.len() + 4..)?;
-                    Some(Timestamp {
-                        time: u32::from_be_bytes(suffix.get(..4)?.try_into().ok()?),
-                        increment: u32::from_be_bytes(suffix.get(4..)?.try_into().ok()?),
-                    })
-                })();
+            .visit_read_only(self.table, &lo, Some(&hi), false, |key, _| {
+                first = key[lo.len()..].try_into().ok();
                 false
             })?;
-        Ok((info.id, last.ok_or_else(missing)?))
+        first.ok_or_else(missing)
+    }
+
+    pub(crate) fn oplog_bounds(&mut self) -> Result<Document> {
+        let (id, last) = self.log_head()?;
+        let first = timestamp(&self.first_log_key(&id)?)?;
+        Ok(doc! {"latestOptime":last,"earliestOptime":first})
     }
 
     pub(crate) fn log_read(
@@ -30,24 +49,19 @@ impl DocumentTransaction<'_> {
         id: &[u8; 12],
         from: Timestamp,
     ) -> Result<(Vec<Document>, bool)> {
-        let (lo, hi) = scan_range(id, None)?;
-        let seek = document_key(id, &address(from));
-        let mut lost = true;
-        self.inner
-            .visit_read_only(self.table, &lo, Some(&hi), false, |key, bytes| {
-                // The initiation sentinel proves history has never rolled over.
-                lost = key > seek.as_slice()
-                    && !crate::codec::decode(bytes).is_ok_and(|row| {
-                        row.get_str("op") == Ok("n")
-                            && row
-                                .get_document("o")
-                                .is_ok_and(|o| o.get_str("msg") == Ok("initiating set"))
-                    });
-                false
-            })?;
-        if lost {
+        let first = self.first_log_key(id)?;
+        let position = address(from);
+        if first > position
+            && self
+                .inner
+                .get_read_only(self.table, FIRST_RECORD)?
+                .as_deref()
+                != Some(&first[..])
+        {
             return Err(missing());
         }
+        let (_, hi) = scan_range(id, None)?;
+        let seek = document_key(id, &position);
         let mut rows = Vec::new();
         let mut error = None;
         let mut size = 0;

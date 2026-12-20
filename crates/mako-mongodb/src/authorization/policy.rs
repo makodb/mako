@@ -172,6 +172,7 @@ impl Access {
             | "replSetGetStatus"
             | "replSetGetConfig"
             | "replSetConfigure"
+            | "replSetResizeOplog"
             | "appendOplogNote" => self.cluster(name),
             "fsyncUnlock" => self.cluster("unlock") || self.cluster("fsyncUnlock"),
             "replSetInitiate" | "replSetReconfig" => self.cluster("replSetConfigure"),

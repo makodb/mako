@@ -55,6 +55,12 @@ pub(super) fn describe(
         if enabled("catalogStats")? {
             result.insert("catalogStats", engine.catalog_counts(worker)?);
         }
+        engine.oplog_stats(
+            worker,
+            &mut result,
+            all || flag(cmd, "oplog", false)?,
+            enabled("oplogTruncation")?,
+        )?;
         Some(engine)
     } else {
         None

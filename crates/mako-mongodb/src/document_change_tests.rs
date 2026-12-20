@@ -177,3 +177,137 @@ fn change_stream_images_expire_in_bounded_batches_without_removing_the_oplog() {
         assert_eq!(rows(&mut ctx, "local", "oplog.rs"), log);
     }
 }
+
+/// Exercise the production eviction path using a test-only byte limit. The
+/// public resize command enforces a 990 MiB minimum even on tiny test stores.
+#[test]
+fn rollover_preserves_the_retention_floor_and_rejects_lost_history() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine).unwrap();
+        let status = |ctx: &mut Context| {
+            let r = ctx.execute(
+                &doc! {"serverStatus":1,"none":1,"oplog":1,"oplogTruncation":1,"$db":"admin"},
+                1,
+            );
+            assert_eq!(r.get_f64("ok"), Ok(1.0), "{r:?}");
+            r
+        };
+        let bounds = |r: &Document| {
+            let log = r.get_document("oplog").unwrap();
+            (
+                log.get_timestamp("earliestOptime").unwrap(),
+                log.get_timestamp("latestOptime").unwrap(),
+            )
+        };
+        let initial = status(&mut ctx);
+        let (start, end) = bounds(&initial);
+        assert_eq!(start, end);
+        let cold = doc! {"aggregate":"c","pipeline":[{"$changeStream":{"startAtOperationTime":start}}],"cursor":{},"$db":"db"};
+        let waited = open(&mut ctx);
+        store
+            .transaction(&mut ctx.worker, |tx| tx.resize_oplog(Some(1), Some(2.5)))
+            .unwrap();
+        let written = ctx.execute(&doc! {"insert":"c","documents":[{"_id":1}],"$db":"db"}, 1);
+        assert_eq!(written.get_i32("n"), Ok(1), "{written:?}");
+        let retained = status(&mut ctx);
+        let (first, last) = bounds(&retained);
+        assert_eq!(first, start);
+        assert!(last > start);
+        assert_eq!(
+            retained
+                .get_document("oplogTruncation")
+                .unwrap()
+                .get_i64("truncateCount"),
+            Ok(0)
+        );
+        let aborted: Result<()> = store.transaction(&mut ctx.worker, |tx| {
+            tx.resize_oplog(Some(1024 * 1024), Some(0.0))?;
+            Err(Error::bad_value("rollback resize"))
+        });
+        assert!(aborted.is_err());
+        assert_eq!(
+            status(&mut ctx)
+                .get_document("oplogTruncation")
+                .unwrap()
+                .get_f64("oplogMinRetentionHours"),
+            Ok(2.5)
+        );
+        let reset = ctx.execute(
+            &doc! {"replSetResizeOplog":1,"minRetentionHours":0,"$db":"admin"},
+            1,
+        );
+        assert_eq!(reset.get_f64("ok"), Ok(1.0), "{reset:?}");
+        let note = ctx.execute(
+            &doc! {"appendOplogNote":1,"data":{"msg":"initiating set"},"$db":"admin"},
+            1,
+        );
+        assert_eq!(note.get_f64("ok"), Ok(1.0), "{note:?}");
+        let after = status(&mut ctx);
+        let (first, newest) = bounds(&after);
+        assert!(first > last);
+        assert_eq!(first, newest);
+        assert_eq!(
+            after
+                .get_document("oplogTruncation")
+                .unwrap()
+                .get_i64("truncateCount"),
+            Ok(1)
+        );
+        for err in [ctx.execute(&cold, 1), get(&mut ctx, waited)] {
+            assert_eq!(err.get_i32("code"), Ok(286), "{err:?}");
+            assert_eq!(err.get_str("codeName"), Ok("ChangeStreamHistoryLost"));
+            assert_eq!(
+                err.get_array("errorLabels").unwrap(),
+                &[Bson::from("NonResumableChangeStreamError")]
+            );
+        }
+        let current=ctx.execute(&doc!{"aggregate":"c","pipeline":[{"$changeStream":{"startAtOperationTime":first}}],"cursor":{},"$db":"db"},1);
+        assert_eq!(current.get_f64("ok"), Ok(1.0), "{current:?}");
+    }
+}
+
+#[test]
+fn rollover_drops_only_the_images_owned_by_evicted_records() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let mut ctx = Context::new(primary(store.clone())).unwrap();
+        for q in [
+            doc! {"create":"c","changeStreamPreAndPostImages":{"enabled":true},"$db":"db"},
+            doc! {"insert":"c","documents":[{"_id":1,"n":0}],"$db":"db"},
+        ] {
+            let r = ctx.execute(&q, 1);
+            assert_eq!(r.get_f64("ok"), Ok(1.0), "{r:?}");
+        }
+        store
+            .transaction(&mut ctx.worker, |tx| tx.resize_oplog(Some(1), None))
+            .unwrap();
+        for n in 0..3 {
+            let r = ctx.execute(
+                &doc! {"update":"c","updates":[{"q":{"_id":1},"u":{"$inc":{"n":1}}}],"$db":"db"},
+                1,
+            );
+            assert_eq!(r.get_i32("nModified"), Ok(1), "{r:?}");
+            let images = ctx.execute(&doc! {"find":"system.preimages","$db":"config"}, 1);
+            let batch = images
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            assert_eq!(batch.len(), 1, "{images:?}");
+            let image = batch[0].as_document().unwrap();
+            assert_eq!(image.get_document("preImage"), Ok(&doc! {"_id":1,"n":n}));
+            assert_eq!(
+                image.get_document("_id").unwrap().get("ts"),
+                r.get("operationTime")
+            );
+        }
+    }
+}

@@ -9,7 +9,17 @@ mod diff;
 mod images;
 mod scan;
 
-const DEFAULT_BYTES: i64 = 256 * 1024 * 1024;
+impl Store {
+    pub(crate) fn oplog_disk_space(&self) -> u64 {
+        self.database
+            .filesystem_usage()
+            .map_or(0, |usage| usage.total.saturating_sub(usage.used))
+    }
+}
+
+// An appendOplogNote payload is chosen by a client. Never trust a message
+// that says "initiating set" as evidence that the log has not rolled over.
+const FIRST_RECORD: &[u8] = b"\x10oplog-start";
 
 #[derive(Default)]
 pub(super) struct Journal {
@@ -234,7 +244,29 @@ impl DocumentTransaction<'_> {
         result
     }
 
-    pub(crate) fn start_oplog(&mut self, at: Timestamp, term: i64, initial: bool) -> Result<()> {
+    pub(crate) fn resize_oplog(&mut self, size: Option<i64>, hours: Option<f64>) -> Result<()> {
+        let mut meta = self
+            .metadata("local", OPLOG, false)?
+            .filter(|m| m.idless(OPLOG))
+            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "oplog does not exist"))?;
+        if let Some(bytes) = size {
+            meta.options.insert("size", crate::capped::number(bytes));
+            self.inner
+                .put(self.table, &catalog_key("local", OPLOG)?, &meta.encode()?)?;
+            self.touch_collection(&meta.id)?;
+        }
+        self.oplog.hours = hours;
+        Ok(())
+    }
+
+    pub(crate) fn start_oplog(
+        &mut self,
+        at: Timestamp,
+        term: i64,
+        initial: bool,
+        state: &crate::replica::oplog::State,
+    ) -> Result<()> {
+        self.oplog.retain_for_hours = state.hours();
         if let Some(meta) = self.metadata("local", OPLOG, false)? {
             if !meta.idless(OPLOG) || !meta.indexes.is_empty() {
                 return Err(Error::new(
@@ -247,7 +279,7 @@ impl DocumentTransaction<'_> {
             let options = crate::collection_validation_options::Options {
                 capped: crate::capped::Options {
                     enabled: Some(true),
-                    size: Some(DEFAULT_BYTES),
+                    size: Some(state.initial_bytes),
                     auto_index: Some(false),
                     ..Default::default()
                 },
@@ -263,6 +295,9 @@ impl DocumentTransaction<'_> {
         let mut entry =
             doc! {"op":"n","ns":"","o":{"msg":if initial {"initiating set"}else{"new primary"}}};
         decorate(&mut entry, at, term, DateTime::now());
+        if initial {
+            self.inner.put(self.table, FIRST_RECORD, &address(at))?;
+        }
         self.append_log(&entry, at)
     }
 

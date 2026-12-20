@@ -594,8 +594,13 @@ impl Engine {
                     "replica set already running",
                 ));
             }
-            let node =
-                crate::replica::Node::open(&store, name, address, Arc::clone(&startup.limits))?;
+            let node = crate::replica::Node::open(
+                &store,
+                name,
+                address,
+                Arc::clone(&startup.limits),
+                startup.oplog,
+            )?;
             store
                 .replica
                 .set(node)
@@ -676,6 +681,37 @@ impl Engine {
 
     pub(crate) fn transaction_stats(&self) -> Option<Document> {
         self.store.replica.get().map(|node| node.metrics.snapshot())
+    }
+
+    pub(crate) fn oplog_stats(
+        &self,
+        worker: &mut Worker,
+        status: &mut Document,
+        bounds: bool,
+        truncation: bool,
+    ) -> Result<()> {
+        let Some(node) = self.store.replica.get() else {
+            return Ok(());
+        };
+        if node.initialized() {
+            if bounds {
+                status.insert(
+                    "oplog",
+                    self.store
+                        .read_transaction(worker, |tx| tx.oplog_bounds())?,
+                );
+            }
+            if truncation {
+                status.insert("oplogTruncation", node.oplog.statistics());
+            }
+        } else if bounds {
+            let zero = bson::Timestamp {
+                time: 0,
+                increment: 0,
+            };
+            status.insert("oplog", doc! {"latestOptime":zero,"earliestOptime":zero});
+        }
+        Ok(())
     }
 
     pub(crate) fn stop_backups(&self) {

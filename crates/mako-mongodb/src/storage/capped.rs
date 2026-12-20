@@ -122,6 +122,15 @@ impl DocumentTransaction<'_> {
                 .map(|n| n as u64)
                 .unwrap_or(u64::MAX);
             let (mut start, end) = scan_range(&metadata.id, None)?;
+            let truncation = (metadata.idless(crate::replica::OPLOG) && usage.bytes > maximum)
+                .then(std::time::Instant::now);
+            let cutoff = truncation
+                .filter(|_| self.oplog.retain_for_hours > 0.0)
+                .map(|_| {
+                    bson::DateTime::now()
+                        .timestamp_millis()
+                        .saturating_sub((self.oplog.retain_for_hours * 3_600_000.0).ceil() as i64)
+                });
             while usage.count > 1 && (usage.bytes > maximum || usage.count > count) {
                 crate::session_cache::check_interrupt()?;
                 let (key, value) = self
@@ -129,6 +138,17 @@ impl DocumentTransaction<'_> {
                     .scan(self.table, &start, Some(&end), 1)?
                     .pop()
                     .ok_or_else(invalid)?;
+                if let Some(cutoff) = cutoff {
+                    // The wall clock sets the retention period. Logical timestamps
+                    // can move ahead of it when a client advances cluster time.
+                    let wall = bson::RawDocument::from_bytes(&value)
+                        .map_err(|_| invalid())?
+                        .get_datetime("wall")
+                        .map_err(|_| invalid())?;
+                    if wall.timestamp_millis() >= cutoff {
+                        break;
+                    }
+                }
                 usage.remove(value.len() as u64)?;
                 evicted = Some(key[13..].try_into().map_err(|_| invalid())?);
                 if document.contains_key("_id") {
@@ -141,6 +161,10 @@ impl DocumentTransaction<'_> {
                     self.erase_record_body(metadata, &key)?;
                 }
                 start = exclusive_after(&key);
+            }
+            if let Some(started) = truncation.filter(|_| evicted.is_some()) {
+                self.oplog.truncations += 1;
+                self.oplog.micros += started.elapsed().as_micros() as i64;
             }
         }
         usage.save(self, &metadata.id)?;

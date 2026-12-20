@@ -33,6 +33,7 @@ def member(paths, binary, root, address, log):
     else:
         args = [paths["mongod"], "--bind_ip", "127.0.0.1", "--port", address.split(":")[1],
                 "--nounixsocket"]
+    args.extend(["--oplogSize", "1", "--oplogMinRetentionHours", "0.25"])
     with process([*args, "--replSet", SET, "--dbpath", str(root)], stdout=log, stderr=log) as child:
         wait_ready(address, child)
         with open(f"/proc/{child.pid}/exe", "rb") as f:
@@ -71,6 +72,9 @@ def initial(connection, address, check_local):
     assert first["isreplicaset"] and "setName" not in first
     assert first["topologyVersion"]["counter"] == 0
     results.append(first["info"])
+    results.append(error(admin, {"replSetResizeOplog": 1, "size": True}, 26, address))
+    initial_bounds = admin.command({"serverStatus": 1, "oplog": 1, "none": 1})
+    results.append(initial_bounds["oplog"])
     for name in ["replSetGetConfig", "replSetGetStatus", "replSetGetRBID", "replSetFreeze"]:
         results.append(error(admin, {name: 1}, 94, address))
     for command, code in [({"find": "test"}, 13436),
@@ -223,6 +227,7 @@ def run(paths, binary, log, directory, node_script):
         results = initial(conn, address, bool(binary))
         checks, before = discovery(conn, address, 1)
         results += checks
+        results += replica_oplog.limits(conn)
         results += driver_checks(paths, address, "start", node_script)
         results += replica_oplog.check(conn, address)
         results += replica_oplog.ddl(conn)
@@ -269,6 +274,7 @@ def run(paths, binary, log, directory, node_script):
         results += transactions.recover(conn, address, True)
         with discovered(address) as streams:
             results += replica_changes.recovery(streams, saved)
+        results += replica_oplog.limits(conn, reopened=True)
         results += replica_oplog.check(conn, address, reopened=True)
         results += replica_concern.check(conn, address, reopened=True)
         results += replica_concern.defaults(conn, address, reopened=True)

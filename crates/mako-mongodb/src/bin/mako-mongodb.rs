@@ -5,7 +5,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(startup) = mako_mongodb::startup::Startup::parse(std::env::args().collect())? else {
-        println!("mako-mongodb --dbpath DIRECTORY [--bind 127.0.0.1:27017] [--maxConns COUNT] [--replSet NAME] [--auth | --noauth] [--noscripting] [--setParameter name=value]\n  [--tlsMode disabled|allowTLS|preferTLS|requireTLS --tlsCertificateKeyFile PEM --tlsCAFile PEM\n   [--tlsCRLFile PEM] [--tlsDisabledProtocols LIST] [--tlsAllowConnectionsWithoutCertificates]]\nMongoDB 8.0 compatibility development server. See tests/mongodb/compatibility.json for gaps.");
+        println!("mako-mongodb --dbpath DIRECTORY [--bind 127.0.0.1:27017] [--maxConns COUNT] [--replSet NAME]\n  [--oplogSize MB] [--oplogMinRetentionHours HOURS] [--auth | --noauth] [--noscripting] [--setParameter name=value]\n  [--tlsMode disabled|allowTLS|preferTLS|requireTLS --tlsCertificateKeyFile PEM --tlsCAFile PEM\n   [--tlsCRLFile PEM] [--tlsDisabledProtocols LIST] [--tlsAllowConnectionsWithoutCertificates]]\nMongoDB 8.0 compatibility development server. See tests/mongodb/compatibility.json for gaps.");
         return Ok(());
     };
     let store = Store::open(&startup.dbpath)?;

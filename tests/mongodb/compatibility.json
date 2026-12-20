@@ -1036,7 +1036,13 @@
         "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
         "crates/mako-mongodb/src/storage/journal.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
-        "tests/mongodb/replica_oplog.py"
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
         "An initialized single member appends a durable no-op with a maxClusterTime check. Replicated write acknowledgments, secondary behavior, unusually large payloads and racing fences still need coverage.",
@@ -5340,10 +5346,17 @@
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_oplog.py",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
-        "The server reports its actual Mako command line, including --bind, and parsed values for the supported flags. Embedded engines report empty settings.",
+        "The server reports its actual Mako command line and parsed values for supported flags including --bind, --replSet, --oplogSize and --oplogMinRetentionHours. Embedded engines report empty settings.",
         "Configuration files, additional server switches, and complete access-control checks remain open. Future sensitive flags require redaction.",
         "Generic option validation, raw protocol errors, session effects and the full resource audit remain incomplete."
       ]
@@ -6975,7 +6988,7 @@
         "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "The local endpoint handles standalone admission and errors. Remaining work includes member state transitions, candidate catch-up, replication and elections.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -7037,12 +7050,17 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/storage/journal.rs",
-        "tests/mongodb/replica_oplog.py"
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
         "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
-        "User operations and the capped local log commit atomically on a single voter. The log has a fixed 256 MiB limit. Replication, rollback, initial sync and oplog sizing and retention settings remain open."
+        "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. Replication, rollback, initial sync and majority commit points on multiple members remain open."
       ]
     },
     "replSetInitiate": {
@@ -7123,10 +7141,18 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/replica_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_oplog.py",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "A member persists a new size and applies a live retention period. Tests cover fractional inputs, the 990 MiB command minimum, invalid types, pre-init errors, process restart and rollback of failed changes. The native log evicts oldest eligible records on append. Background truncation scheduling, disk pressure, very large values, standalone maintenance on an existing member and multiple replicas remain open.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -7140,7 +7166,7 @@
         "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "The local endpoint handles standalone admission and errors. Remaining work includes member state transitions, candidate catch-up, replication and elections.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -7384,14 +7410,20 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
         "crates/mako-mongodb/src/storage/journal.rs",
-        "tests/mongodb/replica_oplog.py"
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
         "Section selection and nested metric exclusions are partial. Failed or interrupted login timing, clusters, replication, sharding, allocator and engine-specific data still require coverage.",
         "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification.",
-        "Single-member counts track transaction lifetimes and retryable writes. Last-commit operation details and prepared transaction execution remain open.",
-        "The single-member transactions section includes the last nonempty commit and logical operation size. Storage metrics, per-engine overhead, prepared transactions and distributed accounting still need coverage."
+        "Single-member counts track transaction lifetimes and retryable writes. Prepared transaction execution remains open.",
+        "The single-member transactions section includes the last nonempty commit and logical operation size. Storage metrics, per-engine overhead, prepared transactions and distributed accounting still need coverage.",
+        "Single-member oplog bounds and minimum retention are available. Truncation counts and timing reflect commit-time scans. Additional storage-engine metrics and concurrent reset behavior remain open."
       ]
     },
     "setAllowMigrations": {
@@ -8388,7 +8420,7 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
-        "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open."
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8570,7 +8602,10 @@
         "crates/mako-mongodb/src/document_change_tests.rs",
         "tests/mongodb/replica_changes.py",
         "crates/mako-mongodb/src/change_stream/split.rs",
-        "crates/mako-mongodb/src/aggregate_external.rs"
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "tests/mongodb/replica.py"
       ]
     }
   },
@@ -13215,12 +13250,19 @@
         "crates/mako-mongodb/src/storage/journal/images.rs",
         "crates/mako-mongodb/src/storage/ttl.rs",
         "crates/mako-mongodb/src/change_stream/split.rs",
-        "crates/mako-mongodb/src/aggregate_external.rs"
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/src/replica/oplog.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "tests/mongodb/replica_oplog.py",
+        "tests/mongodb/replica.py"
       ],
       "gaps": [
         "Collection, database and cluster scopes run on a single member. Driver tests cover CRUD, expanded DDL, transaction order, invalidations, updateLookup, filtered events, idle responses, resume options and restart. Cross-member recovery, system events, sharding and internal namespaces require further work.",
         "View and time-series events, explain, rare KeyString encodings, malformed tokens, more interruptions and additional authorization and error-precedence cases remain open.",
-        "The single member can fetch durable pre-images and reconstruct post-images at each operation in a transaction. More TTL races, capped collection behavior, metadata changes during open transactions and large images require tests."
+        "The single member can fetch durable pre-images and reconstruct post-images at each operation in a transaction. More TTL races, capped collection behavior, metadata changes during open transactions and large images require tests.",
+        "Expired starting positions return ChangeStreamHistoryLost and the non-resumable label. A durable origin marker prevents client notes from disguising lost history. Rollover during a partially consumed batch and behavior across elections need further tests."
       ]
     },
     "$changeStreamSplitLargeEvent": {

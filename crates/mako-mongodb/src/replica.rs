@@ -19,6 +19,7 @@ mod config;
 mod defaults;
 mod discovery;
 pub(crate) mod metrics;
+pub(crate) mod oplog;
 pub(crate) mod participant;
 #[cfg(test)]
 mod tests;
@@ -70,6 +71,7 @@ pub(crate) struct Node {
     changed: Condvar,
     applied: AtomicU64,
     log_term: std::sync::atomic::AtomicI64,
+    pub(crate) oplog: oplog::State,
     pub(crate) participants: participant::Registry,
     pub(crate) history: crate::storage::history::History,
     pub(crate) metrics: metrics::Metrics,
@@ -153,6 +155,7 @@ impl Node {
         name: String,
         address: SocketAddr,
         limits: Arc<crate::parameters::Limits>,
+        oplog: oplog::Options,
     ) -> Result<Self> {
         let node = Self {
             name,
@@ -163,6 +166,7 @@ impl Node {
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
             log_term: std::sync::atomic::AtomicI64::new(0),
+            oplog: oplog::State::new(store, oplog),
             participants: participant::Registry::default(),
             history: crate::storage::history::History::default(),
             metrics: metrics::Metrics::default(),
@@ -193,7 +197,7 @@ impl Node {
             let at = tx.advance_replica_time()?;
             let primary = Primary::new(config, at, previous)?;
             node.check_host(&primary.host, primary.version, primary.term)?;
-            tx.start_oplog(at, i64::from(primary.term), false)?;
+            tx.start_oplog(at, i64::from(primary.term), false, &node.oplog)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;
             tx.insert("local", COLLECTION, &primary.config)?;
             Ok(Some(primary))
@@ -321,7 +325,7 @@ impl Node {
                 };
                 let primary = Primary::new(config, election, prior)?;
                 if initiate {
-                    tx.start_oplog(election, i64::from(primary.term), true)?;
+                    tx.start_oplog(election, i64::from(primary.term), true, &self.oplog)?;
                 }
                 tx.insert("local", COLLECTION, &primary.config)?;
                 Ok(primary)
@@ -341,6 +345,7 @@ impl Node {
             name,
             "replSetInitiate"
                 | "appendOplogNote"
+                | "replSetResizeOplog"
                 | "replSetReconfig"
                 | "replSetGetStatus"
                 | "replSetGetConfig"

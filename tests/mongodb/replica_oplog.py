@@ -227,3 +227,54 @@ def differences(conn):
     updates = list(conn.local["oplog.rs"].find({"ns": coll.full_name, "op": "u"}))
     assert len(updates) == len(rows)
     return [(r["o2"]["_id"], r["o"]) for r in updates]
+
+
+def limits(conn, reopened=False):
+    from bson import Decimal128
+    from pymongo.errors import OperationFailure
+
+    admin = conn.admin
+    oplog = conn.local["oplog.rs"]
+    results = []
+    parsed = admin.command("getCmdLineOpts")["parsed"]
+    results.append((parsed["replication"], parsed["storage"]["oplogMinRetentionHours"]))
+    status = admin.command("serverStatus")
+    assert "oplog" not in status and "oplogTruncation" in status
+    assert "oplogTruncation" not in admin.command({"serverStatus": 1, "oplogTruncation": False})
+    bounds = admin.command({"serverStatus": 1, "oplog": True, "none": 1})["oplog"]
+    assert bounds["earliestOptime"] == oplog.find_one(sort=[("$natural", 1)])["ts"]
+    assert bounds["earliestOptime"] <= bounds["latestOptime"]
+    assert oplog.find_one({"ts": bounds["latestOptime"]})
+    results.append(sorted(bounds))
+
+    def options():
+        stats = conn.local.command("collStats", "oplog.rs")
+        item = oplog.options()
+        assert stats["maxSize"] == item["size"]
+        section = admin.command({"serverStatus": 1, "none": 1, "oplogTruncation": 1})["oplogTruncation"]
+        results.append((item, sorted(section), section.get("oplogMinRetentionHours")))
+
+    options()
+    if reopened:
+        assert oplog.options()["size"] == int(1024.75 * (1 << 20))
+        assert status["oplogTruncation"]["oplogMinRetentionHours"] == 0.25
+        return results
+
+    assert oplog.options()["size"] == 1 << 20
+    for value, opts in [
+        (1, {}), (None, {}), ("x", {}), (False, {}), (1, {"size": None}),
+        (1, {"size": 0}), (1, {"size": 989.999}), (1, {"size": 0.12345678}),
+        (1, {"size": []}), (1, {"size": True}), (1, {"size": "1024"}),
+        (1, {"minRetentionHours": "2"}), (1, {"minRetentionHours": -0.00001375}),
+        (1, {"size": 1024, "minRetentionHours": -2}), (1, {"unknown": None}),
+        (1, {"size": 1024, "extra": 1}), (1, {"size": 1024, "writeConcern": {"w": 1}}),
+        (1, {"size": 990, "minRetentionHours": 2.5}), (42, {"size": Decimal128("990.123456789")}),
+        (1, {"minRetentionHours": 0}), (1, {"size": Int64(1024), "comment": "resize"}),
+        (1, {"size": 1024.75, "minRetentionHours": 2.0}),
+    ]:
+        try:
+            results.append(admin.command({"replSetResizeOplog": value, **opts})["ok"])
+        except OperationFailure as exc:
+            results.append((exc.code, exc.details["codeName"], exc.details["errmsg"]))
+        options()
+    return results

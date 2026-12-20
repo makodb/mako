@@ -124,6 +124,12 @@ impl Command {
         );
         crate::operation::set_deadline(request.check_options(self.admin, writes)?);
         if let Some((node, store, worker)) = member {
+            if name == "replSetResizeOplog" {
+                if !node.initialized() {
+                    return Err(Error::new(26, "NamespaceNotFound", "oplog does not exist"));
+                }
+                return crate::replica::oplog::resize(store, worker, &request.fields);
+            }
             return node.execute(store, worker, name, command);
         }
         match name {

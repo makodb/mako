@@ -276,6 +276,10 @@ impl Store {
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
                 journal: journal::Journal::new(self.replica.get().map(|node| node.log_term())),
+                oplog: crate::replica::oplog::Pending {
+                    retain_for_hours: self.replica.get().map_or(0.0, |node| node.oplog.hours()),
+                    ..Default::default()
+                },
                 reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
@@ -319,6 +323,7 @@ impl Store {
             let DocumentTransaction {
                 inner,
                 journal,
+                oplog,
                 cache_invalidations,
                 capped_changes,
                 database_changes,
@@ -326,6 +331,9 @@ impl Store {
                 ..
             } = transaction;
             inner.commit()?;
+            if let Some(node) = self.replica.get() {
+                oplog.commit(&node.oplog);
+            }
             (
                 result,
                 cache_invalidations,
@@ -422,6 +430,7 @@ impl Store {
             let mut transaction = DocumentTransaction {
                 inner,
                 journal: journal::Journal::default(),
+                oplog: Default::default(),
                 reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
@@ -504,6 +513,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
     journal: journal::Journal,
+    oplog: crate::replica::oplog::Pending,
     reserved_time: Option<bson::Timestamp>,
     table: u64,
     clock: Arc<Clock>,

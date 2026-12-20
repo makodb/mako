@@ -8,6 +8,7 @@ pub struct Startup {
     pub bind: String,
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
+    pub(crate) oplog: crate::replica::oplog::Options,
     pub(crate) limits: std::sync::Arc<crate::parameters::Limits>,
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
@@ -25,6 +26,7 @@ impl Startup {
         let mut bind = None;
         let mut dbpath = None;
         let mut replica_set = None;
+        let mut oplog = crate::replica::oplog::Options::default();
         let limits = std::sync::Arc::new(crate::parameters::Limits::default());
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
@@ -39,6 +41,26 @@ impl Startup {
             match argument.as_str() {
                 flag if tls.argument(flag, &mut args)? => (),
                 "--noscripting" => scripting = false,
+                "--oplogSize" => {
+                    let mb = args
+                        .next()
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .filter(|v| (1..=crate::replica::oplog::MAX_MB).contains(v))
+                        .ok_or("--oplogSize requires a positive integer size in megabytes")?;
+                    if oplog.size_mb.replace(mb).is_some() {
+                        return Err("duplicate --oplogSize".into());
+                    }
+                }
+                "--oplogMinRetentionHours" => {
+                    let hours = args
+                        .next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                        .ok_or("--oplogMinRetentionHours requires a finite nonnegative number")?;
+                    if oplog.hours.replace(hours).is_some() {
+                        return Err("duplicate --oplogMinRetentionHours".into());
+                    }
+                }
                 "--replSet" => {
                     let name = args.next().ok_or("--replSet requires a set name")?;
                     if name.is_empty()
@@ -128,8 +150,15 @@ impl Startup {
         if !net.is_empty() {
             parsed.insert("net", net);
         }
+        let mut replication = Document::new();
+        if let Some(mb) = oplog.size_mb {
+            replication.insert("oplogSizeMB", crate::capped::number(mb));
+        }
         if let Some(name) = &replica_set {
-            parsed.insert("replication", doc! {"replSet":name});
+            replication.insert("replSet", name);
+        }
+        if !replication.is_empty() {
+            parsed.insert("replication", replication);
         }
         let mut security = Document::new();
         if let Some(enabled) = authorization {
@@ -151,12 +180,17 @@ impl Startup {
             }
             parsed.insert("setParameter", settings);
         }
-        parsed.insert("storage", doc! {"dbPath":&dbpath});
+        let mut storage = doc! {"dbPath":&dbpath};
+        if let Some(hours) = oplog.hours {
+            storage.insert("oplogMinRetentionHours", hours);
+        }
+        parsed.insert("storage", storage);
         authentication.enabled = authorization.unwrap_or(false);
         Ok(Some(Self {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
             replica_set,
+            oplog,
             limits,
             max_connections,
             sessions,
