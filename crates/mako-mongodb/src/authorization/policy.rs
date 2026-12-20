@@ -159,6 +159,8 @@ impl Access {
                         })
             }
             "listShards" | "listshards" => self.cluster("listShards"),
+            "addShard" | "addshard" => self.cluster("addShard"),
+            "netstat" => self.cluster("netstat"),
             "enableSharding" | "enablesharding" => self.database(coll, "enableSharding"),
             "getDatabaseVersion" => self.database(coll, name),
             "split"

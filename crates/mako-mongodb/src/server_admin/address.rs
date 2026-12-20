@@ -25,6 +25,10 @@ fn parse_error(message: impl Into<String>) -> Error {
 }
 
 pub(crate) fn address(input: &str) -> Result<()> {
+    parse(input).map(|_| ())
+}
+
+pub(crate) fn parse(input: &str) -> Result<(&str, Option<u16>)> {
     let colon = input.rfind(':');
     let (host, port) = if let Some(open) = input.find('[') {
         if open != 0 {
@@ -66,7 +70,7 @@ pub(crate) fn address(input: &str) -> Result<()> {
             "Empty host component parsing HostAndPort from \"{input}\""
         )));
     }
-    if let Some(port) = port {
+    let port = if let Some(port) = port {
         if matches!(port, "" | "+" | "-") {
             return Err(parse_error("No digits"));
         }
@@ -81,6 +85,9 @@ pub(crate) fn address(input: &str) -> Result<()> {
                 "Port number {number} out of range parsing HostAndPort from \"{input}\""
             )));
         }
-    }
-    Ok(())
+        Some(number as u16)
+    } else {
+        None
+    };
+    Ok((host, port))
 }

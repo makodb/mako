@@ -18,6 +18,7 @@ pub(crate) mod collection;
 pub(crate) mod consistency;
 pub(crate) mod metadata;
 mod placement;
+mod registration;
 pub(crate) mod replacement;
 pub(crate) mod reply;
 pub(crate) mod reshard;
@@ -63,6 +64,7 @@ pub(crate) fn protected(db: &str, name: &str) -> bool {
 fn canonical(name: &str) -> &str {
     match name {
         "enablesharding" => "enableSharding",
+        "addshard" => "addShard",
         "shardcollection" => "shardCollection",
         "listshards" => "listShards",
         "moveprimary" => "movePrimary",
@@ -107,7 +109,7 @@ pub(crate) fn admit(
         ));
     }
     let db = command.get_str("$db").unwrap_or("admin");
-    if db == "local" && name != consistency::NAME {
+    if db == "local" && !self::command(name) {
         return Err(local_error());
     }
     if name == "bulkWrite"
@@ -206,6 +208,7 @@ pub(crate) fn execute(
     let accepts_write = matches!(
         name,
         "enableSharding"
+            | "addShard"
             | "moveChunk"
             | "moveRange"
             | "removeShard"
@@ -267,7 +270,13 @@ pub(crate) fn execute(
     if !accepts_write && cmd.contains_key("writeConcern") {
         crate::write_concern::parse(cmd)?;
     }
-    crate::operation::set_deadline(request.check_options(name != "isdbgrid", accepts_write)?);
+    crate::operation::set_deadline(request.check_options(false, accepts_write)?);
+    if active() && cmd.get_str("$db") == Ok("local") {
+        return Err(local_error());
+    }
+    if name != "isdbgrid" {
+        request.require_admin()?;
+    }
     if name == "isdbgrid" {
         let host = std::fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "localhost".into());
         return Ok(doc! {"isdbgrid":1,"hostname":host.trim(),"ok":1.0});
@@ -287,6 +296,12 @@ pub(crate) fn execute(
         return change.execute(node, store, worker);
     }
     let (address, host) = node.config_address()?;
+    if name == "netstat" {
+        return Ok(doc! {"configserver":address,"isdbgrid":1,"ok":1.0});
+    }
+    if name == "addShard" {
+        return registration::add(store, worker, cmd, key, &address);
+    }
     if name == "shardCollection" {
         let request = collection::ShardCollection::parse(cmd, key)?;
         store.transaction(worker, |tx| tx.shard_collection(&request))?;

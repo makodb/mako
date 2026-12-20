@@ -19,6 +19,7 @@ import router_security
 import router_replacement
 import router_reshard
 import router_consistency
+import router_registration
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -160,7 +161,8 @@ def discovery(endpoints, direct, conn):
                  "setAllowMigrations", "balancerCollectionStatus", "moveRange", "moveChunk",
                  "moveCollection", "removeShard", "unshardCollection", "abortUnshardCollection",
                  "abortMoveCollection", "abortReshardCollection", "cleanupReshardCollection",
-                 "commitReshardCollection", "aggregate", "listDatabases", "commitTransaction", "find"):
+                 "commitReshardCollection", "reshardCollection", "netstat", "addShard",
+                 "checkMetadataConsistency", "aggregate", "listDatabases", "commitTransaction", "find"):
         checks.append((name, commands[name]))
     return checks
 
@@ -192,6 +194,7 @@ def run(paths, root, binary, log, script, digests):
             config = conn.config
             if fresh:
                 assert admin.command("listShards")["shards"] == []
+                checks += router_registration.dedicated(conn, direct, address)
                 for q, db in [({"find": "x"}, "shop"), ({"create": "x"}, "shop"),
                               ({"insert": "x", "documents": [{"n": 1}]}, "shop"),
                               ({"enableSharding": "shop"}, "admin"),
@@ -200,6 +203,7 @@ def run(paths, root, binary, log, script, digests):
                 admin.command("transitionFromDedicatedConfigServer")
                 poll(lambda: admin.command("listShards")["shards"])
                 checks += envelopes(address)
+                checks += router_registration.run(conn, direct, address)
                 cluster = config.version.find_one()
                 assert isinstance(cluster["clusterId"], ObjectId)
                 shard, = admin.command("listShards")["shards"]
@@ -246,6 +250,7 @@ def run(paths, root, binary, log, script, digests):
             else:
                 assert config.version.find_one() == cluster
                 assert config.databases.find_one({"_id": "shop"}) == placement
+                checks += router_registration.retry(conn, direct, address)
                 restarted, = admin.command("listShards")["shards"]
                 assert restarted == {**shard, "replSetConfigVersion": 1}, (shard, restarted)
                 assert conn.auto.inventory.find_one() == {"_id": 10}

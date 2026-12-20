@@ -1,0 +1,175 @@
+//! Registration and retries against the embedded config shard. Validate the
+//! seed list without using client input to open outbound connections.
+use super::*;
+use crate::server_admin::parse_host;
+
+fn syntax(message: impl Into<String>) -> Error {
+    Error::new(9, "FailedToParse", message)
+}
+
+fn conflict(message: impl Into<String>) -> Error {
+    Error::new(20, "IllegalOperation", message)
+}
+
+fn local(host: &str) -> bool {
+    host == "localhost" || host.starts_with("127.") || host == "::1" || host.starts_with('/')
+}
+
+fn display(host: &str, port: u16) -> String {
+    if host.contains('/') {
+        host.to_owned()
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+struct Seeds<'a> {
+    set: Option<&'a str>,
+    contains_member: bool,
+    contains_alias: bool,
+    mixed: Option<String>,
+}
+
+impl<'a> Seeds<'a> {
+    fn parse(input: &'a str, member: &str) -> Result<Self> {
+        let (host, port) = parse_host(member)?;
+        let port = port.unwrap_or(27017);
+        let (mut set, mut seeds) = match input.split_once('/') {
+            Some((set, seeds)) if !set.is_empty() => (Some(set), seeds),
+            _ => (None, input),
+        };
+        if set.is_none() && seeds.contains(',') {
+            return Err(syntax(if seeds.matches(',').count() == 2 {
+                "mirrored config server connections are not supported; for config server replica sets be sure to use the replica set connection string".to_owned()
+            } else {
+                format!("invalid url [{input}]")
+            }));
+        }
+        // A router parses the URL, then the config server parses the
+        // resulting connection string. Keep their seed validation order.
+        let mut missing_set = false;
+        if set.is_some() {
+            if let Some((prefix, rest)) = seeds.split_once('/') {
+                missing_set = prefix.is_empty();
+                set = Some(prefix);
+                seeds = rest;
+                if !missing_set {
+                    if let Some((_, hosts)) = seeds.split_once('/') {
+                        seeds = hosts;
+                    }
+                }
+            }
+        }
+        let mut parsed = Self {
+            set,
+            contains_member: false,
+            contains_alias: false,
+            mixed: None,
+        };
+        for seed in seeds.split(',') {
+            let (name, service) = parse_host(seed)?;
+            let service = service.unwrap_or(27017);
+            if local(name) != local(host) && parsed.mixed.is_none() {
+                parsed.mixed = Some(format!(
+                    "Can't use localhost as a shard since all shards need to communicate. Either use all shards and configdbs in localhost or all in actual IPs. host: {} isLocalHost:{}",
+                    display(name, service), u8::from(local(name))
+                ));
+            }
+            if service == port {
+                parsed.contains_member |= host == name;
+                parsed.contains_alias |= matches!(
+                    (host, name),
+                    ("127.0.0.1", "localhost") | ("localhost", "127.0.0.1")
+                );
+            }
+        }
+        if missing_set {
+            return Err(syntax(
+                "Must specify set name for replica set ConnectionStrings",
+            ));
+        }
+        Ok(parsed)
+    }
+}
+
+pub(super) fn add(
+    store: &Store,
+    worker: &mut Worker,
+    cmd: &Document,
+    key: &str,
+    address: &str,
+) -> Result<Document> {
+    let input = cmd
+        .get_str(key)
+        .map_err(|_| syntax("The first argument to addShard must be a string"))?;
+    let (set, host) = address
+        .split_once('/')
+        .ok_or_else(|| Error::new(1, "InternalError", "Invalid config replica set address"))?;
+    let seeds = Seeds::parse(input, host)?;
+    let name = cmd
+        .get("name")
+        .map(|v| {
+            v.as_str().ok_or_else(|| {
+                Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "\"name\" had the wrong type. Expected string, found {}",
+                        crate::command::bson_type_name(v)
+                    ),
+                )
+            })
+        })
+        .transpose()?;
+    if cmd.contains_key("maxSize") {
+        return Err(Error::new(
+            72,
+            "InvalidOptions",
+            "addShard no longer supports maxSize field",
+        ));
+    }
+    if let Some(reason) = seeds.mixed {
+        return Err(Error::new(72, "InvalidOptions", reason));
+    }
+    if name == Some("") {
+        return Err(Error::bad_value("shard name cannot be empty"));
+    }
+    let active = store.read_transaction(worker, |tx| Ok(tx.config_shard()?.is_some()))?;
+    if active {
+        if seeds.set == Some(set) {
+            if name.is_some_and(|s| s != "config") {
+                return Err(conflict(format!(
+                    "A shard already exists containing the replica set '{set}'"
+                )));
+            }
+            if seeds.contains_member {
+                return Ok(doc! {"shardAdded":"config","ok":1.0});
+            }
+            return Err(conflict(format!(
+                "A shard named {set} containing the replica set '{set}' already exists"
+            )));
+        }
+        if seeds.contains_member {
+            return Err(conflict(format!(
+                "'{host}' is already a member of the existing shard '{address}' (config)."
+            )));
+        }
+    }
+    if seeds.contains_member || seeds.contains_alias {
+        if seeds.set == Some(set) {
+            return Err(Error::new(
+                96,
+                "OperationFailed",
+                format!("Cannot add {input} as a shard since it is a config server"),
+            ));
+        }
+        if seeds.set.is_none() {
+            return Err(Error::new(96, "OperationFailed", format!("host is part of set {set}; use replica set url format <setname>/<server1>,<server2>, ...")));
+        }
+    }
+    Err(Error::unsupported(
+        "Adding a separate shard requires a configured data owner",
+    ))
+}

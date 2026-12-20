@@ -64,6 +64,9 @@ def run(anonymous, address):
         admin = root.admin
         if not admin.command("listShards")["shards"]:
             admin.command("transitionFromDedicatedConfigServer")
+        member, = admin.command("listShards")["shards"]
+        commands.extend([{"addShard": member["host"]}, {"addshard": member["host"], "name": "config"},
+                         {"netstat": 1}])
         admin.command("balancerStop")
         admin.command({"shardCollection": ns, "key": {"x": 1}})
         exercise("anonymous", anonymous)
@@ -92,6 +95,8 @@ def run(anonymous, address):
         for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk",
                        "clearJumboFlag", "refineCollectionShardKey", "getShardVersion", "unshardCollection", "reshardCollection"):
             custom("ns_" + action, (ns, action))
+        custom("registerShard", ("cluster", "addShard"))
+        custom("monitorNet", ("cluster", "netstat"))
         custom("checkCluster", ("cluster", "checkMetadataConsistency"))
         custom("checkDatabase", ("shop.", "checkMetadataConsistency"))
         custom("checkNamespace", (ns, "checkMetadataConsistency"))

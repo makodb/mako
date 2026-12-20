@@ -4981,6 +4981,35 @@ The diagnostics release with digest prefix `4f0c1fca2730ce16` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 14:46 UTC on 2026-12-20.
 
+## Shard registration and router status
+
+[addShard](https://www.mongodb.com/docs/v8.0/reference/command/addShard/)
+recognizes retries for a registered config shard, including duplicate
+seeds and the lowercase alias. It validates host and port syntax without
+dialing a client-supplied address. The dedicated config server remains
+outside the shard list until its explicit transition. `netstat` reports
+the configured set and address. Independent shard admission, migration,
+Unix socket targets and malformed nested URLs need further work.
+
+The build with digest prefix `3610dcf0` passed strict Clippy, 23 focused
+native tests and 2,873 router comparisons including 1,376 authorization
+checks. The tests check role boundaries, stable API flags, help and
+concern precedence, retries after restart and an unchanged catalog on
+failure. The pinned Community binaries returned code 59 for
+[getAuditConfig](https://www.mongodb.com/docs/v8.0/reference/command/getAuditConfig/),
+[setAuditConfig](https://www.mongodb.com/docs/v8.0/reference/command/setAuditConfig/)
+and [logApplicationMessage](https://www.mongodb.com/docs/v8.0/reference/command/logApplicationMessage/).
+The manual lists Community compatibility, so audit-enabled execution
+remains unverified. The manual marks
+[shardConnPoolStats](https://www.mongodb.com/docs/v8.0/reference/command/shardConnPoolStats/)
+as removed in 5.0 and
+[unsetSharding](https://www.mongodb.com/docs/v8.0/reference/command/unsetSharding/)
+as internal. Both were absent in standalone, config and router probes.
+
+The zone management release with digest prefix `1855706eb70ba91d` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 15:25 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

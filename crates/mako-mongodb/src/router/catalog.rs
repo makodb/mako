@@ -221,6 +221,8 @@ pub(super) fn handles(name: &str) -> bool {
             | "commitReshardCollection"
             | "reshardCollection"
             | "checkMetadataConsistency"
+            | "addShard"
+            | "netstat"
     )
 }
 
@@ -229,6 +231,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "abortMoveCollection" => "Abort an in-progress move collection operation for this collection.",
         "abortReshardCollection" => "Abort any in-progress resharding operations for this collection.",
         "abortUnshardCollection" => "Abort an in-progress unshard collection operation for this collection.",
+        "addShard" => "add a new shard to the system",
         "addShardToZone" => "adds a shard to zone",
         "aggregate" => "Runs the sharded aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.",
         "appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
@@ -256,6 +259,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "moveChunk" => "Example: move chunk that contains the doc {num : 7} to shard001\n  { movechunk : 'test.foo' , find : { num : 7 } , to : 'shard0001' }\nExample: move chunk with lower bound 0 and upper bound 10 to shard001\n  { movechunk : 'test.foo' , bounds : [ { num : 0 } , { num : 10 } ]  , to : 'shard001' }\n",
         "moveCollection" => "Move an unsharded collection from source shard to destination shard.",
         "moveRange" => "Example: move range starting from {num : 7} to shard001 (max bound automatically chosen)\n  { moveRange : 'test.foo' , min : { num : 7 } , to : 'shard0001' }\nExample: move range with lower bound 0 and upper bound 10 to shard001\n  { moveRange : 'test.foo' , min : { num : 0 } , max: { num : 10 }  , to : 'shard001' }\n",
+        "netstat" => "Shows status/reachability of servers in the cluster",
         "planCacheClear" => "Drops one or all plan cache entries for a collection.",
         "planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
         "refineCollectionShardKey" => "Adds a suffix to the shard key of an existing collection ('refines the shard key').",
@@ -319,6 +323,8 @@ pub(crate) fn listing() -> Document {
                 ("commitReshardCollection", false, true),
                 ("reshardCollection", false, true),
                 ("checkMetadataConsistency", false, false),
+                ("addShard", true, true),
+                ("netstat", true, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

@@ -53,6 +53,60 @@ fn code(ctx: &mut Context, cmd: Document, expected: i32) {
 }
 
 #[test]
+fn config_shard_registration_is_idempotent_and_never_dials_unknown_seeds() {
+    let mut router = context(Store::in_memory_config().unwrap(), true);
+    let address = "cfg/127.0.0.1:27017";
+    assert_eq!(
+        ok(&mut router, doc! {"netstat":1}).get_str("configserver"),
+        Ok(address)
+    );
+    code(&mut router, doc! {"addShard":address}, 96);
+    code(&mut router, doc! {"addShard":"127.0.0.1:27017"}, 96);
+    code(
+        &mut router,
+        doc! {"addShard":"unknown/127.0.0.1:29001"},
+        115,
+    );
+    assert!(ok(&mut router, doc! {"listShards":1})
+        .get_array("shards")
+        .unwrap()
+        .is_empty());
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    let before = ok(&mut router, doc! {"listShards":1});
+    for seed in [
+        address,
+        "cfg/127.0.0.1",
+        "cfg/localhost:27018,127.0.0.1:027017",
+    ] {
+        assert_eq!(
+            ok(&mut router, doc! {"addshard":seed,"name":"config"}).get_str("shardAdded"),
+            Ok("config")
+        );
+    }
+    for (q, expected) in [
+        (doc! {"addShard":address,"name":"conflict"}, 20),
+        (doc! {"addShard":"other/127.0.0.1"}, 20),
+        (doc! {"addShard":"cfg/localhost:29001"}, 20),
+        (doc! {"addShard":"cfg/127.0.0.1,other"}, 72),
+        (doc! {"addShard":"cfg/127.0.0.1,"}, 9),
+        (doc! {"addShard":"cfg/[::1]:0"}, 9),
+        (doc! {"addShard":address,"name":null,"maxSize":0}, 14),
+        (doc! {"addShard":address,"name":"","maxSize":0}, 72),
+        (doc! {"addShard":address,"name":""}, 2),
+        (doc! {"addShard":"other/127.0.0.1:29001"}, 115),
+    ] {
+        code(&mut router, q, expected);
+    }
+    assert_eq!(
+        before["shards"],
+        ok(&mut router, doc! {"listShards":1})["shards"]
+    );
+    router.routed = false;
+    code(&mut router, doc! {"addShard":address}, 59);
+    code(&mut router, doc! {"netstat":1}, 59);
+}
+
+#[test]
 fn separate_listener_identity_and_catalog_visibility() {
     let mut router = context(Store::in_memory_config().unwrap(), true);
     router.routed = false;

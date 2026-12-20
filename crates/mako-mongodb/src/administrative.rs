@@ -123,17 +123,24 @@ impl<'a> Request<'a> {
         self.check_options(admin_only, false)
     }
 
-    pub fn check_options(
-        &self,
-        admin_only: bool,
-        accepts_write_concern: bool,
-    ) -> Result<Option<Instant>> {
-        if admin_only && self.metadata.database != b"admin" {
+    pub fn require_admin(&self) -> Result<()> {
+        if self.metadata.database != b"admin" {
             return Err(Error::new(
                 13,
                 "Unauthorized",
                 format!("{} may only be run against the admin database.", self.name),
             ));
+        }
+        Ok(())
+    }
+
+    pub fn check_options(
+        &self,
+        admin_only: bool,
+        accepts_write_concern: bool,
+    ) -> Result<Option<Instant>> {
+        if admin_only {
+            self.require_admin()?;
         }
         let command = &self.metadata.command;
         let deadline = read_metadata::deadline(command)?;

@@ -106,12 +106,20 @@
       ]
     },
     "addShard": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshard/",
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addShard/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/registration.rs",
+        "crates/mako-mongodb/src/server_admin/address.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_registration.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Retries against an active config shard validate the replica set and seed membership. A dedicated config server stays dedicated. Independent shard registration, FCV and replica set negotiation, imported databases, failure recovery, timeouts and Unix socket targets remain open. Unconfigured destinations cannot trigger network access."
       ]
     },
     "addShardToZone": {
@@ -5734,12 +5742,18 @@
       ]
     },
     "getAuditConfig": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getauditconfig/",
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getAuditConfig/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "tests/mongodb/router_registration.py"
+      ],
+      "router": "CommandNotFound",
+      "config_server": "CommandNotFound",
+      "gaps": [
+        "The 8.0 manual lists Community compatibility for this audit command. The pinned 8.0.38 Community binaries omit it from listCommands and return code 59. Audit-enabled deployments and their actual execution semantics have not been verified."
       ]
     },
     "getClusterParameter": {
@@ -7031,12 +7045,18 @@
       ]
     },
     "logApplicationMessage": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logapplicationmessage/",
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logApplicationMessage/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "tests/mongodb/router_registration.py"
+      ],
+      "router": "CommandNotFound",
+      "config_server": "CommandNotFound",
+      "gaps": [
+        "The 8.0 manual lists Community compatibility for this audit command. The pinned 8.0.38 Community binaries omit it from listCommands and return code 59. Audit-enabled deployments and their actual execution semantics have not been verified."
       ]
     },
     "logout": {
@@ -7230,6 +7250,19 @@
       ],
       "gaps": [
         "The config shard validates placement, shard keys, range requests and concerns when the existing owner is the destination. Transfer, range deletion, recipient durability, distributed locks, majority retries and timeline behavior remain open."
+      ]
+    },
+    "netstat": {
+      "status": "partial",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_registration.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The router reports its config replica set and isdbgrid from the actual member configuration. Multiple config hosts, failed elections and external connectivity are untested."
       ]
     },
     "ping": {
@@ -8275,12 +8308,18 @@
       ]
     },
     "setAuditConfig": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setauditconfig/",
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setAuditConfig/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "tests/mongodb/router_registration.py"
+      ],
+      "router": "CommandNotFound",
+      "config_server": "CommandNotFound",
+      "gaps": [
+        "The 8.0 manual lists Community compatibility for this audit command. The pinned 8.0.38 Community binaries omit it from listCommands and return code 59. Audit-enabled deployments and their actual execution semantics have not been verified."
       ]
     },
     "setClusterParameter": {
@@ -8468,13 +8507,17 @@
       ]
     },
     "shardConnPoolStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardconnpoolstats/",
+      "status": "out_of_scope",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardConnPoolStats/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
-      ]
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "tests/mongodb/router_registration.py"
+      ],
+      "router": "CommandNotFound",
+      "config_server": "CommandNotFound",
+      "reason": "Removed in MongoDB 5.0. MongoDB 8.0.38 returns code 59 on direct and routed endpoints. The replacement connPoolStats is tracked separately."
     },
     "shardingState": {
       "status": "partial",
@@ -8634,12 +8677,18 @@
       ]
     },
     "unsetSharding": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unsetsharding/",
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unsetSharding/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "tests/mongodb/router_registration.py"
+      ],
+      "router": "CommandNotFound",
+      "config_server": "CommandNotFound",
+      "gaps": [
+        "The manual identifies this as internal. It is absent from the pinned Community server and mongos. Internal sharding coordination and other deployments still require an audit."
       ]
     },
     "unshardCollection": {
