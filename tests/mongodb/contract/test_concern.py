@@ -10,6 +10,28 @@ import wire
 
 
 class ConcernTests(unittest.TestCase):
+    def test_read_level_scope_is_bounded(self):
+        m = Model("reads", "c")
+        for rc in ({}, {"level": "majority"}, {"level": "local", "afterClusterTime": 10}):
+            with self.assertRaises(Unsupported):
+                m.issue({"find": "c", "readConcern": rc})
+        self.assertEqual([], m.steps)
+
+    def test_explicit_read_level_overrides_collection_only_on_initial_command(self):
+        plan = next(h for h in contract.compile_plans("concern") if h.name == "driver-read_concern")
+        step = next(s for s in plan.steps if s.command == "find"
+                    and s.request.get("collectionReadConcern") == "available"
+                    and "readConcern" in s.request["opts"])
+        initial, more, _ = (e["command"] for e in step.expect.fields["events"])
+        base = {"find": step.request["collection"], "filter": {}, "sort": {"_id": 1}, "batchSize": 2}
+        check(initial, {**base, "readConcern": {"level": "local"}}, {})
+        for cmd in (base, {**base, "readConcern": {"level": "available"}}):
+            with self.assertRaises(Violation):
+                check(initial, cmd, {})
+        with self.assertRaisesRegex(Violation, "readConcern must be absent"):
+            check(more, {"getMore": Long(5), "collection": base["find"], "batchSize": Long(2),
+                         "readConcern": {"level": "local"}}, {})
+
     def test_an_extra_reply_is_detected_without_a_timeout(self):
         first, second, third, read, *_ = contract.compile_plans("concern")[0].steps
         connection = Mock()

@@ -205,6 +205,19 @@ documented requirement in S. It must be ground and separately registered.
 Neither its result nor any information from the observed response can
 affect another step. Any pending S precludes a clean verdict.
 
+## Reading a standalone collection
+
+For a quiescent, unsharded collection the [available read level](https://www.mongodb.com/docs/v8.0/reference/read-concern-available/)
+has the same effect as local. Use the current abstract data for find,
+aggregate, count and distinct. A continuation uses the existing suffix.
+These cases do not establish rollback, replication or causal guarantees.
+
+For the [C client](mongo80/concerns.py), choose the explicit level,
+otherwise the collection's level. Omit the field if neither is set.
+Even an explicit local level must appear. The [command assembler](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L873-L898)
+skips the field on getMore. A malformed level on find fails locally
+before the driver sends an operation.
+
 ## Acknowledgment and response ordering
 
 The [write-concern histories](mongo80/concerns.py) distinguish a sent

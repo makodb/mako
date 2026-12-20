@@ -177,7 +177,7 @@ def _suites():
     bulk = list(bulk_histories())
     aggregate = list(aggregate_histories())
     stable = list(stable_histories(sources.rows("stable")))
-    concern = list(concerns.writes())
+    concern = [*concerns.writes(), *concerns.reads()]
     plans = histories() + catalog + bulk + aggregate + stable + concern
     storage = list(storage_histories())
     validate(plans + storage, rules)

@@ -72,6 +72,11 @@ class Model:
             state.durable = True
             expect, handle = ok(), None
         else:
+            if command in ("find", "aggregate", "count", "distinct") and "readConcern" in source:
+                rc = source.pop("readConcern")
+                fields(rc, ["level"])
+                require(rc["level"] in ("local", "available"), "unsharded standalone reads only")
+                rules.add("read.concern")
             if command in ("insert", "update", "delete"):
                 state.durable = False
                 if "writeConcern" in source:

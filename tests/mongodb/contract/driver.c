@@ -173,6 +173,14 @@ static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
         return;
     }
     mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+    if (bson_has_field(req, "collectionReadConcern")) {
+        mongoc_read_concern_t *rc = mongoc_read_concern_new();
+        if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {
+            exit(2);
+        }
+        mongoc_collection_set_read_concern(coll, rc);
+        mongoc_read_concern_destroy(rc);
+    }
     bson_t filter, opts, doc, update;
     subdoc(req, "filter", &filter);
     subdoc(req, "opts", &opts);

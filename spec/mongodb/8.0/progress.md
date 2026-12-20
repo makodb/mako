@@ -117,7 +117,12 @@ without a reply, readback after ordered duplicate errors and C client
 validation. The wire checker correlates the next reply before crediting a
 send that requested no acknowledgment. All 70 offline checks passed.
 
-Open work includes read and write concerns, client retry and session rules,
+The two unsharded read levels have raw witnesses on four commands. The
+driver checks inherited and explicit settings, getMore omissions and local
+errors. All 72 offline checks passed. Each standalone profile passed its
+own nine concern histories with 67 steps.
+
+Open work includes replicated concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 
 ## 5. Release audit
