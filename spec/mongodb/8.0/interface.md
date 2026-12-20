@@ -1,0 +1,112 @@
+# Executable interface semantics
+
+Version 8.0, standalone profile, acknowledged operations on a new ordinary
+collection with no competing writers. This is a **partial specification**.
+[Rules](rules.json) identify the approved obligations and evidence.
+[The transition system](mongo80/model.py) and its pure subroutines define
+the executable part. Each [history](mongo80/histories.py) is a witness.
+No implementation is an input to these definitions.
+
+## Judgment
+
+Let `C` be a namespace, `D` a finite partial map from int32 identifiers to
+BSON documents, `L` a finite map from symbolic cursor names to remaining
+ordered rows, and `X` a set of closed handles. Start at
+`Σ₀ = (C, ∅, ∅, ∅)`. The compilation judgment is
+
+```text
+     command q is within the domain of clauses R
+     transition(q, Σ) = (Σ′, P)
+     ────────────────────────────────────────────
+     Σ ⊢ q ⇝ Σ′, P, R
+```
+
+Here `P` is a predicate on a reply, not an example reply. A history is
+compiled by folding this judgment over all its inputs before connecting.
+If a premise fails the result is **unmodeled**, no expectation is emitted
+and `Σ` remains unchanged. Domain rejection cannot be translated into a
+predicted server error. A specified server failure is itself a transition
+with an explicit error predicate and effect.
+
+Execution has a separate environment `ρ`, initially empty. It substitutes
+bound handles into the next request. The adapter transmits that request to
+a single endpoint, inspects the envelope and checks `P(reply, ρ)`.
+A successful check can bind a new opaque value. A failed check publishes
+no bindings. Subsequent requests cannot change expected rows, counts,
+errors or rule selection based on a reply. Stop the failing history and
+report the first failing step with the clause IDs. No observation crosses
+a history or a target boundary.
+
+## Values and predicates
+
+[Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
+user document denotes int32. `Long` denotes int64 even when small. Boolean,
+double, string, null, document, array, generic binary, ObjectId and
+millisecond datetime values have separate tags. User rows require exactly
+the named fields and values. Array order and multiplicity matter. In
+this profile result-document key order is unconstrained. Order of command,
+sort and pipeline inputs is preserved.
+
+| Predicate | Satisfaction |
+| --- | --- |
+| `Number(n)` | Numeric value equals n. Booleans are excluded. An integral constraint further excludes doubles. |
+| `Contains(F,A)` | Every field in F matches recursively and every name in A is absent. Other metadata is permitted. |
+| `Bag(V)` | Same multiset of ground values, with multiplicities and no order requirement. |
+| `Bind(x,K)` | x is fresh and the observed value has kind K. Bind it only on success. |
+| `Ref(x)` | The value equals the binding of x including its BSON type. |
+
+The [wire rules](rules.json) use a single-response OP_MSG profile. All
+integers in the frame are little-endian. The declared length must equal
+the consumed bytes. The response identifies the initiating request. A
+kind-1 section supplies a named document sequence missing from the body.
+Unknown optional high flag bits are ignored. Unknown required bits make
+a reply invalid. A present checksum covers all bytes before the checksum.
+
+## State transitions
+
+For the closed [query language](mongo80/query.py), predicate restrictions
+are conjoined. A missing field fails the supported scalar equality.
+A multi-row ordered result needs an explicit sort with a unique final key.
+A query window takes a suffix after skipping, then a bounded prefix, then
+projects fields. Zero find limit means unbounded. Aggregation uses
+left-to-right composition of the modeled stages. Distinct uses an
+unordered set and count uses cardinality after the requested window.
+
+[Write transitions](mongo80/writes.py) retain the invariant
+`∀k ∈ dom(D). D[k]._id = k`.
+
+- Insert fresh key `k` by extending D. A duplicate leaves D unchanged for
+  that item. Report its zero-based position and error code 11000. Stop for
+  ordered writes. Continue for independent unordered items. Exclude
+  unordered conflicts between new items with the same key.
+- For update, select rows in D. A single update requires at most one match
+  in this deterministic subset. Apply disjoint top-level modifiers. The
+  successful count is matches plus inserted upserts. The modified count
+  excludes no-ops and upserts. With an explicit equality on `_id` and
+  upsert enabled, an empty selection creates the modified base document.
+- Delete removes all matches at limit zero. At limit one, the history must
+  pin a unique match or no match. Read back the resulting state. Write
+  counts alone cannot prove the intended effect.
+
+Given a stable small result sequence `V` and batch bound `b`, take the
+prefix of size `min(b, |V|)`. If rows remain and the command did not
+request a single batch, add a handle for the suffix to L. A live handle
+binds a nonzero int64. A continuation consumes that suffix by the same
+rule, preserving the concatenation of delivered and remaining rows.
+Exhaustion or explicit single-batch closure returns int64 zero. Killing
+an open cursor deletes it from L and adds its handle to X. Continuing a
+killed cursor requires error 43. No live cursor can remain at the end
+of a history. Cases exactly filling the final batch without explicit
+closure are intentionally left open because a further fetch can be needed.
+
+## Domain and obligations still open
+
+The wire ceiling is fixed to 25. Size limits are required to be positive
+in the standalone handshake. The model uses small documents below every
+size boundary, literal scalar filters, int32 arithmetic without overflow
+and ordinary collections. It does not yet specify capacity boundaries,
+collation, numeric promotion, malformed requests, arrays in selectors,
+concurrent visibility, topology changes or every error priority. Rules
+for one option do not imply coverage of another. Every command with a
+witness remains **partial**. See `coverage --details` for the current
+inventory. Use profile and option review before extending a domain guard.

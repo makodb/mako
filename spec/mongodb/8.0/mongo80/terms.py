@@ -1,0 +1,204 @@
+"""Typed observations, constrained variation and per-history opaque handles."""
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+
+class Unsupported(ValueError):
+    """A request outside the domain of a rule has no predicted result."""
+
+
+def require(condition, detail):
+    if not condition:
+        raise Unsupported(detail)
+
+
+class Long(int):
+    """A BSON int64, including when the value would fit in int32."""
+
+    def __new__(cls, value):
+        require(type(value) is int and -(2**63) <= value < 2**63, "invalid int64")
+        return super().__new__(cls, value)
+
+
+@dataclass(frozen=True)
+class ObjectId:
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Binary:
+    data: bytes
+    subtype: int = 0
+
+
+@dataclass(frozen=True)
+class Millis:
+    value: int
+
+
+@dataclass(frozen=True)
+class Ref:
+    name: str
+
+
+class Kind(Enum):
+    NONEMPTY = "nonempty string"
+    INTEGER = "integer"
+    POSITIVE = "positive integer"
+    NONNEGATIVE = "nonnegative integer"
+    LIVE_CURSOR = "nonzero int64"
+    OBJECT_ID = "ObjectId"
+    DOCUMENT = "document"
+
+    def accepts(self, value):
+        if self is Kind.NONEMPTY:
+            return type(value) is str and len(value) > 0
+        if self is Kind.OBJECT_ID:
+            return type(value) is ObjectId and len(value.data) == 12
+        if self is Kind.DOCUMENT:
+            return type(value) is dict
+        if self is Kind.LIVE_CURSOR:
+            return type(value) is Long and value != 0
+        if type(value) not in (int, Long):
+            return False
+        return (self is Kind.INTEGER or (self is Kind.POSITIVE and value > 0)
+                or (self is Kind.NONNEGATIVE and value >= 0))
+
+
+@dataclass(frozen=True)
+class Bind:
+    name: str
+    kind: Kind
+
+
+@dataclass(frozen=True)
+class Number:
+    """Numeric equality where the cited rule does not require a BSON width."""
+    value: int | float
+    integral: bool = False
+
+
+@dataclass(frozen=True)
+class Contains:
+    """An open document with required fields and explicit forbidden fields."""
+    fields: dict
+    absent: tuple = ()
+
+
+@dataclass(frozen=True)
+class Bag:
+    """Unordered array with multiplicity. Members must be ground patterns."""
+    members: list
+
+
+class Violation(AssertionError):
+    pass
+
+
+def resolve(value, bindings):
+    if type(value) is Ref:
+        if value.name not in bindings:
+            raise Violation(f"unbound handle {value.name}")
+        return bindings[value.name]
+    if type(value) is dict:
+        return {key: resolve(v, bindings) for key, v in value.items()}
+    if type(value) is list:
+        return [resolve(v, bindings) for v in value]
+    return value
+
+
+def _match(pattern, value, env, path):
+    if type(pattern) is Ref:
+        pattern = resolve(pattern, env)
+    if type(pattern) is Bind:
+        if pattern.name in env:
+            raise Violation(f"{path} handle already bound {pattern.name}")
+        _match(pattern.kind, value, env, path)
+        env[pattern.name] = value
+        return
+    if type(pattern) is Kind:
+        if pattern.accepts(value):
+            return
+    elif type(pattern) is Number:
+        types = (int, Long) if pattern.integral else (int, Long, float)
+        if type(value) in types and value == pattern.value:
+            return
+    elif type(pattern) in (dict, Contains) and type(value) is dict:
+        if type(pattern) is Contains:
+            for key in pattern.absent:
+                if key in value:
+                    raise Violation(f"{path}.{key} must be absent")
+            fields = pattern.fields
+        else:
+            fields = pattern
+            extra = set(value).difference(fields)
+            if extra:
+                raise Violation(f"{path} unexpected keys {sorted(extra)}")
+        for key, expected in fields.items():
+            if key not in value:
+                raise Violation(f"{path}.{key} missing")
+            _match(expected, value[key], env, f"{path}.{key}")
+        return
+    elif type(pattern) is list and type(value) is list:
+        if len(value) != len(pattern):
+            raise Violation(f"{path} expected {len(pattern)} elements, got {len(value)}")
+        for index, (expected, actual) in enumerate(zip(pattern, value)):
+            _match(expected, actual, env, f"{path}[{index}]")
+        return
+    elif type(pattern) is Bag and type(value) is list:
+        remaining = list(value)
+        for member in pattern.members:
+            for i, actual in enumerate(remaining):
+                trial = dict(env)
+                try:
+                    _match(member, actual, trial, path)
+                except Violation:
+                    continue
+                if trial != env:
+                    raise Violation(f"{path} cannot bind a value in an unordered result")
+                remaining.pop(i)
+                break
+            else:
+                raise Violation(f"{path} missing member {member!r}")
+        if remaining:
+            raise Violation(f"{path} extra members {remaining!r}")
+        return
+    elif type(pattern) is type(value) and pattern == value:
+        return
+    raise Violation(f"{path} expected {pattern!r}, got {type(value).__name__} {value!r}")
+
+
+def check(pattern: Any, value: Any, bindings: dict, path="reply"):
+    """Publish bindings atomically after the entire observation passes."""
+    pending = dict(bindings)
+    _match(pattern, value, pending, path)
+    bindings.update(pending)
+
+
+@dataclass(frozen=True)
+class Step:
+    rules: tuple[str, ...]
+    request: dict
+    expect: Contains
+    sequence: str | None = None
+    flags: int = 0
+
+    @property
+    def command(self):
+        return next(iter(self.request))
+
+
+@dataclass(frozen=True)
+class History:
+    name: str
+    steps: tuple[Step, ...]
+
+
+def ok(**fields):
+    return Contains({"ok": Number(1), **fields}, ("writeErrors", "writeConcernError"))
+
+
+def fail(code):
+    return Contains({"ok": Number(0), "code": Number(code, integral=True), "errmsg": Kind.NONEMPTY})

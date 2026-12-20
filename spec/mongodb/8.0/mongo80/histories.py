@@ -1,0 +1,126 @@
+"""Deterministic conformance histories generated solely by the specification."""
+
+from itertools import product
+
+from .model import Model
+from .terms import Binary, Long, Millis, ObjectId
+
+
+def seed():
+    return [{"_id": i, "group": i % 2, "v": i * 10, "tag": "present"}
+            for i in (4, 1, 5, 2, 3)]
+
+
+def read_all(model):
+    model.issue({"find": model.collection, "sort": {"_id": 1}})
+
+
+def smoke():
+    m = Model("framing", "framing", "admin")
+    m.issue({"hello": 1})
+    for flags in (0, 1 << 31, 1):
+        m.issue({"ping": 1}, flags=flags)
+    yield m.finish()
+
+    m = Model("typed-roundtrip", "typed")
+    m.issue({"insert": m.collection, "documents": [
+        {"_id": 1, "on": True, "off": False, "nothing": None, "double": -3.125,
+         "small": Long(7), "large": Long(2**54 + 1), "negative": -(2**31),
+         "accent": "冬\u0000é", "time": Millis(-12345), "oid": ObjectId(bytes(range(12))),
+         "binary": Binary(b"\x00\xff\x10"), "seq": [1, "str", {"a": 1}, []]}]})
+    m.issue({"ping": 1})
+    read_all(m)
+    yield m.finish()
+
+
+def batches():
+    for ordered, name in ((None, "default"), (True, "ordered"), (False, "unordered")):
+        m = Model("duplicate-" + name, "dups_" + name)
+        m.issue({"insert": m.collection, "documents": [{"_id": 2, "old": True}]})
+        batch = {"insert": m.collection, "documents": [
+            {"_id": 1}, {"_id": 2, "old": False}, {"_id": 3}]}
+        if ordered is not None:
+            batch["ordered"] = ordered
+        m.issue(batch, sequence="documents")
+        read_all(m)
+        yield m.finish()
+
+    m = Model("write-effects", "writes")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    m.issue({"update": c, "updates": [
+        {"q": {"_id": 1}, "u": {"$set": {"v": 10}}},
+        {"q": {"group": 0}, "u": {"$inc": {"v": -2, "edits": 1},
+                                    "$unset": {"tag": ""}}, "multi": True},
+        {"q": {"_id": 7}, "u": {"$set": {"v": 11}}, "upsert": True},
+        {"q": {"_id": 7}, "u": {"$inc": {"v": 1}}, "upsert": True},
+    ]}, sequence="updates")
+    read_all(m)
+    m.issue({"delete": c, "deletes": [
+        {"q": {"_id": 8}, "limit": 1}, {"q": {"_id": 7}, "limit": 1},
+        {"q": {"group": {"$eq": 1}}, "limit": 0},
+    ]}, sequence="deletes")
+    read_all(m)
+    yield m.finish()
+
+
+def reads():
+    m = Model("query-window", "window")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    m.issue({"find": c, "filter": {"group": {"$eq": 1}}, "sort": {"_id": -1},
+             "skip": 1, "limit": 1, "singleBatch": True,
+             "projection": {"_id": 0, "v": 1, "absent": 1}})
+    m.issue({"find": c, "sort": {"group": 1, "_id": -1}, "limit": 0, "projection": {"tag": 0}})
+    m.issue({"find": c, "filter": {"_id": 1}, "projection": {"v": 1}})
+    m.issue({"find": c, "filter": {"_id": 99}})
+    m.issue({"count": c, "query": {"group": 1}, "skip": 1, "limit": 1})
+    m.issue({"distinct": c, "key": "group", "query": {"tag": "present"}})
+    yield m.finish()
+
+    m = Model("cursor-lifetime", "pages")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    base = {"find": c, "sort": {"_id": 1}}
+    cur = m.issue({**base, "batchSize": 0})
+    cur = m.issue({"getMore": cur, "collection": c, "batchSize": 2})
+    m.issue({"getMore": cur, "collection": c, "batchSize": 8})
+    cur = m.issue({**base, "batchSize": 1})
+    m.issue({"killCursors": c, "cursors": [cur]})
+    m.issue({"getMore": cur, "collection": c})
+    m.issue({**base, "singleBatch": True, "batchSize": 1})
+    read_all(m)
+    yield m.finish()
+
+    m = Model("aggregate-stream", "stages")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    cur = m.issue({"aggregate": c, "pipeline": [
+        {"$match": {"group": 1}}, {"$sort": {"_id": -1}}, {"$skip": 1},
+        {"$limit": 2}, {"$project": {"v": 1, "_id": 0}},
+    ], "cursor": {"batchSize": 0}})
+    m.issue({"getMore": cur, "collection": c})
+    read_all(m)
+    yield m.finish()
+
+
+def bounded(depth=3):
+    """All histories over insert, duplicate, increment, upsert and erase on one key."""
+    for word in product("iude", repeat=depth):
+        name = "".join(word)
+        m = Model("word-" + name, "bounded_" + name)
+        c = m.collection
+        for letter in word:
+            if letter == "i":
+                m.issue({"insert": c, "documents": [{"_id": 1, "n": 0}]})
+            elif letter == "d":
+                m.issue({"delete": c, "deletes": [{"q": {"_id": 1}, "limit": 1}]})
+            else:
+                m.issue({"update": c, "updates": [
+                    {"q": {"_id": 1}, "u": {"$inc": {"n": 1}}, "upsert": letter == "e"}]})
+            m.issue({"find": c, "filter": {"_id": 1}})
+        yield m.finish()
+
+
+def histories():
+    return [*smoke(), *batches(), *reads(), *bounded()]

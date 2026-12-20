@@ -1,0 +1,149 @@
+"""Compile a request history to server obligations, before a target exists."""
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+from . import query, writes
+from .query import fields, nat, simple
+from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
+
+
+@dataclass
+class State:
+    data: dict = field(default_factory=dict)
+    live: dict = field(default_factory=dict)
+    closed: set = field(default_factory=set)
+    handles: int = 0
+
+
+class Model:
+    def __init__(self, name, collection, database="contract"):
+        self.name = name
+        self.collection = simple(collection)
+        self.database = simple(database)
+        self.state = State()
+        self.steps = []
+
+    def finish(self):
+        require(self.steps and not self.state.live, "empty history or leaked cursors")
+        return History(self.name, tuple(self.steps))
+
+    def issue(self, request, *, sequence=None, flags=0):
+        require(type(request) is dict and request, "command document required")
+        command = next(iter(request))
+        require("$db" not in request, "database supplied by the model")
+        require(flags in (0, 1, 1 << 31), "unsupported request flags")
+        rules = {"wire.frame", "wire.body"}
+        if command in ("insert", "find"):
+            rules.add("wire.bson")
+        if sequence is not None:
+            require((command, sequence) in (("insert", "documents"), ("update", "updates"),
+                                            ("delete", "deletes")), "invalid document sequence")
+            rules.add("wire.sequence")
+        if flags:
+            rules.add("wire.checksum" if flags == 1 else "wire.optional")
+        state = deepcopy(self.state)
+        source = deepcopy(request)
+        expect, handle = self._transition(state, source, rules)
+        body = {**source, "$db": self.database}
+        self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags))
+        self.state = state
+        return handle
+
+    def _transition(self, state, request, rules):
+        command = next(iter(request))
+        argument = request[command]
+        if command in ("hello", "ping"):
+            fields(request, [command])
+            require(type(argument) is int and argument == 1, "expected unit argument")
+            rules.add("server." + command)
+            if command == "ping":
+                return ok(), None
+            return ok(isWritablePrimary=True, minWireVersion=Kind.NONNEGATIVE,
+                      maxWireVersion=Number(25, True), maxBsonObjectSize=Kind.POSITIVE,
+                      maxMessageSizeBytes=Kind.POSITIVE, maxWriteBatchSize=Kind.POSITIVE), None
+        if command == "getMore":
+            fields(request, ["getMore", "collection"], ["batchSize"])
+            require(request["collection"] == self.collection and type(argument) is Ref,
+                    "getMore needs a cursor for this collection")
+            size = nat(request.get("batchSize", 2**31 - 1))
+            require(size > 0, "getMore needs a positive batch size")
+            if argument.name in state.closed:
+                rules.add("cursor.closed")
+                return fail(43), None
+            require(argument.name in state.live, "unbound cursor")
+            rows = state.live.pop(argument.name)
+            rules.add("cursor.more")
+            return self._batch(state, rows, size, False, "nextBatch", rules, argument)
+        require(argument == self.collection, "unexpected collection")
+        if command == "killCursors":
+            fields(request, ["killCursors", "cursors"])
+            handles = request["cursors"]
+            require(type(handles) is list and len(handles) == 1, "one cursor required")
+            ref = handles[0]
+            require(type(ref) is Ref and ref.name in state.live, "kill requires an open cursor")
+            del state.live[ref.name]
+            state.closed.add(ref.name)
+            rules.add("cursor.kill")
+            return ok(cursorsKilled=[ref], cursorsNotFound=[], cursorsAlive=[], cursorsUnknown=[]), None
+        if command in ("insert", "update", "delete"):
+            require(not state.live, "concurrent cursor writes not in this profile")
+            change = {"insert": writes.insert, "update": writes.update, "delete": writes.delete}[command]
+            return change(state.data, request, rules), None
+        rows = list(state.data.values())
+        if command == "find":
+            fields(request, ["find"], ["filter", "sort", "skip", "limit", "projection",
+                                       "batchSize", "singleBatch"])
+            rules.add("find.read")
+            values = query.select(rows, request, rules)
+            single = request.get("singleBatch", False)
+            require(type(single) is bool, "singleBatch requires a boolean")
+            if single:
+                rules.add("find.single")
+            if "batchSize" in request:
+                rules.add("find.batch")
+            size = nat(request.get("batchSize", 101))
+            return self._batch(state, values, size, single, "firstBatch", rules)
+        if command == "aggregate":
+            fields(request, ["aggregate", "pipeline", "cursor"])
+            fields(request["cursor"], [], ["batchSize"])
+            rules.add("aggregate.read")
+            values = query.pipeline(rows, request["pipeline"], rules)
+            size = nat(request["cursor"].get("batchSize", 101))
+            return self._batch(state, values, size, False, "firstBatch", rules)
+        if command in ("count", "distinct"):
+            rules.add("read." + command)
+            if command == "count":
+                fields(request, ["count", "query"], ["skip", "limit"])
+            else:
+                fields(request, ["distinct", "key"], ["query"])
+            matches = query.predicate(request.get("query", {}), rules)
+            rows = [row for row in rows if matches(row)]
+            if command == "count":
+                require(request["query"], "use a nonempty predicate for exact counts")
+                count = max(0, len(rows) - nat(request.get("skip", 0)))
+                limit = nat(request.get("limit", 0))
+                return ok(n=Number(min(count, limit) if limit else count, True)), None
+            key = simple(request["key"])
+            require(all(type(row.get(key)) in (str, int) for row in rows),
+                    "distinct requires present scalar keys")
+            return ok(values=Bag(list(dict.fromkeys(row[key] for row in rows)))), None
+        require(False, f"unmodeled command {command}")
+
+    def _batch(self, state, rows, size, single, field_name, rules, previous=None):
+        require(single or size != len(rows), "ambiguous exact batch boundary")
+        rules.add("cursor.reply")
+        if not single and len(rows) > size:
+            state.handles += 1
+            handle = Ref(f"cursor{state.handles}")
+            cursor_id = Bind(handle.name, Kind.LIVE_CURSOR)
+            state.live[handle.name] = rows[size:]
+            rules.add("cursor.open")
+        else:
+            handle = None
+            cursor_id = Long(0)
+            if previous is not None:
+                state.closed.add(previous.name)
+            rules.add("cursor.end")
+        ns = f"{self.database}.{self.collection}"
+        return ok(cursor=Contains({"id": cursor_id, "ns": ns, field_name: rows[:size]})), handle

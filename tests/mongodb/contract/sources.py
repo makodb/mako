@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import tarfile
 import tempfile
 import time
@@ -194,6 +193,8 @@ def inventory(offline, write):
         docs = dict(zip(files, pool.map(lambda pair: fetch(pair, offline), files.items()), strict=True))
     with tempfile.TemporaryDirectory() as tmp:
         root = driver_source(tmp, offline)
+        from contract import rulebook
+        rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
         table = docs["drivers/wireversion-featurelist/wireversion-featurelist.md"]

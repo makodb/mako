@@ -4,6 +4,12 @@ This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
 for milestones, scope and the rule for handling disagreements.
 
+Read the [formal semantics](interface.md), [clause registry](rules.json)
+and [executable histories](mongo80/histories.py) together. The default
+check verifies their consistency and runs rejecting examples. Use
+`coverage --details` for rule witnesses and uncovered commands. Coverage
+reports describe the model independently of any endpoint verdict.
+
 ## Evidence
 
 [`origins.json`](origins.json) pins three upstream revisions. Follow the

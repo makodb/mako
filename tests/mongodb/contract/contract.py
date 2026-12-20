@@ -1,0 +1,159 @@
+"""Assemble and audit the source-only specification before loading any adapter."""
+
+import ast
+from collections import Counter
+from dataclasses import fields, is_dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+import sources
+
+sys.path.insert(0, str(sources.SPEC))
+
+from mongo80.histories import histories
+from mongo80.terms import Bind, Ref
+
+
+def contract_id():
+    sha = hashlib.sha256()
+    files = [*sources.SPEC.glob("*.json"), *sources.SPEC.glob("*.sha256"),
+             *sources.SPEC.glob("mongo80/*.py")]
+    for path in sorted(files):
+        sha.update(path.relative_to(sources.SPEC).as_posix().encode() + b"\0")
+        sha.update(path.read_bytes() + b"\0")
+    return sha.hexdigest()
+
+
+def collect(pattern, kind):
+    if type(pattern) is kind:
+        yield pattern.name
+    elif type(pattern) is dict:
+        for child in pattern.values():
+            yield from collect(child, kind)
+    elif isinstance(pattern, (list, tuple)):
+        for child in pattern:
+            yield from collect(child, kind)
+    elif is_dataclass(pattern):
+        for field in fields(pattern):
+            yield from collect(getattr(pattern, field.name), kind)
+
+
+def check_evidence(citation, files, docs=None, driver=None):
+    match = re.fullmatch(r"([\w./-]+)#L([1-9]\d*)(?:-L([1-9]\d*))?", citation)
+    if not match or ".." in Path(match[1]).parts:
+        raise ValueError(f"bad evidence location {citation}")
+    path, start, end = match.groups()
+    start, end = int(start), int(end or start)
+    if end < start:
+        raise ValueError(f"backward evidence range {citation}")
+    if path.startswith("libmongoc/src/libmongoc/"):
+        if driver is None:
+            return
+        content = (driver / path.split("/", 1)[1]).read_text()
+    elif path in files:
+        if docs is None:
+            return
+        content = docs[path]
+    else:
+        raise ValueError(f"source is not locked {path}")
+    lines = content.splitlines()
+    if end > len(lines) or not any(s.strip() for s in lines[start - 1:end]):
+        raise ValueError(f"source lines missing {citation}")
+
+
+def rulebook(docs=None, driver=None):
+    files = sources.manifest()
+    names = {row["command"] for row in sources.rows("commands") if row["removed"] is None}
+    rules = {}
+    for rule in json.loads((sources.SPEC / "rules.json").read_text()):
+        key = rule["id"]
+        if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
+                or rule["layer"] not in ("server", "wire", "client")
+                or not rule["obligation"].strip() or not rule["evidence"]
+                or set(rule["commands"]) - names):
+            raise ValueError(f"invalid rule {key}")
+        domains = {ref.split("/")[0] for ref in rule["evidence"]}
+        required = {"server": "manual", "client": "libmongoc", "wire": "manual"}
+        if required[rule["layer"]] not in domains:
+            raise ValueError(f"missing authority for {key}")
+        for citation in rule["evidence"]:
+            check_evidence(citation, files, docs, driver)
+        rules[key] = rule
+    return rules
+
+
+def validate(plans, rules, layer="wire"):
+    names = set()
+    used = Counter()
+    for plan in plans:
+        if not plan.steps or plan.name in names:
+            raise ValueError(f"duplicate or empty history {plan.name}")
+        names.add(plan.name)
+        bound = set()
+        for step in plan.steps:
+            if not step.rules:
+                raise ValueError(f"step lacks evidence in {plan.name}")
+            for key in step.rules:
+                rule = rules[key]
+                if rule["commands"] and step.command not in rule["commands"]:
+                    raise ValueError(f"{plan.name} uses {key} on {step.command}")
+                if (rule["layer"] == "client") != (layer == "client"):
+                    raise ValueError(f"wrong layer {key}")
+                used[key] += 1
+            for term in (step.request, step.expect):
+                missing = set(collect(term, Ref)) - bound
+                if missing:
+                    raise ValueError(f"{plan.name} uses unbound handles {missing}")
+                for binding in collect(term, Bind):
+                    if binding in bound:
+                        raise ValueError(f"{plan.name} rebinds {binding}")
+                    bound.add(binding)
+    expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}
+    if expected - used.keys():
+        raise ValueError(f"rules without histories {sorted(expected - used.keys())}")
+    return used
+
+
+def isolated():
+    permitted = {"copy", "dataclasses", "enum", "itertools", "math", "typing"}
+    for path in sorted(sources.SPEC.glob("mongo80/*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                modules = {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = {node.module}
+            else:
+                modules = set()
+            if modules - permitted:
+                raise ValueError(f"external dependency in {path.name} {modules - permitted}")
+            if isinstance(node, ast.Name) and node.id in ("open", "__import__", "exec", "eval"):
+                raise ValueError(f"external input or dynamic code in {path.name}")
+
+
+def compile_plans():
+    sources.verify_inventory()
+    isolated()
+    rules = rulebook()
+    plans = histories()
+    validate(plans, rules)
+    return plans
+
+
+def coverage(details=False):
+    plans = compile_plans()
+    steps = [step for plan in plans for step in plan.steps]
+    usage = Counter(step.command for step in steps)
+    ids = Counter(key for step in steps for key in step.rules)
+    commands = [row for row in sources.rows("commands") if not row["removed"]]
+    result = {"specSHA256": contract_id(), "inventory": sources.summary(),
+              "generated": {"histories": len(plans), "steps": len(steps),
+                            "ruleCount": len(ids), "partialCommands": sorted(usage),
+                            "withoutHistory": len(commands) - len(usage)}}
+    if details:
+        result["witnessesByRule"] = dict(sorted(ids.items()))
+        result["commandsWithoutHistory"] = sorted(row["command"] for row in commands
+                                                   if row["command"] not in usage)
+    return result

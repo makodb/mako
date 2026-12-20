@@ -6,6 +6,7 @@ import sys
 import unittest
 
 import sources
+import contract
 
 
 def check():
@@ -18,7 +19,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("check", help="check the specification offline (default)")
-    actions.add_parser("coverage", help="report the source inventory and open work")
+    coverage = actions.add_parser("coverage", help="report the source inventory and open work")
+    coverage.add_argument("--details", action="store_true")
     fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
     fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
     fetch.add_argument("--write-inventory", action="store_true",
@@ -29,7 +31,7 @@ def main():
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "coverage":
-        print(json.dumps({"inventory": sources.summary()}, indent=2))
+        print(json.dumps(contract.coverage(args.details), indent=2))
     elif args.action == "driver":
         import build_driver
         build_driver.build(args.offline)
