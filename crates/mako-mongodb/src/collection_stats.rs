@@ -15,6 +15,7 @@ pub(crate) use stage::Stage;
 #[derive(Clone, Copy)]
 pub(crate) enum Detail {
     Namespace,
+    Query,
     Command,
     Storage,
     Count,
@@ -27,6 +28,7 @@ pub(crate) struct Request {
     pub wait_for_lock: bool,
     pub help: bool,
     pub detail: Detail,
+    pub query_exec: bool,
     deadline: Option<Instant>,
 }
 
@@ -125,6 +127,7 @@ impl Request {
             wait_for_lock,
             help,
             detail: Detail::Command,
+            query_exec: false,
             deadline,
         })
     }

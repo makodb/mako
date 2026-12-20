@@ -183,6 +183,7 @@ const TIMESERIES_GEO_NEAR: &str = "timeseries_geo_near.hex";
 const TIMESERIES_GEO_READS: &str = "timeseries_geo_reads.hex";
 const TIMESERIES_COUNTS: &str = "timeseries_counts.hex";
 const TIMESERIES_STATS: &str = "timeseries_stats.hex";
+const COLLECTION_COUNTERS: &str = "collection_counters.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -922,6 +923,59 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
+fn time_series_collection_counters_and_namespaces_after_reopen() {
+    fn stats(ctx: &mut Context) -> [i64; 4] {
+        let reply = ctx.execute(
+            &doc! {"aggregate":"c","cursor":{},"$db":"metrics",
+            "pipeline":[{"$collStats":{"latencyStats":{},"queryExecStats":{}}}]},
+            1,
+        );
+        let row = reply
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap()[0]
+            .as_document()
+            .unwrap();
+        assert_eq!(row.get_str("ns"), Ok("metrics.c"));
+        let fields = row.reply_fields().unwrap();
+        assert_eq!(fields[0].1.as_str(), Some("metrics.system.buckets.c"));
+        assert_eq!(fields[3].1.as_str(), Some("metrics.c"));
+        let scans = row
+            .get_document("queryExecStats")
+            .unwrap()
+            .get_document("collectionScans")
+            .unwrap()
+            .get_i64("total")
+            .unwrap();
+        let latency = row.get_document("latencyStats").unwrap();
+        let ops = |class: &str| latency.get_document(class).unwrap().get_i64("ops").unwrap();
+        [scans, ops("commands"), ops("reads"), ops("writes")]
+    }
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        let open = || Context::new(Engine::new(Store::open(directory.path()).unwrap())).unwrap();
+        let find = doc! {"find":"c","$db":"metrics"};
+        {
+            let mut ctx = open();
+            let create = doc! {"create":"c","timeseries":{"timeField":"t"},"$db":"metrics"};
+            let insert = doc! {"insert":"c","documents":[{"t":bson::DateTime::from_millis(50)}],"$db":"metrics"};
+            assert_eq!(ctx.execute(&create, 1).get_f64("ok"), Ok(1.0));
+            assert_eq!(ctx.execute(&insert, 1).get_i32("n"), Ok(1));
+            assert_eq!(ctx.execute(&find, 1).get_f64("ok"), Ok(1.0));
+            assert_eq!(stats(&mut ctx), [1, 1, 3, 1]);
+        }
+        let mut ctx = open();
+        assert_eq!(stats(&mut ctx), [0, 0, 1, 0]);
+        assert_eq!(ctx.execute(&find, 1).get_f64("ok"), Ok(1.0));
+        assert_eq!(stats(&mut ctx), [1, 0, 4, 0]);
+        let list = doc! {"listIndexes":"c","$db":"metrics"};
+        assert_eq!(ctx.execute(&list, 1).get_f64("ok"), Ok(1.0));
+        assert_eq!(stats(&mut ctx), [1, 0, 5, 0]);
+    });
+}
+
+#[test]
 fn timeseries_concurrent_deletes_and_updates_survive_reopen() {
     fn run(ctx: &mut Context, mut command: Document) -> Document {
         command.insert("$db", "station");
@@ -1420,6 +1474,23 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn collection_counters_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLECTION_COUNTERS, 391));
+}
+
+#[test]
+fn collection_counters_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLECTION_COUNTERS,
+            391,
         );
     });
 }

@@ -219,6 +219,8 @@ impl Request<'_> {
             && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
         {
             tx.identifier_access(database, collection)?;
+        } else if !query.trivially_false() {
+            tx.natural_access(database, collection)?;
         }
         tx.visit_documents_after(
             database,

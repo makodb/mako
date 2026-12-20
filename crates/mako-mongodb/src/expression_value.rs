@@ -167,7 +167,14 @@ impl Value {
         Self::document(document, false)
     }
 
-    fn document(document: Document, owned: bool) -> Result<Self> {
+    pub(crate) fn from_reply_fields(fields: Vec<(bson::FieldName, Bson)>) -> Result<Self> {
+        Self::document(fields, false)
+    }
+
+    fn document(
+        document: impl IntoIterator<Item = (bson::FieldName, Bson)>,
+        owned: bool,
+    ) -> Result<Self> {
         Ok(Self::build_object(
             document
                 .into_iter()
@@ -217,6 +224,7 @@ impl Value {
         // layout in the reference remains a resource-audit item.
         let mut memory = 128usize;
         let mut index = BTreeMap::new();
+        let source_bson = matches!(budget, Budget::Bson { .. });
         for (position, (name, value)) in fields.iter().enumerate() {
             bytes = bytes
                 .saturating_add(name.len())
@@ -226,9 +234,14 @@ impl Value {
             memory = memory
                 .saturating_add(name.len() + 32)
                 .saturating_add(value.memory());
-            index.insert(name.clone(), position);
+            if source_bson {
+                // Diagnostic BSON can contain repeated names. Field paths
+                // see the first value, while iteration preserves them all.
+                index.entry(name.clone()).or_insert(position);
+            } else {
+                index.insert(name.clone(), position);
+            }
         }
-        let source_bson = matches!(budget, Budget::Bson { .. });
         Self(Arc::new(Inner {
             has_missing: fields.iter().any(|(_, value)| value.has_missing_slots()),
             data: Data::Object {
@@ -659,6 +672,14 @@ impl Value {
                     .map(|value| value.materialize(limit))
                     .collect::<Result<_>>()?,
             ),
+            Data::Object { fields, index, .. } if index.len() != fields.len() => {
+                Bson::Document(Document::from_reply_fields(
+                    fields
+                        .iter()
+                        .map(|(name, value)| Ok((name.clone(), value.materialize(limit)?)))
+                        .collect::<Result<_>>()?,
+                ))
+            }
             Data::Object { fields, .. } => Bson::Document(
                 fields
                     .iter()

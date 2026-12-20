@@ -451,6 +451,19 @@ impl Pipeline {
         None
     }
 
+    pub(crate) fn record_scan(
+        &self,
+        tx: &DocumentTransaction<'_>,
+        database: &str,
+        identifier: [u8; 12],
+    ) {
+        if let Some(index) = self.index_for_stats(identifier) {
+            tx.index_access(database, index);
+        } else if !self.source_done {
+            tx.scanned_collection(database, identifier, false);
+        }
+    }
+
     pub(crate) fn index_for_stats(&self, identifier: [u8; 12]) -> Option<[u8; 12]> {
         if let Some(source) = &self.search {
             return source.index_id();

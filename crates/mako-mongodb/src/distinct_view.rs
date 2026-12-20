@@ -60,7 +60,8 @@ impl Request<'_> {
             true,
             &self.hint,
         )?;
-        let generation = tx.collection_generation(database, &source)?;
+        let identity = tx.collection_scan_identity(database, &source)?;
+        let generation = identity.map(|(generation, _)| generation);
         pipeline
             .resolve_hint(tx, database, &source, &self.hint, generation.is_some())
             .map_err(|error| {
@@ -68,6 +69,9 @@ impl Request<'_> {
                     pipeline.hint_diagnostic(Some(tx), attempted, database, &source)
                 })
             })?;
+        if let Some((_, id)) = identity {
+            pipeline.record_scan(tx, database, id);
+        }
         let mut values = Values::default();
         loop {
             self.check_deadline()?;

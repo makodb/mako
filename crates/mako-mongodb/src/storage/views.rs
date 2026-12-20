@@ -132,6 +132,7 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<(String, Vec<Bson>)> {
+        let requested = collection;
         let mut collection = collection.to_owned();
         let mut definitions = Vec::new();
         while let Some(view) = self.view_definition(database, &collection)? {
@@ -148,6 +149,7 @@ impl DocumentTransaction<'_> {
             collection = view.source;
             definitions.push(view.pipeline);
         }
+        crate::operation::resolved_source(database, requested, &collection);
         let pipeline = definitions.into_iter().rev().flatten().collect();
         Ok((collection, pipeline))
     }

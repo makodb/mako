@@ -237,6 +237,7 @@ impl Cursor {
                 match &plan {
                     Plan::Secondary(scan) => tx.index_access(database, scan.index.id),
                     Plan::Identifier(_) | Plan::Branches(_) => tx.index_access(database, id),
+                    Plan::Natural { .. } => tx.scanned_collection(database, id, false),
                     _ => (),
                 }
             }

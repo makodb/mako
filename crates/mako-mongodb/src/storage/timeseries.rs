@@ -104,13 +104,15 @@ impl DocumentTransaction<'_> {
         if is_bucket(name) {
             return Ok(None);
         }
-        let Some(metadata) = self.catalog_entry(db, &format!("{PREFIX}{name}"))? else {
+        let source = format!("{PREFIX}{name}");
+        let Some(metadata) = self.catalog_entry(db, &source)? else {
             return Ok(None);
         };
         let Some(value) = metadata.options.get("timeseries") else {
             return Ok(None);
         };
         let series = Series::parse(value)?;
+        crate::operation::resolved_source(db, name, &source);
         Ok(Some(Bucket { metadata, series }))
     }
 
@@ -232,6 +234,11 @@ impl DocumentTransaction<'_> {
         if self.logical_bucket(db, logical)?.is_some() {
             self.drop_view(db, logical)?;
             let bucket = format!("{PREFIX}{logical}");
+            crate::operation::resolved_source(
+                db,
+                name,
+                if name == logical { &bucket } else { logical },
+            );
             let count = self
                 .drop_collection_index_count(db, &bucket)?
                 .expect("paired bucket");

@@ -1851,6 +1851,7 @@ impl Context {
                     "Cannot specify sort with multi=true",
                 ));
             }
+            let _timer = crate::server_admin::WriteTimer::start(database, collection);
             let sample = self.engine.profiler.begin(database, collection, "update");
             let operation: Result<_> = (|| {
                 let _phase = crate::operation::PhaseScope::enter(
@@ -1974,6 +1975,7 @@ impl Context {
         let mut errors = Vec::new();
         for (index, deletion) in request.statements.iter().enumerate() {
             let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
+            let _timer = crate::server_admin::WriteTimer::start(database, collection);
             let sample = self.engine.profiler.begin(database, collection, "remove");
             let operation: Result<_> = (|| {
                 let statement = deletion.document;
@@ -2713,8 +2715,8 @@ impl Context {
                             pipeline.hint_diagnostic(Some(tx), attempted, database, physical)
                         })
                     })?;
-                if let Some(index) = identity.and_then(|(_, id)| pipeline.index_for_stats(id)) {
-                    tx.index_access(database, index);
+                if let Some((_, id)) = identity {
+                    pipeline.record_scan(tx, database, id);
                 }
                 Ok(())
             })
@@ -3451,6 +3453,14 @@ impl Context {
                                     cursor.identifier = Some(id);
                                 }
                                 tx.index_access(database, id);
+                            } else if matches!(
+                                cursor.source,
+                                CursorSource::Data {
+                                    plan_eof: false,
+                                    ..
+                                }
+                            ) {
+                                tx.scanned_collection(database, identifier, tailable);
                             }
                         }
                         cursor.data_page(tx, batch_size, true)

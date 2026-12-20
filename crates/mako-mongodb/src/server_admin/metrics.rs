@@ -1,7 +1,9 @@
 //! Per-listener counters. The hot path uses the already decoded command,
 //! existing reply and actual wire sizes. No client values are retained.
+mod collection;
 use super::*;
 use crate::wire::FrameSize;
+pub(crate) use collection::WriteTimer;
 use mako_mongodb_compression::Algorithm;
 use std::{
     collections::BTreeMap,
@@ -83,10 +85,23 @@ struct Latency {
 }
 impl Latency {
     fn record(&mut self, micros: i64) {
+        self.record_batch(micros, 1);
+    }
+
+    // A command clock can cover several statements or statistics
+    // requests. Preserve the full elapsed time in at most two bins.
+    fn record_batch(&mut self, micros: i64, n: i64) {
+        if n <= 0 {
+            return;
+        }
         self.time = self.time.saturating_add(micros);
-        self.count += 1;
-        let bucket = micros.max(1).ilog2().min(31);
-        self.buckets[bucket as usize] += 1;
+        self.count = self.count.saturating_add(n);
+        let each = micros / n;
+        let extra = micros % n;
+        for (time, count) in [(each, n - extra), (each.saturating_add(1), extra)] {
+            let bin = time.max(1).ilog2().min(31) as usize;
+            self.buckets[bin] = self.buckets[bin].saturating_add(count);
+        }
     }
     fn document(&self, histogram: bool) -> Document {
         let mut result = Document::new();
@@ -176,7 +191,8 @@ impl Data {
         elapsed: i64,
         waited: i64,
     ) -> i64 {
-        let failed = reply.get_f64("ok") != Ok(1.0);
+        // View count and distinct commands return an integral ok value.
+        let failed = number(reply, "ok") != 1;
         let key = crate::command_catalog::canonical(name.as_bytes()).unwrap_or("unknown");
         let command = self.commands.entry(key).or_default();
         command.total += 1;
@@ -337,9 +353,12 @@ const SECTIONS: [&str; 9] = [
     "commands",
 ];
 
-#[derive(Clone, Default)]
+const MAX_NAMESPACES: usize = 8192;
+
+#[derive(Default)]
 struct Usage {
     entries: [(i64, i64); 9],
+    latencies: Box<[Latency; 3]>,
 }
 
 fn compact(n: i64) -> Bson {
@@ -352,9 +371,9 @@ impl Usage {
         entry.0 = entry.0.saturating_add(elapsed);
         entry.1 = entry.1.saturating_add(count);
     }
-    fn document(self) -> Document {
+    fn document(entries: [(i64, i64); 9]) -> Document {
         let mut doc = Document::new();
-        for (name, (time, count)) in SECTIONS.iter().zip(self.entries) {
+        for (name, (time, count)) in SECTIONS.iter().zip(entries) {
             doc.insert(*name, doc! {"time":compact(time),"count":compact(count)});
         }
         doc
@@ -447,6 +466,7 @@ impl Metrics {
         reply: &Document,
         duration: Duration,
         waited: u64,
+        source: Option<&str>,
     ) {
         let Some(name) = cmd.keys().next().and_then(bson::FieldName::as_str) else {
             return;
@@ -462,7 +482,11 @@ impl Metrics {
         let Ok(database) = cmd.get_str("$db") else {
             return;
         };
-        if database.len() > 64 || reply.get_f64("ok") != Ok(1.0) || reply.contains_key("help") {
+        let success = number(reply, "ok") == 1;
+        if database.len() > 64 || reply.contains_key("help") {
+            return;
+        }
+        if !success && matches!(name, "renameCollection" | "dropDatabase" | "drop") {
             return;
         }
         if name == "dropDatabase" {
@@ -481,36 +505,38 @@ impl Metrics {
             }
             return;
         }
-        if !reads(name) && !writes(name) && !matches!(name, "drop" | "create") {
-            return;
-        }
-        let field = if name == "getMore" {
-            "collection"
-        } else {
-            name
-        };
-        let Ok(collection) = cmd.get_str(field) else {
-            return;
-        };
-        if collection.is_empty()
-            || collection.len() > 255
-            || collection.starts_with("$cmd.")
-            || collection.contains('\0')
+        if !reads(name)
+            && !writes(name)
+            && !matches!(name, "drop" | "create" | "collstats" | "explain")
         {
             return;
         }
-        let namespace = format!("{database}.{collection}");
+        let event = collection::Event {
+            database,
+            name,
+            command: cmd,
+            reply,
+            source,
+            elapsed,
+        };
+        let Some(namespace) = event.namespace() else {
+            return;
+        };
         let mut usage = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         if name == "drop" {
             usage.remove(&namespace);
+            if let Some(source) = source {
+                usage.remove(source);
+            }
             return;
         }
-        // Bound retained namespace memory and keep the result below the BSON
-        // limit, even when a client scans arbitrarily many missing names.
-        if usage.len() >= 8192 && !usage.contains_key(&namespace) {
+        event.record(&mut usage, &namespace);
+        if !success || name == "explain" {
             return;
         }
-        let row = usage.entry(namespace).or_default();
+        let Some(row) = collection::entry(&mut usage, &namespace) else {
+            return;
+        };
         row.add(0, elapsed, statements);
         if reads(name) {
             row.add(1, elapsed, statements);
@@ -529,11 +555,43 @@ impl Metrics {
         row.add(section, elapsed, statements);
     }
 
+    pub(crate) fn stats_reads(&self, namespace: &str, elapsed: Duration, count: i64) {
+        if count == 0 {
+            return;
+        }
+        let mut usage = self.usage.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = collection::entry(&mut usage, namespace) else {
+            return;
+        };
+        row.latencies[1].record_batch(elapsed.as_micros().min(i64::MAX as u128) as i64, count);
+    }
+
+    pub(crate) fn collection_latency(&self, namespace: &str, histograms: bool) -> Document {
+        let mut values = self
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(namespace)
+            .map(|row| (*row.latencies).clone())
+            .unwrap_or_default();
+        if let Some(elapsed) = operation::running_aggregate_micros() {
+            values[1].record(elapsed);
+        }
+        doc! {"commands":values[0].document(histograms),"reads":values[1].document(histograms),
+        "writes":values[2].document(histograms),"transactions":Latency::default().document(histograms)}
+    }
+
     pub(super) fn top(&self) -> Document {
-        let rows = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let rows = self
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(key, row)| (key.clone(), row.entries))
+            .collect::<Vec<_>>();
         let mut totals = doc! {"note":"all times in microseconds"};
         for (namespace, usage) in rows {
-            totals.insert(namespace, usage.document());
+            totals.insert(namespace, Usage::document(usage));
         }
         doc! {"totals":totals,"ok":1.0}
     }

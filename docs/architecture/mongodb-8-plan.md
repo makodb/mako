@@ -3863,6 +3863,40 @@ Remaining checks include cache pressure and eviction, mixed rollover
 order across batches, storage-engine-specific bytes, concurrent catalog
 changes, bucket corruption, server-wide statistics and recovery.
 
+## Collection latency and scan counters
+
+The [aggregation stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collStats/)
+accepts `latencyStats` with optional histograms and `queryExecStats`.
+The listener retains command, read and write times for up to 8,192
+namespaces. Transaction counts stay at zero in the standalone profile.
+The executing aggregate appears in the first latency snapshot. A deferred
+statistics stage sees the completed first batch. Update and delete entries
+are timed separately. Consecutive bulk inserts into a single namespace
+share a timer. Collection scans follow identifier lifetimes and count the
+opening of a scan once even if the initial cursor batch is empty.
+
+The 391-case trace checks option validation, operation counts, histogram
+event totals, integer widths, tailable cursors, indexed access, bulk groups,
+errors, resets, and view and time-series attribution. MongoDB emits two
+namespace fields when latency statistics are requested. An expression sees
+the first, physical namespace. Client maps see the last, logical namespace.
+The tests cover both, including field iteration, raw reply ordering after
+reopening, and the Node driver. An old reader and a concurrent replacement
+also check that retired scans cannot increment a new collection's counters.
+
+The first live run passed 36,043 comparisons in 36 suites. After adding
+per-statement timers and bulk cases, binary SHA-256
+`014090b96d522588f7c91072a5982414a86da7d73f2bb2a991ac44e1490c0c27`
+passed 37,995 comparisons in 42 suites against MongoDB 8.0.38. The
+four-worker replay passed 236,936 cases across 183 traces in 411 groups
+in 331.13 seconds. The frozen tree `6156c9fe97f841f6a3c5f0e60d2a39ea320f3765`
+passed release Clippy with warnings denied for the three adapter crates.
+
+Further work includes attribution during plan trials and nested queries,
+timing breakdowns for multiple lookups sharing a clock, failed commands,
+overlapping catalog changes, storage-engine counters, and replicated
+transaction activity.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

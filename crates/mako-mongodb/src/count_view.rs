@@ -76,7 +76,8 @@ impl<'a> Request<'a> {
             &self.hint,
         )?;
         pipeline.set_api_strict(self.api_strict);
-        let generation = tx.collection_generation(database, &source)?;
+        let identity = tx.collection_scan_identity(database, &source)?;
+        let generation = identity.map(|(generation, _)| generation);
         pipeline
             .resolve_hint(tx, database, &source, &self.hint, generation.is_some())
             .map_err(|error| {
@@ -84,6 +85,9 @@ impl<'a> Request<'a> {
                     pipeline.hint_diagnostic(Some(tx), attempted, database, &source)
                 })
             })?;
+        if let Some((_, id)) = identity {
+            pipeline.record_scan(tx, database, id);
+        }
         let (rows, more) = pipeline
             .page(tx, database, &source, generation, 101)
             .map_err(|error| {

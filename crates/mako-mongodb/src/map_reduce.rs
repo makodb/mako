@@ -266,8 +266,8 @@ fn prepare(
     check_source(tx, db, src)?;
     let identity = tx.collection_scan_identity(db, src)?;
     pipeline.resolve_hint(tx, db, src, &Hint::None, identity.is_some())?;
-    if let Some(index) = identity.and_then(|(_, id)| pipeline.index_for_stats(id)) {
-        tx.index_access(db, index);
+    if let Some((_, id)) = identity {
+        pipeline.record_scan(tx, db, id);
     }
     Ok(identity.map(|(generation, _)| generation))
 }

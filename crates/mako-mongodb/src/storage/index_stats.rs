@@ -10,6 +10,8 @@ type Id = [u8; 12];
 struct Counter {
     since: bson::DateTime,
     ops: i64,
+    scans: i64,
+    non_tailable: i64,
 }
 
 impl Counter {
@@ -17,6 +19,8 @@ impl Counter {
         Self {
             since: bson::DateTime::now(),
             ops: 0,
+            scans: 0,
+            non_tailable: 0,
         }
     }
 }
@@ -33,6 +37,17 @@ pub(super) enum Change {
 }
 
 impl Registry {
+    // The identifier entry follows the collection's lifetime, including
+    // clustered collections with no separate primary index.
+    pub(super) fn scans(&self, db: &str, id: Id) -> Document {
+        let databases = self.databases.lock().unwrap_or_else(|e| e.into_inner());
+        let (total, ordinary) = databases
+            .get(db)
+            .and_then(|m| m.get(&id))
+            .map_or((0, 0), |c| (c.scans, c.non_tailable));
+        doc! {"collectionScans":{"total":total,"nonTailable":ordinary}}
+    }
+
     pub(super) fn publish(&self, changes: Vec<Change>) {
         if changes.is_empty() {
             return;
@@ -112,6 +127,30 @@ impl DocumentTransaction<'_> {
     pub(crate) fn identifier_access(&mut self, database: &str, collection: &str) -> Result<()> {
         if let Some((_, id)) = self.collection_scan_identity(database, collection)? {
             self.index_access(database, id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn scanned_collection(&self, db: &str, id: Id, tailable: bool) {
+        let mut databases = self
+            .index_usage
+            .databases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(counter) = databases
+            .get_mut(db)
+            .and_then(|entries| entries.get_mut(&id))
+        {
+            counter.scans = counter.scans.saturating_add(1);
+            if !tailable {
+                counter.non_tailable = counter.non_tailable.saturating_add(1);
+            }
+        }
+    }
+
+    pub(crate) fn natural_access(&mut self, db: &str, collection: &str) -> Result<()> {
+        if let Some((_, id)) = self.collection_scan_identity(db, collection)? {
+            self.scanned_collection(db, id, false);
         }
         Ok(())
     }
@@ -267,6 +306,12 @@ mod tests {
                 let old = tx.lookup_collection("usage", "c")?.unwrap();
                 assert_eq!(old.indexes[0].id, ids[1]);
                 tx.index_access("usage", old.indexes[0].id);
+                tx.scanned_collection("usage", old.identifier, true);
+                tx.natural_access("usage", "c")?;
+                assert_eq!(
+                    store.index_usage.scans("usage", replacement[0]),
+                    doc! {"collectionScans":{"total":0_i64,"nonTailable":0_i64}}
+                );
                 assert_eq!(
                     counters(store, "usage"),
                     HashMap::from([(replacement[0], 1), (replacement[1], 1)])

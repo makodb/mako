@@ -149,6 +149,8 @@ impl Context {
                 if replies.stop_at_limit(index)? {
                     break;
                 }
+                let (database, collection) = request.namespaces[operation.namespace];
+                let _timer = crate::server_admin::WriteTimer::start(database, collection);
                 let outcome = self.bulk_operation(&request, operation, &context);
                 if replies.append(index, operation.kind, outcome)? && request.ordered {
                     break;
@@ -204,6 +206,8 @@ impl Context {
         let Some(group) = pending.take() else {
             return Ok(true);
         };
+        let (database, collection) = request.namespaces[request.operations[group.start].namespace];
+        let _timer = crate::server_admin::WriteTimer::start(database, collection);
         let mut serialization_error = None;
         let mut can_continue = true;
         for index in group {

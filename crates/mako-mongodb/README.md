@@ -35,7 +35,14 @@ the sample key. An ordinary document field named `randVal` stays independent.
 A leading `$collStats` stage returns the namespace, server host and local
 time. Request `count: {}` for a snapshot count or `storageStats: { scale: 1 }`
 for collection and index sizes. Physical sizes reflect Mako storage.
-Latency and query execution counters remain unsupported.
+Use `latencyStats: { histograms: true }` for namespace operation totals,
+elapsed microseconds and histogram bins. The listener keeps up to 8,192
+namespaces. Each update and delete is timed separately. Consecutive bulk
+inserts into one namespace count as a batch. Use `queryExecStats: {}` for
+total and non-tailable collection scans. Opening a cursor counts a scan
+once, including a zero-sized first
+batch. The scan counters follow the collection through index changes and
+reset when it is recreated or the store reopens.
 
 `$indexStats` lists index specifications with their host, start times and
 64-bit access counters. A selected user plan counts once when its cursor

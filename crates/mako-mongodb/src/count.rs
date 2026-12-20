@@ -456,6 +456,10 @@ impl<'a> Request<'a> {
         } else {
             ScanOrder::Natural(natural.unwrap_or(false))
         };
+        if branches.is_none() && matches!(order, ScanOrder::Natural(_)) && !query.trivially_false()
+        {
+            tx.natural_access(database, collection)?;
+        }
         tx.visit_documents_after(
             database,
             collection,

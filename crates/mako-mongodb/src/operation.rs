@@ -1,7 +1,7 @@
 //! Listener-local connection and operation ownership. Inspection copies handles
 //! under the registry lock; BSON construction and command work run without it.
 use crate::error::{Error, Result};
-use bson::{doc, Document};
+use bson::{doc, Bson, Document};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -32,6 +32,7 @@ struct Active {
     id: u32,
     started: Instant,
     command: Arc<Document>,
+    source: OnceLock<String>,
     interrupted: Arc<AtomicI32>,
     checks: AtomicU64,
     waiting_for_backup: AtomicBool,
@@ -371,8 +372,13 @@ impl Connection {
         CURRENT.with(|slot| {
             if let Some(current) = slot.borrow().as_ref() {
                 let waited = current.active.backup_wait_micros.load(Ordering::Relaxed);
-                self.metrics()
-                    .completed(command, reply, current.active.started.elapsed(), waited);
+                self.metrics().completed(
+                    command,
+                    reply,
+                    current.active.started.elapsed(),
+                    waited,
+                    current.active.source.get().map(String::as_str),
+                );
             }
         });
     }
@@ -421,6 +427,7 @@ impl Connection {
             id,
             started: Instant::now(),
             command,
+            source: OnceLock::new(),
             interrupted: Arc::new(AtomicI32::new(0)),
             checks: AtomicU64::new(0),
             waiting_for_backup: AtomicBool::new(false),
@@ -666,6 +673,41 @@ pub(crate) fn current_command() -> Option<Arc<Document>> {
         slot.borrow()
             .as_ref()
             .map(|current| Arc::clone(&current.active.command))
+    })
+}
+
+/// Retain the source selected for the top-level command. A lookup or
+/// subpipeline on another collection must not redirect its counters.
+pub(crate) fn resolved_source(db: &str, requested: &str, physical: &str) {
+    if requested == physical {
+        return;
+    }
+    CURRENT.with(|slot| {
+        let current = slot.borrow();
+        let Some(active) = current.as_ref().map(|current| &current.active) else {
+            return;
+        };
+        if active.command.get_str("$db") != Ok(db) || active.source.get().is_some() {
+            return;
+        }
+        let cmd = active
+            .command
+            .get_document("explain")
+            .unwrap_or(&active.command);
+        if cmd.values().next().and_then(Bson::as_str) == Some(requested) {
+            let _ = active.source.set(format!("{db}.{physical}"));
+        }
+    });
+}
+
+// A latency snapshot in the first batch observes the aggregate itself.
+// In getMore the initial request has already been recorded.
+pub(crate) fn running_aggregate_micros() -> Option<i64> {
+    CURRENT.with(|slot| {
+        let current = slot.borrow();
+        let active = &current.as_ref()?.active;
+        (active.command.keys().next()?.as_str() == Some("aggregate"))
+            .then(|| active.started.elapsed().as_micros().min(i64::MAX as u128) as i64)
     })
 }
 

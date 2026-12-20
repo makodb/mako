@@ -11,6 +11,8 @@ use bson::{doc, Bson, Document};
 
 #[derive(Default)]
 pub(crate) struct Stage {
+    latency: Option<bool>,
+    query_exec: bool,
     count: bool,
     storage_scale: Option<i32>,
     wait_for_lock: bool,
@@ -56,6 +58,7 @@ impl Stage {
                     return Err(Error::from_bytes(31170, "Location31170", message));
                 }
                 Some("count") => stage.count = true,
+                Some("queryExecStats") => stage.query_exec = true,
                 Some("storageStats") => {
                     let mut scale = 1;
                     for (key, value) in options {
@@ -79,14 +82,17 @@ impl Stage {
                     }
                     stage.storage_scale = Some(scale);
                 }
-                _ => {
-                    if let Some(value) = options.get("histograms") {
-                        parse_flag(&"histograms".into(), value)?;
+                Some("latencyStats") => {
+                    let mut histograms = false;
+                    for (key, value) in options {
+                        if key != "histograms" {
+                            return Err(unknown("$collStats.latencyStats", key));
+                        }
+                        histograms = parse_flag(key, value)?;
                     }
-                    return Err(Error::unsupported(format!(
-                        "$collStats {name} counters are not implemented"
-                    )));
+                    stage.latency = Some(histograms);
                 }
+                _ => unreachable!(),
             }
         }
         if values[1..]
@@ -100,6 +106,12 @@ impl Stage {
 
     pub(crate) fn describe(&self, spec: &Document) -> Document {
         let mut options = Document::new();
+        if self.latency.is_some() {
+            options.insert(
+                "latencyStats",
+                spec.get_document("latencyStats").unwrap().clone(),
+            );
+        }
         if let Some(scale) = self.storage_scale {
             let original = spec.get_document("storageStats").unwrap();
             let mut storage = Document::new();
@@ -119,6 +131,9 @@ impl Stage {
         if self.count {
             options.insert("count", doc! {});
         }
+        if self.query_exec {
+            options.insert("queryExecStats", doc! {});
+        }
         doc! {"$collStats":options}
     }
 
@@ -129,40 +144,81 @@ impl Stage {
         database: &str,
         collection: &str,
     ) -> Result<Value> {
+        let registry = crate::operation::registry()?;
+        let ns = format!("{database}.{collection}");
         let mut row = doc! {
-            "ns": format!("{database}.{collection}"),
-            "host": crate::operation::registry()?.host(),
+            "ns": &ns,
+            "host": registry.host(),
             "localTime": bson::DateTime::now(),
         };
+        if let Some(histograms) = self.latency {
+            row.insert(
+                "latencyStats",
+                registry.metrics.collection_latency(&ns, histograms),
+            );
+        }
         let request = Request {
             database: database.into(),
             collection: collection.into(),
             scale: self.storage_scale.unwrap_or(1),
             wait_for_lock: self.wait_for_lock,
             help: false,
+            query_exec: self.query_exec,
             deadline: None,
             detail: if self.storage_scale.is_some() {
                 Detail::Storage
             } else if self.count {
                 Detail::Count
+            } else if self.query_exec {
+                Detail::Query
             } else {
                 Detail::Namespace
             },
         };
-        let mut stats = store.collection_stats(worker, &request)?;
-        if let Some(ns) = stats.remove("ns") {
-            row.insert("ns", ns);
+        // The latency snapshot precedes all collection lookups. Each
+        // requested statistic adds one read on the physical namespace.
+        let reads = i64::from(self.count)
+            + i64::from(self.query_exec)
+            + i64::from(self.storage_scale.is_some());
+        let start = std::time::Instant::now();
+        let mut stats = match store.collection_stats(worker, &request) {
+            Ok(stats) => stats,
+            Err(err) => {
+                // The first failed lookup stops execution.
+                registry.metrics.stats_reads(&ns, start.elapsed(), 1);
+                return Err(err);
+            }
+        };
+        if let Some(Bson::String(physical)) = stats.remove("ns") {
+            registry.metrics.stats_reads(
+                &physical,
+                start.elapsed(),
+                reads + i64::from(physical != ns),
+            );
+            row.insert("ns", physical);
         }
+        // MongoDB writes a second namespace immediately before latencyStats.
+        // A field path reads the physical one, whereas clients decoding to
+        // a map see the logical one.
+        let finish = |row: Document| {
+            if self.latency.is_none() {
+                return Value::from_document(row);
+            }
+            let mut fields: Vec<_> = row.into_iter().collect();
+            fields.insert(3, ("ns".into(), Bson::String(ns)));
+            Value::from_reply_fields(fields)
+        };
         if matches!(request.detail, Detail::Namespace) {
-            return Value::from_document(row);
+            return finish(row);
         }
         let count = stats
             .get("count")
             .or_else(|| stats.get_document("timeseries").ok()?.get("bucketCount"))
             .cloned();
         if !self.wait_for_lock && count.is_none() {
-            return Value::from_document(row);
+            return finish(row);
         }
+        let scans = stats.remove("queryExecStats");
         if self.storage_scale.is_some() {
             stats.remove("ok");
             row.insert("storageStats", stats);
@@ -175,7 +231,10 @@ impl Stage {
                 })?,
             );
         }
-        Value::from_document(row)
+        if let Some(scans) = scans {
+            row.insert("queryExecStats", scans);
+        }
+        finish(row)
     }
 }
 

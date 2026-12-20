@@ -80,6 +80,7 @@ impl Store {
             metadata
         };
         let ns = if matches!(request.detail, Detail::Command) {
+            crate::operation::resolved_source(&request.database, &request.collection, name);
             request.namespace()
         } else {
             format!("{}.{name}", request.database)
@@ -91,6 +92,8 @@ impl Store {
             if !matches!(request.detail, Detail::Command) {
                 let field = if matches!(request.detail, Detail::Storage) {
                     "storageStats"
+                } else if matches!(request.detail, Detail::Query) {
+                    "queryExecStats"
                 } else {
                     "count"
                 };
@@ -117,7 +120,14 @@ impl Store {
                 .activity
                 .lookup(&request.database, name, metadata.generation)
         });
+        let scans = request.query_exec.then(|| {
+            self.index_usage
+                .scans(&request.database, metadata.identifier)
+        });
         drop(guard);
+        if let Detail::Query = request.detail {
+            return Ok(doc! {"ns":ns,"queryExecStats":scans});
+        }
         let mut count = 0_u64;
         let mut size = 0_u64;
         let mut failure = None;
@@ -145,7 +155,11 @@ impl Store {
             return Err(error);
         }
         if matches!(request.detail, Detail::Count) {
-            return Ok(doc! {"ns":ns,"count": number(count)?});
+            let mut result = doc! {"ns":ns,"count": number(count)?};
+            if let Some(scans) = scans {
+                result.insert("queryExecStats", scans);
+            }
+            return Ok(result);
         }
         let usage = self.database.disk_usage(self.table)?;
         let scale = request.scale as u64;
@@ -247,6 +261,9 @@ impl Store {
         add(&mut total, index_size)?;
         result.insert("totalSize", number(total / scale)?);
         result.insert("scaleFactor", request.scale);
+        if let Some(scans) = scans {
+            result.insert("queryExecStats", scans);
+        }
         result.insert("ok", 1.0);
         request.check_deadline()?;
         Ok(result)

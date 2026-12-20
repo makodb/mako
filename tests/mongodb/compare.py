@@ -202,6 +202,7 @@ from timeseries_geo_near_cases import timeseries_geo_near_cases
 from timeseries_geo_reads_cases import timeseries_geo_reads_cases
 from timeseries_counts_cases import timeseries_counts_cases
 from timeseries_stats_cases import timeseries_stats_cases
+from collection_counters_cases import collection_counters_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -301,6 +302,10 @@ def node_geo(addresses, client):
 
 def node_timeseries(addresses, client):
     return node_driver(addresses, "timeseries_driver.mjs")
+
+
+def node_collection_stats(addresses, client):
+    return node_driver(addresses, "collection_stats_driver.mjs")
 
 
 def node_text(addresses, client):
@@ -492,6 +497,7 @@ SUITES = {suite.__name__: suite for suite in (
     timeseries_geo_reads_cases,
     timeseries_counts_cases,
     timeseries_stats_cases,
+    collection_counters_cases,
     timeseries_interop_cases,
     timeseries_index_builds_cases,
     text_or_results_cases,
@@ -533,7 +539,7 @@ SUITES = {suite.__name__: suite for suite in (
     collection_validator_writes, index_unique_writes, index_partial_writes,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_all, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
-    node_javascript, node_timeseries,
+    node_javascript, node_timeseries, node_collection_stats,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,
