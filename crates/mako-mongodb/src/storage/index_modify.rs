@@ -176,6 +176,9 @@ impl DocumentTransaction<'_> {
         request: &Request,
     ) -> Result<Document> {
         self.writable(database, collection)?;
+        if request.validation.images == Some(true) {
+            self.ensure_preimages()?;
+        }
         let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
             if request.dry_run {
                 invalid("option not supported on a view: index")
@@ -337,6 +340,12 @@ impl DocumentTransaction<'_> {
             let mut previous = doc! {"collectionOptions_old":prior};
             let mut body = doc! {"collMod":collection};
             body.extend(request.validation.information(None));
+            if let Some(enabled) = request.validation.images {
+                body.insert(
+                    crate::collection_validation_options::IMAGES,
+                    doc! {"enabled":enabled},
+                );
+            }
             if let Some(validator) = &request.validation.validator {
                 body.insert("validator", validator);
             }

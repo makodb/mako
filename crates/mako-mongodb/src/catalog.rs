@@ -543,7 +543,8 @@ impl Collection {
     pub fn information(&self, name: &str) -> Document {
         let mut info = doc! { "name": name, "type": "collection", "options": &self.options,
         "info": { "readOnly": false, "uuid": self.uuid }};
-        if self.options.contains_key("timeseries") {
+        if self.options.contains_key("timeseries") || name == "system.preimages" && self.clustered()
+        {
             info.get_document_mut("options")
                 .expect("collection options")
                 .insert("clusteredIndex", true);

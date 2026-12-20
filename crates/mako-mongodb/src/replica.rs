@@ -50,7 +50,7 @@ pub(crate) const OPLOG: &str = "oplog.rs";
 pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
     if matches!(
         (db, name),
-        ("local", OPLOG | COLLECTION) | ("config", "transactions")
+        ("local", OPLOG | COLLECTION) | ("config", "transactions" | "system.preimages")
     ) {
         return Err(Error::new(
             20,

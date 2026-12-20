@@ -258,6 +258,10 @@ impl DocumentTransaction<'_> {
             ("validator", options.validator.is_some()),
             ("validationLevel", options.level.is_some()),
             ("validationAction", options.action.is_some()),
+            (
+                crate::collection_validation_options::IMAGES,
+                options.images.is_some(),
+            ),
         ] {
             if present {
                 return Err(crate::index_modify::invalid(format!(

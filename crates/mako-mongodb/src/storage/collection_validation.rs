@@ -64,6 +64,9 @@ impl DocumentTransaction<'_> {
         context: &crate::expression::Context,
     ) -> Result<()> {
         let information = options.information(None);
+        if options.images == Some(true) {
+            self.ensure_preimages()?;
+        }
         if options.collation.is_some() {
             self.has_collations.store(true, AtomicOrdering::Release);
         }

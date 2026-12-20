@@ -35,6 +35,7 @@ impl Context {
             "validator",
             "validationLevel",
             "validationAction",
+            crate::collection_validation_options::IMAGES,
         ];
         if series.is_some() {
             let mut allowed = fields.to_vec();
@@ -97,6 +98,12 @@ impl Context {
         }
         if crate::timeseries::is_bucket(collection) {
             return Err(crate::timeseries::reserved());
+        }
+        validation.validate_images(database)?;
+        if options.source.is_some() && validation.images == Some(true) {
+            return Err(crate::index_modify::invalid(
+                "option not supported on a view: changeStreamPreAndPostImages",
+            ));
         }
         if let Some(spec) = id_index {
             validation.identifier_version = Some(crate::index_spec::identifier::create(
@@ -184,6 +191,7 @@ impl Context {
             return Err(Error::new(73, "InvalidNamespace", "collMod on a time-series collection's underlying buckets collection is not supported."));
         }
         request.validate_mode()?;
+        request.validation.validate_images(database)?;
         let context = self
             .engine
             .store

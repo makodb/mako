@@ -6,6 +6,7 @@ use crate::replica::{participant::Attempt, OPLOG};
 use bson::{DateTime, Timestamp};
 
 mod diff;
+mod images;
 mod scan;
 
 const DEFAULT_BYTES: i64 = 256 * 1024 * 1024;
@@ -15,6 +16,7 @@ pub(super) struct Journal {
     term: i64,
     protect: bool,
     pub(super) entries: Vec<Document>,
+    pub(super) images: Vec<(usize, Document)>,
     session: Option<Box<Session>>,
     earlier: Vec<Timestamp>,
 }
@@ -42,7 +44,7 @@ impl Journal {
             && !(db == "config"
                 && matches!(
                     name,
-                    "transactions" | "system.sessions" | "image_collection"
+                    "transactions" | "system.sessions" | "image_collection" | "system.preimages"
                 ))
     }
 
@@ -106,6 +108,7 @@ impl Journal {
 
     pub(super) fn delete(&mut self, db: &str, name: &str, meta: &Collection, row: &Document) {
         if self.enabled(db, name) {
+            self.capture(meta, row);
             self.entries
                 .push(doc! {"op":"d","ns":format!("{db}.{name}"),"ui":meta.uuid,
                 "o":{"_id":row["_id"].clone()}});
@@ -122,6 +125,7 @@ impl Journal {
     ) -> Result<()> {
         if self.enabled(db, name) {
             let change = diff::operation(old, &new.document, &new.log)?;
+            self.capture(meta, old);
             self.entries
                 .push(doc! {"op":"u","ns":format!("{db}.{name}"),"ui":meta.uuid,
                 "o":change,"o2":{"_id":old["_id"].clone()}});
@@ -375,6 +379,7 @@ impl DocumentTransaction<'_> {
         }
         self.update_log_counts(&mut journal.entries)?;
         let wall = DateTime::now();
+        self.store_images(&mut journal, at, wall)?;
         for (earlier, mut command) in journal
             .earlier
             .iter()

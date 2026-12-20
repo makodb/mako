@@ -113,3 +113,67 @@ fn filtered_stream_survives_many_log_pages_and_preserves_resume_position() {
         .unwrap();
     assert_eq!(resumed, &batch[1..]);
 }
+
+#[test]
+fn change_stream_images_expire_in_bounded_batches_without_removing_the_oplog() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine).unwrap();
+        let created = ctx.execute(
+            &doc! {"create":"rows","changeStreamPreAndPostImages":{"enabled":true},"$db":"db"},
+            1,
+        );
+        assert_eq!(created.get_f64("ok"), Ok(1.0), "{created:?}");
+        let docs = (0..35)
+            .map(|i| Bson::Document(doc! {"_id":i,"v":0}))
+            .collect::<Vec<_>>();
+        let written = ctx.execute(&doc! {"insert":"rows","documents":docs,"$db":"db"}, 1);
+        assert_eq!(written.get_i32("n"), Ok(35), "{written:?}");
+        let update=ctx.execute(&doc!{"update":"rows","updates":[{"q":{},"u":{"$inc":{"v":1}},"multi":true}],"$db":"db"},1);
+        assert_eq!(update.get_i32("nModified"), Ok(35), "{update:?}");
+        let set=ctx.execute(&doc!{"setClusterParameter":{"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":5}}},"$db":"admin"},1);
+        assert_eq!(set.get_f64("ok"), Ok(1.0), "{set:?}");
+        let rows = |ctx: &mut Context, db: &str, name: &str| {
+            let result = ctx.execute(&doc! {"find":name,"$db":db}, 1);
+            result
+                .get_document("cursor")
+                .unwrap_or_else(|_| panic!("{result:?}"))
+                .get_array("firstBatch")
+                .unwrap()
+                .clone()
+        };
+        let images = rows(&mut ctx, "config", "system.preimages");
+        assert_eq!(images.len(), 35);
+        let log = rows(&mut ctx, "local", "oplog.rs");
+        let ms = images
+            .iter()
+            .map(|v| {
+                v.as_document()
+                    .unwrap()
+                    .get_datetime("operationTime")
+                    .unwrap()
+                    .timestamp_millis()
+            })
+            .max()
+            .unwrap();
+        let mut run = |now| {
+            let mut pass = crate::storage::ttl::Pass::new();
+            for _ in 0..100 {
+                if !store
+                    .ttl_batch(&mut ctx.worker, &mut pass, bson::DateTime::from_millis(now))
+                    .unwrap()
+                {
+                    return rows(&mut ctx, "config", "system.preimages");
+                }
+            }
+            panic!("TTL pass never ended")
+        };
+        assert_eq!(run(ms), images);
+        assert!(run(ms + 5000).is_empty());
+        assert_eq!(rows(&mut ctx, "local", "oplog.rs"), log);
+    }
+}

@@ -4264,6 +4264,30 @@ failover still need coverage. See the [change stream stage](https://www.mongodb.
 [event formats](https://www.mongodb.com/docs/v8.0/reference/change-events/) and
 [driver specification](https://specifications.readthedocs.io/en/latest/change-streams/change-streams/).
 
+## Change stream pre-images and post-images
+
+`create` and `collMod` can enable `changeStreamPreAndPostImages`. A member
+keeps the previous row at its collection UUID, commit time and operation
+index in `config.system.preimages`. The image and its oplog entry commit
+together. An aborted transaction leaves no image. Setting `fullDocument`
+to `required` or `whenAvailable` reconstructs the committed post-image
+from that row and the recorded delta. A later update or delete does not
+change this result. `updateLookup` separately fetches the current row.
+Eviction removes images alongside their log entries. Timed cleanup reads
+[changeStreamOptions](https://www.mongodb.com/docs/v8.0/reference/cluster-parameters/changeStreamOptions/)
+between bounded batches during the TTL pass. The member reports the
+saved cluster parameter timestamp.
+
+Fifteen native replica tests, strict Clippy and 843 comparisons on the
+two drivers passed. The TTL regression on both storage backends expires
+35 images and verifies the entire log remains unchanged. The driver test
+reads a transaction containing two changes to the same row, an operation
+on a second row and a delete. It verifies the images, positions,
+abort behavior, resumption and the image collection. A further 23,855
+comparisons passed across 33 focused suites. Exact background scheduling,
+very large transactions, concurrent metadata transitions and multiple
+members remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

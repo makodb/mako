@@ -88,7 +88,12 @@ impl Store {
                 .map_err(|_| Error::new(1, "InternalError", "invalid catalog collection"))?;
             let mut targets = VecDeque::new();
             if metadata.database_epoch == tx.database_epoch(database)? {
-                if metadata.clustered() && metadata.options.contains_key("expireAfterSeconds") {
+                if metadata.clustered()
+                    && (metadata.options.contains_key("expireAfterSeconds")
+                        || (database == "config"
+                            && collection == "system.preimages"
+                            && self.replica.get().is_some()))
+                {
                     targets.push_back(Target {
                         database: database.to_owned(),
                         collection: collection.to_owned(),
@@ -138,6 +143,12 @@ impl DocumentTransaction<'_> {
         };
         if metadata.generation != target.generation {
             return Ok((0, true));
+        }
+        if target.database == "config"
+            && target.collection == "system.preimages"
+            && metadata.identifier == target.index
+        {
+            return self.expire_images(target, &metadata, now);
         }
         // A queued target may outlive a collMod. Resolve the current lifetime
         // and ordering in the transaction that will remove the records.
@@ -247,6 +258,63 @@ impl DocumentTransaction<'_> {
         let Some(start_limit) = cutoff.checked_sub(series.span_ms()) else {
             return Ok((0, true));
         };
+        self.expire_scan(target, metadata, |doc| {
+            doc.get_document("control").is_ok_and(|c| {
+                let time = |name: &str| {
+                    c.get_document(name)
+                        .ok()
+                        .and_then(|v| series.millis(v).ok())
+                };
+                time("min").is_some_and(|t| t <= start_limit)
+                    && time("max").is_some_and(|t| t <= cutoff)
+            })
+        })
+    }
+
+    // The image identifier starts with the collection UUID. Scan with the
+    // same bounded continuation used by time-series bucket expiration.
+    fn expire_images(
+        &mut self,
+        target: &mut Target,
+        metadata: &Collection,
+        now: bson::DateTime,
+    ) -> Result<(usize, bool)> {
+        let parameter = self.get(
+            "config",
+            "clusterParameters",
+            &Bson::String("changeStreamOptions".into()),
+        )?;
+        let Some(seconds) = parameter
+            .as_ref()
+            .and_then(|p| p.get_document("preAndPostImages").ok())
+            .and_then(|images| images.get("expireAfterSeconds"))
+            .map(crate::key::numeric_i64)
+            .transpose()?
+            .flatten()
+            .filter(|s| *s > 0)
+        else {
+            return Ok((0, true));
+        };
+        let Some(cutoff) = seconds
+            .checked_mul(1000)
+            .and_then(|ms| now.timestamp_millis().checked_sub(ms))
+        else {
+            return Ok((0, true));
+        };
+        self.internal_write(|tx| {
+            tx.expire_scan(target, metadata, |doc| {
+                doc.get_datetime("operationTime")
+                    .is_ok_and(|at| at.timestamp_millis() <= cutoff)
+            })
+        })
+    }
+
+    fn expire_scan(
+        &mut self,
+        target: &mut Target,
+        metadata: &Collection,
+        ready: impl Fn(&Document) -> bool,
+    ) -> Result<(usize, bool)> {
         let (low, high) = scan_range(&metadata.id, target.after_bucket.as_deref())?;
         let mut records = Vec::new();
         let mut bytes = 0;
@@ -263,16 +331,7 @@ impl DocumentTransaction<'_> {
                         return false;
                     }
                 };
-                let ready = doc.get_document("control").is_ok_and(|c| {
-                    let time = |name: &str| {
-                        c.get_document(name)
-                            .ok()
-                            .and_then(|v| series.millis(v).ok())
-                    };
-                    time("min").is_some_and(|t| t <= start_limit)
-                        && time("max").is_some_and(|t| t <= cutoff)
-                });
-                if ready {
+                if ready(&doc) {
                     records.push((key.to_vec(), doc));
                 }
                 examined += 1;

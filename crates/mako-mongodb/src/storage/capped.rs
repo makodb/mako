@@ -135,6 +135,9 @@ impl DocumentTransaction<'_> {
                     self.erase_record_data(metadata, &decode_document(value)?, &key)?;
                 } else {
                     // The profiler and the oplog append unindexed rows.
+                    if metadata.idless(crate::replica::OPLOG) {
+                        self.forget_images(&value)?;
+                    }
                     self.erase_record_body(metadata, &key)?;
                 }
                 start = exclusive_after(&key);

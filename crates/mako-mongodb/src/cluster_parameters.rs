@@ -104,17 +104,30 @@ fn get(names: &[&str], mut read: impl FnMut(&str) -> Result<Option<Document>>) -
         let (parameter, bytes) = match cache.entry(name) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let parameter = match read(name)? {
+                let stored = read(name)?;
+                let mut parameter = match stored.as_ref() {
                     Some(row)
                         if matches!(
                             row.get(TIME),
                             Some(Bson::Timestamp(_) | Bson::DateTime(_))
                         ) =>
                     {
-                        normalize(name, &options(&row))?
+                        normalize(name, &options(row))?
                     }
                     _ => defaults(name),
                 };
+                if crate::replica::active() {
+                    let when = stored
+                        .as_ref()
+                        .and_then(|r| r.get_timestamp(TIME).ok())
+                        .unwrap_or(Timestamp {
+                            time: 0,
+                            increment: 0,
+                        });
+                    let mut timed = doc! {"_id":name,TIME:when};
+                    timed.extend(parameter);
+                    parameter = timed;
+                }
                 let bytes = crate::codec::encode(&parameter)?.len();
                 entry.insert((parameter, bytes))
             }

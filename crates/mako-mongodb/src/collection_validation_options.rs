@@ -5,6 +5,8 @@ use crate::{
 };
 use bson::{Bson, Document};
 
+pub(crate) const IMAGES: &str = "changeStreamPreAndPostImages";
+
 #[derive(Clone, Default)]
 pub(crate) struct Options {
     pub capped: crate::capped::Options,
@@ -14,6 +16,7 @@ pub(crate) struct Options {
     pub identifier_version: Option<i32>,
     pub collation: Option<Document>,
     pub validator: Option<Document>,
+    pub images: Option<bool>,
     pub level: Option<String>,
     pub action: Option<String>,
 }
@@ -23,6 +26,7 @@ impl Options {
         let field = match name.as_str() {
             Some("collation") if command == "create" => "collation",
             Some("validator") => "validator",
+            Some(IMAGES) => IMAGES,
             Some("validationLevel") => "validationLevel",
             Some("validationAction") => "validationAction",
             _ if self.clustered.field(name, value, command)? => return Ok(true),
@@ -32,7 +36,24 @@ impl Options {
             return Ok(true);
         }
         let path = format!("{command}.{field}");
-        if field == "collation" {
+        if field == IMAGES {
+            let object = value
+                .as_document()
+                .ok_or_else(|| ddl_request::wrong_type(&path, value, "object"))?;
+            let enabled = format!("{path}.enabled");
+            for (key, v) in object {
+                if key != "enabled" {
+                    return Err(ddl_request::unknown(&path, key));
+                }
+                self.images = Some(
+                    v.as_bool()
+                        .ok_or_else(|| ddl_request::wrong_type(&enabled, v, "bool"))?,
+                );
+            }
+            if self.images.is_none() {
+                return Err(ddl_request::missing(&enabled));
+            }
+        } else if field == "collation" {
             let spec = value
                 .as_document()
                 .ok_or_else(|| ddl_request::wrong_type(&path, value, "object"))?;
@@ -67,6 +88,15 @@ impl Options {
         Ok(true)
     }
 
+    pub fn validate_images(&self, db: &str) -> Result<()> {
+        if self.images == Some(true) && matches!(db, "admin" | "local" | "config") {
+            return Err(crate::index_modify::invalid(format!(
+                "{IMAGES} collection option is not supported on the {db} database"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn first(&self) -> Option<&'static str> {
         if self.clustered.expiration_requested() {
             Some("expireAfterSeconds")
@@ -76,6 +106,8 @@ impl Options {
             Some("validationLevel")
         } else if self.action.is_some() {
             Some("validationAction")
+        } else if self.images.is_some() {
+            Some(IMAGES)
         } else {
             self.capped.first()
         }
@@ -97,6 +129,13 @@ impl Options {
         self.clustered.write(&mut values);
         if let Some(locale) = &self.collation {
             values.insert("collation", locale);
+        }
+        if let Some(enabled) = self.images {
+            if enabled {
+                values.insert(IMAGES, bson::doc! {"enabled":true});
+            } else {
+                values.remove(IMAGES);
+            }
         }
         if let Some(validator) = &self.validator {
             if validator.is_empty() {
@@ -136,6 +175,7 @@ impl Options {
             "collation",
             "clusteredIndex",
             "expireAfterSeconds",
+            IMAGES,
             "timeseries",
         ] {
             if let Some(value) = values.remove(field) {

@@ -9,6 +9,7 @@ pub(crate) struct Pending {
     pub(super) point: Option<history::Point>,
     pub(super) view: backend::View,
     pub(super) entries: Vec<Document>,
+    pub(super) images: Vec<(usize, Document)>,
     pub(super) cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     pub(super) capped_changes: BTreeSet<[u8; 12]>,
     pub(super) index_changes: Vec<index_stats::Change>,
@@ -23,6 +24,7 @@ impl Pending {
             point: None,
             view,
             entries: Vec::new(),
+            images: Vec::new(),
             cache_invalidations: Vec::new(),
             capped_changes: BTreeSet::new(),
             index_changes: Vec::new(),
@@ -191,6 +193,7 @@ impl Store {
             }
             tx.cache_invalidations = pending.cache_invalidations;
             tx.journal.entries = pending.entries;
+            tx.journal.images = pending.images;
             tx.capped_changes = pending.capped_changes;
             tx.index_changes = pending.index_changes;
             tx.database_changes = pending.database_changes;

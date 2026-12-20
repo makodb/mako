@@ -14,7 +14,9 @@ pub(super) struct Event {
     pub(super) row: Document,
     pub(super) token: Document,
     pub(super) invalid: bool,
-    pub(super) uuid: Option<Bson>,
+    uuid: Option<Bson>,
+    index: u32,
+    delta: Option<Document>,
 }
 
 impl Frame {
@@ -104,6 +106,14 @@ impl Frame {
             token,
             invalid: false,
             uuid: uuid.cloned(),
+            index,
+            delta: if change.kind == "update"
+                && matches!(options.full.as_str(), "required" | "whenAvailable")
+            {
+                body.get_document("diff").ok().cloned()
+            } else {
+                None
+            },
         });
         if change.invalidates {
             let token = token::event(self.at, index, true, uuid, &identity, None)?;
@@ -113,6 +123,8 @@ impl Frame {
                 token,
                 invalid: true,
                 uuid: None,
+                index,
+                delta: None,
             });
         }
         Ok(true)
@@ -324,33 +336,42 @@ impl Event {
             row.get_str("operationType"),
             Ok("update" | "replace" | "delete")
         );
-        if before && options.before == "required" {
-            return unavailable(row, false);
-        }
-        if update {
-            match options.full.as_str() {
-                "updateLookup" => {
-                    let ns = row.get_document("ns").map_err(|_| malformed())?;
-                    let db = ns.get_str("db").map_err(|_| malformed())?;
-                    let name = ns.get_str("coll").map_err(|_| malformed())?;
-                    let key = row.get_document("documentKey").map_err(|_| malformed())?;
-                    let full = tx.log_lookup(
-                        db,
-                        name,
-                        self.uuid.as_ref().ok_or_else(malformed)?,
-                        key.get("_id").ok_or_else(malformed)?,
-                    )?;
-                    row.insert("fullDocument", full);
-                }
-                "whenAvailable" => {
-                    row.insert("fullDocument", Bson::Null);
-                }
-                "required" => return unavailable(row, true),
-                _ => (),
+        let mut pre = None;
+        let want_pre = before && options.before != "off";
+        if want_pre || self.delta.is_some() {
+            let at = row.get_timestamp("clusterTime").map_err(|_| malformed())?;
+            pre = tx.log_image(self.uuid.as_ref().ok_or_else(malformed)?, at, self.index)?;
+            if want_pre && pre.is_none() && options.before == "required" {
+                return unavailable(row, false);
             }
         }
-        if before && options.before == "whenAvailable" {
-            row.insert("fullDocumentBeforeChange", Bson::Null);
+        if update && options.full != "default" {
+            let full = if options.full == "updateLookup" {
+                let ns = row.get_document("ns").map_err(|_| malformed())?;
+                let db = ns.get_str("db").map_err(|_| malformed())?;
+                let name = ns.get_str("coll").map_err(|_| malformed())?;
+                let key = row.get_document("documentKey").map_err(|_| malformed())?;
+                tx.log_lookup(
+                    db,
+                    name,
+                    self.uuid.as_ref().ok_or_else(malformed)?,
+                    key.get("_id").ok_or_else(malformed)?,
+                )?
+            } else if let Some(old) = &pre {
+                let delta = self.delta.as_ref().ok_or_else(malformed)?;
+                Some(crate::document::apply_ops::replay_delta(
+                    old.clone(),
+                    delta,
+                )?)
+            } else if options.full == "required" {
+                return unavailable(row, true);
+            } else {
+                None
+            };
+            row.insert("fullDocument", full);
+        }
+        if want_pre {
+            row.insert("fullDocumentBeforeChange", pre);
         }
         Ok(())
     }

@@ -269,7 +269,7 @@ impl Store {
             database_changes,
             capped_changes,
             index_changes,
-            entries,
+            journal,
             progress,
         ) = {
             let staged = worker.1.is_some();
@@ -332,7 +332,7 @@ impl Store {
                 database_changes,
                 capped_changes,
                 index_changes,
-                journal.entries,
+                journal,
                 progress,
             )
         };
@@ -342,7 +342,14 @@ impl Store {
             node.committed(at);
         }
         if let Some(batch) = &mut worker.1 {
-            batch.entries.extend(entries);
+            let base = batch.entries.len();
+            batch.images.extend(
+                journal
+                    .images
+                    .into_iter()
+                    .map(|(index, row)| (index + base, row)),
+            );
+            batch.entries.extend(journal.entries);
             batch.cache_invalidations.extend(cache_invalidations);
             batch.capped_changes.extend(capped_changes);
             batch.index_changes.extend(index_changes);

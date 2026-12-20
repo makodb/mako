@@ -114,8 +114,15 @@ with client.shop.orders.watch(resume_after=saved, max_await_time_ms=500) as stre
 
 Use `show_expanded_events=True` for index and DDL events. The stream
 accepts filters and per-document transformations that preserve the token.
-Large event splitting, historical images, some BSON token encodings,
-internal sources and failover still need work.
+Enable `changeStreamPreAndPostImages` on the collection to request
+historical images with `full_document="required"` and
+`full_document_before_change="required"`. Each update can then return its
+exact post-image even if a later update or delete has already committed.
+The `whenAvailable` mode returns null when the corresponding image is
+absent. Images expire with the log entry or through the background TTL
+pass if `changeStreamOptions.preAndPostImages.expireAfterSeconds` is set.
+Large event splitting, some BSON token encodings, internal sources and
+failover still need work.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

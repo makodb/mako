@@ -1484,7 +1484,8 @@
         "Clustered copies include suffix selection, retained expiry and updates to capped limits. Copy estimates on storage engines with different accounting, interruptions and concurrent DDL remain open.",
         "Time-series changes to expiry and interval settings have standalone coverage. Index modifications during writes and concurrent catalog changes still need comparison.",
         "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
-        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests."
+        "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests.",
+        "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1675,7 +1676,11 @@
         "crates/mako-mongodb/src/codec_raw.rs",
         "crates/mako-mongodb/src/codec.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_partial_indexes.hex",
-        "tests/mongodb/timeseries_partial_indexes_cases.py"
+        "tests/mongodb/timeseries_partial_indexes_cases.py",
+        "crates/mako-mongodb/src/storage/journal/images.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ]
     },
     "collStats": {
@@ -2292,7 +2297,8 @@
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
         "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
         "Partial time-series TTL indexes use the metadata filter and the complete bucket window. Monitor behavior during concurrent schema changes needs additional testing.",
-        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work."
+        "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
+        "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2419,7 +2425,11 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/storage/journal/images.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ]
     },
     "createIndexes": {
@@ -5300,11 +5310,17 @@
         "crates/mako-mongodb/tests/fixtures/cluster_parameters.hex",
         "tests/mongodb/cluster_parameters_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/storage/journal/images.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ],
       "gaps": [
         "The ten Community standalone parameters use a single local snapshot. Replica topology, FCV-dependent visibility, redaction and tenant-specific behavior remain open.",
-        "Missing timestamps, invalid direct edits, rename/drop events and resource limits need additional coverage."
+        "Missing timestamps, invalid direct edits, rename/drop events and resource limits need additional coverage.",
+        "Single-member replies include clusterParameterTime. changeStreamOptions controls timed image expiration. Additional parameter consumers, sub-second boundaries, background work pacing and cross-member propagation need more coverage."
       ]
     },
     "getCmdLineOpts": {
@@ -7404,11 +7420,17 @@
         "crates/mako-mongodb/tests/fixtures/cluster_parameters.hex",
         "tests/mongodb/cluster_parameters_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/storage/journal/images.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ],
       "gaps": [
-        "Writes validate and persist standalone configuration. Effects on authenticated read deadlines, change streams, encrypted collections, sampling, sharding and cluster coordination need implementation.",
-        "Concurrent DDL, direct config modifications, authorization and replication semantics remain partial."
+        "Writes validate and persist standalone configuration. Effects on authenticated read deadlines, encrypted collections, sampling, sharding and cluster coordination need implementation.",
+        "Concurrent DDL, direct config modifications, authorization and replication semantics remain partial.",
+        "Single-member replies include clusterParameterTime. changeStreamOptions controls timed image expiration. Additional parameter consumers, sub-second boundaries, background work pacing and cross-member propagation need more coverage."
       ]
     },
     "setDefaultRWConcern": {
@@ -13184,11 +13206,14 @@
         "crates/mako-mongodb/src/storage/journal/scan.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
         "tests/mongodb/replica_changes.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/storage/journal/images.rs",
+        "crates/mako-mongodb/src/storage/ttl.rs"
       ],
       "gaps": [
         "Collection, database and cluster scopes run on a single member. Driver tests cover CRUD, expanded DDL, transaction order, invalidations, updateLookup, filtered events, idle responses, resume options and restart. Cross-member recovery, system events, sharding and internal namespaces require further work.",
-        "Exact pre-images and post-images, event splitting, view and time-series events, explain, rare KeyString encodings, malformed tokens, more interruptions and additional authorization and error-precedence cases remain open."
+        "Large event splitting, view and time-series events, explain, rare KeyString encodings, malformed tokens, more interruptions and additional authorization and error-precedence cases remain open.",
+        "The single member can fetch durable pre-images and reconstruct post-images at each operation in a transaction. More TTL races, capped collection behavior, metadata changes during open transactions and large images require tests."
       ]
     },
     "$changeStreamSplitLargeEvent": {

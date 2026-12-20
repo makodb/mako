@@ -14,7 +14,6 @@ use std::collections::HashSet;
 
 #[path = "apply_ops/diff.rs"]
 mod diff;
-#[cfg(test)]
 pub(crate) fn replay_delta(row: Document, delta: &Document) -> Result<Document> {
     diff::apply(row, delta)
 }

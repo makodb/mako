@@ -116,6 +116,7 @@ impl Request {
                     "validator",
                     "validationLevel",
                     "validationAction",
+                    crate::collection_validation_options::IMAGES,
                     "viewOn",
                     "pipeline",
                     "index",

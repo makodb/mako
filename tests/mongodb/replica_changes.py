@@ -294,3 +294,91 @@ def validation(conn):
                     resume_after=event["_id"], max_await_time_ms=50) as again:
         output.append(canonical(read(again)))
     return output
+
+
+IMAGES = "changeStreamPreAndPostImages"
+
+
+def image_options(conn):
+    db = conn.changes_options
+    result = []
+
+    def attempt(database, command):
+        try:
+            reply = database.command(command)
+        except OperationFailure as exc:
+            result.append((exc.code, exc.details["codeName"], exc.details["errmsg"]))
+        else:
+            result.append(reply["ok"])
+
+    for i, value in enumerate([{"enabled": True}, {"enabled": False}, {}, True,
+                               {"enabled": True, "x": 1}, {"enabled": 2}, None]):
+        name = f"options{i}"
+        attempt(db, {"create": name, IMAGES: value})
+        result.append(next(db.list_collections(filter={"name": name}), {}).get("options"))
+    db.create_collection("c")
+    for value in [{"enabled": True}, {"enabled": False}, {}, True,
+                  {"enabled": True, "x": 1}, {"enabled": 2}, None, {"enabled": True}]:
+        attempt(db, {"collMod": "c", IMAGES: value})
+        result.append(next(db.list_collections(filter={"name": "c"}))["options"])
+    for d in [conn.admin, conn.config, conn.local]:
+        attempt(d, {"create": "image_options", IMAGES: {"enabled": True}})
+    attempt(db, {"create": "cap", "capped": True, "size": 8192, IMAGES: {"enabled": True}})
+    attempt(db, {"create": "view", "viewOn": "c", "pipeline": [], IMAGES: {"enabled": True}})
+    attempt(db, {"create": "ts", "timeseries": {"timeField": "t"}, IMAGES: {"enabled": True}})
+    for n in [30, 600, "off"]:
+        attempt(conn.admin, {"setClusterParameter": {
+            "changeStreamOptions": {"preAndPostImages": {"expireAfterSeconds": n}}}})
+        entry, = conn.admin.command("getClusterParameter", "changeStreamOptions")["clusterParameters"]
+        assert entry == conn.config.clusterParameters.find_one({"_id": "changeStreamOptions"})
+        assert isinstance(entry.pop("clusterParameterTime"), Timestamp)
+        result.append(entry)
+    return result
+
+
+def images(conn):
+    db = conn.changes_images
+    coll = db.create_collection("rows", changeStreamPreAndPostImages={"enabled": True})
+    opts = dict(max_await_time_ms=60, full_document="required",
+                full_document_before_change="required", show_expanded_events=True)
+    with coll.watch(batch_size=2, **opts) as stream:
+        coll.insert_one({"_id": 1, "n": 2, "a": [{"i": 1}]})
+        coll.update_one({}, {"$inc": {"n": 1, "a.0.i": 1}})
+        coll.replace_one({}, {"n": 4})
+        with conn.start_session() as session:
+            session.start_transaction()
+            coll.delete_one({}, session=session)
+            session.abort_transaction()
+            with session.start_transaction():
+                coll.update_one({"_id": 1}, {"$inc": {"n": 1}}, session=session)
+                coll.insert_one({"_id": 2, "v": 2}, session=session)
+                coll.update_one({"_id": 1}, {"$inc": {"n": 1}}, session=session)
+                coll.update_one({"_id": 2}, {"$inc": {"v": 3}}, session=session)
+                coll.delete_one({"_id": 1}, session=session)
+        coll.find_one_and_update({"_id": 2}, {"$inc": {"v": 1}})
+        coll.find_one_and_delete({"_id": 2})
+        db.command({"collMod": "rows", IMAGES: {"enabled": False}})
+        events = [read(stream) for _ in range(11)]
+        assert events[3]["fullDocument"]["n"] == 5 and events[5]["fullDocument"]["n"] == 6
+        assert events[3]["fullDocumentBeforeChange"]["n"] == 4
+        assert events[-1]["operationType"] == "modify"
+        assert events[3]["lsid"]["id"] == events[5]["lsid"]["id"]
+        assert stream.try_next() is None
+        with coll.watch(resume_after=events[3]["_id"], **opts) as again:
+            assert [read(again) for _ in events[4:]] == events[4:]
+        uuid = events[0]["collectionUUID"]
+        rows = list(conn.config["system.preimages"].find({"_id.nsUUID": uuid}))
+        assert len(rows) == 8, rows
+        images_by_time = {}
+        for row in rows:
+            key = row["_id"]
+            assert isinstance(key["applyOpsIndex"], Int64)
+            assert isinstance(row["operationTime"], datetime)
+            images_by_time[(key["ts"], key["applyOpsIndex"])] = row
+        results = []
+        for i, ordinal in [(1, 0), (2, 0), (3, 0), (5, 2), (6, 3), (7, 4), (8, 0), (9, 0)]:
+            row = images_by_time[events[i]["clusterTime"], ordinal]
+            assert row["preImage"] == events[i]["fullDocumentBeforeChange"]
+            results.append((ordinal, row["preImage"]))
+        results.extend(map(canonical, events))
+        return results
