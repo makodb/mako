@@ -19,6 +19,9 @@ fn catalog() -> &'static Document {
     static CATALOG: OnceLock<Document> = OnceLock::new();
     CATALOG.get_or_init(|| {
         let mut catalog = Document::new();
+        catalog.insert("splitVector", doc! {"help": "Internal command.\nexamples:\n  { splitVector : \"blog.post\" , keyPattern:{x:1} , min:{x:10} , max:{x:20}, maxChunkSize:200 }\n  maxChunkSize unit in MBs\n  May optionally specify 'maxSplitPoints' and 'maxChunkObjects' to avoid traversing the whole chunk\n  \n  { splitVector : \"blog.post\" , keyPattern:{x:1} , min:{x:10} , max:{x:20}, force: true }\n  'force' will produce one split point even if data is small; defaults to false\nNOTE: This command may take a while to run", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("autoSplitVector", doc! {"help": "Internal command returning the split points for a chunk, given the maximum chunk size.", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("checkShardingIndex", doc! {"help": "Internal command.\n", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("abortTransaction", doc! {"help": "Aborts a transaction", "requiresAuth": true, "secondaryOk": false, "adminOnly": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("aggregate", doc! {"help": "Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("buildInfo", doc! {"help": "get version #, etc.\n{ buildinfo:1 }", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});

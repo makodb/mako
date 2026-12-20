@@ -34,6 +34,7 @@ const PLAN_CACHE_STATS: &str = "plan_cache_stats.hex";
 const PLAN_CACHE_FILTERS: &str = "plan_cache_filters.hex";
 const QUERY_SOURCES: &str = "query_sources.hex";
 const QUERY_CONTROLS: &str = "query_controls.hex";
+const SPLIT_VECTOR: &str = "split_vector.hex";
 const DEPLOYMENT_STAGES: &str = "deployment_stages.hex";
 const SEARCH_INDEXES: &str = "search_indexes.hex";
 const GEO_PREDICATES: &str = "geo_predicates.hex";
@@ -4049,6 +4050,19 @@ fn deployment_stages_reference_on_mako() {
             DEPLOYMENT_STAGES,
             1441,
         );
+    });
+}
+
+#[test]
+fn split_vector_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SPLIT_VECTOR, 719));
+}
+
+#[test]
+fn split_vector_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), SPLIT_VECTOR, 719);
     });
 }
 

@@ -202,7 +202,7 @@ impl DocumentTransaction<'_> {
             return Ok(());
         }
         if unusable {
-            return Err(index_error(meta, key)?);
+            return Err(index_error(meta, name, key)?);
         }
         let spec = job.get_document("shardKeyIndex").map_err(|_| invalid())?;
         self.build_placement_index(db, name, spec)?;
@@ -212,7 +212,7 @@ impl DocumentTransaction<'_> {
                 return Ok(());
             }
         }
-        Err(index_error(&updated, key)?)
+        Err(index_error(&updated, name, key)?)
     }
 
     pub(super) fn install_reshard_zones(&mut self, ns: &str, job: &Document) -> Result<()> {
@@ -228,23 +228,37 @@ impl DocumentTransaction<'_> {
     }
 }
 
-fn index_error(meta: &Collection, key: &Document) -> Result<Error> {
+pub(super) fn index_error(meta: &Collection, name: &str, key: &Document) -> Result<Error> {
     let mut message = String::from("couldn't find valid index for shard key");
     let id = meta.identifier_spec();
-    for spec in std::iter::once(&id).chain(meta.indexes.iter().map(|i| &i.spec)) {
+    let ordinary_id = (!meta.clustered() && !meta.idless(name)).then_some(&id);
+    for spec in ordinary_id.into_iter().chain(
+        meta.indexes
+            .iter()
+            .filter(|i| i.build.is_none())
+            .map(|i| &i.spec),
+    ) {
         if spec.get_bool("hidden") == Ok(true) {
             continue;
         }
         let name = spec.get_str("name").map_err(|_| invalid())?;
-        let reason = if spec.contains_key("partialFilterExpression") {
-            "Index key is partial."
-        } else if spec.get_bool("sparse") == Ok(true) {
-            "Index key is sparse."
-        } else if !sharded::prefix(spec.get_document("key").map_err(|_| invalid())?, key, true)? {
-            "Shard key is not a prefix of index key."
-        } else {
-            "Index is multikey."
-        };
+        let mut reasons = Vec::new();
+        if spec.contains_key("partialFilterExpression") {
+            reasons.push("Index key is partial.");
+        }
+        if spec.get_bool("sparse") == Ok(true) {
+            reasons.push("Index key is sparse.");
+        }
+        if spec.contains_key("collation") {
+            reasons.push("Index has a non-simple collation.");
+        }
+        if !sharded::prefix(spec.get_document("key").map_err(|_| invalid())?, key, true)? {
+            reasons.push("Shard key is not a prefix of index key.");
+        }
+        if reasons.is_empty() {
+            reasons.push("Index key is multikey.");
+        }
+        let reason = reasons.join(" ");
         message.push_str(&format!(
             "\nIndex {name} cannot be used for sharding because: {reason}"
         ));

@@ -938,6 +938,43 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         })
     }
 
+    /// Recover only sampled BSON keys, preserving the actual array element and
+    /// hashed value of each index entry. The callback chooses the next ordinal
+    /// or stops the scan. The return value includes the unsampled tail.
+    pub(crate) fn sample_keys(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        deduplicate: bool,
+        mut visitor: impl FnMut(u64, Document) -> Result<Option<u64>>,
+    ) -> Result<u64> {
+        if !self.root()?.is_some_and(|root| root.ready) {
+            return Err(invalid());
+        }
+        let mut ordinal = 0;
+        let mut next = 0;
+        self.visit_index_records(bounds, deduplicate, |tree, key, entry, document| {
+            let position = ordinal;
+            ordinal += 1;
+            if position < next {
+                return Ok(true);
+            }
+            let mut doc = match document {
+                Some(doc) => doc,
+                None => tree.document(entry)?,
+            };
+            let point = match &tree.pattern {
+                Some(pattern) => pattern.document_for_key(&doc, pattern.logical_key(key)?)?,
+                None => bson::doc! { "_id": doc.remove("_id").ok_or_else(invalid)? },
+            };
+            let Some(target) = visitor(position, point)? else {
+                return Ok(false);
+            };
+            next = target;
+            Ok(true)
+        })?;
+        Ok(ordinal)
+    }
+
     /// COUNT_SCAN compares encoded endpoints without reconstructing BSON keys.
     /// Readiness remains mandatory even though decode-depth checks are skipped.
     pub fn count_bounds(
@@ -952,14 +989,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         }
         let mut skipped = 0;
         let mut count = 0u64;
-        let mut seen = deduplicate.then(crate::record_set::RecordSet::new);
-        self.visit_entries(bounds, None, false, false, |_, key, _, _| {
-            if let Some(seen) = &mut seen {
-                let start = key.len().checked_sub(12).ok_or_else(invalid)?;
-                if !seen.insert(key[start..].to_vec())? {
-                    return Ok(true);
-                }
-            }
+        self.visit_index_records(bounds, deduplicate, |_, _, _, _| {
             if skipped < skip {
                 skipped += 1;
             } else {
@@ -968,6 +998,24 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             Ok(limit != Some(count))
         })?;
         Ok(count)
+    }
+
+    fn visit_index_records(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        deduplicate: bool,
+        mut visitor: impl FnMut(&mut Self, &[u8], &Entry, Option<Document>) -> Result<bool>,
+    ) -> Result<bool> {
+        let mut seen = deduplicate.then(crate::record_set::RecordSet::new);
+        self.visit_entries(bounds, None, false, false, |tree, key, entry, document| {
+            if let Some(seen) = &mut seen {
+                let start = key.len().checked_sub(12).ok_or_else(invalid)?;
+                if !seen.insert(key[start..].to_vec())? {
+                    return Ok(true);
+                }
+            }
+            visitor(tree, key, entry, document)
+        })
     }
 
     /// Count nodes without materializing identifiers or documents. Used by

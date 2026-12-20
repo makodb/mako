@@ -106,18 +106,7 @@ impl Request {
             Bson::String(name) => name,
             value => return Err(wrong_type("dataSize.dataSize", value, "string")),
         };
-        let (database, collection) = namespace.split_once('.').unwrap_or((namespace, ""));
-        database_shape(database)?;
-        if namespace.contains('\0') {
-            return Err(invalid_namespace(
-                "namespaces cannot have embedded null characters",
-            ));
-        }
-        if collection.starts_with('.') {
-            return Err(invalid_namespace(format!(
-                "Collection names cannot start with '.': {collection}"
-            )));
-        }
+        let (database, collection) = split_namespace(namespace)?;
         crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
         let bounds_error = match (min.is_some(), max.is_some()) {
@@ -223,7 +212,7 @@ impl Request {
 fn invalid_namespace(message: impl Into<String>) -> Error {
     Error::new(73, "InvalidNamespace", message)
 }
-fn invalid_database(name: &str) -> bool {
+pub(crate) fn invalid_database(name: &str) -> bool {
     name.is_empty() || name.chars().any(|c| " /\\\"\0".contains(c))
 }
 fn database_shape(name: &str) -> Result<()> {
@@ -241,7 +230,27 @@ fn database_shape(name: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn split_namespace(namespace: &str) -> Result<(&str, &str)> {
+    let (database, collection) = namespace.split_once('.').unwrap_or((namespace, ""));
+    database_shape(database)?;
+    if namespace.contains('\0') {
+        return Err(invalid_namespace(
+            "namespaces cannot have embedded null characters",
+        ));
+    }
+    if collection.starts_with('.') {
+        return Err(invalid_namespace(format!(
+            "Collection names cannot start with '.': {collection}"
+        )));
+    }
+    Ok((database, collection))
+}
+
 pub(crate) fn bound(pattern: &Document, input: &Document) -> Result<Vec<u8>> {
+    extend(pattern, input, false)
+}
+
+pub(crate) fn extend(pattern: &Document, input: &Document, upper: bool) -> Result<Vec<u8>> {
     let mut fields = pattern.iter();
     for (name, _) in input {
         let Some((field, _)) = fields.next() else {
@@ -267,7 +276,7 @@ pub(crate) fn bound(pattern: &Document, input: &Document) -> Result<Vec<u8>> {
     for (name, direction) in pattern {
         let descending =
             crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Less;
-        let value = input.get(name).unwrap_or(if descending {
+        let value = input.get(name).unwrap_or(if descending != upper {
             &Bson::MaxKey
         } else {
             &Bson::MinKey

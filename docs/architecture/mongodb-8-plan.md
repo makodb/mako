@@ -5110,6 +5110,48 @@ The unsharding release with digest prefix `855ec9964302575a` passed
 2,296,271 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 16:20 UTC on 2026-12-20.
 
+## Index selection and split boundaries
+
+The member advertises 136 of the 287 pinned names. The router advertises
+150 of 169. A name in this list records a handler and descriptor, with
+remaining behavioral gaps in the inventory.
+
+`checkShardingIndex` reports why each visible index cannot support a
+[shard key](https://www.mongodb.com/docs/v8.0/core/sharding-shard-key-indexes/).
+A split scan can use a multikey index. Both passes deduplicate records
+by locator using the spillable record set. Sampled BSON keys preserve the
+indexed element, dotted field names and hashed values. Forced `split` and
+[`splitVector`](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/s/split_vector.cpp)
+share the median calculation. Size targets use raw BSON byte totals from
+the same snapshot. [`autoSplitVector`](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/s/auto_split_vector.cpp)
+can adjust the last three boundaries to avoid a small final range.
+
+The 719 captured requests passed in memory and on Mako. Build `b4b594d6`
+passed strict Clippy, 12,101 comparisons in 13 suites, 1,170 single-member
+comparisons and 4,940 router comparisons including 1,905 authorization
+checks. The router run includes 976 boundary and admission checks across
+the router and config member. An initial run stopped when the test
+replaced a member address with the shard record. The corrected test
+passed with the original binary. Multi-owner scans, stress near the reply
+size limit, concurrent chunk movement and reverse internal requests
+remain open.
+
+Expanded role tests in the placement history work later exposed one
+permission error. This commit includes the correction to require the
+cluster action `splitVector` for `autoSplitVector`. The original staged
+test results predate that one-line change. Build `382dd05e` verified
+it with 24 role profiles and the full router suite.
+
+Tree `0b3a40a16287683b5623aeb177e34c23c8db5b4d` passed formatting, strict
+Clippy and 1,035 native tests. The same snapshot produced binary SHA-256
+`d5f78c27f015f307f261f348cb7c6ef99f53bf78c1a0f1f4ee68336242b75017`.
+It passed 411,685 comparisons in 372 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 32 TLS comparisons.
+The same build passed 1,170 single-member, 432 three-member and
+4,940 router comparisons on the tree before the grant correction.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

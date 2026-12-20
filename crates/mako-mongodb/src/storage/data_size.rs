@@ -177,6 +177,18 @@ fn records(
         )?;
         return Ok(());
     }
+    record_sizes(transaction, table, metadata, |size| {
+        request.check_deadline()?;
+        visitor(size)
+    })
+}
+
+pub(super) fn record_sizes(
+    transaction: &mut Transaction<'_>,
+    table: u64,
+    metadata: &Collection,
+    mut visitor: impl FnMut(i64) -> Result<bool>,
+) -> Result<()> {
     let prefix = identifier_index::prefix(1, &metadata.id);
     let mut failure = None;
     transaction.visit_read_only(
@@ -185,9 +197,7 @@ fn records(
         Some(&prefix_successor(&prefix)),
         false,
         |_, bytes| {
-            let progress = request
-                .check_deadline()
-                .and_then(|()| visitor(bytes.len() as i64));
+            let progress = visitor(bytes.len() as i64);
             match progress {
                 Ok(next) => next,
                 Err(error) => {

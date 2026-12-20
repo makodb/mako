@@ -10,6 +10,12 @@ use crate::{
 use bson::{spec::BinarySubtype, Bson, Document};
 use std::time::Instant;
 
+enum Api {
+    OutsideV1,
+    Stable,
+    Internal,
+}
+
 pub(crate) struct Request<'a> {
     pub fields: Fields<'a>,
     pub metadata: request_metadata::Request,
@@ -23,11 +29,24 @@ impl<'a> Request<'a> {
         name: &'a str,
         unsupported_sequence: bool,
     ) -> Result<Self> {
-        Self::parse_with(command, raw, name, unsupported_sequence, false, false)
+        Self::parse_with(
+            command,
+            raw,
+            name,
+            unsupported_sequence,
+            false,
+            Api::OutsideV1,
+        )
     }
 
     pub fn stable(command: &'a Document, raw: Option<&'a [u8]>, name: &'a str) -> Result<Self> {
-        Self::parse_with(command, raw, name, false, false, true)
+        Self::parse_with(command, raw, name, false, false, Api::Stable)
+    }
+
+    /// Internal shard commands still parse generic argument types, including
+    /// API fields, but don't enforce a public API declaration.
+    pub fn internal(command: &'a Document, raw: Option<&'a [u8]>, name: &'a str) -> Result<Self> {
+        Self::parse_with(command, raw, name, false, false, Api::Internal)
     }
 
     pub fn legacy(
@@ -36,7 +55,7 @@ impl<'a> Request<'a> {
         name: &'a str,
         sequences: bool,
     ) -> Result<Self> {
-        Self::parse_with(command, raw, name, sequences, true, false)
+        Self::parse_with(command, raw, name, sequences, true, Api::OutsideV1)
     }
 
     fn parse_with(
@@ -45,7 +64,7 @@ impl<'a> Request<'a> {
         name: &'a str,
         unsupported_sequence: bool,
         legacy: bool,
-        stable: bool,
+        api: Api,
     ) -> Result<Self> {
         let fields = match raw {
             Some(bytes) => Fields::raw(
@@ -59,8 +78,10 @@ impl<'a> Request<'a> {
         } else {
             request_metadata::parse(&fields)?
         };
-        request_metadata::api(&metadata.command)?;
-        if !stable && metadata.command.get_bool("apiStrict") == Ok(true) {
+        if !matches!(api, Api::Internal) {
+            request_metadata::api(&metadata.command)?;
+        }
+        if matches!(api, Api::OutsideV1) && metadata.command.get_bool("apiStrict") == Ok(true) {
             return Err(Error::new(323,"APIStrictError",format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")));
         }
         if let Some(field) = fields

@@ -123,6 +123,7 @@ mod session_listing;
 pub mod session_options;
 mod session_targets;
 mod sort;
+mod split_vector;
 pub mod startup;
 pub mod storage;
 mod text_search;

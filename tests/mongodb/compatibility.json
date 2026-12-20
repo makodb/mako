@@ -1301,6 +1301,23 @@
         "The primary config shard schedules zone splits, history-aware auto-merges and local defragmentation, with snapshot validation and backup-lock checks. Cross-shard redistribution, exact phase timing, scheduling windows and round counters remain open."
       ]
     },
+    "autoSplitVector": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/s/auto_split_vector.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/split_vector.rs",
+        "crates/mako-mongodb/src/storage/routing/vector.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/split_vector.hex",
+        "tests/mongodb/split_vector_cases.py",
+        "tests/mongodb/router_vectors.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config shard and router compute size-based candidates and redistribute small tails. Distributed routing, reverse internal scans, reply continuation near the BSON limit and concurrent migrations require further validation."
+      ]
+    },
     "buildInfo": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/buildinfo/",
@@ -1577,6 +1594,23 @@
       "gaps": [
         "The config-shard router audits a consistent snapshot at cluster, database and collection scope. Cross-shard index and collection comparisons, routing cache disagreement, misplaced collections, concurrent distributed DDL and precise diagnostics for every inconsistency require more work.",
         "The checkIndexes flag is validated. A single data owner has no peers for comparing index definitions. Local shard-key index eligibility is checked even without that flag. Result paging uses the catalog cursor and an initial zero-sized batch reserves a cursor."
+      ]
+    },
+    "checkShardingIndex": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/core/sharding-shard-key-indexes/",
+      "evidence": [
+        "crates/mako-mongodb/src/split_vector.rs",
+        "crates/mako-mongodb/src/storage/routing/vector.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/split_vector.hex",
+        "tests/mongodb/split_vector_cases.py",
+        "tests/mongodb/router_vectors.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Direct requests check ready single-key prefixes and report exclusion reasons. Special index types, diagnostics during builds, collations and concurrently changing shard metadata need more coverage."
       ]
     },
     "cleanupOrphaned": {
@@ -8671,6 +8705,23 @@
       ],
       "gaps": [
         "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
+      ]
+    },
+    "splitVector": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/s/split_vector.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/split_vector.rs",
+        "crates/mako-mongodb/src/storage/routing/vector.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/split_vector.hex",
+        "tests/mongodb/split_vector_cases.py",
+        "tests/mongodb/router_vectors.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "A single storage owner supplies the median, byte and object targets, bounds and split limits. Multiple owners, concurrent routing changes, oversized key sequences and interruption during large multikey scans need further coverage."
       ]
     },
     "startSession": {

@@ -1019,6 +1019,17 @@ impl Context {
             return apply_ops::execute(command, raw, has_document_sequences, Some(self))
                 .unwrap_or_else(|e| e.response());
         }
+        if crate::split_vector::handles(name) {
+            return crate::split_vector::execute(
+                &self.engine.store,
+                &mut self.worker,
+                command,
+                raw,
+                name,
+                has_document_sequences,
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if matches!(
             name,
             "configureQueryAnalyzer" | "setQuerySettings" | "removeQuerySettings"

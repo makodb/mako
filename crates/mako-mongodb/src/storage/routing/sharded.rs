@@ -94,6 +94,15 @@ impl DocumentTransaction<'_> {
         index: &crate::catalog::Index,
         key: &Document,
     ) -> Result<bool> {
+        self.shard_key_index(index, key, false)
+    }
+
+    pub(super) fn shard_key_index(
+        &mut self,
+        index: &crate::catalog::Index,
+        key: &Document,
+        allow_multikey: bool,
+    ) -> Result<bool> {
         let spec = &index.spec;
         if index.build.is_some()
             || spec.get_bool("hidden") == Ok(true)
@@ -108,9 +117,10 @@ impl DocumentTransaction<'_> {
         }
         let mut tree = Tree::secondary(&mut self.inner, self.table, index.id, spec, false)?;
         Ok(tree.root()?.is_some_and(|r| r.ready)
-            && tree
-                .multikey_paths()?
-                .is_some_and(|paths| paths.iter().all(BTreeSet::is_empty)))
+            && (allow_multikey
+                || tree
+                    .multikey_paths()?
+                    .is_some_and(|paths| paths.iter().all(BTreeSet::is_empty))))
     }
 
     fn ensure_shard_index(

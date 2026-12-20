@@ -29,6 +29,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'getClusterParameter', 'setClusterParameter',
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
     'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection', 'autoCompact', 'compact',
+    'splitVector', 'checkShardingIndex', 'autoSplitVector',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
     'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'listSearchIndexes', 'setIndexCommitQuorum',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])

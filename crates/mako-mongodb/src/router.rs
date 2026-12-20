@@ -83,6 +83,17 @@ pub(crate) fn command(name: &str) -> bool {
     catalog::handles(canonical(name))
 }
 
+pub(crate) fn check_name(name: &str) -> Result<()> {
+    if !catalog::recognized(canonical(name)) {
+        return Err(Error::new(
+            59,
+            "CommandNotFound",
+            format!("no such cmd: {name}"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn handles(store: &Store, name: &str) -> bool {
     if active() {
         command(name)
@@ -101,13 +112,7 @@ pub(crate) fn admit(
     if !active() {
         return Ok(());
     }
-    if !catalog::recognized(canonical(name)) {
-        return Err(Error::new(
-            59,
-            "CommandNotFound",
-            format!("no such cmd: {name}"),
-        ));
-    }
+    check_name(name)?;
     let db = command.get_str("$db").unwrap_or("admin");
     if db == "local" && !self::command(name) && name != "collMod" {
         return Err(local_error());
@@ -183,7 +188,7 @@ fn string<'a>(cmd: &'a Document, name: &str, key: &str) -> Result<&'a str> {
         .ok_or_else(|| wrong_type(&format!("{name}.{key}"), field, "string"))
 }
 
-fn help(name: &str) -> &str {
+pub(crate) fn help(name: &str) -> &str {
     catalog::help(name)
         .or_else(|| {
             crate::command_listing::descriptor(name)?

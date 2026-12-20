@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     compare::compare_documents as compare,
-    index_bounds::{Bounds, Endpoint},
     parameters::Limits,
     router::chunk::{key_value, ChunkMap},
 };
@@ -34,101 +33,24 @@ pub(super) fn shard_key(key: &Document, record: &Document) -> Result<Document> {
 }
 
 impl DocumentTransaction<'_> {
-    /// Two bounded index scans keep memory independent of the document
-    /// count. A median within the lowest group of equal keys must advance
-    /// to the next distinct value, otherwise the left half would be empty.
     pub(crate) fn split_point(&mut self, map: &ChunkMap, i: usize) -> Result<Document> {
         let (db, coll) = map.ns()?.split_once('.').ok_or_else(invalid)?;
         let meta = self.metadata(db, coll, false)?.ok_or_else(invalid)?;
-        let (start, end) = scan_range(&meta.id, None)?;
-        if self
-            .inner
-            .scan(self.table, &start, Some(&end), 1)?
-            .is_empty()
-        {
-            return Err(Error::new(
-                72,
-                "InvalidOptions",
-                "cannot use split with find or bounds option on an empty collection",
-            ));
-        }
-        let key = map.key()?;
-        let primary =
-            key.len() == 1 && key.contains_key("_id") && !crate::router::collection::hashed(key);
-        let mut index = None;
-        if !primary {
-            for candidate in &meta.indexes {
-                if self.compatible_index(candidate, key)? {
-                    index = Some(candidate);
-                    break;
-                }
-            }
-            if index.is_none() {
-                return Err(Error::new(
-                    27,
-                    "IndexNotFound",
-                    format!(
-                        "couldn't find index over splitting key {}",
-                        crate::router::collection::format_key(key)?
-                    ),
-                ));
-            }
-        }
-        let (mut tree, pattern) = if let Some(index) = index {
-            (
-                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?,
-                index.spec.get_document("key").map_err(|_| invalid())?,
-            )
-        } else {
-            (
-                Tree::new(&mut self.inner, self.table, meta.identifier, false),
-                key,
-            )
+        let range = crate::split_vector::Range {
+            key: map.key()?,
+            min: map.point(i, "min")?,
+            max: map.point(i, "max")?,
         };
-        let bounds = Bounds::range(
-            Endpoint::new(
-                crate::data_size::bound(pattern, map.point(i, "min")?)?,
-                true,
-            ),
-            Endpoint::new(
-                crate::data_size::bound(pattern, map.point(i, "max")?)?,
-                false,
-            ),
-        );
-        let count = tree.count_bounds(&bounds, 0, None, false)?;
-        if count == 0 {
-            return Err(Error::new(
-                96,
-                "OperationFailed",
-                "can't open a cursor to scan the range (desired range is possibly empty)",
-            ));
-        }
-        if count == 1 {
-            return Err(indivisible());
-        }
-        let mut first = None;
-        let mut result = None;
-        tree.visit_selected_records(
-            &bounds,
-            |position| position == 0 || position >= count / 2,
-            |bytes| {
-                crate::session_cache::check_interrupt()?;
-                if let Some(bytes) = bytes {
-                    let record = decode_document(bytes)?;
-                    let point = shard_key(key, &record)?;
-                    if let Some(lowest) = &first {
-                        if compare(lowest, &point)?.is_lt() {
-                            result = Some(point);
-                            return Ok(false);
-                        }
-                    } else {
-                        first = Some(point);
-                    }
-                }
-                Ok(true)
-            },
-        )?;
-        result.ok_or_else(indivisible)
+        self.split_points(
+            &meta,
+            coll,
+            &range,
+            crate::split_vector::Method::Median { limit: 1 },
+            false,
+        )?
+        .keys
+        .pop()
+        .ok_or_else(indivisible)
     }
 
     pub(crate) fn split_chunk(

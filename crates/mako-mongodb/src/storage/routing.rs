@@ -10,6 +10,7 @@ pub(crate) mod replacement;
 mod reshard;
 mod round;
 mod sharded;
+mod vector;
 mod zone;
 
 pub(crate) fn invalid() -> Error {

@@ -80,6 +80,7 @@ from compaction_cases import compaction_cases
 from backup_commands_cases import backup_commands_cases
 from server_admin_cases import server_admin_cases
 from server_status_cases import server_status_cases
+from split_vector_cases import split_vector_cases
 from cluster_parameters_cases import cluster_parameters_cases
 from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
@@ -379,6 +380,7 @@ SUITES = {suite.__name__: suite for suite in (
     backup_commands_cases,
     server_admin_cases,
     server_status_cases,
+    split_vector_cases,
     cluster_parameters_cases,
     feature_commands_cases,
     capped_collections_cases,

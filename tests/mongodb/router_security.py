@@ -7,7 +7,7 @@ from pymongo.errors import OperationFailure
 from retry_writes import send
 
 
-def run(anonymous, address):
+def run(anonymous, address, member_address):
     password = secrets.token_urlsafe(24)
     initial = send(address, {"createUser": "manager", "pwd": password, "roles": ["root"], "$db": "admin"})
     assert initial["ok"] and not initial.get("writeConcernError"), initial.get("code")
@@ -39,6 +39,20 @@ def run(anonymous, address):
     ]
 
     def exercise(user, conn):
+        vectors = [
+            {"splitVector": ns, "keyPattern": {"x": 1}, "force": True},
+            {"autoSplitVector": "secure", "keyPattern": {"x": 1}, "min": {}, "max": {}, "maxChunkSizeBytes": 1 << 20},
+            {"checkShardingIndex": ns, "keyPattern": {"x": 1}},
+        ]
+        for query in vectors:
+            reply = conn.shop.command(query, check=False)
+            checks.append((user, "router", next(iter(query)), reply.get("code")))
+        if user in ("manager", "clusterAdmin", "clusterManager", "readWriteAnyDatabase", "ns_splitVector", "ns_find"):
+            with MongoClient(member_address, username=user, password=password, authSource="admin", directConnection=True,
+                             authMechanism="SCRAM-SHA-256", serverSelectionTimeoutMS=20000) as shard:
+                for query in vectors:
+                    reply = shard.shop.command(query, check=False)
+                    checks.append((user, "member", next(iter(query)), reply.get("code")))
         for query in [{"features": 1}, {"features": 1, "oidReset": False}, {"features": 1, "oidReset": True},
                       {"connPoolSync": 1}, {"listSearchIndexes": "secure"}]:
             try:
@@ -103,7 +117,7 @@ def run(anonymous, address):
             admin.command({"createRole": name, "roles": [], "privileges": privileges})
             check_role(name)
 
-        for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk",
+        for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk", "splitVector", "find",
                        "clearJumboFlag", "refineCollectionShardKey", "getShardVersion", "unshardCollection", "reshardCollection"):
             custom("ns_" + action, (ns, action))
         custom("registerShard", ("cluster", "addShard"))

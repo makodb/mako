@@ -327,6 +327,7 @@ from compaction_cases import compaction_cases
 from backup_commands_cases import backup_commands_cases
 from server_admin_cases import server_admin_cases
 from server_status_cases import server_status_cases
+from split_vector_cases import split_vector_cases
 from cluster_parameters_cases import cluster_parameters_cases
 from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
@@ -1790,6 +1791,7 @@ def main():
                     backup_commands_checks = backup_commands_cases(addresses, client)
                     server_admin_checks = server_admin_cases(addresses, client)
                     server_status_checks = server_status_cases(addresses, client)
+                    split_vector_checks = split_vector_cases(addresses, client)
                     cluster_parameters_checks = cluster_parameters_cases(addresses, client)
                     feature_commands_checks = feature_commands_cases(addresses, client)
                     capped_collections_checks = capped_collections_cases(addresses, client)
@@ -2034,6 +2036,7 @@ def main():
                               "python_backup_commands_cases": backup_commands_checks,
                               "python_server_admin_cases": server_admin_checks,
                               "python_server_status_cases": server_status_checks,
+                              "python_split_vector_cases": split_vector_checks,
                               "python_cluster_parameters_cases": cluster_parameters_checks,
                               "python_feature_commands_cases": feature_commands_checks,
                               "python_capped_collections_cases": capped_collections_checks,

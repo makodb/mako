@@ -13,6 +13,7 @@ from bson import Binary, ObjectId, Timestamp
 from pymongo import MongoClient
 
 import router_chunks
+import router_vectors
 import router_zones
 import router_moves
 import router_security
@@ -245,6 +246,7 @@ def run(paths, root, binary, log, script, digests):
                 checks += router_collections.run(conn, f"{SET}/{member}", address)
                 admin.command("balancerStop")
                 checks += router_chunks.run(conn, direct, address)
+                checks += router_vectors.run(conn, direct)
                 checks += router_zones.run(conn, address)
                 checks += router_moves.run(conn, address, f"{SET}/{member}")
                 checks += router_replacement.run(conn, direct, address)
@@ -309,7 +311,7 @@ def main():
             with (results / (name + "-auth.log")).open("w") as log:
                 with deployment(paths, root / (name + "-auth"), binary, log, endpoints,
                                 True, digests, secure=True) as (_, conn):
-                    auth = router_security.run(conn, endpoints[1])
+                    auth = router_security.run(conn, endpoints[1], endpoints[0])
                     auth_counts.add(len(auth))
                     outcomes[-1].extend(auth)
         expected, actual = outcomes

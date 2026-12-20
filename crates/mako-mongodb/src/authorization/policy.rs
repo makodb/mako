@@ -135,6 +135,18 @@ impl Access {
             | "listSearchIndexes" => has(name),
             "features" => !on(c, "oidReset") || self.cluster("oidReset"),
             "connPoolSync" => self.cluster("connPoolSync"),
+            "autoSplitVector" => self.cluster("splitVector"),
+            "splitVector" | "checkShardingIndex" => coll.split_once('.').is_some_and(|(db, c)| {
+                self.requirement(
+                    db,
+                    c,
+                    if name == "checkShardingIndex" {
+                        "find"
+                    } else {
+                        name
+                    },
+                )
+            }),
             "renameCollection" => self.rename(c),
             "cloneCollectionAsCapped" => c.get_str("toCollection").is_ok_and(|dest| {
                 has("find")
