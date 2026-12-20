@@ -2573,6 +2573,9 @@ impl Context {
             } else {
                 crate::read_metadata::collection_concern(command, "aggregate", raw)?;
             }
+            if writes_output {
+                out::check_read_concern(command)?;
+            }
             crate::write_concern::parse(command)?;
         }
         let _collation = self

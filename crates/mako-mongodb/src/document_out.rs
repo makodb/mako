@@ -10,6 +10,21 @@ use crate::{
 };
 use bson::{Bson, Document};
 
+// output.linearizable applies to both terminal stages, before any writes.
+pub(super) fn check_read_concern(command: &Document) -> Result<()> {
+    if command
+        .get_document("readConcern")
+        .is_ok_and(|concern| concern.get_str("level") == Ok("linearizable"))
+    {
+        return Err(Error::new(
+            72,
+            "InvalidOptions",
+            "Cannot use linearizable read concern with $out or $merge",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(super) struct Target {
     database: String,
@@ -520,6 +535,17 @@ impl Context {
 mod tests {
     use crate::storage::Store;
     use bson::doc;
+
+    #[test]
+    fn output_read_concern_rejects_linearizable() {
+        super::check_read_concern(&doc! {}).unwrap();
+        for level in ["local", "available", "majority"] {
+            super::check_read_concern(&doc! {"readConcern": {"level": level}}).unwrap();
+        }
+        assert!(
+            super::check_read_concern(&doc! {"readConcern": {"level": "linearizable"}}).is_err()
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
