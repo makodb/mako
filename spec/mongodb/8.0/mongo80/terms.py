@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from .log_records import valid_record
+
 
 class Unsupported(ValueError):
     """A request outside the domain of a rule has no predicted result."""
@@ -218,6 +220,11 @@ class ByteCount:
 
 
 @dataclass(frozen=True)
+class LogEntries:
+    total: Ref
+
+
+@dataclass(frozen=True)
 class Labels:
     """An open set of string labels with mandatory and forbidden members."""
     required: tuple[str, ...]
@@ -339,6 +346,12 @@ def _match(pattern, value, env, path):
         if (Kind.NONNEGATIVE.accepts(patch) and type(value) is str and value.startswith(prefix)
                 and (len(value) == len(prefix) or not value[len(prefix)].isdigit())):
             return
+    elif type(pattern) is LogEntries:
+        total = resolve(pattern.total, env)
+        if (Kind.NONNEGATIVE.accepts(total) and type(value) is list
+                and len(value) == min(total, 1024) and all(valid_record(item) for item in value)):
+            return
+        raise Violation(f"{path} expected a bounded buffer of structured log records")
     elif type(pattern) is ByteCount:
         _match(ok(), value, env, path)
         if type(pattern.field) is Bind:

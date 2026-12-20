@@ -326,6 +326,12 @@ histories with 43 steps and durable Mako passed six with 47. Six focused
 Rust tests, formatting and Clippy passed. The tested scan policy covers
 ordinary find planning. The log level has a bounded, engine-local value.
 
+Spec `4b7a66ad846cb82e` checks log discovery, structured recent events,
+the retired selector and nested verbosity updates. All 150 offline
+checks passed. Independent 8.0.38 validation passed nine histories with
+69 steps. Both Mako profiles initially failed `log.components` at the
+first read. There are 359 mandatory rules and 48 partial commands.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import database_hash, diagnostics, range_size, settings, statistics, usage
+from mongo80 import database_hash, diagnostics, logging, range_size, settings, statistics, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -229,6 +229,8 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if node.module == "json" and [alias.name for alias in node.names] == ["loads"]:
+                    continue
                 modules = {node.module}
             else:
                 modules = set()
@@ -263,7 +265,7 @@ def _suites():
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
-    runtime = list(settings.histories())
+    runtime = [*settings.histories(), *logging.histories()]
     resets = list(settings.recovery())
     plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     storage = [*storage_histories(), *resets]

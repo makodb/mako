@@ -679,8 +679,22 @@ forms. The string name is a dynamic request field. Its marker is ignored.
 An acknowledged [setParameter](https://www.mongodb.com/docs/v8.0/reference/command/setParameter/)
 changes later reads. A strict API request or a lifetime below one
 second fails and leaves state intact. Restart without an override to
-return to the default. Only the value and mutability of logLevel are
-checked here. Log contents require a separate profile.
+return to the default.
+
+The [logging model](mongo80/logging.py) reads the [recent event
+buffers](https://www.mongodb.com/docs/v8.0/reference/command/getLog/).
+Require at most 1,024 records, a cumulative count per buffer and
+valid structured fields on complete messages. Allow a long record to
+be truncated. Log text and attributes carry no compatibility credit
+and stay out of failure reports. The obsolete rs selector must fail.
+
+For [verbosity settings](https://www.mongodb.com/docs/v8.0/reference/log-messages/#verbosity-levels)
+use a global value from zero through five. A component's stored
+value of minus one selects its parent. The top-level verbosity and
+logLevel refer to the same default. A partial update leaves other
+overrides intact. Check the command, query, storage and journal settings
+in a single process. Exact log volume, particular diagnostic messages
+and service-specific fields remain unspecified.
 
 With [notablescan](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.notablescan)
 enabled, require an error for a simple equality predicate on a field
