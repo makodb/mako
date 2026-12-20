@@ -1,4 +1,4 @@
-//! Admission before initialization and replies for single-member deployments.
+//! Admission before initialization and replies for replica set members.
 //! Authentication and authorization have already run on the original command.
 use super::*;
 use crate::replica::Node;
@@ -195,16 +195,7 @@ impl Context {
             crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(
                 concern,
             ))?;
-            if let Ok(after) = concern.get_timestamp("afterClusterTime") {
-                node.check_time("afterClusterTime", after)?;
-            }
-            if let Some(after) = concern
-                .get_document("afterOpTime")
-                .ok()
-                .and_then(|doc| doc.get_timestamp("ts").ok())
-            {
-                node.check_time("afterOpTime", after)?;
-            }
+            node.admit_read(store, command, concern)?;
             if name != "count" && concern.get_str("level") == Ok("snapshot") {
                 Some(store.read_point(
                     &mut self.worker,

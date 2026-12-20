@@ -215,6 +215,66 @@ def boundary(group, connection):
     return [len(row["payload"]), error]
 
 
+def read_concern(group):
+    from concurrent.futures import ThreadPoolExecutor
+    from bson import Timestamp
+
+    leader = group.primary()
+    primary = group.hosts[leader]
+    secondary = group.hosts[(leader + 1) % len(group.hosts)]
+
+    def write(key):
+        reply = send(primary, {"insert": "consistent", "documents": [{"_id": key}],
+                              "writeConcern": {"w": 3, "wtimeout": 8000}, "$db": "group"})
+        assert reply["n"] == 1 and "writeConcernError" not in reply, reply
+        return reply
+
+    def ask(host, concern, code=None, timeout=4000, **metadata):
+        request = {"find": "consistent", "sort": {"_id": 1}, "$db": "group", "maxTimeMS": timeout,
+                   "$readPreference": {"mode": "secondaryPreferred"}, "readConcern": concern, **metadata}
+        reply = send(host, request)
+        if code:
+            assert reply.get("code") == code, reply
+            return code, reply["codeName"]
+        assert reply["ok"], reply
+        return [row["_id"] for row in reply["cursor"]["firstBatch"]]
+
+    first = write(1)
+    stamp = first["operationTime"]
+    term = first["opTime"]["t"]
+    future = Timestamp(stamp.time + 60, 1)
+    results = []
+    for host in [primary, secondary]:
+        results.append(ask(host, {"level": "linearizable"}, None if host == primary else 10107))
+        results.append(ask(host, {"level": "linearizable", "afterOpTime": first["opTime"]}, 9))
+        results.append(ask(host, {"level": "majority", "afterClusterTime": stamp}))
+        results.append(ask(host, {"afterOpTime": {"ts": stamp, "t": term}}))
+        results.append(ask(host, {"afterOpTime": {"ts": future, "t": term - 1}}))
+        for op in [{"ts": future}, {"ts": future, "t": term}, {"ts": stamp, "t": term + 100}]:
+            results.append(ask(host, {"afterOpTime": op}, 50, timeout=150))
+        results.append(ask(host, {"level": "majority", "afterClusterTime": future}, 72))
+        results.append(ask(host, {"level": "snapshot", "atClusterTime": future}, 72))
+
+    # Leave a read waiting on an applied position, then advance it by writing.
+    before = write(2)["operationTime"]
+    target = Timestamp(before.time, before.inc + 1)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(ask, secondary, {"level": "majority", "afterOpTime": {"ts": target}})
+        time.sleep(.08)
+        write(3)
+        rows = pending.result()
+        assert rows in [[1, 2], [1, 2, 3]], rows
+        results.append(rows[:2])
+    with group.connect() as conn, conn.start_session(causal_consistency=True) as session:
+        table = conn.group.consistent
+        table.insert_one({"_id": 4}, session=session)
+        for _ in range(3):
+            row = table.with_options(read_preference=Secondary()).find_one({"_id": 4}, session=session)
+            assert row == {"_id": 4}, row
+            results.append(row)
+    return results
+
+
 def manual_elections(group):
     leader = group.primary()
     held, eligible = [i for i in group.children if i != leader]
@@ -349,6 +409,7 @@ def run(group, script):
         checks.append(node(group, script, current, "restart"))
         checks.append(concern(group, current, 3))
         checks.append(list(conn.group.rows.find()))
+    checks += read_concern(group)
     checks += manual_elections(group)
     checks += tags(group)
     checks += minority(group)

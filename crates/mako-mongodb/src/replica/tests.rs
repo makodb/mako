@@ -376,6 +376,65 @@ fn member_deltas_replay_to_the_same_bson() {
 }
 
 #[test]
+fn causal_wait_precedes_the_transaction_snapshot_and_honors_deadlines() {
+    let store = Store::in_memory().unwrap();
+    let engine = primary(store.clone());
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    let first = ctx.execute(&doc! {"insert":"c","documents":[{"_id":1}],"$db":"data"}, 1);
+    let at = first.get_timestamp("operationTime").unwrap();
+    let term = first.get_document("opTime").unwrap().get_i64("t").unwrap();
+    let target = Timestamp {
+        time: at.time,
+        increment: at.increment + 1,
+    };
+    let mut read = doc! {"find":"c","filter":{"_id":2},"$db":"data","maxTimeMS":20,
+    "readConcern":{"afterOpTime":{"ts":target,"t":term}}};
+    assert_eq!(ctx.execute(&read, 1).get_i32("code"), Ok(50));
+    read.insert("readConcern", doc! {"afterOpTime":{"ts":target,"t":term-1}});
+    assert_eq!(ctx.execute(&read, 1).get_f64("ok"), Ok(1.0));
+    read.insert("readConcern", doc! {"afterOpTime":{"ts":at,"t":term+1}});
+    assert_eq!(ctx.execute(&read, 1).get_i32("code"), Ok(50));
+    assert_eq!(store.replica.get().unwrap().last(), at);
+    read.insert("maxTimeMS", 3000);
+    read.insert("startTransaction", true);
+    read.insert("autocommit", false);
+    read.insert(
+        "readConcern",
+        doc! {"level":"snapshot","afterClusterTime":target},
+    );
+    read.insert("$clusterTime", doc! {"clusterTime":target});
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut ctx = Context::new(engine).unwrap();
+        let id = crate::session::Id::new().to_client();
+        tx.send(()).unwrap();
+        let result = request(&mut ctx, &id, 1, read);
+        assert_eq!(result.get_f64("ok"), Ok(1.0), "{result:?}");
+        assert_eq!(
+            result
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap(),
+            &[Bson::Document(doc! {"_id":2})]
+        );
+        let abort = request(
+            &mut ctx,
+            &id,
+            1,
+            doc! {"abortTransaction":1,"autocommit":false,"$db":"admin"},
+        );
+        assert_eq!(abort.get_f64("ok"), Ok(1.0));
+    });
+    rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!reader.is_finished());
+    let next = ctx.execute(&doc! {"insert":"c","documents":[{"_id":2}],"$db":"data"}, 1);
+    assert_eq!(next.get_i32("n"), Ok(1));
+    reader.join().unwrap();
+}
+
+#[test]
 fn snapshot_window_releases_history_without_revoking_a_cursor() {
     let engine = primary(Store::in_memory().unwrap());
     let mut ctx = Context::new(engine.clone()).unwrap();

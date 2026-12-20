@@ -205,15 +205,10 @@ fn connection(
                 .and_then(bson::FieldName::as_str)
                 .unwrap_or("");
             let handshake = matches!(name, "hello" | "isMaster" | "ismaster");
-            let monitor = exhaust
-                || (handshake && request.command.contains_key("maxAwaitTimeMS"))
-                || request.command.contains_key("writeConcern");
+            // Defaults can make even an ordinary statement wait for peers.
+            // Share the descriptor here. Only blocking paths poll it.
             let _operation = operations
-                .begin_wire(
-                    &request.command,
-                    monitor.then(|| Arc::clone(&control)),
-                    following,
-                )
+                .begin_wire(&request.command, Some(Arc::clone(&control)), following)
                 .map_err(io::Error::other)?;
             let mut response = match (&request.command_error, &mut context) {
                 (Some(error), _) => error.response(),

@@ -4504,6 +4504,23 @@ tests and the in-memory run replayed 239,466 checks in 185 traces in
 6 minutes 34 seconds. Delayed replicas and concurrent changes to tag
 membership remain open.
 
+## Causal and linearizable replica reads
+
+A causal read waits for the required locally applied position. An
+explicit operation term takes precedence over the timestamp, except
+for the unspecified term of -1. Transaction admission waits before
+checking out the session and selecting its initial view. Waiters
+observe maxTimeMS, cancellation, shutdown and client disconnects.
+Linearizable reads require a primary and a new Raft quorum round
+after the request starts.
+
+The 101 group comparisons include deadlines, old and future terms,
+PyMongo causal reads and the secondary rejection of linearizable
+reads. The in-memory test exercises a blocked transaction alongside
+a concurrent writer. Build `2ab8ba16` also passed 1,007 single-member
+comparisons, 20 replica tests and strict Clippy. Exact timeout
+diagnostics and read concern validation for other commands remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

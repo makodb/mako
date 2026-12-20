@@ -135,6 +135,14 @@ impl Group {
         self.host.status()
     }
 
+    pub(crate) fn read_barrier(
+        &self,
+        term: u64,
+        timeout: Duration,
+    ) -> Result<(), raft_host::HostError> {
+        self.host.read_barrier(term, timeout).map(|_| ())
+    }
+
     pub(crate) fn peers(&self, timeout: Duration) -> Result<Vec<raft_host::PeerStatus>> {
         self.host
             .peer_status(timeout)

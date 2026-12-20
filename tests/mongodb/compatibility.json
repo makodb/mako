@@ -154,7 +154,8 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
         "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open."
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -1016,7 +1017,8 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/read.rs"
       ]
     },
     "analyzeShardKey": {
@@ -1779,7 +1781,8 @@
         "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "A new leader remembers committed decisions. Repeated commits and abandonment of an uncommitted participant have three-voter coverage. Indeterminate outcomes, large transactions and distributed coordinators need more testing."
+        "A new leader remembers committed decisions. Repeated commits and abandonment of an uncommitted participant have three-voter coverage. Indeterminate outcomes, large transactions and distributed coordinators need more testing.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -1819,7 +1822,8 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/read.rs"
       ]
     },
     "compact": {
@@ -2021,7 +2025,8 @@
         "Time-series reads cover logical cursors, default and secondary index hints and locale overrides. More bucket filters and index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
         "Time-series candidate filters compare scalar extrema, time windows and metadata before unpacking. More nested predicates, planner choices, mixed-schema buckets and index bounds need verification.",
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
-        "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open."
+        "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -2301,7 +2306,10 @@
         "crates/mako-mongodb/src/aggregate_group.rs",
         "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_counts.hex",
-        "tests/mongodb/timeseries_counts_cases.py"
+        "tests/mongodb/timeseries_counts_cases.py",
+        "crates/mako-mongodb/src/replica/read.rs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/tests.rs"
       ]
     },
     "create": {
@@ -3239,7 +3247,8 @@
         "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths.",
         "Time-series reads cover logical cursors, default index hints and locale overrides. Bucket filter planning, arbitrary index patterns, malformed compressed data, output field order and extended date ranges need broader comparison.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -3480,7 +3489,9 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/replica/read.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "drop": {
@@ -4257,7 +4268,6 @@
         "remaining collation and sort planner/error cases",
         "exact sort memory accounting, full secondary indexed-sort planning and dotted/computed projection planning",
         "remaining find options and validation",
-        "read concern",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
         "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
         "secondary cold trials cover eligible nonblocking FETCH/IXSCAN families; key filters, intersections, general blocking-sort and merge candidates, ambiguous numeric endpoint provenance, broader canonicalization and automatic/covered plans remain incomplete; general compound OR and legacy indexes with unknown multikey history remain incomplete",
@@ -4300,7 +4310,8 @@
         "Time-series reads apply metadata and conservative bucket filters, with whole-bucket checks and residual event matching. Verify additional collation, mixed-schema, boundary, plan cache and concurrent cursor cases.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
-        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work."
+        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5014,7 +5025,8 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/read.rs"
       ]
     },
     "findAndModify": {
@@ -8545,7 +8557,8 @@
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
         "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open.",
-        "Chained OP_MSG replies cover ordinary and tailable cursors, compressed and checksummed frames, disconnects and explicit kills. More slow-reader, concurrent session, TLS and change-stream workloads need comparison."
+        "Chained OP_MSG replies cover ordinary and tailable cursors, compressed and checksummed frames, disconnects and explicit kills. More slow-reader, concurrent session, TLS and change-stream workloads need comparison.",
+        "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8740,7 +8753,8 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/replica/read.rs"
       ]
     }
   },

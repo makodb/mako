@@ -25,6 +25,7 @@ pub(crate) mod metrics;
 pub(crate) mod oplog;
 pub(crate) mod participant;
 pub(crate) mod peers;
+mod read;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +84,7 @@ pub(crate) struct Node {
     topology: Mutex<Topology>,
     changed: Condvar,
     applied: AtomicU64,
+    readers: read::Readers,
     log_term: std::sync::atomic::AtomicI64,
     pub(crate) oplog: oplog::State,
     pub(crate) participants: participant::Registry,
@@ -196,6 +198,7 @@ impl Node {
             topology: Mutex::default(),
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
+            readers: read::Readers::default(),
             log_term: std::sync::atomic::AtomicI64::new(0),
             oplog: oplog::State::new(store, oplog),
             participants: participant::Registry::default(),
@@ -271,10 +274,10 @@ impl Node {
         ))
     }
     pub(crate) fn committed(&self, at: Timestamp) {
-        self.applied.fetch_max(
-            (u64::from(at.time) << 32) | u64::from(at.increment),
-            Ordering::AcqRel,
-        );
+        let packed = (u64::from(at.time) << 32) | u64::from(at.increment);
+        if self.applied.fetch_max(packed, Ordering::AcqRel) < packed {
+            self.readers.wake();
+        }
     }
     pub(crate) fn check_time(&self, field: &str, requested: Timestamp) -> Result<()> {
         let current = self.last();

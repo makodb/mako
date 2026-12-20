@@ -177,7 +177,7 @@ pub(crate) fn database_name(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn cluster_time(fields: &Fields<'_>, path: &str) -> Result<()> {
+pub(crate) fn cluster_time(fields: &Fields<'_>, path: &str) -> Result<()> {
     let mut seen = HashSet::new();
     let mut timestamp = false;
     for field in &fields.0 {

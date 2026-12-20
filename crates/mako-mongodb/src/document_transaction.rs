@@ -247,6 +247,14 @@ impl Context {
                 return Ok(parsed);
             }
         }
+        // Wait before checking out the participant and choosing its initial
+        // storage view. A causal dependency may need another writer to run.
+        if start {
+            if let Ok(concern) = command.get_document("readConcern") {
+                node.admit_read(store, command, concern)?;
+                node.check_writable_term()?;
+            }
+        }
         let entry = node.participants.get(attempt.id)?;
         let mut owner = Participant::checkout(&entry)?;
         let Some(mut active) =
@@ -289,9 +297,6 @@ impl Context {
                 let point = store.read_point(&mut self.worker, Some(at))?;
                 active.pending = store.batch_at(point);
                 active.pending.number = Some(attempt.number);
-            }
-            if let Ok(after) = concern.get_timestamp("afterClusterTime") {
-                node.check_time("afterClusterTime", after)?;
             }
         }
         if matches!(name, "create" | "createIndexes") {
