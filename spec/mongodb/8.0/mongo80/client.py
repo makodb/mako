@@ -1,9 +1,9 @@
 """libmongoc 2.6.1 obligations for calls on fresh standalone collections."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .histories import seed
-from .terms import Bind, Contains, Kind, Long, Number, Ref
+from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, require
 from . import query, writes
 
 
@@ -70,14 +70,21 @@ class Client:
                   reply=Contains(reply, ("insertedId",) if errors else ()),
                   success=not errors, **options)
 
-    def update(self, selector, update, *, many=False, upsert=False):
+    def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False):
         op = {"q": selector, "u": update}
         args = {"filter": selector, "update": update}
+        rules = ["client.update"]
         if many:
             op["multi"] = True
         if upsert:
             op["upsert"] = True
             args["opts"] = {"upsert": True}
+        if sort is not None:
+            op["sort"] = sort
+            args.setdefault("opts", {})["sort"] = sort
+            rules.append("client.sort")
+        if replace:
+            rules.append("client.replace")
         cmd = {"update": self.collection, "updates": [op]}
         result = writes.update(self.data, cmd, set()).fields
         inserted = result.get("upserted", [])
@@ -86,7 +93,8 @@ class Client:
         if inserted:
             reply["upsertedId"] = inserted[0].fields["_id"]
         cmd["updates"] = [Contains(op)]
-        self.call("update_many" if many else "update_one", args, ("client.update",), [cmd],
+        api = "replace_one" if replace else "update_many" if many else "update_one"
+        self.call(api, args, tuple(rules), [cmd],
                   reply=Contains(reply, () if inserted else ("upsertedId",)))
 
     def delete(self, selector, many=False):
@@ -98,7 +106,14 @@ class Client:
                   ("client.delete",), [cmd], reply=Contains({"deletedCount": result["n"].value}))
 
     def find(self, selector, **opts):
-        rows = query.select(list(self.data.values()), {"filter": selector, **opts}, set())
+        if "sort" not in opts and "batchSize" in opts:
+            require(set(opts) == {"batchSize"}, "unordered full reads only")
+            match = query.predicate(selector, set())
+            rows = [row for row in self.data.values() if match(row)]
+            result = Bag(rows)
+        else:
+            rows = query.select(list(self.data.values()), {"filter": selector, **opts}, set())
+            result = rows
         cmds = [{"find": self.collection, "filter": selector, **opts}]
         rules = ("client.find",)
         if size := opts.get("batchSize"):
@@ -107,7 +122,7 @@ class Client:
                 cmds.append({"getMore": Kind.LIVE_CURSOR, "collection": self.collection,
                              "batchSize": Long(size)})
             rules += ("client.more",)
-        self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, rows=rows)
+        self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, rows=result)
 
     def count(self, selector, **opts):
         match = query.predicate(selector, set())
@@ -125,7 +140,78 @@ class Client:
                   count=Long(len(rows)))
 
 
+def example_call(c, name, args):
+    """Translate the reviewed single-operation subset of the CRUD specification."""
+    selector = args.get("filter", {})
+    if name in ("insertOne", "insertMany"):
+        many = name == "insertMany"
+        c.insert(args["documents"] if many else [args["document"]], many=many)
+    elif name in ("updateOne", "updateMany", "replaceOne"):
+        replacement = name == "replaceOne"
+        c.update(selector, args["replacement" if replacement else "update"],
+                 many=name == "updateMany", replace=replacement, sort=args.get("sort"))
+    elif name in ("deleteOne", "deleteMany"):
+        c.delete(selector, many=name == "deleteMany")
+    elif name == "countDocuments":
+        c.count(selector)
+    elif name == "find":
+        opts = {"batchSize": args["batchSize"]} if "batchSize" in args else {}
+        c.find(selector, **opts)
+    else:
+        raise ValueError(f"unmodeled example method {name}")
+    if "comment" in args:
+        step = c.calls.pop()
+        request = dict(step.request)
+        request["opts"] = {**request.get("opts", {}), "comment": args["comment"]}
+        expected = dict(step.expect.fields)
+        events = []
+        for started in expected["events"]:
+            payload = {**started["command"].fields, "comment": args["comment"]}
+            events.append({**started, "command": Contains(payload)})
+        expected["events"] = events
+        rules = (*step.rules, "client.comment")
+        if len(events) > 1:
+            rules += ("client.more_comment",)
+        c.calls.append(replace(step, rules=rules, request=request,
+                               expect=Contains(expected, step.expect.absent)))
+    return c.calls[-1]
+
+
+def example_histories():
+    c = Client("paged_comment")
+    c.insert(seed(), many=True)
+    example_call(c, "find", {"filter": {}, "batchSize": 2, "comment": {"operation": 7}})
+    yield c.finish()
+
+    for name in ("updateOne", "replaceOne"):
+        c = Client("sorted_" + name)
+        c.insert(seed(), many=True)
+        change = {"update": {"$inc": {"v": 2}}} if name == "updateOne" else {"replacement": {"v": 2}}
+        example_call(c, name, {"filter": {"_id": {"$gt": 2}}, "sort": {"_id": -1}, **change})
+        c.find({}, sort={"_id": 1})
+        yield c.finish()
+
+    for i, comment in enumerate(("ticket", {"sequence": 1, "batch": True})):
+        c = Client(f"comments_{i}")
+        one = {"filter": {"_id": 7}}
+        for name, args in (
+            ("insertOne", {"document": {"_id": 7, "v": 0}}),
+            ("insertMany", {"documents": [{"_id": 8}, {"_id": 9}]}),
+            ("updateOne", {**one, "update": {"$inc": {"v": 1}}}),
+            ("updateMany", {"filter": {}, "update": {"$set": {"flag": 2}}}),
+            ("replaceOne", {**one, "replacement": {"v": 3}}),
+            ("find", one),
+            ("countDocuments", {"filter": {}}),
+            ("deleteOne", one),
+            ("deleteMany", {"filter": {"flag": 2}}),
+        ):
+            example_call(c, name, {**args, "comment": comment})
+        c.find({})
+        yield c.finish()
+
+
 def histories():
+    yield from example_histories()
     c = Client("identity")
     doc = {"tag": "generated"}
     sent = {"_id": Bind("created", Kind.OBJECT_ID), **doc}

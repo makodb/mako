@@ -36,6 +36,11 @@ Two persistent histories check recovery after journaled writes and explicit
 flush. The selector slice adds 36 queries across arrays, nested documents,
 null and absent fields, numeric types and logical predicates. Offline
 counterexamples distinguish whole-document order and same-element predicates.
+Write histories cover sorted selection, before and after images, replacements,
+scalar and array modifiers and positional updates. The C driver model also
+checks sorted replacements and comment propagation. The source extractor
+audits 22 applicable examples from 12 CRUD files, separately identifying
+12 examples for other versions.
 
 Open work includes deeper query and update operators, collection and index
 lifecycle, bulk and aggregation cases. Preserve rejected or unspecified domains.

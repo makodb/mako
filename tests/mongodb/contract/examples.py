@@ -1,0 +1,101 @@
+"""Audit a closed subset of libmongoc's published unified CRUD tests offline.
+
+The extractor consumes the pinned source archive only. Keep suite positions
+and facts about the checks in the inventory. No payloads become fixtures.
+"""
+
+import json
+
+from mongo80.client import Client, example_call
+from mongo80.terms import Bag, Contains, Kind, Long, Number, check
+
+COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
+           "updateMany", "replaceOne", "find", "countDocuments")
+SUITES = ("find", "updateOne-sort", "replaceOne-sort", *(name + "-comment" for name in COMMENT))
+
+
+def version(text):
+    parts = [int(v) for v in text.split(".")]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def applicable(test):
+    [gate] = test.get("runOnRequirements", [{}])
+    if set(gate) - {"minServerVersion", "maxServerVersion"}:
+        raise ValueError("unmodeled driver version guard")
+    return (version(gate.get("minServerVersion", "0")) <= (8, 0, 0)
+            <= version(gate.get("maxServerVersion", "999")))
+
+
+def implies(published, modeled, path):
+    """Only check explicitly constrained subfields of these published examples."""
+    if type(modeled) is Contains:
+        modeled = modeled.fields
+    if type(modeled) is Number:
+        modeled = modeled.value
+    if type(modeled) is Bag:
+        check(modeled, published, {}, path)
+        return
+    if modeled is Kind.LIVE_CURSOR and published == {"$$type": ["int", "long"]}:
+        return
+    if type(published) is dict and type(modeled) is dict:
+        for key, value in published.items():
+            if type(value) is dict and "$$unsetOrMatches" in value:
+                if key not in modeled:
+                    continue
+                value = value["$$unsetOrMatches"]
+            if key not in modeled:
+                raise ValueError(f"{path}.{key} absent from modeled obligations")
+            implies(value, modeled[key], path + "." + key)
+        return
+    if type(published) is list and type(modeled) is list and len(published) == len(modeled):
+        for i, (left, right) in enumerate(zip(published, modeled)):
+            implies(left, right, f"{path}[{i}]")
+        return
+    if type(modeled) is Long:
+        modeled = int(modeled)
+    if type(published) is not type(modeled) or published != modeled:
+        raise ValueError(f"{path} disagrees with published driver assertion")
+
+
+def audit(data, test, name):
+    [initial] = data["initialData"]
+    [operation] = test["operations"]
+    if "expectError" in operation:
+        raise ValueError("unsupported error example")
+    client = Client("audit")
+    client.collection = initial["collectionName"]
+    client.insert(initial["documents"], many=True)
+    call = example_call(client, operation["name"], operation["arguments"])
+    expected = call.expect.fields
+    [group] = test["expectEvents"]
+    started = [ev["commandStartedEvent"]["command"] for ev in group["events"]
+               if "commandStartedEvent" in ev]
+    implies(started, [e["command"] for e in expected["events"]], name + ".command")
+    checks = ["startedFields"]
+    if "expectResult" in operation:
+        value = expected.get("reply", expected.get("rows", expected.get("count")))
+        implies(operation["expectResult"], value, name + ".result")
+        checks.append("resultFields")
+    if "outcome" in test:
+        [outcome] = test["outcome"]
+        rows = [client.data[k] for k in sorted(client.data)]
+        if outcome["documents"] != rows:
+            raise ValueError(f"{name} final document state disagrees with driver definition")
+        checks.append("finalDocuments")
+    return checks
+
+
+def extract(root):
+    folder = root / "src/libmongoc/tests/json/crud/unified"
+    for suite in SUITES:
+        data = json.loads((folder / (suite + ".json")).read_text())
+        if data.get("runOnRequirements"):
+            raise ValueError(f"unexpected global guard in {suite}")
+        for index, test in enumerate(data["tests"]):
+            record = {"suite": suite, "testIndex": index}
+            if not applicable(test):
+                yield {**record, "status": "other-version"}
+            else:
+                checks = audit(data, test, f"{suite}[{index}]")
+                yield {**record, "status": "checked", "assertions": checks}

@@ -170,6 +170,7 @@ def mutations():
     changes = [
         {"q": {"group": 1}, "sort": {"v": -1, "_id": 1}, "u": {"$set": {"tag": "first"}}},
         {"q": {"_id": 2}, "u": {"_id": 2, "other": 7}},
+        {"q": {"_id": 2}, "u": {"other": 7, "reset": True}},
         {"q": {"_id": 2}, "u": {"$min": {"other": 9, "added": 2},
                                   "$max": {"big": 11}, "$mul": {"missing": 4}}},
         {"q": {"_id": 2}, "u": {"$max": {"other": 9}, "$mul": {"added": 7},

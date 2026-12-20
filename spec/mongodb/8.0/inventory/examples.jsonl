@@ -1,0 +1,34 @@
+{"suite": "find", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateOne-sort", "testIndex": 1, "status": "other-version"}
+{"suite": "replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-sort", "testIndex": 1, "status": "other-version"}
+{"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "insertMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "insertMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "insertMany-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "deleteOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "deleteMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "updateOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateOne-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "updateMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateMany-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "replaceOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "replaceOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "replaceOne-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "find-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "find-comment", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-comment", "testIndex": 4, "status": "other-version"}
+{"suite": "countDocuments-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "countDocuments-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "countDocuments-comment", "testIndex": 2, "status": "other-version"}

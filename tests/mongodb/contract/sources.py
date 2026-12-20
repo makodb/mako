@@ -208,6 +208,7 @@ def inventory(offline, write):
     with tempfile.TemporaryDirectory() as tmp:
         root = driver_source(tmp, offline)
         from contract import rulebook
+        import examples
         rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
@@ -216,7 +217,8 @@ def inventory(offline, write):
             raise ValueError("wire version sources disagree")
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "commands": command_rows(docs), "operators": operator_rows(docs),
-                   "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root)}
+                   "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
+                   "examples": examples.extract(root)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():
@@ -272,4 +274,5 @@ def summary():
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),
+        "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
     }

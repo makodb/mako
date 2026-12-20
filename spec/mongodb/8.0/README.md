@@ -52,10 +52,20 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
+| `examples` | Version gate and assertions audited against the client model in selected CRUD suites | Checks only the listed assertions for one operation on one collection |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior
 before a rule can use them.
+
+The [driver source audit](../../../tests/mongodb/contract/examples.py)
+translates selected public CRUD test inputs through the client model
+without opening a socket. It checks constrained command fields, result
+fields and final document state where specified. For example, the
+[sorted update test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/updateOne-sort.json#L54-L148)
+has a server version precondition. Earlier-server tests retain an explicit
+disposition. A successful audit does not imply that all events or server
+profiles in an upstream suite were tested. Only metadata is generated.
 
 ## Reproduction
 

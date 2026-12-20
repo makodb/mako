@@ -132,12 +132,12 @@ def choose(data, selector, spec, multi, rules):
 
 def replace(doc, rules):
     validate(doc)
-    require(type(doc.get("_id")) is int, "explicit id required for replacement")
+    require("_id" not in doc or type(doc["_id"]) is int, "unsupported replacement id")
     rules.add("update.replace")
 
     def apply(row):
-        require(doc["_id"] == row["_id"], "replacement cannot change identity")
-        return deepcopy(doc)
+        require(doc.get("_id", row["_id"]) == row["_id"], "replacement cannot change identity")
+        return {"_id": row["_id"], **deepcopy(doc)}
 
     return apply
 
@@ -162,7 +162,7 @@ def update(data, request, rules):
         if "sort" in op:
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
-        if type(op["u"]) is dict and "_id" in op["u"]:
+        if type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"]):
             require(not upsert and not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:

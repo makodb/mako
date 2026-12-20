@@ -1,10 +1,29 @@
 import unittest
 
 import contract
+import examples
 from mongo80.terms import ObjectId, Violation, check
 
 
 class ClientTests(unittest.TestCase):
+    def test_server_gates_and_assertions(self):
+        self.assertTrue(examples.applicable({"runOnRequirements": [{"minServerVersion": "8.0"}]}))
+        self.assertFalse(examples.applicable({"runOnRequirements": [{"maxServerVersion": "7.99"}]}))
+        with self.assertRaises(ValueError):
+            examples.applicable({"runOnRequirements": [{"topologies": ["replicaset"]}]})
+        with self.assertRaises(ValueError):
+            examples.implies({"n": True}, {"n": 1}, "reply")
+        with self.assertRaises(ValueError):
+            examples.implies({"x": {"$$unsetOrMatches": False}}, {"x": True}, "event")
+        examples.implies({"x": {"$$unsetOrMatches": False}}, {}, "event")
+
+    def test_comments_follow_cursor(self):
+        step = self.steps("paged_comment")[1]
+        events = step.expect.fields["events"]
+        self.assertEqual([e["name"] for e in events], ["find", "getMore", "getMore"])
+        for event in events:
+            self.assertEqual(event["command"].fields["comment"], {"operation": 7})
+
     def test_id_witness(self):
         [step, follow] = self.steps("identity")
         oid = ObjectId(b"0123456789ab")
