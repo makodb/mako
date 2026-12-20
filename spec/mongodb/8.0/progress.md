@@ -273,6 +273,14 @@ Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
 
+### Diagnostics
+
+Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
+listCommands over OP_MSG and the C simple command call. All 137
+offline checks passed. Each target passed six diagnostic histories
+with 12 steps. There are 325 mandatory rules, 38 partial commands,
+35 partial C entry points and 95 witnessed options.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

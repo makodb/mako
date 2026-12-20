@@ -235,6 +235,20 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         invoke_bulk(client, *session, req, output);
         return;
     }
+    if (!strcmp(api, "mongoc_client_command_simple")) {
+        bson_t cmd, reply;
+        bson_error_t error = {0};
+        subdoc(req, "command", &cmd);
+        bool ok = mongoc_client_command_simple(client, text(req, "database"), &cmd, NULL, &reply, &error);
+        BSON_APPEND_BOOL(output, "success", ok);
+        BSON_APPEND_DOCUMENT(output, "reply", &reply);
+        if (!ok) {
+            BSON_APPEND_UTF8(output, "error", error.message);
+        }
+        bson_destroy(&reply);
+        bson_destroy(&cmd);
+        return;
+    }
     mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
     if (bson_has_field(req, "collectionReadConcern")) {
         mongoc_read_concern_t *rc = mongoc_read_concern_new();

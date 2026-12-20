@@ -54,6 +54,8 @@ class Ref:
 
 class Kind(Enum):
     NONEMPTY = "nonempty string"
+    STRING = "string"
+    BOOLEAN = "boolean"
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
@@ -71,6 +73,10 @@ class Kind(Enum):
     UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
+        if self is Kind.STRING:
+            return type(value) is str
+        if self is Kind.BOOLEAN:
+            return type(value) is bool
         if self is Kind.WALL_TIME:
             return type(value) is Millis and type(value.value) is int and -(2**63) <= value.value < 2**63
         if self is Kind.TOKEN:
@@ -163,6 +169,24 @@ class Contains:
 class OneOf:
     """Exactly one of the complete alternatives must match."""
     choices: tuple[Contains, ...]
+
+
+@dataclass(frozen=True)
+class Elements:
+    """Variable-length array. Elements cannot introduce handles."""
+    member: Any
+    minimum: int = 0
+
+
+@dataclass(frozen=True)
+class VersionString:
+    patch: Ref
+
+
+@dataclass(frozen=True)
+class CommandList:
+    """The manual specifies membership without fixing a result field name."""
+    required: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -261,6 +285,27 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path}.{key} missing")
             _match(expected, value[key], env, f"{path}.{key}")
         return
+    elif type(pattern) is Elements:
+        if type(value) is list and len(value) >= pattern.minimum:
+            for i, item in enumerate(value):
+                trial = dict(env)
+                _match(pattern.member, item, trial, f"{path}[{i}]")
+                if trial != env:
+                    raise Violation(f"{path} cannot bind values in a variable-length array")
+            return
+    elif type(pattern) is VersionString:
+        patch = resolve(pattern.patch, env)
+        prefix = f"8.0.{patch}"
+        if (Kind.NONNEGATIVE.accepts(patch) and type(value) is str and value.startswith(prefix)
+                and (len(value) == len(prefix) or not value[len(prefix)].isdigit())):
+            return
+    elif type(pattern) is CommandList:
+        _match(ok(), value, env, path)
+        for listing in value.values():
+            if type(listing) is dict or (type(listing) is list and all(type(n) is str for n in listing)):
+                if set(pattern.required).issubset(listing):
+                    return
+        raise Violation(f"{path} lacks a list advertising {pattern.required!r}")
     elif type(pattern) is Labels:
         if (type(value) is list and all(type(v) is str for v in value)
                 and set(pattern.required) <= set(value)
@@ -319,7 +364,7 @@ class SourceReview:
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains | OneOf | None
+    expect: Contains | OneOf | CommandList | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False

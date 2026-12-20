@@ -609,6 +609,23 @@ Write errors populate an independent exception map. A partial success
 produces both a result and an exception. The [C adapter](../../../tests/mongodb/contract/driver_bulk.c)
 observes the return structure using public getters.
 
+## Read-only diagnostics
+
+The [diagnostic model](mongo80/diagnostics.py) uses fresh standalone
+connections. Exercise each command over OP_MSG and with [the C client's
+simple command call](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_command_simple.rst).
+Check the selected database, command monitoring fields, boolean success
+and the returned BSON document. On an unauthenticated connection, request
+privileges and then omit the flag. Require no authenticated users or roles
+and enforce the privilege list shape only when explicitly requested.
+
+Require an 8.0 [build summary](https://www.mongodb.com/docs/v8.0/reference/command/buildInfo/)
+whose version string agrees with the numeric patch in the four-part
+version array. Allow build-specific suffixes, engine choices and library
+metadata. Require the 16 MiB BSON document limit. The [command listing](https://www.mongodb.com/docs/v8.0/reference/command/listCommands/)
+must advertise a core set as names or keys in a single list or document.
+Its field name, per-command descriptors and exhaustiveness remain open.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

@@ -22,10 +22,11 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
+from mongo80 import diagnostics
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
-from mongo80.terms import Bind, IfPresent, OneOf, Ref
+from mongo80.terms import Bind, Elements, IfPresent, OneOf, Ref
 import ledger
 
 
@@ -40,7 +41,12 @@ def contract_id():
 
 
 def handles(pattern):
-    if isinstance(pattern, IfPresent):
+    if isinstance(pattern, Elements):
+        terms = list(handles(pattern.member))
+        if type(pattern.minimum) is not int or pattern.minimum < 0 or any(type(t) is Bind for t in terms):
+            raise ValueError("invalid variable-length array")
+        yield from terms
+    elif isinstance(pattern, IfPresent):
         terms = list(handles(pattern.pattern))
         if any(type(term) is Bind for term in terms):
             raise ValueError("optional terms cannot introduce handles")
@@ -255,7 +261,8 @@ def _suites():
     events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories(),
               *stream_images.histories(), *stream_expanded.histories()]
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
-    plans = histories() + catalog + bulk + aggregate + stable + concern + rs
+    diagnostic = list(diagnostics.histories())
+    plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
     ledger.options(plans + storage)
@@ -277,6 +284,8 @@ def _suites():
     clients.extend(causal_clients)
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
     clients.extend(event_clients)
+    diag_clients = list(stable_client.ordinary(diagnostics.clients()))
+    clients.extend(diag_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -286,6 +295,7 @@ def _suites():
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,
             "streams": events + event_clients,
+            "diagnostics": diagnostic + diag_clients,
             "all": plans + clients + storage}
 
 
