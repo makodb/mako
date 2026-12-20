@@ -9,13 +9,27 @@ impl Store {
         worker: &mut Worker,
         request: &Request,
     ) -> Result<Document> {
+        let local = if let Some(store) = self
+            .member_local()
+            .filter(|_| crate::authorization::access::may_see_database("local"))
+        {
+            let mut private = store.attach_worker()?;
+            store.read_transaction(&mut private, |tx| {
+                let usage = (!request.name_only)
+                    .then(|| store.database.disk_usage(store.table))
+                    .transpose()?;
+                tx.database_size(request, "local", usage.as_ref())
+            })?
+        } else {
+            None
+        };
         self.read_transaction(worker, |tx| {
             let usage = if request.name_only {
                 None
             } else {
                 Some(self.database.disk_usage(self.table)?)
             };
-            tx.list_databases(request, usage.as_ref())
+            tx.list_databases(request, usage.as_ref(), local)
         })
     }
 }
@@ -43,7 +57,79 @@ impl DocumentTransaction<'_> {
         Ok(Some(name.to_owned()))
     }
 
-    fn list_databases(&mut self, request: &Request, usage: Option<&DiskUsage>) -> Result<Document> {
+    fn database_size(
+        &mut self,
+        request: &Request,
+        name: &str,
+        usage: Option<&DiskUsage>,
+    ) -> Result<Option<u64>> {
+        let prefix = catalog_prefix(name)?;
+        let upper = prefix_successor(&prefix);
+        let generation_key = database_key(name)?;
+        let epoch: [u8; 12] = match self.inner.get_read_only(self.table, &generation_key)? {
+            None => [0; 12],
+            Some(value) => value.try_into().map_err(|_| {
+                Error::new(1, "InternalError", "invalid database generation record")
+            })?,
+        };
+        let mut exists = false;
+        let mut size = 0_u64;
+        let mut failure = None;
+        self.inner
+            .visit_read_only(self.table, &prefix, Some(&upper), false, |key, value| {
+                let result = (|| -> Result<bool> {
+                    request.check_deadline()?;
+                    let collection = Collection::decode(value)?;
+                    if collection.database_epoch != epoch {
+                        return Ok(true);
+                    }
+                    exists = true;
+                    let Some(usage) = usage else {
+                        return Ok(false);
+                    };
+                    add_size(&mut size, usage.range(key, &exclusive_after(key))?)?;
+                    // Each collection and index owns disjoint record prefixes.
+                    // Tombstones from a dropped namespace are excluded.
+                    for id in std::iter::once(&collection.id)
+                        .chain(collection.indexes.iter().map(|index| &index.id))
+                    {
+                        for kind in [1, 5, 6, 7, 8, 9, 10] {
+                            request.check_deadline()?;
+                            let prefix = identifier_index::prefix(kind, id);
+                            add_size(&mut size, usage.range(&prefix, &prefix_successor(&prefix))?)?;
+                        }
+                    }
+                    Ok(true)
+                })();
+                match result {
+                    Ok(keep_going) => keep_going,
+                    Err(error) => {
+                        failure = Some(error);
+                        false
+                    }
+                }
+            })?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if !exists {
+            return Ok(None);
+        }
+        if let Some(usage) = usage {
+            add_size(
+                &mut size,
+                usage.range(&generation_key, &exclusive_after(&generation_key))?,
+            )?;
+        }
+        Ok(Some(size))
+    }
+
+    fn list_databases(
+        &mut self,
+        request: &Request,
+        usage: Option<&DiskUsage>,
+        mut local: Option<u64>,
+    ) -> Result<Document> {
         let mut databases = Vec::new();
         let mut total_size = 0_i64;
         // Includes the fixed envelope and leaves room for the command status.
@@ -51,78 +137,31 @@ impl DocumentTransaction<'_> {
         let mut start = vec![0];
         loop {
             request.check_deadline()?;
-            let Some(database) = self.next_catalog_database(&start)? else {
+            let next = self.next_catalog_database(&start)?;
+            // A node can have private rows before replSetInitiate has
+            // created any shared local catalog records.
+            let database = if local.is_some() && next.as_deref().is_none_or(|s| s > "local") {
+                "local".to_owned()
+            } else if let Some(database) = next {
+                database
+            } else {
                 break;
             };
             let name = database.as_str();
-            let prefix = catalog_prefix(name)?;
-            let upper = prefix_successor(&prefix);
+            let upper = prefix_successor(&catalog_prefix(name)?);
             if !crate::authorization::access::may_see_database(name) {
                 start = upper;
                 continue;
             }
-            let generation_key = database_key(name)?;
-            let epoch: [u8; 12] = match self.inner.get_read_only(self.table, &generation_key)? {
-                None => [0; 12],
-                Some(value) => value.try_into().map_err(|_| {
-                    Error::new(1, "InternalError", "invalid database generation record")
-                })?,
-            };
-            let mut exists = false;
-            let mut size = 0_u64;
-            let mut failure = None;
-            self.inner.visit_read_only(
-                self.table,
-                &prefix,
-                Some(&upper),
-                false,
-                |key, value| {
-                    let result = (|| -> Result<bool> {
-                        request.check_deadline()?;
-                        let collection = Collection::decode(value)?;
-                        if collection.database_epoch != epoch {
-                            return Ok(true);
-                        }
-                        exists = true;
-                        let Some(usage) = usage else {
-                            return Ok(false);
-                        };
-                        add_size(&mut size, usage.range(key, &exclusive_after(key))?)?;
-                        // Each collection and index owns disjoint record prefixes.
-                        // Tombstones from a dropped namespace are excluded.
-                        for id in std::iter::once(&collection.id)
-                            .chain(collection.indexes.iter().map(|index| &index.id))
-                        {
-                            for kind in [1, 5, 6, 7, 8, 9, 10] {
-                                request.check_deadline()?;
-                                let prefix = identifier_index::prefix(kind, id);
-                                add_size(
-                                    &mut size,
-                                    usage.range(&prefix, &prefix_successor(&prefix))?,
-                                )?;
-                            }
-                        }
-                        Ok(true)
-                    })();
-                    match result {
-                        Ok(keep_going) => keep_going,
-                        Err(error) => {
-                            failure = Some(error);
-                            false
-                        }
-                    }
-                },
-            )?;
-            if let Some(error) = failure {
-                return Err(error);
+            let mut measured = self.database_size(request, name, usage)?;
+            if name == "local" {
+                if let Some(extra) = local.take() {
+                    add_size(measured.get_or_insert(0), extra)?;
+                }
             }
-            if exists {
+            if let Some(size) = measured {
                 let mut row = doc! {"name": name};
-                if let Some(usage) = usage {
-                    add_size(
-                        &mut size,
-                        usage.range(&generation_key, &exclusive_after(&generation_key))?,
-                    )?;
+                if usage.is_some() {
                     row.insert(
                         "sizeOnDisk",
                         i64::try_from(size).map_err(|_| size_overflow())?,

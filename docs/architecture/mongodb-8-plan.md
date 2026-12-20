@@ -4590,6 +4590,41 @@ The earlier oplog release with digest prefix `739581c0b28f15d6`
 finished at 10:17 UTC on 2026-12-20. It passed 2,295,764 Python
 comparisons and 110 Node scenarios across 107 scripts.
 
+## Private collections on each replica member
+
+Each voter keeps ordinary collections in the local database under
+`member-local` in its own dbpath. Raft checkpoints contain the shared
+configuration and oplog. Reopening a voter requires the private store
+manifest. Earlier development directories without this layout require
+a separate migration. Keep both stores and the Raft data together.
+
+On a secondary, a private write can proceed without a primary write
+token. Listing collections and reporting database sizes consult both
+catalogs. dbHash excludes the local database. A local snapshot reports
+the selected cluster time and can see private writes made after that
+time. Mixed bulk writes route each operation to the owning store.
+A primary can publish a local aggregation to a replicated destination
+through `$out` or `$merge`. Cross-database renames reject a change
+between local and replicated namespaces. Cross-store joins, secondary
+output routing and special system namespaces still need more tests.
+
+Build `fe1f6c59` passed 205 group and 1,020 single-member comparisons,
+43,290 comparisons in 85 live suites, and a 239,466-case replay of 185
+traces in 6 minutes 28 seconds. The native checkpoint and restart test
+passed five consecutive times. The group reads private rows and indexes
+on each voter after a forced restart and projects oplog entries that
+wrap a full 16 MiB document. The increased internal size allowance also
+covers pre-images and leaves ordinary document validation in place.
+
+A disposable MongoDB 8.0.38 voter aborted during a local index build
+before its feature compatibility version was initialized. The live
+comparison waits for every voter to report version 8.0 and complete
+initial sync. The earlier startup case runs against Mako alone.
+
+The earlier streaming release with digest prefix `6e066be93c7efa13`
+finished at 10:40 UTC on 2026-12-20. It passed 2,295,764 Python
+comparisons and 110 Node scenarios across 107 scripts.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -133,6 +133,16 @@ def cluster(paths, binary, root, log):
             group.start(i, fresh=True)
         for i in range(3):
             group.ready(i)
+        if binary:
+            # The reference is unsafe before initial sync completes. Check
+            # that each Mako process can build a private index before initiation.
+            for host in group.hosts:
+                for operation in [
+                        {"insert": "early", "documents": [{"_id": 1, "v": 1}]},
+                        {"createIndexes": "early", "indexes": [{"name": "v_1", "key": {"v": 1}}]},
+                        {"drop": "early"}]:
+                    reply = send(host, {**operation, "$db": "local"})
+                    assert reply.get("ok") and not reply.get("writeErrors"), reply
         group.initiate()
         try:
             yield group
@@ -193,6 +203,153 @@ def concern(group, leader, w, code=None):
     error = reply.get("writeConcernError", {})
     assert error.get("code") == code, reply
     return w, reply["n"], error
+
+
+def member_local(group, restart=False):
+    from bson import Timestamp
+    group.primary()
+    checks = []
+    for i, host in enumerate(group.hosts):
+        if not group.binary and not restart:
+            # An 8.0.38 initial-sync member can abort in the index coordinator
+            # if asked for a local build before FCV initialization.
+            query = {"getParameter": 1, "featureCompatibilityVersion": 1, "$db": "admin"}
+            poll(lambda: send(host, query).get("featureCompatibilityVersion", {}).get("version") == "8.0")
+
+        def run(command):
+            reply = send(host, {**command, "$db": "local"})
+            assert reply.get("ok") and not reply.get("writeErrors"), reply
+            return reply
+
+        rows = [{"_id": k, "member": i} for k in (1, 2)]
+        if not restart:
+            run({"create": "node_notes"})
+            result = run({"insert": "node_notes", "documents": rows, "writeConcern": {"w": "majority"}})
+            assert result["opTime"] == Timestamp(0, 0) and "writeConcernError" not in result
+            checks.append(result["n"])
+            run({"createIndexes": "node_notes", "indexes": [{"name": "tag", "key": {"member": 1}}]})
+            update = run({"update": "node_notes", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"visits": 1}}}]})
+            checks.append(update["nModified"])
+        rows[0]["visits"] = 1
+        query = {"find": "node_notes", "sort": {"_id": 1}, "hint": "tag", "batchSize": 1}
+        cursor = run(query)["cursor"]
+        assert cursor["id"] and cursor["firstBatch"] == rows[:1], (i, cursor)
+        more = run({"getMore": cursor["id"], "collection": "node_notes"})["cursor"]
+        found = cursor["firstBatch"] + more["nextBatch"]
+        assert found == rows, (i, found)
+        checks += [found, run({"count": "node_notes"})["n"]]
+        with client(host) as connection:
+            names = {"node_notes", "oplog.rs", "system.replset"}
+            records = connection.local.list_collections(
+                filter={"name": {"$in": sorted(names)}}, nameOnly=True, cursor={"batchSize": 1})
+            listed = sorted(row["name"] for row in records)
+            assert set(listed) == names, listed
+            checks.append(listed)
+        checks.append(run({"count": "oplog.rs", "query": {"ns": "local.node_notes"}})["n"])
+        if restart:
+            # A legal 16 MiB insert plus its replication envelope exceeds
+            # the ordinary storage limit. Exercise both scan and projection.
+            query = {"find": "oplog.rs", "filter": {"ns": "group.max_document", "op": "i"},
+                     "projection": {"o._id": 1}}
+            entries = run(query)["cursor"]["firstBatch"]
+            assert entries == [{"o": {"_id": k}} for k in (1, 3)], entries
+            checks.append(entries)
+        else:
+            # Local writes do not wait for replication. Flush the private
+            # records before deliberately killing a member without shutdown.
+            result = send(host, {"fsync": 1, "$db": "admin"})
+            assert result.get("ok"), result
+    return checks
+
+
+def local_metadata(group):
+    from bson import Timestamp
+    checks = []
+    for i, host in enumerate(group.hosts):
+        def issue(command, code=None):
+            result = send(host, {**command, "$db": "local"})
+            assert result.get("code") == code, result
+            return result
+
+        for key in ["dataSize", "datasize"]:
+            size = issue({key: "local.node_notes"})
+            assert size["numObjects"] == 2
+            checks.append([size[k] for k in ("numObjects", "size", "estimate")])
+        digest = issue({"dbHash": 1})
+        assert digest["collections"] == digest["uuids"] == {}
+        checks.append(digest["md5"])
+        before = issue({"dbStats": 1})
+        issue({"create": "local_stat"})
+        issue({"insert": "local_stat", "documents": [{"_id": i}]})
+        after = issue({"dbStats": 1})
+        assert after["objects"] > before["objects"]
+        changes = [after[key] - before[key] for key in ("collections", "indexes")]
+        assert changes == [1, 1], changes
+        checks.append(changes)
+        checks.append(issue({"dropDatabase": 1}, 20)["errmsg"])
+        checks.append(issue({"aggregate": "local_stat", "pipeline": [{"$changeStream": {}}], "cursor": {}}, 73)["errmsg"])
+
+        def initial():
+            result = send(host, {"find": "local_stat", "$db": "local", "readConcern": {"level": "snapshot"}})
+            if result.get("code") == 246:
+                return None  # Initial sync can finish before a commit point is available.
+            assert result.get("ok"), result
+            return result["cursor"]
+
+        cursor = poll(initial)
+        at = cursor["atClusterTime"]
+        assert isinstance(at, Timestamp)
+        checks.append(cursor["firstBatch"])
+        issue({"insert": "local_stat", "documents": [{"_id": i + 5}]})
+        concern = {"level": "snapshot", "atClusterTime": at}
+        reply = issue({"find": "local_stat", "sort": {"_id": 1}, "readConcern": concern})["cursor"]
+        # Untimestamped private writes are visible even at the old cluster time.
+        assert reply["atClusterTime"] == at and len(reply["firstBatch"]) == 2, reply
+        checks.append(reply["firstBatch"])
+        checks.append(issue({"count": "local_stat", "readConcern": {"level": "snapshot"}}, 72)["code"])
+        checks.append(issue({"distinct": "local_stat", "key": "_id", "readConcern": concern})["atClusterTime"] == at)
+        issue({"drop": "local_stat"})
+    return checks
+
+
+def mixed_writes(group):
+    primary = group.primary()
+    address = group.hosts[primary]
+
+    def issue(db, command, error=None):
+        reply = send(address, {**command, "$db": db})
+        assert reply.get("code") == error, reply
+        return reply
+
+    rows = [{"_id": 1, "v": 1}, {"_id": 2, "v": 2}]
+    inserted = issue("admin", {"bulkWrite": 1, "ordered": True,
+                                "nsInfo": [{"ns": "group.shared"}, {"ns": "local.private_rows"}],
+                                "ops": [{"insert": 1, "document": rows[0]},
+                                        {"insert": 0, "document": rows[0]},
+                                        {"insert": 1, "document": rows[1]},
+                                        {"update": 1, "filter": {"_id": 2},
+                                         "updateMods": {"$inc": {"v": 1}}}]})
+    assert inserted["nErrors"] == 0 and inserted["nInserted"] == 3 and inserted["nModified"] == 1, inserted
+    checks = [inserted["cursor"]["firstBatch"]]
+    group.visible("shared", rows[:1])
+    rows[1]["v"] = 3
+    for i, host in enumerate(group.hosts):
+        reply = send(host, {"find": "private_rows", "sort": {"_id": 1}, "$db": "local"})
+        found = reply["cursor"]["firstBatch"]
+        assert found == (rows if i == primary else []), reply
+    for stage, destination in [("$out", "extracted"), ("$merge", "merged")]:
+        target = {"db": "group", "coll": destination}
+        out = {stage: target if stage == "$out" else {"into": target}}
+        result = issue("local", {"aggregate": "private_rows", "pipeline": [out], "cursor": {}})
+        assert result["cursor"]["firstBatch"] == []
+        group.visible(destination, rows)
+        checks.append(result["ok"])
+    checks.append(issue("admin", {"renameCollection": "local.private_rows", "to": "group.dest"}, 20)["code"])
+    checks.append(issue("admin", {"renameCollection": "group.shared", "to": "local.dest"}, 20)["code"])
+    result = issue("admin", {"renameCollection": "local.private_rows", "to": "local.private_renamed"})
+    checks.append(result["ok"])
+    issue("local", {"drop": "private_renamed"})
+    return checks
 
 
 def boundary(group, connection):
@@ -419,6 +576,9 @@ def run(group, script):
         checks += [concern(group, leader, 3), concern(group, leader, 4, 100),
                    concern(group, leader, "missing", 79)]
         checks.append(node(group, script, leader, "start"))
+        checks += member_local(group)
+        checks += local_metadata(group)
+        checks += mixed_writes(group)
         checks += boundary(group, conn)
         checks += retry_writes.recovery(conn, primary, sid, False)
         checks += transactions.recover(conn, primary, False)
@@ -465,6 +625,7 @@ def run(group, script):
         if group.binary:
             assert "install-" in (group.root / str(leader) / "CURRENT").read_text()
         checks.append(conn.group.max_document.count_documents({}))
+        checks += member_local(group, restart=True)
         more, restored = topology(group, current)
         assert restored == identity
         checks += more

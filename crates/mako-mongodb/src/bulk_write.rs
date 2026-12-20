@@ -346,6 +346,9 @@ impl Context {
             ));
         }
         let (database, collection) = request.namespaces[operation.namespace];
+        if database == "local" && self.engine.store.member_local().is_some() {
+            return self.with_local(|ctx| ctx.bulk_operation(request, operation, context));
+        }
         crate::profiler::writable(database, collection)?;
         if self.worker.transaction_number().is_some()
             && self.engine.store.read_transaction(&mut self.worker, |tx| {

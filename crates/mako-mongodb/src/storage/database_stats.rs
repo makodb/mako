@@ -20,9 +20,17 @@ impl Store {
         worker: &mut Worker,
         request: &Request,
     ) -> Result<Document> {
+        let mut statistics = Statistics::default();
+        if let Some(local) = self.member_local().filter(|_| request.database == "local") {
+            let mut private = local.attach_worker()?;
+            local.read_transaction(&mut private, |tx| {
+                let usage = local.database.disk_usage(local.table)?;
+                tx.database_stats(request, &usage, &mut statistics)
+            })?;
+        }
         self.read_transaction(worker, |tx| {
             let usage = self.database.disk_usage(self.table)?;
-            let statistics = tx.database_stats(request, &usage)?;
+            tx.database_stats(request, &usage, &mut statistics)?;
             let exists =
                 statistics.collections != 0 || tx.open_databases.contains(&request.database);
             let filesystem = exists.then(|| self.database.filesystem_usage());
@@ -33,7 +41,12 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
-    fn database_stats(&mut self, request: &Request, usage: &DiskUsage) -> Result<Statistics> {
+    fn database_stats(
+        &mut self,
+        request: &Request,
+        usage: &DiskUsage,
+        result: &mut Statistics,
+    ) -> Result<()> {
         // The command permits dollar signs in database names. Such prefixes
         // remain distinct even though ordinary creation currently rejects them.
         let mut start = vec![0];
@@ -48,7 +61,6 @@ impl DocumentTransaction<'_> {
                 Error::new(1, "InternalError", "invalid database generation record")
             })?,
         };
-        let mut result = Statistics::default();
         loop {
             request.check_deadline()?;
             let mut next = None;
@@ -131,7 +143,10 @@ impl DocumentTransaction<'_> {
             }
         }
         if catalog_prefix(&request.database).is_ok() {
-            result.views = self.view_definitions(&request.database)?.len() as i64;
+            result.views = result
+                .views
+                .checked_add(self.view_definitions(&request.database)?.len() as i64)
+                .ok_or_else(overflow)?;
         }
         // Validate the combined physical value before rendering a floating point
         // result, preserving overflow detection despite the wire representation.
@@ -139,7 +154,7 @@ impl DocumentTransaction<'_> {
             .storage_bytes
             .checked_add(result.index_bytes)
             .ok_or_else(overflow)?;
-        Ok(result)
+        Ok(())
     }
 }
 

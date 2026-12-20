@@ -25,7 +25,7 @@ pub(super) struct Backup {
 struct State {
     count: i64,
     owner: i32,
-    files: Option<sto_rocksdb::FileRetention>,
+    files: Vec<sto_rocksdb::FileRetention>,
     stopping: bool,
 }
 
@@ -158,9 +158,16 @@ impl Store {
         // Drain earlier applications and atomically exclude future writes
         // before reporting successful completion to the backup client.
         let _gate = self.lock_catalog()?;
+        let local = self.member_local();
+        let _local_gate = local.map(|s| s.lock_catalog()).transpose()?;
         let mut state = self.backup.state.lock().map_err(|_| poisoned())?;
         state.serving()?;
-        let retained = self.database.flush(lock && state.count == 0)?;
+        let retain = lock && state.count == 0;
+        let mut retained = Vec::new();
+        retained.extend(self.database.flush(retain)?);
+        if let Some(local) = local {
+            retained.extend(local.database.flush(retain)?);
+        }
         state.serving()?;
         if !lock {
             return Ok(doc! {"numFiles":1,"ok":1.0});
@@ -190,10 +197,10 @@ impl Store {
             ));
         }
         if state.count == 1 {
-            if let Some(files) = &mut state.files {
+            while let Some(files) = state.files.last_mut() {
                 files.release().map_err(sto_rocksdb::Error::from)?;
+                state.files.pop();
             }
-            state.files = None;
             self.backup.wake.notify_all();
         }
         state.count -= 1;

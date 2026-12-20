@@ -85,6 +85,25 @@ fn verify(nodes: &[Option<Arc<Store>>], id: i32) {
     }
 }
 
+fn private_rows(nodes: &[Option<Arc<Store>>], create: bool) {
+    for (i, node) in nodes.iter().enumerate() {
+        let local = node.as_ref().unwrap().member_local().unwrap();
+        let mut worker = local.attach_worker().unwrap();
+        let row = doc! {"_id":1,"owner":i as i32};
+        if create {
+            local
+                .transaction(&mut worker, |tx| tx.insert("local", "notes", &row))
+                .unwrap();
+        }
+        assert_eq!(
+            local
+                .read_transaction(&mut worker, |tx| tx.get("local", "notes", &Bson::Int32(1)))
+                .unwrap(),
+            Some(row)
+        );
+    }
+}
+
 #[test]
 fn quorum_replicates_documents_across_failover_and_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -104,6 +123,7 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     for config in &mut configs {
         config.create = false;
     }
+    private_rows(&nodes, true);
     let leader = primary(&nodes);
     let original = nodes[leader].as_ref().unwrap();
     let term = original.group().unwrap().term();
@@ -130,19 +150,20 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     insert(promoted, 4).unwrap();
     verify(&nodes, 4);
     nodes[leader] = Some(open(root, configs[leader].clone()));
+    // A read spanning checkpoint installation correctly fails certification
+    // against the new store generation. Wait for the published cut first.
+    let group = nodes[leader].as_ref().unwrap().group().unwrap();
+    until(|| {
+        let status = group.status();
+        assert!(status.failure.is_none(), "{status:?}");
+        (status.checkpoint.index >= cut.index).then_some(())
+    });
+    assert_eq!(group.status().checkpoint, cut);
     verify(&nodes, 2);
     verify(&nodes, 4);
-    assert_eq!(
-        nodes[leader]
-            .as_ref()
-            .unwrap()
-            .group()
-            .unwrap()
-            .status()
-            .checkpoint,
-        cut
-    );
+    private_rows(&nodes, false);
     drop(nodes);
+    let reopen = configs[leader].clone();
     let restored: Vec<_> = configs
         .into_iter()
         .map(|cfg| Some(open(root, cfg)))
@@ -150,7 +171,16 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     verify(&restored, 1);
     verify(&restored, 2);
     verify(&restored, 4);
+    private_rows(&restored, false);
     let next = primary(&restored);
     insert(restored[next].as_ref().unwrap(), 3).unwrap();
     verify(&restored, 3);
+    drop(restored);
+    let db = root.join(format!("db-{leader}"));
+    std::fs::rename(db.join("member-local"), db.join("retained")).unwrap();
+    let error = Store::open_group(&db, reopen)
+        .err()
+        .expect("private data is missing");
+    assert_eq!(error.code, 2);
+    assert!(!db.join("member-local").exists());
 }

@@ -31,7 +31,8 @@ fn backend_contract_rejects_workers_from_another_store_before_running_commands()
             Database::Rocks(_) => Store::open(directory.path()).unwrap(),
             Database::Memory(_) => Store::in_memory().unwrap(),
         };
-        let store = Store::from_backend(database, table).unwrap();
+        let store =
+            Store::from_backend(database, table, crate::storage::Placement::Unified).unwrap();
         let mut worker = foreign.attach_worker().unwrap();
         assert!(store
             .transaction(&mut worker, |_| -> crate::error::Result<()> {

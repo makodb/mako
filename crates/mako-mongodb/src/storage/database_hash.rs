@@ -55,7 +55,10 @@ impl Store {
         self.read_transaction(worker, |tx| {
             tx.visit_collections(database, |tx, name, metadata| {
                 read_metadata::check_deadline(deadline)?;
-                if name == crate::profiler::COLLECTION
+                // dbHash excludes unreplicated namespaces, even on a
+                // standalone server when the database itself is local.
+                if database == "local"
+                    || name == crate::profiler::COLLECTION
                     || (!selected.is_empty() && !selected.contains(name.as_bytes()))
                 {
                     return Ok(());

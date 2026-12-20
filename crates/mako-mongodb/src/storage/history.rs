@@ -103,7 +103,7 @@ impl Worker {
         self.1.as_ref().and_then(|p| p.point.clone())
     }
 
-    pub(super) fn capture_point(&mut self, at: Timestamp) -> Result<Point> {
+    pub(crate) fn capture_point(&mut self, at: Timestamp) -> Result<Point> {
         let mut tx = self.begin_snapshot_read()?;
         let snapshot = tx.capture_read_snapshot()?;
         let position = tx.position();

@@ -89,8 +89,17 @@ pub(crate) struct UpdateStep {
     pub inserted: Option<Bson>,
 }
 
+// Replica metadata and the physical operation log belong to the Raft
+// image. User collections in the local database belong to this voter.
+enum Placement {
+    Unified,
+    Replicated(Arc<Store>),
+    MemberLocal,
+}
+
 pub struct Store {
     database: Database,
+    placement: Placement,
     pub(crate) replica: std::sync::OnceLock<crate::replica::Node>,
     // A monotonic hint prevents an extra catalog snapshot on servers
     // that have never created a nonbinary namespace. Rollback or drop
@@ -106,7 +115,7 @@ pub struct Store {
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     index_usage: index_stats::Registry,
     compactor: compaction::Compactor,
-    backup: backup::Backup,
+    backup: Arc<backup::Backup>,
     capped_events: capped_notify::Registry,
 }
 
@@ -125,12 +134,36 @@ impl Store {
             ));
         }
         let (database, table) = Database::open(path)?;
-        Self::from_backend(database, table)
+        Self::from_backend(database, table, Placement::Unified)
     }
 
     pub(crate) fn open_group(path: &Path, config: raft_host::Config) -> Result<Arc<Self>> {
+        let directory = path.join("member-local");
+        if !config.create
+            && !directory
+                .join("CURRENT")
+                .try_exists()
+                .map_err(sto_rocksdb::Error::from)?
+        {
+            return Err(Error::new(
+                2,
+                "BadValue",
+                "missing member-local/CURRENT, restore this voter's private store before reopening the group",
+            ));
+        }
+        // Initialize this directory before starting Raft. A failed reopen
+        // must not join the group with a silently empty local database.
+        let (private, local_table) = Database::open(directory)?;
+        let local = Self::from_backend(private, local_table, Placement::MemberLocal)?;
         let (database, table) = Database::replicated(path, config)?;
-        Self::from_backend(database, table)
+        Self::from_backend(database, table, Placement::Replicated(local))
+    }
+
+    pub(crate) fn member_local(&self) -> Option<&Arc<Store>> {
+        match &self.placement {
+            Placement::Replicated(local) => Some(local),
+            _ => None,
+        }
     }
 
     pub(crate) fn group(&self) -> Option<&backend::raft::Group> {
@@ -162,13 +195,18 @@ impl Store {
     #[cfg(any(test, feature = "test-memory"))]
     pub fn in_memory() -> Result<Arc<Self>> {
         let (database, table) = Database::in_memory();
-        Self::from_backend(database, table)
+        Self::from_backend(database, table, Placement::Unified)
     }
 
-    fn from_backend(database: Database, table: u64) -> Result<Arc<Self>> {
+    fn from_backend(database: Database, table: u64, placement: Placement) -> Result<Arc<Self>> {
         let replicated = database.group().is_some();
+        let (clock, backup) = match &placement {
+            Placement::Replicated(local) => (Arc::clone(&local.clock), Arc::clone(&local.backup)),
+            _ => (Arc::default(), Arc::default()),
+        };
         let store = Arc::new(Self {
             database,
+            placement,
             replica: std::sync::OnceLock::new(),
             // Replicated catalog changes can arrive directly on the apply
             // thread. Always consult the catalog for these two hints.
@@ -177,11 +215,11 @@ impl Store {
             open_buckets: Mutex::default(),
             table,
             gate: Mutex::new(BTreeSet::new()),
-            clock: Arc::new(Clock::default()),
+            clock,
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
             index_usage: index_stats::Registry::default(),
             compactor: compaction::Compactor::default(),
-            backup: backup::Backup::default(),
+            backup,
             capped_events: capped_notify::Registry::default(),
         });
         // Only local stores accept pre-replication layouts and upgrades.
@@ -326,6 +364,7 @@ impl Store {
             let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
+                placement: &self.placement,
                 journal: journal::Journal::new(self.replica.get().map(|node| node.log_term())),
                 oplog: crate::replica::oplog::Pending {
                     retain_for_hours: self.replica.get().map_or(0.0, |node| node.oplog.hours()),
@@ -500,6 +539,7 @@ impl Store {
         let (result, opened) = {
             let mut transaction = DocumentTransaction {
                 inner,
+                placement: &self.placement,
                 journal: journal::Journal::default(),
                 oplog: Default::default(),
                 reserved_time: None,
@@ -583,6 +623,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
+    placement: &'worker Placement,
     journal: journal::Journal,
     oplog: crate::replica::oplog::Pending,
     reserved_time: Option<bson::Timestamp>,
@@ -793,16 +834,45 @@ impl From<ScanOrder> for Scan<'_> {
     }
 }
 
+// Internal records can wrap a legal 16 MiB user document plus replication
+// metadata. Keep the generated identifier allowance for ordinary collections.
+fn stored_limit(database: &str, collection: &str) -> usize {
+    match (database, collection) {
+        ("local", crate::replica::OPLOG) | ("config", "system.preimages") => {
+            crate::MAX_BSON_BYTES + 16 * 1024
+        }
+        _ => crate::insert::MAX_STORED_BYTES,
+    }
+}
+
+fn scanned_document(value: &[u8], limit: usize) -> Result<Document> {
+    if value.len() > limit {
+        return Err(Error::new(
+            1,
+            "InternalError",
+            "stored document exceeds the collection size allowance",
+        ));
+    }
+    crate::explain::examined_document(false);
+    decode_document(value)
+}
+
 struct BatchCollector<F> {
     batch: ScanBatch,
     budget: crate::cursor_batch::Budget,
     pending: Option<BufferedRow>,
     limit: usize,
+    stored_limit: usize,
     transform: F,
 }
 
 impl<F: FnMut(Document, Option<i64>) -> Result<Option<Document>>> BatchCollector<F> {
-    fn new(limit: usize, budget: crate::cursor_batch::Budget, transform: F) -> Self {
+    fn new(
+        limit: usize,
+        budget: crate::cursor_batch::Budget,
+        stored_limit: usize,
+        transform: F,
+    ) -> Self {
         Self {
             batch: ScanBatch {
                 rows: Vec::new(),
@@ -811,6 +881,7 @@ impl<F: FnMut(Document, Option<i64>) -> Result<Option<Document>>> BatchCollector
             budget,
             pending: None,
             limit,
+            stored_limit,
             transform,
         }
     }
@@ -822,15 +893,8 @@ impl<F: FnMut(Document, Option<i64>) -> Result<Option<Document>>> BatchCollector
             self.batch.has_more = true;
             return Ok(false);
         }
-        if value.len() > crate::insert::MAX_STORED_BYTES {
-            return Err(Error::new(
-                1,
-                "InternalError",
-                "stored document exceeds the generated-identifier size allowance",
-            ));
-        }
-        crate::explain::examined_document(false);
-        let Some(document) = (self.transform)(decode_document(value)?, record_id(key))? else {
+        let row = scanned_document(value, self.stored_limit)?;
+        let Some(document) = (self.transform)(row, record_id(key))? else {
             return Ok(true);
         };
         self.append(key, document)
@@ -1056,6 +1120,13 @@ impl DocumentTransaction<'_> {
     }
 
     fn database_epoch(&mut self, database: &str) -> Result<[u8; 12]> {
+        if matches!(self.placement, Placement::MemberLocal) && database != "local" {
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                "cannot access a replicated database through member-local storage",
+            ));
+        }
         let key = database_key(database)?;
         match self.inner.get(self.table, &key)? {
             None => Ok([0; 12]),
@@ -1417,11 +1488,22 @@ impl DocumentTransaction<'_> {
         filter: &Document,
         name_only: bool,
     ) -> Result<Snapshot> {
+        let mut snapshot = SnapshotWriter::new()?;
+        self.append_collections(database, filter, name_only, &mut snapshot)?;
+        snapshot.finish()
+    }
+
+    pub(crate) fn append_collections(
+        &mut self,
+        database: &str,
+        filter: &Document,
+        name_only: bool,
+        snapshot: &mut SnapshotWriter,
+    ) -> Result<()> {
         let query = Query::parse_unoptimized(
             filter,
             &crate::expression::Context::with_cluster_time(self.clock.current()),
         )?;
-        let mut snapshot = SnapshotWriter::new()?;
         let mut emit = |mut information: Document| -> Result<()> {
             if query.matches(&information)? {
                 if name_only {
@@ -1461,7 +1543,7 @@ impl DocumentTransaction<'_> {
                 }
             }
         }
-        snapshot.finish()
+        Ok(())
     }
 
     fn resolve_collection_target(
@@ -2109,6 +2191,7 @@ impl DocumentTransaction<'_> {
         let mut collector = BatchCollector::new(
             limit,
             crate::cursor_batch::Budget::documents(),
+            stored_limit(database, collection),
             |document, _| Ok(Some(document)),
         );
         // Public storage scans also support reads after staged writes. Native
@@ -2211,18 +2294,11 @@ impl DocumentTransaction<'_> {
         };
         let mut exhausted = true;
         let mut error = None;
+        let limit = stored_limit(database, collection);
         self.visit_natural(&metadata, after, order.reverse(), |key, value| {
             let result = (|| {
                 crate::session_cache::check_interrupt()?;
-                if value.len() > crate::insert::MAX_STORED_BYTES {
-                    return Err(Error::new(
-                        1,
-                        "InternalError",
-                        "stored document exceeds the generated-identifier size allowance",
-                    ));
-                }
-                crate::explain::examined_document(false);
-                visitor(key, decode_document(value)?, record_id(key))
+                visitor(key, scanned_document(value, limit)?, record_id(key))
             })();
             match result {
                 Ok(keep_going) => {
@@ -2251,7 +2327,12 @@ impl DocumentTransaction<'_> {
         transform: impl FnMut(Document, Option<i64>) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
         if let Some(merge) = request.branches.take() {
-            let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+            let mut collector = BatchCollector::new(
+                request.limit,
+                request.budget,
+                stored_limit(database, collection),
+                transform,
+            );
             if let Some((key, document)) = request.pending {
                 collector.append(&key, document)?;
             }
@@ -2282,7 +2363,12 @@ impl DocumentTransaction<'_> {
                 None,
             ));
         };
-        let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+        let mut collector = BatchCollector::new(
+            request.limit,
+            request.budget,
+            stored_limit(database, collection),
+            transform,
+        );
         let pending_key = if let Some((key, document)) = request.pending {
             collector.append(&key, document)?;
             Some(key)
@@ -2402,7 +2488,12 @@ impl DocumentTransaction<'_> {
             .as_ref()
             .map(|(key, _)| key.clone())
             .or_else(|| after.map(<[u8]>::to_vec));
-        let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+        let mut collector = BatchCollector::new(
+            request.limit,
+            request.budget,
+            stored_limit(database, collection),
+            transform,
+        );
         if let Some((key, document)) = request.pending {
             collector.append(&key, document)?;
         }

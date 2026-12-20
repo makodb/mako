@@ -30,6 +30,7 @@ impl Context {
             "insert" | "update" | "delete" | "bulkWrite" | "findAndModify" | "findandmodify"
         );
         let local = command.get_str("$db") == Ok("local");
+        let private = store.member_local().is_some() && super::local::selects_local(name, command);
         if write
             || matches!(
                 name,
@@ -54,6 +55,7 @@ impl Context {
         let mut reply = if let Err(error) = node
             .observe_time(command, engine.authentication().enabled)
             .and_then(|_| node.check_secondary(name, command))
+            .and_then(|_| super::local::rename_boundary(name, command))
         {
             error.response()
         } else if let Some(entry) =
@@ -109,6 +111,9 @@ impl Context {
         } else if node.initialized() && command.contains_key("txnNumber") {
             self.run_numbered(node, command, name, raw, sequences, connection)
                 .unwrap_or_else(|err| err.response())
+        } else if private {
+            self.local_command(command, name, raw, sequences, connection)
+                .unwrap_or_else(|err| err.response())
         } else if node.initialized()
             && matches!(
                 name,
@@ -128,7 +133,7 @@ impl Context {
             reply
         };
         if node.initialized() {
-            if !local {
+            if !local && !private {
                 node.acknowledge(store, name, command, &mut reply);
             } else if matches!(name, "insert" | "delete" | "update")
                 && reply.get_f64("ok") == Ok(1.0)
@@ -149,7 +154,7 @@ impl Context {
             node.state_labels(name, command, &mut reply);
             node.append_times(
                 &mut reply,
-                write && !local && !command.contains_key("autocommit"),
+                write && !local && !private && !command.contains_key("autocommit"),
             );
         }
         reply
@@ -157,7 +162,7 @@ impl Context {
 }
 
 impl Context {
-    fn member_read(
+    pub(super) fn member_read(
         &mut self,
         command: &Document,
         name: &str,
@@ -167,7 +172,25 @@ impl Context {
     ) -> Result<Document> {
         let engine = Arc::clone(&self.engine);
         let store = &engine.store;
-        let node = store.replica.get().expect("replica set member");
+        let member = self
+            .replicated
+            .as_deref()
+            .map_or(store, |(engine, _)| &engine.store);
+        let node = member.replica.get().expect("replica set member");
+        let local =
+            command.get_str("$db") == Ok("local") && super::local::selects_local(name, command);
+        let read_point = |worker: &mut Worker, requested: Option<bson::Timestamp>| {
+            if local {
+                // Private writes are untimestamped. Use the member's clock for
+                // the reply and pin the current private view for this cursor.
+                if let Some(at) = requested {
+                    node.check_time("atClusterTime", at)?;
+                }
+                worker.capture_point(requested.unwrap_or_else(|| node.last()))
+            } else {
+                store.read_point(worker, requested)
+            }
+        };
         let mut report_time = true;
         let point = if name == "getMore" {
             let key = command.get_i64("getMore").ok();
@@ -190,7 +213,7 @@ impl Context {
                     .unwrap()
                     .get_timestamp("atClusterTime")
                     .ok();
-                Some(store.read_point(&mut self.worker, requested)?)
+                Some(read_point(&mut self.worker, requested)?)
             } else {
                 pinned
             }
@@ -198,9 +221,9 @@ impl Context {
             crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(
                 concern,
             ))?;
-            node.admit_read(store, command, concern)?;
+            node.admit_read(member, command, concern)?;
             if name != "count" && concern.get_str("level") == Ok("snapshot") {
-                Some(store.read_point(
+                Some(read_point(
                     &mut self.worker,
                     concern.get_timestamp("atClusterTime").ok(),
                 )?)

@@ -22,6 +22,8 @@ pub(crate) mod apply_ops;
 mod explain;
 #[path = "document_input.rs"]
 mod input;
+#[path = "document_local.rs"]
+mod local;
 #[path = "map_reduce.rs"]
 pub(crate) mod map_reduce;
 #[path = "document_merge.rs"]
@@ -50,10 +52,10 @@ mod write_statement;
 
 pub struct Engine {
     store: Arc<Store>,
-    profiler: crate::profiler::Profiler,
-    cursors: Mutex<Cursors>,
+    profiler: Arc<crate::profiler::Profiler>,
+    cursors: Arc<Mutex<Cursors>>,
     sessions: Arc<crate::session_cache::Cache>,
-    parameters: crate::parameters::Parameters,
+    parameters: Arc<crate::parameters::Parameters>,
 }
 
 #[derive(Default)]
@@ -638,10 +640,10 @@ impl Engine {
     fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
         Arc::new(Self {
             store,
-            profiler: crate::profiler::Profiler::default(),
+            profiler: Arc::default(),
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
-            parameters,
-            cursors: Mutex::default(),
+            parameters: Arc::new(parameters),
+            cursors: Arc::default(),
         })
     }
 
@@ -729,6 +731,11 @@ impl Engine {
 
     pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
         let mut worker = self.store.attach_worker()?;
+        let mut local = self
+            .store
+            .member_local()
+            .map(|s| s.attach_worker())
+            .transpose()?;
         let mut next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
         let mut expiration = None;
         let mut periodic = crate::replica::Periodic::default();
@@ -748,8 +755,11 @@ impl Engine {
             } else {
                 true
             };
-            let reclaimed = (writable || self.store.group().is_none())
+            let mut reclaimed = (writable || self.store.group().is_none())
                 && self.store.reclaim_batch(&mut worker)?;
+            if let (Some(private), Some(worker)) = (self.store.member_local(), &mut local) {
+                reclaimed |= private.reclaim_batch(worker)?;
+            }
             if writable && Instant::now() >= next_expiration {
                 let pass = expiration.get_or_insert_with(crate::storage::ttl::Pass::new);
                 match self
@@ -875,6 +885,7 @@ impl Engine {
 pub struct Context {
     engine: Arc<Engine>,
     worker: Worker,
+    replicated: Option<Box<(Arc<Engine>, Worker)>>,
     pub(crate) authentication: crate::authorization::Connection,
     embedded: Option<crate::operation::Connection>,
 }
@@ -886,6 +897,7 @@ impl Context {
             authentication: crate::authorization::Connection::new(engine.authentication().clone()),
             engine,
             worker,
+            replicated: None,
             embedded: None,
         })
     }
@@ -1630,6 +1642,13 @@ impl Context {
         crate::write_concern::parse(command)?;
         drop_database_parameter(command.get("dropDatabase"))?;
         let database = string(command, "$db")?;
+        if database == "local" && self.engine.store.replica.get().is_some() {
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                "Cannot drop 'local' database while replication is active",
+            ));
+        }
         if database == "admin" {
             return Err(Error::new(
                 20,
@@ -1734,9 +1753,24 @@ impl Context {
                 )));
             }
         }
-        let snapshot = self.engine.store.read_transaction(&mut self.worker, |tx| {
-            tx.list_collections(database, filter, name_only)
-        })?;
+        let store = &self.engine.store;
+        let snapshot = if let Some(local) = store.member_local().filter(|_| database == "local") {
+            // Page over a single filtered catalog even though oplog metadata
+            // and private collections have independent durability domains.
+            let mut snapshot = crate::catalog::SnapshotWriter::new()?;
+            store.read_transaction(&mut self.worker, |tx| {
+                tx.append_collections(database, filter, name_only, &mut snapshot)
+            })?;
+            let mut worker = local.attach_worker()?;
+            local.read_transaction(&mut worker, |tx| {
+                tx.append_collections(database, filter, name_only, &mut snapshot)
+            })?;
+            snapshot.finish()?
+        } else {
+            store.read_transaction(&mut self.worker, |tx| {
+                tx.list_collections(database, filter, name_only)
+            })?
+        };
         let mut cursor = Cursor {
             diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: database.into(),
@@ -2571,7 +2605,11 @@ impl Context {
         }
         let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
         if let Some(target) = &output {
-            target.validate(&self.engine.store, &mut self.worker)?;
+            if let Some((origin, worker)) = self.replicated.as_deref_mut() {
+                target.validate(&origin.store, worker)?;
+            } else {
+                target.validate(&self.engine.store, &mut self.worker)?;
+            }
         }
         let allow_disk = command
             .get_bool("allowDiskUse")

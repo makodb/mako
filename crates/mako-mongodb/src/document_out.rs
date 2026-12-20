@@ -212,19 +212,27 @@ impl Context {
             if batch_size == 0 {
                 return Ok((Vec::new(), true));
             }
-            let (original, series) = if target.merge.is_some() {
-                (None, None)
-            } else if let Some(output) = tx
-                .series_output(&target.database, &target.collection, target.series.as_ref())
-                .map_err(write_error)?
+            let destination = |tx: &mut DocumentTransaction<'_>| {
+                Ok(if target.merge.is_some() {
+                    (None, None)
+                } else if let Some(output) = tx
+                    .series_output(&target.database, &target.collection, target.series.as_ref())
+                    .map_err(write_error)?
+                {
+                    (None, Some(output))
+                } else {
+                    (
+                        tx.output_catalog(&target.database, &target.collection)
+                            .map_err(write_error)?,
+                        None,
+                    )
+                })
+            };
+            let (original, series) = if let Some((origin, worker)) = self.replicated.as_deref_mut()
             {
-                (None, Some(output))
+                origin.store.read_transaction(worker, destination)?
             } else {
-                (
-                    tx.output_catalog(&target.database, &target.collection)
-                        .map_err(write_error)?,
-                    None,
-                )
+                destination(tx)?
             };
             let mut writer = SnapshotWriter::new().map_err(write_error)?;
             loop {
@@ -246,11 +254,15 @@ impl Context {
             Ok((Vec::new(), false))
         })?;
         if let Some((target, original, series, mut snapshot)) = pending {
+            let (engine, worker) = match self.replicated.as_deref_mut() {
+                Some((engine, worker)) => (&*engine, worker),
+                None => (&self.engine, &mut self.worker),
+            };
             if let Some(output) = series {
-                self.engine
+                engine
                     .store
                     .publish_series_output(
-                        &mut self.worker,
+                        worker,
                         &target.database,
                         &target.collection,
                         output,
@@ -262,8 +274,8 @@ impl Context {
             if let Some(merge) = target.merge {
                 merge
                     .publish(
-                        &self.engine.store,
-                        &mut self.worker,
+                        &engine.store,
+                        worker,
                         &target.database,
                         &target.collection,
                         target.bypass_validation,
@@ -272,9 +284,9 @@ impl Context {
                     .map_err(write_error)?;
                 return Ok(page);
             }
-            self.engine
+            engine
                 .store
-                .transaction(&mut self.worker, |tx| {
+                .transaction(worker, |tx| {
                     let database = target.database.as_str();
                     let collection = target.collection.as_str();
                     tx.bypass_document_validation(target.bypass_validation);

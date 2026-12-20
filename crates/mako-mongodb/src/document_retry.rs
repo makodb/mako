@@ -128,6 +128,13 @@ impl Context {
         ) {
             return Err(Error::new(50768,"NotARetryableWriteCommand",format!("txnNumber may only be provided for multi-document transactions and retryable write commands. autocommit:false was not provided, and {name} is not a retryable write command.")));
         }
+        if !node.writable_primary() {
+            return Err(Error::new(
+                10107,
+                "NotWritablePrimary",
+                "Not primary so we cannot begin or continue a transaction",
+            ));
+        }
         let attempt = Attempt {
             id,
             number,

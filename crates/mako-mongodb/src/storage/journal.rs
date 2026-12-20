@@ -202,8 +202,17 @@ impl DocumentTransaction<'_> {
     // Guard the physical destination too. Indirect operations such as a
     // rename, applyOps or $out may name it outside the command's first field.
     pub(super) fn writable(&self, db: &str, collection: &str) -> Result<()> {
-        if self.journal.protect {
+        if self.journal.protect || matches!(self.placement, Placement::MemberLocal) {
             crate::replica::writable(db, collection)?;
+            if (db == "local") != matches!(self.placement, Placement::MemberLocal)
+                && !matches!(self.placement, Placement::Unified)
+            {
+                return Err(Error::new(
+                    20,
+                    "IllegalOperation",
+                    "cannot move a write between replicated and member-local storage",
+                ));
+            }
         }
         Ok(())
     }
