@@ -163,8 +163,44 @@ def selectors():
         yield m.finish()
 
 
+def mutations():
+    m = Model("ordered-modifiers", "mutations")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    changes = [
+        {"q": {"group": 1}, "sort": {"v": -1, "_id": 1}, "u": {"$set": {"tag": "first"}}},
+        {"q": {"_id": 2}, "u": {"_id": 2, "other": 7}},
+        {"q": {"_id": 2}, "u": {"$min": {"other": 9, "added": 2},
+                                  "$max": {"big": 11}, "$mul": {"missing": 4}}},
+        {"q": {"_id": 2}, "u": {"$max": {"other": 9}, "$mul": {"added": 7},
+                                  "$min": {"big": -1}}},
+        {"q": {"_id": 2}, "u": {"$rename": {"added": "missing", "absent": "left"}}},
+        *[{"q": {"_id": 2}, "u": {"$bit": {"other": {op: mask}}}}
+          for op, mask in (("xor", 2), ("and", 3), ("or", 8))],
+    ]
+    for change in changes:
+        m.issue({"update": c, "updates": [change]})
+        read_all(m)
+    yield m.finish()
+
+    m = Model("atomic-images", "atomic")
+    c = m.collection
+    m.issue({"insert": c, "documents": seed()}, sequence="documents")
+    m.issue({"findAndModify": c, "query": {"group": 1}, "sort": {"_id": -1},
+             "update": {"$inc": {"v": 2}}, "fields": {"v": 1}})
+    m.issue({"findAndModify": c, "query": {"_id": 5}, "update": {"$inc": {"v": 3}}, "new": True})
+    m.issue({"findAndModify": c, "query": {"_id": 5}, "update": {"$set": {"v": 55}}})
+    for key, after in ((8, False), (9, True), (9, False)):
+        m.issue({"findAndModify": c, "query": {"_id": key}, "upsert": True, "new": after,
+                 "update": {"$setOnInsert": {"first": int(after)}, "$inc": {"visits": 1}}})
+    m.issue({"findAndModify": c, "query": {"group": 0}, "sort": {"_id": 1}, "remove": True})
+    m.issue({"findAndModify": c, "query": {"_id": 2}, "remove": True})
+    read_all(m)
+    yield m.finish()
+
+
 def histories():
-    return [*smoke(), *batches(), *reads(), *selectors(), *bounded()]
+    return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *bounded()]
 
 
 def storage_histories():

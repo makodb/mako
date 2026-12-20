@@ -3,7 +3,7 @@
 from copy import deepcopy
 from math import isfinite
 
-from .query import fields, literal, predicate, simple
+from .query import fields, literal, order, predicate, project, simple
 from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, ok, require
 
 
@@ -56,34 +56,84 @@ def insert(data, request, rules):
     return ok(n=Number(n, True))
 
 
+MODIFIERS = {
+    "$set": "modify.set", "$inc": "modify.inc", "$unset": "modify.unset",
+    "$mul": "modify.mul", "$min": "modify.extrema", "$max": "modify.extrema",
+    "$bit": "modify.bit", "$rename": "modify.rename", "$setOnInsert": "modify.initial",
+}
+
+
 def modifications(update, rules):
     require(type(update) is dict and update, "expected modifiers")
     changed = set()
     for name, args in update.items():
-        require(name in ("$set", "$unset", "$inc"), "unsupported modifier")
+        require(name in MODIFIERS, f"unsupported modifier {name}")
         require(type(args) is dict and args, "nonempty modifier document")
-        rules.add("modify." + name[1:])
+        rules.add(MODIFIERS[name])
         for key, value in args.items():
             simple(key)
             require(key not in changed and key != "_id", "conflicting or immutable field")
             changed.add(key)
-            if name == "$inc":
-                require(type(value) is int, "int32 increments only")
-            literal(value)
+            if name in ("$inc", "$mul", "$min", "$max"):
+                require(type(value) is int, "int32 amounts only")
+            if name == "$rename":
+                simple(value)
+                require(value != "_id" and value not in changed, "conflicting rename")
+                changed.add(value)
+            if name == "$bit":
+                require(type(value) is dict and len(value) == 1, "one bitwise operator")
+                mode, mask = next(iter(value.items()))
+                require(mode in ("and", "or", "xor") and type(mask) is int, "integer mask")
+                literal(mask)
+            else:
+                literal(value)
 
-    def apply(row):
-        result = dict(row)
+    def apply(row, inserting=False):
+        result = deepcopy(row)
         for name, args in update.items():
             for key, value in args.items():
-                if name == "$inc":
-                    current = row.get(key, 0)
+                if name in ("$inc", "$mul", "$min", "$max"):
+                    current = row.get(key, value if name in ("$min", "$max") else 0)
                     require(type(current) is int, "int32 target required")
-                    result[key] = literal(current + value)
+                    change = {"$inc": current + value, "$mul": current * value,
+                              "$min": min(current, value), "$max": max(current, value)}
+                    result[key] = literal(change[name])
+                elif name == "$bit":
+                    mode, mask = next(iter(value.items()))
+                    current = row.get(key)
+                    require(type(current) is int, "bitwise target must be int32")
+                    result[key] = {"and": current & mask, "or": current | mask,
+                                   "xor": current ^ mask}[mode]
+                elif name == "$rename":
+                    if key in result:
+                        result[value] = result.pop(key)
                 elif name == "$unset":
                     result.pop(key, None)
-                else:
+                elif name == "$set" or (name == "$setOnInsert" and inserting):
                     result[key] = value
         return result
+
+    return apply
+
+
+def choose(data, selector, spec, multi, rules):
+    match = predicate(selector, rules)
+    selected = [row for row in data.values() if match(row)]
+    if spec is not None:
+        require(not multi, "sort cannot be used with multi")
+        selected = order(selected, spec, rules)[:1]
+    require(multi or len(selected) <= 1, "single update requires unique selection")
+    return selected
+
+
+def replace(doc, rules):
+    validate(doc)
+    require(type(doc.get("_id")) is int, "explicit id required for replacement")
+    rules.add("update.replace")
+
+    def apply(row):
+        require(doc["_id"] == row["_id"], "replacement cannot change identity")
+        return deepcopy(doc)
 
     return apply
 
@@ -101,13 +151,18 @@ def update(data, request, rules):
     n = modified = 0
     inserted = []
     for index, op in enumerate(operations):
-        fields(op, ["q", "u"], ["upsert", "multi"])
+        fields(op, ["q", "u"], ["upsert", "multi", "sort"])
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
-        match = predicate(op["q"], rules)
-        apply = modifications(op["u"], rules)
-        selected = [row for row in data.values() if match(row)]
-        require(multi or len(selected) <= 1, "single update requires unique selection")
+        selected = choose(data, op["q"], op.get("sort"), multi, rules)
+        if "sort" in op:
+            require(type(op["sort"]) is dict, "invalid sort")
+            rules.add("update.sorted")
+        if type(op["u"]) is dict and "_id" in op["u"]:
+            require(not upsert and not multi, "only single replacements")
+            apply = replace(op["u"], rules)
+        else:
+            apply = modifications(op["u"], rules)
         if multi:
             rules.add("update.multi")
         if upsert:
@@ -115,7 +170,7 @@ def update(data, request, rules):
             require(type(op["q"]["_id"]) is int, "upsert requires int32 _id equality")
             rules.add("update.upsert")
         if not selected and upsert:
-            row = apply(op["q"])
+            row = apply(op["q"], inserting=True)
             data[row["_id"]] = row
             n += 1
             inserted.append(Contains({"index": Number(index, True), "_id": row["_id"]}))
@@ -148,3 +203,42 @@ def delete(data, request, rules):
             del data[key]
         n += len(selected)
     return ok(n=Number(n, True))
+
+
+def find_and_modify(data, request, rules):
+    fields(request, ["findAndModify"],
+           ["query", "sort", "update", "remove", "new", "upsert", "fields"])
+    remove = request.get("remove", False)
+    upsert = request.get("upsert", False)
+    after = request.get("new", False)
+    require(all(type(x) is bool for x in (remove, upsert, after)), "boolean modify options")
+    require(remove != ("update" in request) and not (remove and (after or upsert)),
+            "choose one compatible modification")
+    selector = request.get("query", {})
+    selected = choose(data, selector, request.get("sort"), False, rules)
+    before = selected[0] if selected else None
+    value = before
+    status = {"n": Number(len(selected), True)}
+    if remove:
+        rules.add("atomic.remove")
+        if before is not None:
+            del data[before["_id"]]
+    else:
+        rules.update(("atomic.change", "atomic.value"))
+        apply = modifications(request["update"], rules)
+        status["updatedExisting"] = before is not None
+        if upsert:
+            fields(selector, ["_id"])
+            require(type(selector["_id"]) is int, "explicit upsert identifier")
+            rules.add("atomic.upsert")
+        if before is not None or upsert:
+            post = apply(before if before is not None else selector, inserting=before is None)
+            data[post["_id"]] = post
+            if before is None:
+                status.update(n=Number(1, True), upserted=post["_id"])
+            if after:
+                value = post
+    if "fields" in request:
+        projected = project([value] if value is not None else [], request["fields"], rules)
+        value = projected[0] if projected else None
+    return ok(value=value, lastErrorObject=Contains(status))

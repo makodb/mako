@@ -97,6 +97,10 @@ class Model:
             rules.add("cursor.more")
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         require(argument == self.collection, "unexpected collection")
+        if command == "findAndModify":
+            require(not state.live, "concurrent updates not in this profile")
+            state.durable = False
+            return writes.find_and_modify(state.data, request, rules), None
         if command == "killCursors":
             fields(request, ["killCursors", "cursors"])
             handles = request["cursors"]
