@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | replica | replica-group | checkpoint SUITE... | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | replica | replica-group | router | checkpoint SUITE... | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
@@ -27,6 +27,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   replica-group   Compare three voters, secondary reads, write acknowledgments,
                   primary loss, recovery, authentication and role changes with
                   PyMongo and Node.js. Use --auth-only for the authenticated group.
+  router          Compare the config server and single-shard router with MongoDB
+                  8.0.38 mongos, PyMongo and Node.js, including a restart.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.
   checkpoint      Run native, selected live suites, driver smoke tests and security
@@ -65,7 +67,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  native|smoke|security|replica|full)
+  native|smoke|security|replica|router|full)
     if [ "$#" -gt 1 ]; then
       usage >&2
       exit 2
@@ -161,8 +163,16 @@ replica_group_tests() {
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/replica_group.py "$@"
 }
 
-if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "$mode" = replica ] || [ "$mode" = replica-group ]; then
+router_tests() {
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/router.py
+}
+
+if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "$mode" = replica ] || [ "$mode" = replica-group ] || [ "$mode" = router ]; then
   cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
+  if [ "$mode" = router ]; then
+    router_tests
+    exit 0
+  fi
   if [ "$mode" = replica-group ]; then
     shift
     replica_group_tests "$@"
@@ -199,11 +209,13 @@ if [ "$mode" = checkpoint ]; then
   security_tests
   replica_tests
   replica_group_tests
+  router_tests
   exec python3 tests/mongodb/report.py
 fi
 python3 tests/mongodb/provision.py
 security_tests
 replica_tests
 replica_group_tests
+router_tests
 "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/integration.py
 python3 tests/mongodb/report.py

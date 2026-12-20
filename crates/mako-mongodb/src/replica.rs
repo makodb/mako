@@ -79,6 +79,8 @@ pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
 
 pub(crate) struct Node {
     name: String,
+    config_server: bool,
+    pub(crate) balancer: crate::router::Balancer,
     address: SocketAddr,
     peers: Option<peers::Peers>,
     process: ObjectId,
@@ -194,6 +196,8 @@ impl Node {
         }
         let node = Self {
             name,
+            config_server: store.config_server(),
+            balancer: Default::default(),
             address,
             peers,
             process: ObjectId::new(),
@@ -225,7 +229,10 @@ impl Node {
                 }
                 return Ok(None);
             };
-            if !configs.is_empty() || config.get_str("_id") != Ok(node.name.as_str()) {
+            if !configs.is_empty()
+                || config.get_str("_id") != Ok(node.name.as_str())
+                || config.get_bool("configsvr").unwrap_or(false) != node.config_server
+            {
                 return Err(invalid_state());
             }
             let previous = previous.ok_or_else(invalid_state)?;
@@ -239,6 +246,10 @@ impl Node {
             let at = tx.advance_replica_time()?;
             let primary = Member::new(&node, config, at, previous)?;
             node.check_host(&primary.host, primary.version, primary.term)?;
+            if node.config_server {
+                tx.verify_router(&format!("{}/{}", node.name, primary.host))?;
+                tx.publish_shard_config(primary.version)?;
+            }
             tx.start_oplog(at, i64::from(primary.term), false, &node.oplog)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;
             tx.insert("local", COLLECTION, &primary.config)?;
@@ -380,10 +391,21 @@ impl Node {
                 };
                 let mut primary = Member::new(self, config, election, prior)?;
                 if let Some(old) = previous {
+                    if self.config_server && primary.host != old.host {
+                        return Err(Error::unsupported(
+                            "changing the config server address requires a routing catalog update",
+                        ));
+                    }
+                    if self.config_server {
+                        tx.publish_shard_config(primary.version)?;
+                    }
                     primary.election_reason = old.election_reason;
                 }
                 if initiate {
                     tx.start_oplog(election, i64::from(primary.term), true, &self.oplog)?;
+                    if self.config_server {
+                        tx.init_router(&format!("{}/{}", self.name, primary.host))?;
+                    }
                     if self.peers.is_some() {
                         tx.record_election(election, prior)?;
                     }
@@ -400,6 +422,12 @@ impl Node {
         state.counter += 1;
         self.changed.notify_all();
         Ok(reply)
+    }
+
+    pub(crate) fn config_address(&self) -> Result<(String, String)> {
+        let state = self.lock()?;
+        let host = &state.member.as_ref().ok_or_else(uninitialized)?.host;
+        Ok((format!("{}/{}", self.name, host), host.clone()))
     }
 
     pub(crate) fn handles(name: &str) -> bool {

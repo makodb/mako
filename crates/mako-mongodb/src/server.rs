@@ -35,6 +35,17 @@ impl Default for Config {
 /// Bounded connection ownership. Stopping the listener also closes live sockets
 /// before joining workers, so partial input cannot hold shutdown indefinitely.
 pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    serve_with_router(listener, None, config, shutdown)
+}
+
+/// Run both endpoints on one engine. The connection budget, storage
+/// maintenance, cancellation registry and shutdown are shared.
+pub fn serve_with_router(
+    listener: TcpListener,
+    router: Option<TcpListener>,
+    config: Config,
+    shutdown: Arc<AtomicBool>,
+) -> io::Result<()> {
     if config.max_connections == 0 || config.io_timeout.is_zero() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -42,6 +53,15 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         ));
     }
     listener.set_nonblocking(true)?;
+    if let Some(extra) = &router {
+        if !config.engine.as_ref().is_some_and(|e| e.config_server()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "router requires a config server",
+            ));
+        }
+        extra.set_nonblocking(true)?;
+    }
     let next_connection = AtomicI64::new(1);
     let response_id = Arc::new(AtomicI32::new(1));
     let local = listener.local_addr()?;
@@ -94,55 +114,63 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     let result = (|| {
         while !shutdown.load(Ordering::Acquire) {
             workers.retain(|(_, worker)| !worker.is_finished());
-            match listener.accept() {
-                Ok((stream, peer)) => {
-                    if workers.len() >= config.max_connections {
-                        operations.metrics.rejected();
-                        let _ = stream.shutdown(Shutdown::Both);
-                        continue;
-                    }
-                    stream.set_nodelay(true)?;
-                    stream.set_read_timeout(Some(config.io_timeout))?;
-                    stream.set_write_timeout(Some(config.io_timeout))?;
-                    let control = Arc::new(stream.try_clone()?);
-                    let monitor = Arc::clone(&control);
-                    let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
-                    let operation_connection = operations
-                        .connect(connection_id, Some(peer.to_string()))
-                        .map_err(io::Error::other)?;
-                    let responses = Arc::clone(&response_id);
-                    let engine = config.engine.clone();
-                    let worker = thread::Builder::new()
-                        .name(format!("mongo-{connection_id}"))
-                        .stack_size(WORKER_STACK_BYTES)
-                        .spawn(move || {
-                            if let Err(error) = connection(
-                                stream,
-                                monitor,
-                                connection_id,
-                                &responses,
-                                engine,
-                                operation_connection,
-                            ) {
-                                if !matches!(
-                                    error.kind(),
-                                    io::ErrorKind::UnexpectedEof
-                                        | io::ErrorKind::ConnectionReset
-                                        | io::ErrorKind::BrokenPipe
-                                        | io::ErrorKind::WouldBlock
-                                        | io::ErrorKind::TimedOut
+            let mut idle = true;
+            for (listener, routed) in
+                std::iter::once((&listener, false)).chain(router.iter().map(|r| (r, true)))
+            {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        idle = false;
+                        if workers.len() >= config.max_connections {
+                            operations.metrics.rejected();
+                            let _ = stream.shutdown(Shutdown::Both);
+                            continue;
+                        }
+                        stream.set_nodelay(true)?;
+                        stream.set_read_timeout(Some(config.io_timeout))?;
+                        stream.set_write_timeout(Some(config.io_timeout))?;
+                        let control = Arc::new(stream.try_clone()?);
+                        let monitor = Arc::clone(&control);
+                        let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
+                        let operation_connection = operations
+                            .connect(connection_id, Some(peer.to_string()))
+                            .map_err(io::Error::other)?;
+                        let responses = Arc::clone(&response_id);
+                        let engine = config.engine.clone();
+                        let worker = thread::Builder::new()
+                            .name(format!("mongo-{connection_id}"))
+                            .stack_size(WORKER_STACK_BYTES)
+                            .spawn(move || {
+                                if let Err(error) = connection(
+                                    stream,
+                                    monitor,
+                                    connection_id,
+                                    &responses,
+                                    engine,
+                                    operation_connection,
+                                    routed,
                                 ) {
-                                    eprintln!("MongoDB connection {connection_id}: {error}");
+                                    if !matches!(
+                                        error.kind(),
+                                        io::ErrorKind::UnexpectedEof
+                                            | io::ErrorKind::ConnectionReset
+                                            | io::ErrorKind::BrokenPipe
+                                            | io::ErrorKind::WouldBlock
+                                            | io::ErrorKind::TimedOut
+                                    ) {
+                                        eprintln!("MongoDB connection {connection_id}: {error}");
+                                    }
                                 }
-                            }
-                        })?;
-                    workers.push((control, worker));
+                            })?;
+                        workers.push((control, worker));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
+                    Err(error) => return Err(error),
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5))
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
-                Err(error) => return Err(error),
+            }
+            if idle {
+                thread::sleep(Duration::from_millis(5));
             }
         }
         Ok(())
@@ -174,6 +202,7 @@ fn connection(
     responses: &AtomicI32,
     engine: Option<Arc<document::Engine>>,
     operations: crate::operation::Connection,
+    routed: bool,
 ) -> io::Result<()> {
     let mut compression = crate::compression::Negotiation::default();
     let peer = stream.peer_addr()?;
@@ -187,6 +216,7 @@ fn connection(
         .transpose()
         .map_err(io::Error::other)?;
     if let Some(context) = &mut context {
+        context.routed = routed;
         context.authentication.socket(peer, local);
         context.authentication.certificate(subject);
     }

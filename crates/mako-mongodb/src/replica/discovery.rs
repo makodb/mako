@@ -124,7 +124,13 @@ impl Node {
         doc! {"processId":self.process,"counter":state.counter}
     }
 
-    pub(crate) fn hello(&self, command: &Document, name: &str, reply: &mut Document) -> Result<()> {
+    pub(crate) fn hello(
+        &self,
+        command: &Document,
+        name: &str,
+        reply: &mut Document,
+        routed: bool,
+    ) -> Result<()> {
         let mut state = self.lock()?;
         if let Some((process, counter, wait)) = awaitable(command)? {
             if self.process == process {
@@ -159,7 +165,16 @@ impl Node {
             reply.remove("isWritablePrimary");
             "ismaster"
         };
+        if routed {
+            reply.remove("readOnly");
+            reply.insert(field, true);
+            reply.insert("msg", "isdbgrid");
+            return Ok(());
+        }
         reply.insert(field, state.member.is_some() && state.role.writable());
+        if self.config_server {
+            reply.insert("configsvr", 2);
+        }
         reply.insert(
             "secondary",
             state.member.is_some() && state.role.secondary(),

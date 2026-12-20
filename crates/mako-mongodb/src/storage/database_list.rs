@@ -149,7 +149,9 @@ impl DocumentTransaction<'_> {
             };
             let name = database.as_str();
             let upper = prefix_successor(&catalog_prefix(name)?);
-            if !crate::authorization::access::may_see_database(name) {
+            if (crate::router::active() && name == "local")
+                || !crate::authorization::access::may_see_database(name)
+            {
                 start = upper;
                 continue;
             }
@@ -167,6 +169,9 @@ impl DocumentTransaction<'_> {
                         i64::try_from(size).map_err(|_| size_overflow())?,
                     );
                     row.insert("empty", false);
+                    if crate::router::active() {
+                        row.insert("shards", doc! {"config":size as i64});
+                    }
                 }
                 request.check_deadline()?;
                 if request.filter.matches(&row)? {

@@ -68,6 +68,7 @@ struct Cursors {
 }
 
 struct Pinned {
+    routed: bool,
     no_timeout: bool,
     owner: Option<crate::authorization::access::Owner>,
     database: String,
@@ -583,6 +584,10 @@ impl Engine {
         )
     }
 
+    pub(crate) fn config_server(&self) -> bool {
+        self.store.config_server() && self.store.replica.get().is_some()
+    }
+
     pub fn for_listener(
         store: Arc<Store>,
         mut startup: crate::startup::Startup,
@@ -742,6 +747,7 @@ impl Engine {
             .transpose()?;
         let mut expiration = crate::storage::ttl::Monitor::new();
         let mut periodic = crate::replica::Periodic::default();
+        let mut next_round = Instant::now();
         while !shutdown.load(Ordering::Acquire) {
             self.cursors
                 .lock()
@@ -750,6 +756,15 @@ impl Engine {
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
                 self.store.checkpoint_replica()?;
+                if self.store.config_server()
+                    && node.writable_primary()
+                    && Instant::now() >= next_round
+                {
+                    if let Err(err) = node.balancer.round(&self.store, &mut worker, node) {
+                        eprintln!("MongoDB balancer round failed: {err}");
+                    }
+                    next_round = Instant::now() + std::time::Duration::from_secs(10);
+                }
                 if let Err(error) = periodic.tick(node, &self.store, &mut worker, Instant::now()) {
                     eprintln!("MongoDB periodic no-op failed: {error}");
                 }
@@ -880,6 +895,7 @@ pub struct Context {
     worker: Worker,
     replicated: Option<Box<(Arc<Engine>, Worker)>>,
     pub(crate) authentication: crate::authorization::Connection,
+    pub(crate) routed: bool,
     embedded: Option<crate::operation::Connection>,
 }
 
@@ -888,6 +904,7 @@ impl Context {
         let worker = engine.store.attach_worker()?;
         Ok(Self {
             authentication: crate::authorization::Connection::new(engine.authentication().clone()),
+            routed: false,
             engine,
             worker,
             replicated: None,
@@ -914,6 +931,7 @@ impl Context {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
+        let _router = crate::router::Scope::enter(self.routed);
         self.authentication.begin(connection_id);
         let _authorization =
             match self
@@ -1646,7 +1664,11 @@ impl Context {
             return Err(Error::new(
                 20,
                 "IllegalOperation",
-                "dropping the admin database is prohibited",
+                if self.routed {
+                    "Cannot drop the admin database"
+                } else {
+                    "dropping the admin database is prohibited"
+                },
             ));
         }
         self.engine.profiler.drop_database(database, || {
@@ -3939,7 +3961,11 @@ impl Context {
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
         cursors.expire();
-        if cursors.pinned.contains_key(&id) {
+        if cursors
+            .pinned
+            .get(&id)
+            .is_some_and(|p| p.routed == self.routed)
+        {
             return Err(Error::new(
                 143,
                 "CursorInUse",
@@ -3949,6 +3975,7 @@ impl Context {
         let cursor = cursors
             .active
             .get_mut(&id)
+            .filter(|c| c.diagnostic.routed == self.routed)
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
         cursor.diagnostic.authorize()?;
         crate::session::Id::validate_continuation(
@@ -3980,6 +4007,7 @@ impl Context {
         cursors.pinned.insert(
             id,
             Pinned {
+                routed: cursor.diagnostic.routed,
                 no_timeout: cursor.diagnostic.no_timeout(),
                 owner: cursor.diagnostic.owner.clone(),
                 database: cursor.database.clone(),
@@ -4047,8 +4075,15 @@ impl Context {
             let owner = cursors
                 .active
                 .get(id)
+                .filter(|c| c.diagnostic.routed == self.routed)
                 .map(|c| c.diagnostic.owner.as_ref())
-                .or_else(|| cursors.pinned.get(id).map(|c| c.owner.as_ref()));
+                .or_else(|| {
+                    cursors
+                        .pinned
+                        .get(id)
+                        .filter(|c| c.routed == self.routed)
+                        .map(|c| c.owner.as_ref())
+                });
             if owner
                 .is_some_and(|o| !crate::authorization::access::may_kill(o, database, collection))
             {
@@ -4060,15 +4095,17 @@ impl Context {
         }
         for id in ids {
             if cursors.active.get(&id).is_some_and(|cursor| {
-                cursor.database == database && cursor.collection == collection
+                cursor.diagnostic.routed == self.routed
+                    && cursor.database == database
+                    && cursor.collection == collection
             }) {
                 cursors.active.remove(&id);
                 killed.push(Bson::Int64(id));
-            } else if let Some(cursor) = cursors
-                .pinned
-                .get(&id)
-                .filter(|cursor| cursor.database == database && cursor.collection == collection)
-            {
+            } else if let Some(cursor) = cursors.pinned.get(&id).filter(|cursor| {
+                cursor.routed == self.routed
+                    && cursor.database == database
+                    && cursor.collection == collection
+            }) {
                 crate::session_cache::mark_interrupted(&cursor.interrupted, 237);
                 killed.push(Bson::Int64(id));
             } else {

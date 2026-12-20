@@ -1,0 +1,311 @@
+//! Router command visibility and metadata, from the MongoDB 8.0.38
+//! mongos listCommands response. Membership here alone never advertises
+//! a handler. The listing intersects this set with implemented commands.
+use bson::{doc, Document};
+
+pub(super) const ROUTER_NAMES: &[&str] = &[
+    "_clusterQueryWithoutShardKey",
+    "_clusterWriteWithoutShardKey",
+    "_isSelf",
+    "_killOperations",
+    "_mergeAuthzCollections",
+    "abortMoveCollection",
+    "abortReshardCollection",
+    "abortTransaction",
+    "abortUnshardCollection",
+    "addShard",
+    "addShardToZone",
+    "aggregate",
+    "analyze",
+    "analyzeShardKey",
+    "appendOplogNote",
+    "authenticate",
+    "autoSplitVector",
+    "balancerCollectionStatus",
+    "balancerStart",
+    "balancerStatus",
+    "balancerStop",
+    "buildInfo",
+    "bulkWrite",
+    "changePrimary",
+    "checkMetadataConsistency",
+    "cleanupReshardCollection",
+    "cleanupStructuredEncryptionData",
+    "clearJumboFlag",
+    "collMod",
+    "collStats",
+    "commitReshardCollection",
+    "commitTransaction",
+    "compact",
+    "compactStructuredEncryptionData",
+    "configureCollectionBalancing",
+    "configureQueryAnalyzer",
+    "connPoolStats",
+    "connPoolSync",
+    "connectionStatus",
+    "convertToCapped",
+    "coordinateCommitTransaction",
+    "count",
+    "create",
+    "createIndexes",
+    "createRole",
+    "createSearchIndexes",
+    "createUser",
+    "currentOp",
+    "dataSize",
+    "dbStats",
+    "delete",
+    "distinct",
+    "drop",
+    "dropAllRolesFromDatabase",
+    "dropAllUsersFromDatabase",
+    "dropConnections",
+    "dropDatabase",
+    "dropIndexes",
+    "dropRole",
+    "dropSearchIndex",
+    "dropUser",
+    "enableSharding",
+    "endSessions",
+    "explain",
+    "features",
+    "filemd5",
+    "find",
+    "findAndModify",
+    "flushRouterConfig",
+    "fsync",
+    "fsyncUnlock",
+    "getClusterParameter",
+    "getCmdLineOpts",
+    "getDatabaseVersion",
+    "getDefaultRWConcern",
+    "getDiagnosticData",
+    "getLog",
+    "getMore",
+    "getParameter",
+    "getQueryableEncryptionCountInfo",
+    "getShardMap",
+    "getShardVersion",
+    "grantPrivilegesToRole",
+    "grantRolesToRole",
+    "grantRolesToUser",
+    "hello",
+    "hostInfo",
+    "insert",
+    "invalidateUserCache",
+    "isMaster",
+    "isdbgrid",
+    "killAllSessions",
+    "killAllSessionsByPattern",
+    "killCursors",
+    "killOp",
+    "killSessions",
+    "listCollections",
+    "listCommands",
+    "listDatabases",
+    "listIndexes",
+    "listSearchIndexes",
+    "listShards",
+    "lockInfo",
+    "logRotate",
+    "logout",
+    "mapReduce",
+    "mergeAllChunksOnShard",
+    "mergeChunks",
+    "moveChunk",
+    "moveCollection",
+    "movePrimary",
+    "moveRange",
+    "netstat",
+    "ping",
+    "planCacheClear",
+    "planCacheClearFilters",
+    "planCacheListFilters",
+    "planCacheSetFilter",
+    "profile",
+    "recreateRangeDeletionTasks",
+    "refineCollectionShardKey",
+    "refreshSessions",
+    "removeQuerySettings",
+    "removeShard",
+    "removeShardFromZone",
+    "renameCollection",
+    "repairShardedCollectionChunksHistory",
+    "replSetGetStatus",
+    "resetPlacementHistory",
+    "reshardCollection",
+    "revokePrivilegesFromRole",
+    "revokeRolesFromRole",
+    "revokeRolesFromUser",
+    "rolesInfo",
+    "rotateCertificates",
+    "rotateFTDC",
+    "saslContinue",
+    "saslStart",
+    "serverStatus",
+    "setAllowMigrations",
+    "setClusterParameter",
+    "setDefaultRWConcern",
+    "setFeatureCompatibilityVersion",
+    "setIndexCommitQuorum",
+    "setParameter",
+    "setProfilingFilterGlobally",
+    "setQuerySettings",
+    "setUserWriteBlockMode",
+    "shardCollection",
+    "shutdown",
+    "split",
+    "splitVector",
+    "startRecordingTraffic",
+    "startSession",
+    "stopRecordingTraffic",
+    "transitionFromDedicatedConfigServer",
+    "transitionToDedicatedConfigServer",
+    "unshardCollection",
+    "untrackUnshardedCollection",
+    "update",
+    "updateRole",
+    "updateSearchIndex",
+    "updateUser",
+    "updateZoneKeyRange",
+    "usersInfo",
+    "validate",
+    "validateDBMetadata",
+    "waitForFailPoint",
+    "whatsmyuri",
+];
+
+pub(super) fn recognized(name: &str) -> bool {
+    ROUTER_NAMES.binary_search(&name).is_ok()
+}
+
+pub(super) fn handles(name: &str) -> bool {
+    matches!(
+        name,
+        "isdbgrid"
+            | "listShards"
+            | "getShardMap"
+            | "replSetGetStatus"
+            | "transitionFromDedicatedConfigServer"
+            | "transitionToDedicatedConfigServer"
+            | "enableSharding"
+            | "getDatabaseVersion"
+            | "getShardVersion"
+            | "movePrimary"
+            | "changePrimary"
+            | "flushRouterConfig"
+            | "balancerStatus"
+            | "balancerStart"
+            | "balancerStop"
+    )
+}
+
+pub(super) fn help(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "aggregate" => "Runs the sharded aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.",
+"appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
+"autoSplitVector" => "Returns the split points for a chunk, given a range and the maximum chunk size.",
+"balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
+"changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
+"collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
+"configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
+"enableSharding" => "Create a database with the provided options.",
+"fsync" => "invoke fsync on all shards belonging to the cluster",
+"fsyncUnlock" => "invoke fsync unlock on all shards belonging to the cluster",
+"getClusterParameter" => "Refresh and get cached cluster server parameter value from mongos.",
+"getDatabaseVersion" => " example: { getDatabaseVersion : 'foo' } ",
+"getDefaultRWConcern" => "Gets the default read or write concern for a cluster",
+"getMore" => "retrieve more documents for a cursor id",
+"getShardVersion" => " example: { getShardVersion : 'alleyinsider.foo'  } ",
+"hello" | "isMaster" => "Status information for clients negotiating a connection with this server",
+"listShards" => "list all shards of the system",
+"mergeChunks" => "Merge Chunks command\nusage: { mergeChunks : <ns>, bounds : [ <min key>, <max key> ] }",
+"planCacheClear" => "Drops one or all plan cache entries for a collection.",
+"planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
+"replSetGetStatus" => "Not supported through mongos",
+"setClusterParameter" => "Set a cluster wide parameter on every node",
+"setDefaultRWConcern" => "Sets the default read or write concern for a cluster",
+"setIndexCommitQuorum" => "Resets the commitQuorum for the given index builds in a collection. Usage:\n{\n    setIndexCommitQuorum: <string> collection name,\n    indexNames: array<string> list of index names,\n    commitQuorum: <string|number|object> option to define the required quorum for\n                  the index builds to commit\n}",
+"shutdown" => "Shuts down the mongos. Must be run against the admin database and either (1) run from localhost or (2) run while authenticated with the shutdown privilege. Spends 'timeoutSecs' in quiesce mode, where the mongos continues to allow operations to run, but directs clients to route new operations to other mongos nodes.",
+"transitionFromDedicatedConfigServer" => "transition from dedicated config server to config shard",
+"transitionToDedicatedConfigServer" => "transition to dedicated config server",
+        _=>return None,
+    })
+}
+
+pub(crate) fn listing() -> Document {
+    let mut commands = Document::new();
+    for &name in ROUTER_NAMES {
+        let mut entry = if let Some(entry) = crate::command_listing::descriptor(name) {
+            entry.clone()
+        } else {
+            let Some((_, secondary, admin)) = [
+                ("isdbgrid", true, false),
+                ("listShards", true, true),
+                ("transitionFromDedicatedConfigServer", false, true),
+                ("transitionToDedicatedConfigServer", false, true),
+                ("enableSharding", false, true),
+                ("getDatabaseVersion", false, true),
+                ("getShardVersion", true, true),
+                ("movePrimary", false, true),
+                ("changePrimary", false, true),
+                ("balancerStatus", false, true),
+                ("balancerStart", false, true),
+                ("balancerStop", false, true),
+            ]
+            .into_iter()
+            .find(|(k, _, _)| *k == name) else {
+                continue;
+            };
+            doc! {"help": "", "requiresAuth": true,"secondaryOk":secondary,"adminOnly":admin,"apiVersions":[],"deprecatedApiVersions":[]}
+        };
+        if let Some(msg) = help(name) {
+            entry.insert("help", msg);
+        }
+        if matches!(
+            name,
+            "abortTransaction"
+                | "aggregate"
+                | "commitTransaction"
+                | "count"
+                | "distinct"
+                | "drop"
+                | "dropDatabase"
+                | "findAndModify"
+                | "getQueryableEncryptionCountInfo"
+                | "listCollections"
+                | "listDatabases"
+                | "listIndexes"
+                | "mapReduce"
+                | "splitVector"
+        ) {
+            entry.insert("secondaryOk", true);
+        }
+        if matches!(
+            name,
+            "analyzeShardKey" | "getDatabaseVersion" | "getDefaultRWConcern"
+        ) {
+            entry.insert("secondaryOk", false);
+        }
+        if matches!(name, "invalidateUserCache") {
+            entry.insert("adminOnly", true);
+        }
+        if matches!(name, "coordinateCommitTransaction") {
+            entry.insert("adminOnly", false);
+        }
+        if matches!(
+            name,
+            "aggregate"
+                | "count"
+                | "distinct"
+                | "listCollections"
+                | "listDatabases"
+                | "listIndexes"
+                | "mapReduce"
+        ) {
+            entry.remove("secondaryOverrideOk");
+        }
+        commands.insert(name, entry);
+    }
+    doc! {"commands":commands,"ok":1.0}
+}

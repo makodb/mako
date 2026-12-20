@@ -54,10 +54,15 @@ impl Context {
         }
         let mut reply = if let Err(error) = node
             .observe_time(command, engine.authentication().enabled)
+            .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| super::local::rename_boundary(name, command))
         {
             error.response()
+        } else if crate::router::handles(store, name) {
+            let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
+            crate::router::execute(node, store, &mut self.worker, command, raw, sequences)
+                .unwrap_or_else(|err| err.response())
         } else if let Some(entry) =
             crate::deployment_command::lookup(name).filter(|_| Node::handles(name))
         {
@@ -126,7 +131,7 @@ impl Context {
         } else {
             let mut reply = self.run_command(command, raw, sequences, connection);
             if matches!(name, "hello" | "isMaster" | "ismaster") && reply.get_f64("ok") == Ok(1.0) {
-                if let Err(e) = node.hello(command, name, &mut reply) {
+                if let Err(e) = node.hello(command, name, &mut reply, self.routed) {
                     reply = e.response();
                 }
             }
@@ -154,7 +159,7 @@ impl Context {
             node.state_labels(name, command, &mut reply);
             node.append_times(
                 &mut reply,
-                write && !local && !private && !command.contains_key("autocommit"),
+                write && !self.routed && !local && !private && !command.contains_key("autocommit"),
             );
         }
         reply
@@ -198,7 +203,15 @@ impl Context {
                 .cursors
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
-            let pinned = key.and_then(|id| registry.active.get(&id)?.diagnostic.point.clone());
+            let pinned = key.and_then(|id| {
+                registry
+                    .active
+                    .get(&id)
+                    .filter(|c| c.diagnostic.routed == self.routed)?
+                    .diagnostic
+                    .point
+                    .clone()
+            });
             drop(registry);
             if pinned.is_none()
                 && command

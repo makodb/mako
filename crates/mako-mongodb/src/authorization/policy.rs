@@ -148,6 +148,22 @@ impl Access {
             }
             "currentOp" => on(c, "$ownOps") || self.cluster("inprog"),
             "killOp" => self.cluster("killop"),
+            "isdbgrid" if crate::router::active() => true,
+            "listShards" | "listshards" => self.cluster("listShards"),
+            "enableSharding" | "enablesharding" => {
+                self.cluster("enableSharding") || self.database(coll, "enableSharding")
+            }
+            "getDatabaseVersion" => self.database(coll, name),
+            "getShardVersion" => coll.split_once('.').map_or_else(
+                || self.database(coll, name),
+                |(db, c)| self.requirement(db, c, name),
+            ),
+            "balancerStatus" => self.ns("config", "settings", "find"),
+            "balancerStart" | "balancerStop" => self.ns("config", "settings", "update"),
+            "movePrimary" | "moveprimary" | "changePrimary" => self.database(coll, "moveChunk"),
+            "transitionFromDedicatedConfigServer"
+            | "transitionToDedicatedConfigServer"
+            | "flushRouterConfig" => self.cluster(name),
             "setQuerySettings" | "removeQuerySettings" => self.cluster("querySettings"),
             "getLog"
             | "logRotate"

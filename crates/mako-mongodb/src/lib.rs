@@ -103,6 +103,7 @@ mod regex;
 mod replica;
 mod request_fields;
 mod request_metadata;
+mod router;
 mod search_index;
 mod secondary_bounds;
 mod secondary_merge;

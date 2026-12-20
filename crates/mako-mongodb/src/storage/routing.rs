@@ -1,0 +1,256 @@
+//! Placement rows live alongside user collections. Creating or dropping a
+//! database updates both catalogs in a single storage transaction.
+use super::*;
+use bson::{Timestamp, Uuid};
+
+fn invalid() -> Error {
+    Error::new(
+        93,
+        "InvalidReplicaSetConfig",
+        "inconsistent config server identity",
+    )
+}
+
+pub(crate) fn no_shard(db: &str, requested: bool) -> Error {
+    let reason = if requested {
+        "Selected primary shard for new database does not exist"
+    } else {
+        "No non-draining shard found"
+    };
+    Error::new(
+        70,
+        "ShardNotFound",
+        format!("Database {db} could not be created :: caused by :: {reason}"),
+    )
+}
+
+impl DocumentTransaction<'_> {
+    pub(crate) fn init_router(&mut self, address: &str) -> Result<()> {
+        let id = ObjectId::new();
+        self.insert(
+            "admin",
+            "system.version",
+            &doc! {"_id":"featureCompatibilityVersion","version":"8.0"},
+        )?;
+        self.insert("admin", "system.version", &doc! {"_id":"shardIdentity","shardName":"config","clusterId":id, "configsvrConnectionString":address})?;
+        self.insert("config", "version", &doc! {"_id":1, "clusterId":id})?;
+        for name in [
+            "collections",
+            "databases",
+            "chunks",
+            "shards",
+            "tags",
+            "settings",
+        ] {
+            self.create_collection("config", name)?;
+        }
+        self.create_empty_indexes(
+            "config",
+            "shards",
+            &[doc! {"v":2,"key":{"host":1},"name":"host_1","unique":true}],
+        )?;
+        self.create_empty_indexes("config","chunks", &[
+            doc! {"v":2,"key":{"uuid":1,"min":1},"name":"uuid_1_min_1","unique":true},
+            doc! {"v":2,"key":{"uuid":1,"shard":1,"min":1},"name":"uuid_1_shard_1_min_1","unique":true},
+            doc! {"v":2,"key":{"uuid":1,"lastmod":1},"name":"uuid_1_lastmod_1","unique":true},
+            doc! {"v":2,"key":{"uuid":1,"shard":1,"onCurrentShardSince":1},"name":"uuid_1_shard_1_onCurrentShardSince_1"}
+        ])?;
+        self.create_empty_indexes(
+            "config",
+            "tags",
+            &[
+                doc! {"v":2,"key":{"ns":1,"min":1},"name":"ns_1_min_1","unique":true},
+                doc! {"v":2,"key":{"ns":1,"tag":1},"name":"ns_1_tag_1"},
+            ],
+        )
+    }
+
+    pub(crate) fn verify_router(&mut self, address: &str) -> Result<ObjectId> {
+        let id = self
+            .get("config", "version", &Bson::Int32(1))?
+            .ok_or_else(invalid)?
+            .get_object_id("clusterId")
+            .map_err(|_| invalid())?;
+        let identity = self
+            .get(
+                "admin",
+                "system.version",
+                &Bson::String("shardIdentity".into()),
+            )?
+            .ok_or_else(invalid)?;
+        if identity.get_object_id("clusterId") != Ok(id)
+            || identity.get_str("shardName") != Ok("config")
+            || identity.get_str("configsvrConnectionString") != Ok(address)
+            || self
+                .config_shard()?
+                .is_some_and(|shard| shard.get_str("host") != Ok(address))
+        {
+            return Err(invalid());
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn config_shard(&mut self) -> Result<Option<Document>> {
+        self.get("config", "shards", &Bson::String("config".into()))
+    }
+
+    pub(crate) fn publish_shard_config(&mut self, version: i32) -> Result<()> {
+        let Some(mut shard) = self.config_shard()? else {
+            return Ok(());
+        };
+        if shard.get_i64("replSetConfigVersion") != Ok(i64::from(version)) {
+            shard.insert("replSetConfigVersion", i64::from(version));
+            self.internal_write(|tx| {
+                tx.delete("config", "shards", &Bson::String("config".into()))?;
+                tx.insert("config", "shards", &shard)?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn activate_shard(&mut self, address: &str) -> Result<()> {
+        if self.config_shard()?.is_none() {
+            let at = self.clock.timestamp()?;
+            self.internal_write(|tx| tx.insert("config", "shards", &doc! {"_id":"config","host":address,"state":1,"topologyTime":at,"replSetConfigVersion":-1_i64}))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn route_database(&mut self, db: &str) -> Result<()> {
+        if matches!(self.placement, Placement::ConfigServer)
+            && !matches!(db, "admin" | "config" | "local")
+        {
+            self.assign_database(db, None)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn assign_database(&mut self, db: &str, primary: Option<&str>) -> Result<()> {
+        if db == "config" {
+            return Ok(());
+        }
+        crate::request_metadata::database_name(db.as_bytes())?;
+        if db.contains('$') || crate::request_metadata::validate_database(db.as_bytes()).is_err() {
+            return Err(Error::new(
+                73,
+                "InvalidNamespace",
+                format!("Database {db} could not be created :: caused by :: Invalid db name specified: {db}"),
+            ));
+        }
+        if ["admin", "config", "local"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(db))
+        {
+            return Err(Error::new(72,"InvalidOptions", format!("Database {db} could not be created :: caused by :: Cannot manually create database '{db}'")));
+        }
+        let Some(shard) = self.config_shard()? else {
+            return Err(no_shard(db, primary.is_some()));
+        };
+        if let Some(s) = primary {
+            if s.is_empty() {
+                return Err(Error::bad_value(format!(
+                    "Database {db} could not be created :: caused by :: invalid shard name: "
+                )));
+            }
+            let address = shard.get_str("host").map_err(|_| invalid())?;
+            if s != "config"
+                && address != s
+                && address.split_once('/').is_none_or(|(_, host)| host != s)
+            {
+                return Err(Error::new(
+                    70,
+                    "ShardNotFound",
+                    format!(
+                        "Database {db} could not be created :: caused by :: Shard {s} not found"
+                    ),
+                ));
+            }
+        }
+        if self
+            .get("config", "databases", &Bson::String(db.to_owned()))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        // A case-insensitive claim shares the commit with the ordinary
+        // catalog entry. Releasing the database releases both keys.
+        let folded = case_key(db);
+        if let Some(current) = self.inner.get(self.table, &folded)? {
+            let old = std::str::from_utf8(&current).map_err(|_| invalid())?;
+            return Err(Error::new(13297, "DatabaseDifferCase", format!("Database {db} could not be created :: caused by :: can't have 2 databases that just differ on case  have: {old} want to add: {db}")));
+        }
+        self.inner.put(self.table, &folded, db.as_bytes())?;
+        let version = doc! {"uuid":Uuid::new(),"timestamp":self.clock.timestamp()?,"lastMod":1};
+        self.internal_write(|tx| {
+            tx.insert(
+                "config",
+                "databases",
+                &doc! {"_id":db,"primary":"config","version":version},
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn drop_routing_database(&mut self, db: &str) -> Result<()> {
+        if matches!(db, "admin" | "config" | "local") {
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                format!("Cannot drop the {db} database"),
+            ));
+        }
+        if self.internal_write(|tx| tx.delete("config", "databases", &Bson::String(db.into())))? {
+            self.inner.delete(self.table, &case_key(db))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn database_version(&mut self, db: &str) -> Result<Document> {
+        crate::request_metadata::database_name(db.as_bytes())?;
+        if matches!(db, "config" | "admin") {
+            return Ok(
+                doc! {"uuid":Uuid::new(),"timestamp":Timestamp{time:0,increment:0},"lastMod":0},
+            );
+        }
+        self.get("config", "databases", &Bson::String(db.into()))?
+            .ok_or_else(|| Error::new(26, "NamespaceNotFound", format!("database {db} not found")))?
+            .get_document("version")
+            .cloned()
+            .map_err(|_| invalid())
+    }
+
+    pub(crate) fn balancing(&mut self) -> Result<bool> {
+        Ok(self
+            .get("config", "settings", &Bson::String("balancer".into()))?
+            .is_none_or(|d| d.get_str("mode") != Ok("off")))
+    }
+
+    pub(crate) fn set_balancing(&mut self, enabled: bool) -> Result<()> {
+        self.internal_write(|tx| {
+            for (id, mut change) in [
+                (
+                    "balancer",
+                    doc! {"mode":if enabled {"full"} else {"off"},"stopped":!enabled},
+                ),
+                ("automerge", doc! {"enabled":enabled}),
+            ] {
+                let key = Bson::String(id.into());
+                if let Some(mut previous) = tx.get("config", "settings", &key)? {
+                    previous.extend(change);
+                    change = previous;
+                    tx.delete("config", "settings", &key)?;
+                }
+                change.insert("_id", key);
+                tx.insert("config", "settings", &change)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn case_key(db: &str) -> Vec<u8> {
+    let mut key = b"\x10database\0".to_vec();
+    key.extend(db.bytes().map(|c| c.to_ascii_lowercase()));
+    key
+}

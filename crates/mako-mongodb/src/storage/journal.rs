@@ -204,8 +204,23 @@ impl DocumentTransaction<'_> {
     pub(super) fn writable(&self, db: &str, collection: &str) -> Result<()> {
         if self.journal.protect || matches!(self.placement, Placement::MemberLocal) {
             crate::replica::writable(db, collection)?;
+            if crate::router::active() && db == "local" {
+                return Err(crate::router::local_error());
+            }
+            if matches!(self.placement, Placement::ConfigServer)
+                && crate::router::protected(db, collection)
+            {
+                return Err(Error::new(
+                    20,
+                    "IllegalOperation",
+                    "cannot modify the routing catalog directly",
+                ));
+            }
             if (db == "local") != matches!(self.placement, Placement::MemberLocal)
-                && !matches!(self.placement, Placement::Unified)
+                && matches!(
+                    self.placement,
+                    Placement::Replicated(_) | Placement::MemberLocal
+                )
             {
                 return Err(Error::new(
                     20,

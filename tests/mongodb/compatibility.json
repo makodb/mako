@@ -1157,30 +1157,57 @@
       ]
     },
     "balancerStart": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstart/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded balancer persists mode changes and checks the sole placement target. Cross-shard distribution, scheduling windows, zone compliance and round counters require broader coverage."
       ]
     },
     "balancerStatus": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstatus/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded balancer persists mode changes and checks the sole placement target. Cross-shard distribution, scheduling windows, zone compliance and round counters require broader coverage."
       ]
     },
     "balancerStop": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstop/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded balancer persists mode changes and checks the sole placement target. Cross-shard distribution, scheduling windows, zone compliance and round counters require broader coverage."
       ]
     },
     "buildInfo": {
@@ -1416,6 +1443,21 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/raft-host/src/runtime.rs",
         "crates/raft-host/tests/protocol.rs"
+      ]
+    },
+    "changePrimary": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "evidence": [
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The single-shard router checks database and target names. Copying data, coordinating a switch, cleanup and failover need additional data shards."
       ]
     },
     "checkMetadataConsistency": {
@@ -3932,12 +3974,21 @@
       ]
     },
     "enableSharding": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/enablesharding/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded config shard supports automatic and explicit primary assignment with database versions. Moving a primary requires another data shard. Cross-shard migration, metadata propagation and broader validation remain open."
       ]
     },
     "endSessions": {
@@ -5381,11 +5432,17 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/sharding_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
-        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
+        "The separate mongos listener discovers the local config server and data shard. It reads the authoritative catalog directly. External membership, cache invalidation across routers, privileges and option precedence remain open."
       ]
     },
     "fsync": {
@@ -5513,6 +5570,21 @@
         "Generic option validation, raw protocol errors, session effects and the full resource audit remain incomplete."
       ]
     },
+    "getDatabaseVersion": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "evidence": [
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "Database UUID, timestamp, version and primary are checked on the config shard. Cache propagation, nonlocal shards and privileges remain open."
+      ]
+    },
     "getDefaultRWConcern": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getDefaultRWConcern/",
@@ -5610,11 +5682,32 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/sharding_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
-        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
+        "The separate mongos listener discovers the local config server and data shard. It reads the authoritative catalog directly. External membership, cache invalidation across routers, privileges and option precedence remain open."
+      ]
+    },
+    "getShardVersion": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listCommands/",
+      "evidence": [
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "Database versions and missing collection routing tables are checked. Chunk versions, split history, secondary visibility and full metadata require broader support."
       ]
     },
     "grantPrivilegesToRole": {
@@ -5694,7 +5787,8 @@
         "further speculative authentication and mechanism negotiation edge cases",
         "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Awaitable and streaming monitors work on standalone and single-member servers. Three Mako Raft voters have discovery and primary failover checks. Split horizons, signed clocks and fuller error coverage are pending.",
         "The Mako Raft development profile requires storage bootstrap and logical initiation on the elected leader. Static voters share a replicated STO store. Ordinary local collections use each voter's private STO store. Delayed members, migration from earlier development layouts and mixed MongoDB/Mako replication are unsupported.",
-        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open."
+        "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
+        "The embedded router supports driver discovery and a separate command inventory. Router parameter help, multiple shards, role-specific metadata, routing of reads during elections and nonlocal topologies require further coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
@@ -5760,7 +5854,13 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/replica_security.py",
-        "tests/mongodb/replica_security.mjs"
+        "tests/mongodb/replica_security.mjs",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "hostInfo": {
@@ -6067,12 +6167,21 @@
       ]
     },
     "isdbgrid": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/isdbgrid/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The separate mongos listener discovers the local config server and data shard. It reads the authoritative catalog directly. External membership, cache invalidation across routers, privileges and option precedence remain open."
       ]
     },
     "killAllSessions": {
@@ -6363,11 +6472,18 @@
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/list_commands_observations_provenance.json",
         "crates/mako-mongodb/src/deployment_command.rs",
-        "tests/mongodb/router_commands_cases.py"
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ],
       "gaps": [
         "Authentication and authorization, replication/topology-specific command registration and complete generic metadata, wire, cancellation, resource and concurrency audits remain incomplete.",
-        "Command descriptors cover current standalone handlers. Option/operator coverage and remaining commands are tracked by their own inventory entries."
+        "Command descriptors cover current standalone handlers. Option/operator coverage and remaining commands are tracked by their own inventory entries.",
+        "The embedded router supports driver discovery and a separate command inventory. Router parameter help, multiple shards, role-specific metadata, routing of reads during elections and nonlocal topologies require further coverage."
       ]
     },
     "listDatabases": {
@@ -6378,7 +6494,8 @@
         "remaining generic and internal read-concern/read-preference fields, raw BSON string diagnostics and complete validation-order audit",
         "exact oversized-reply diagnostics, interruptible locking and complete resource/concurrency audit",
         "server-owned admin/config/local metadata databases and specialized collection visibility",
-        "physical sizes are RocksDB SST range estimates for active catalog/data/index records and STO versions; shared WAL and unflushed memtables are not attributed, and estimates can change during flush/compaction"
+        "physical sizes are RocksDB SST range estimates for active catalog/data/index records and STO versions; shared WAL and unflushed memtables are not attributed, and estimates can change during flush/compaction",
+        "The embedded router supports driver discovery and a separate command inventory. Router parameter help, multiple shards, role-specific metadata, routing of reads during elections and nonlocal topologies require further coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/database_listing.rs",
@@ -6415,7 +6532,13 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "listIndexes": {
@@ -6610,12 +6733,21 @@
       ]
     },
     "listShards": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listshards/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The separate mongos listener discovers the local config server and data shard. It reads the authoritative catalog directly. External membership, cache invalidation across routers, privileges and option precedence remain open."
       ]
     },
     "lockInfo": {
@@ -6777,12 +6909,21 @@
       ]
     },
     "movePrimary": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moveprimary/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded config shard supports automatic and explicit primary assignment with database versions. Moving a primary requires another data shard. Cross-shard migration, metadata propagation and broader validation remain open."
       ]
     },
     "moveRange": {
@@ -7963,11 +8104,17 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/sharding_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
       ],
       "gaps": [
-        "The local endpoint reports sharding disabled. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
-        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
+        "The config server reports its durable shard identity. Per-namespace version diagnostics, external membership, shard servers and metadata recovery remain open."
       ]
     },
     "shutdown": {
@@ -8062,21 +8209,39 @@
       ]
     },
     "transitionFromDedicatedConfigServer": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitionfromdedicatedconfigserver/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "A dedicated single-voter config server can become the first data shard. Removing the last shard fails. Draining to other shards, transition recovery, retries and mixed deployments remain open."
       ]
     },
     "transitionToDedicatedConfigServer": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitiontodedicatedconfigserver/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router.rs",
+        "crates/mako-mongodb/src/router/catalog.rs",
+        "crates/mako-mongodb/src/storage/routing.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "A dedicated single-voter config server can become the first data shard. Removing the last shard fails. Draining to other shards, transition recovery, retries and mixed deployments remain open."
       ]
     },
     "unsetSharding": {
@@ -13505,6 +13670,8 @@
     "single_voting_member": "partial",
     "local_durable_storage": "partial",
     "raft_replication": "partial",
+    "config_shard": "partial",
+    "multi_shard_routing": "pending",
     "distributed_transactions": "pending"
   },
   "aggregation_stages": {

@@ -79,6 +79,9 @@ pub(crate) fn execute(
         return Ok(doc! {"you":crate::operation::client_address()?,"ok":1.0});
     }
     if name == "listCommands" {
+        if crate::router::active() {
+            return Ok(crate::router::catalog::listing());
+        }
         return Ok(crate::command_listing::response(
             parameters.sessions.enable_test_commands,
         ));

@@ -223,7 +223,11 @@ impl Node {
                 .map(|(id, host)| doc! {"_id":id as i32,"host":host})
                 .collect(),
         };
-        doc! {"_id":&self.name,"members":members}
+        let mut config = doc! {"_id":&self.name,"members":members};
+        if self.config_server {
+            config.insert("configsvr", true);
+        }
+        config
     }
 
     pub(super) fn parse_config(
@@ -260,7 +264,10 @@ impl Node {
             return Err(invalid(format!("Configuration used to initiate a replica set must  have version 1, but found {version}")));
         }
         number(input, "protocolVersion", 1, 1, 1)?;
-        if boolean(input, "ReplSetConfig", "configsvr", false)? {
+        if boolean(input, "ReplSetConfig", "configsvr", self.config_server)? != self.config_server {
+            if self.config_server {
+                return Err(invalid("config server replica sets require configsvr:true"));
+            }
             return Err(invalid(
                 "Nodes being used for config servers must be started with the --configsvr flag",
             ));
@@ -348,10 +355,12 @@ impl Node {
             "writeConcernMajorityJournalDefault",
             true,
         )?;
-        Ok(
-            doc! {"_id":name,"version":version,"term":previous.map_or(1,|p|p.term),"members":voters,
-            "protocolVersion":1_i64,"writeConcernMajorityJournalDefault":journal,"settings":settings},
-        )
+        let mut config = doc! {"_id":name,"version":version,"term":previous.map_or(1,|p|p.term),"members":voters,
+        "protocolVersion":1_i64,"writeConcernMajorityJournalDefault":journal,"settings":settings};
+        if self.config_server {
+            config.insert("configsvr", true);
+        }
+        Ok(config)
     }
 
     pub(super) fn check_host(&self, host: &str, version: i32, term: i32) -> Result<()> {

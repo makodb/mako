@@ -4688,6 +4688,49 @@ It passed 396,024 comparisons in 357 live suites against MongoDB
 checks and 31 TLS comparisons.
 The binary also passed 1,020 single-member and 279 three-member comparisons.
 
+## Embedded config server and first data shard
+
+Start with a fresh dbpath, for example
+
+```sh
+mako-mongodb --dbpath cfg --replSet cfg --bind 127.0.0.1:27017 --makoRouter 127.0.0.1:27018
+```
+
+Run `replSetInitiate` on port 27017 and
+`transitionFromDedicatedConfigServer` on the router at port 27018.
+The direct listener reports a config server replica member. The
+loopback router reports `isdbgrid` and drivers discover a sharded
+topology. Its connection budget, cancellation, sessions, TLS and client
+authentication share the server process. Each endpoint owns its cursors.
+The first version uses one voter. The role and set name are durable.
+A regular data directory with existing collections cannot be adopted
+automatically.
+
+Transactions in the document store maintain the cluster identity, shard
+membership, database assignments, versions, case checks and balancer
+settings. A dedicated config server accepts empty reads and rejects
+application creation until it becomes the data shard. Router commands
+read the catalog in process. Flushing checks the live identity. Balancer
+rounds check the placement target. Moving a primary or draining the last
+shard produces the single-shard failure. Cross-process routing,
+additional shards, chunk movement, resharding, external cache
+invalidation and distributed commit remain open. The two parameter
+help strings describe the implemented options on Mako.
+
+Build `28e065f4` passed 197 comparisons against a disposable 8.0.38
+config server and mongos. The two driver cycles check topology,
+numbered writes, transactions, cursor ownership and restart. Run
+`bash scripts/test_mongodb.sh router` in the MongoDB container. Four
+focused native tests cover the memory backend, rollback, role
+protection and reopening STO. The binary passed strict Clippy, 43,597
+comparisons across 85 focused live suites, 1,020 single-voter checks
+and 279 group checks. The [config server documentation](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-config-servers/)
+describes the deployment roles.
+
+The stepdown release with digest prefix `81c1a9a8a4bb5a93` passed
+2,295,764 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 11:03 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

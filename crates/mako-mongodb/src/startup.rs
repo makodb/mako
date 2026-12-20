@@ -8,6 +8,7 @@ pub struct Startup {
     pub bind: String,
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
+    pub router: Option<std::net::SocketAddr>,
     pub(crate) peers: Option<crate::replica::peers::Peers>,
     pub(crate) oplog: crate::replica::oplog::Options,
     pub(crate) limits: std::sync::Arc<crate::parameters::Limits>,
@@ -26,6 +27,9 @@ impl Startup {
     ) -> Result<std::sync::Arc<crate::storage::Store>, Box<dyn std::error::Error>> {
         match (&self.peers, &self.replica_set) {
             (Some(peers), Some(name)) => peers.open(std::path::Path::new(&self.dbpath), name),
+            (None, Some(name)) if self.router.is_some() => Ok(
+                crate::storage::Store::open_config_server(&self.dbpath, name)?,
+            ),
             _ => Ok(crate::storage::Store::open(&self.dbpath)?),
         }
     }
@@ -36,6 +40,7 @@ impl Startup {
         let mut bind = None;
         let mut dbpath = None;
         let mut replica_set = None;
+        let mut router = None;
         let mut endpoints = None;
         let mut bootstrap = None;
         let mut oplog = crate::replica::oplog::Options::default();
@@ -71,6 +76,16 @@ impl Startup {
                         .ok_or("--oplogMinRetentionHours requires a finite nonnegative number")?;
                     if oplog.hours.replace(hours).is_some() {
                         return Err("duplicate --oplogMinRetentionHours".into());
+                    }
+                }
+                "--makoRouter" => {
+                    let value = args
+                        .next()
+                        .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+                        .filter(|v| v.ip().is_loopback())
+                        .ok_or("--makoRouter requires a loopback IP address and port")?;
+                    if router.replace(value).is_some() {
+                        return Err("duplicate --makoRouter".into());
                     }
                 }
                 "--makoRaftPeers" => {
@@ -163,6 +178,15 @@ impl Startup {
             None => None,
         };
         let mut parsed = Document::new();
+        if let Some(endpoint) = router {
+            if replica_set.is_none() || peers.is_some() {
+                return Err("--makoRouter requires a single-member --replSet".into());
+            }
+            parsed.insert(
+                "sharding",
+                doc! {"clusterRole":"configsvr", "makoRouter":endpoint.to_string()},
+            );
+        }
         let mut net = Document::new();
         let mut port = None;
         if let Some(address) = &bind {
@@ -234,6 +258,7 @@ impl Startup {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
             replica_set,
+            router,
             peers,
             oplog,
             limits,

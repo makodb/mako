@@ -65,6 +65,7 @@ mod record_address;
 mod record_sequence;
 pub(crate) mod reindex;
 mod retry;
+pub(crate) mod routing;
 mod sessions;
 #[cfg(test)]
 mod snapshot_read;
@@ -93,6 +94,7 @@ pub(crate) struct UpdateStep {
 // image. User collections in the local database belong to this voter.
 enum Placement {
     Unified,
+    ConfigServer,
     Replicated(Arc<Store>),
     MemberLocal,
 }
@@ -121,8 +123,19 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
+        Self::open_role(path.as_ref(), None)
+    }
+
+    pub(crate) fn open_config_server(path: impl AsRef<Path>, name: &str) -> Result<Arc<Self>> {
+        Self::open_role(path.as_ref(), Some(name))
+    }
+
+    pub(crate) fn config_server(&self) -> bool {
+        matches!(self.placement, Placement::ConfigServer)
+    }
+
+    fn open_role(path: &Path, name: Option<&str>) -> Result<Arc<Self>> {
         if path
-            .as_ref()
             .join("MAKO_REPLICA")
             .try_exists()
             .map_err(sto_rocksdb::Error::from)?
@@ -134,7 +147,34 @@ impl Store {
             ));
         }
         let (database, table) = Database::open(path)?;
-        Self::from_backend(database, table, Placement::Unified)
+        let placement = if name.is_some() {
+            Placement::ConfigServer
+        } else {
+            Placement::Unified
+        };
+        let store = Self::from_backend(database, table, placement)?;
+        // Bind the role in the database under the same exclusive open as
+        // the catalog. A restart must never expose config rows as user data.
+        const ROLE: &[u8] = b"\x10configServer";
+        let mut worker = store.attach_worker()?;
+        store.transaction(&mut worker, |tx| {
+            let saved = tx.inner.get(table, ROLE)?;
+            if saved.as_deref() == name.map(str::as_bytes) {
+                return Ok(());
+            }
+            if let (None, Some(name)) = (saved, name) {
+                if tx.inner.scan(table, &[0], Some(&[1]), 1)?.is_empty()
+                    && tx.restore_replica_time()?.is_none()
+                {
+                    tx.inner.put(table, ROLE, name.as_bytes())?;
+                    return Ok(());
+                }
+            }
+            Err(Error::bad_value(
+                "config server role or replica set name does not match the database",
+            ))
+        })?;
+        Ok(store)
     }
 
     pub(crate) fn open_group(path: &Path, config: raft_host::Config) -> Result<Arc<Self>> {
@@ -196,6 +236,12 @@ impl Store {
     pub fn in_memory() -> Result<Arc<Self>> {
         let (database, table) = Database::in_memory();
         Self::from_backend(database, table, Placement::Unified)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_memory_config() -> Result<Arc<Self>> {
+        let (database, table) = Database::in_memory();
+        Self::from_backend(database, table, Placement::ConfigServer)
     }
 
     fn from_backend(database: Database, table: u64, placement: Placement) -> Result<Arc<Self>> {
@@ -1080,6 +1126,7 @@ impl DocumentTransaction<'_> {
         if !timeseries && crate::timeseries::is_bucket(collection) {
             return Err(crate::timeseries::reserved());
         }
+        self.route_database(database)?;
         let mut metadata = Collection::new();
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
@@ -1137,6 +1184,9 @@ impl DocumentTransaction<'_> {
     }
 
     pub fn drop_database(&mut self, database: &str) -> Result<()> {
+        if matches!(self.placement, Placement::ConfigServer) {
+            self.drop_routing_database(database)?;
+        }
         if matches!(database, "local" | "config") {
             self.writable(
                 database,
@@ -1412,6 +1462,7 @@ impl DocumentTransaction<'_> {
         if let Some(value) = self.inner.get(self.table, &to)? {
             self.queue_collection_cleanup(&Collection::decode(&value)?)?;
         }
+        self.route_database(target.0)?;
         metadata.database_epoch = self.database_epoch(target.0)?;
         metadata.options.remove("temp");
         use crate::catalog::CatalogOrder;

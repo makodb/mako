@@ -138,7 +138,8 @@ impl Access {
                 | "authenticate"
         );
         if !public {
-            if !crate::command_catalog::contains(name.as_bytes())
+            if !(crate::router::active() && crate::router::command(name))
+                && !crate::command_catalog::contains(name.as_bytes())
                 && !matches!(
                     name,
                     "findandmodify" | "deleteIndexes" | "refreshLogicalSessionCacheNow"
