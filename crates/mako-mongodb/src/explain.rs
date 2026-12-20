@@ -85,6 +85,13 @@ impl<'a> Response<'a> {
             .insert("optimizedPipeline", true);
     }
 
+    pub(crate) fn measured_plan(&mut self, plan: Document) {
+        self.body
+            .get_document_mut("queryPlanner")
+            .unwrap()
+            .insert("winningPlan", plan);
+    }
+
     pub(crate) fn native_pipeline(&mut self) {
         self.body.insert("explainVersion", "2");
     }
@@ -114,7 +121,20 @@ impl<'a> Response<'a> {
         elapsed: i64,
     ) -> Document {
         let native = self.body.get_str("explainVersion") == Ok("2");
-        let cursor = bson::doc! {"$cursor":self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
+        let name = if self
+            .request
+            .command
+            .get_array("pipeline")
+            .ok()
+            .and_then(|p| p.first())
+            .and_then(bson::Bson::as_document)
+            .is_some_and(|stage| stage.contains_key("$geoNear"))
+        {
+            "$geoNearCursor"
+        } else {
+            "$cursor"
+        };
+        let cursor = bson::doc! {name:self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
         let mut result = Self::source_pipeline(self.request, cursor, stages, counts, elapsed);
         if native {
             result.insert("explainVersion", "2");

@@ -17,6 +17,16 @@ impl Near {
         doc: &'a Document,
         path: &[FieldName],
     ) -> Result<Option<Hit<'a>>> {
+        Ok(self
+            .closest_location(doc, path)?
+            .filter(|found| self.min <= found.distance && found.distance <= self.max))
+    }
+
+    pub(super) fn closest_location<'a>(
+        &self,
+        doc: &'a Document,
+        path: &[FieldName],
+    ) -> Result<Option<Hit<'a>>> {
         let mut values = Vec::new();
         keys::collect(doc, path, 0, &mut Default::default(), &mut values)?;
         let mut best: Option<Hit<'_>> = None;
@@ -45,7 +55,7 @@ impl Near {
                 consider(value)?;
             }
         }
-        Ok(best.filter(|found| self.min <= found.distance && found.distance <= self.max))
+        Ok(best)
     }
 
     fn measure(&self, value: &Bson) -> Result<Option<f64>> {

@@ -54,6 +54,42 @@ for (const uri of JSON.parse(process.argv[2])) {
             const radians = {loc: {$nearSphere: [180, 0], $maxDistance: 0.03}};
             assert.deepEqual(await ids(world.find(near).batchSize(1)), [1, 2]);
             assert.deepEqual(await ids(world.find(radians).hint(sphere).skip(1).limit(1)), [2]);
+            const checkSearch = (stage, expected) => {
+                assert.equal(stage.stage, 'GEO_NEAR_2DSPHERE');
+                assert.equal(stage.indexName, sphere);
+                assert.equal(stage.nReturned, expected);
+                const rings = stage.searchIntervals;
+                assert.ok(rings.length > 0);
+                assert.equal(rings[0].minDistance, 0);
+                assert.equal(rings.reduce((sum, ring) => sum + ring.nReturned, 0), expected);
+                for (let i = 1; i < rings.length; ++i) {
+                    assert.equal(rings[i - 1].maxDistance, rings[i].minDistance);
+                }
+                const scans = stage.inputStages ?? [stage.inputStage];
+                assert.equal(scans.length, rings.length);
+                for (const fetch of scans) {
+                    assert.equal(fetch.stage, 'FETCH');
+                    assert.equal(fetch.inputStage.stage, 'IXSCAN');
+                    assert.ok(Array.isArray(fetch.inputStage.indexBounds.loc));
+                }
+            };
+            const explained = await world.find(near).explain('executionStats');
+            checkSearch(explained.executionStats.executionStages, 2);
+            const pipeline = await world.aggregate([
+                {$geoNear: {near: anchor, spherical: true, distanceField: 'meters', maxDistance: 180000}},
+                {$limit: 1},
+            ]).explain('executionStats');
+            const first = pipeline.stages[0];
+            assert.equal(first.nReturned, 1);
+            // The index fills the cursor's batch before the limit consumes one row.
+            checkSearch(first.$geoNearCursor.executionStats.executionStages, 2);
+            const simulated = await db.command({
+                explain: {delete: 'world', deletes: [{q: near, limit: 1}]}, verbosity: 'executionStats',
+            });
+            const deletion = simulated.executionStats.executionStages;
+            assert.equal(deletion.nWouldDelete, 1);
+            checkSearch(deletion.inputStage, 1);
+            assert.deepEqual(await ids(world.find(near)), [1, 2]);
             const metadata = {point: {$meta: 'geoNearPoint'}, meters: {$meta: 'geoNearDistance'}};
             const distances = await world.aggregate([
                 {$geoNear: {near: '$$origin', key: 'loc', spherical: true, distanceField: 'km',

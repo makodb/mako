@@ -145,8 +145,8 @@ impl Request<'_> {
                 op.sort = op.request.sort.map(Sort::parse_find).transpose()?.flatten();
             }
         }
-        let (plan, parsed, filtered) = if exists {
-            if mode != Mode::Many {
+        let (mut plan, parsed, filtered) = if exists {
+            if mode != Mode::Many && op.query.near().is_none() && op.query.text().is_none() {
                 if let Some(reply) = op.explain_competition(tx, mode, &clock, explain, start)? {
                     return Ok(reply);
                 }
@@ -154,6 +154,9 @@ impl Request<'_> {
             op.explain_plan(tx, mode)
                 .map_err(|e| op.plan_error(tx, e))?
         } else {
+            if op.query.text().is_some() {
+                tx.text_entry(ns.0, ns.1)?;
+            }
             (Plan::Missing, None, false)
         };
         let mut effects = Effects::default();
@@ -167,6 +170,9 @@ impl Request<'_> {
                 .err();
             effects.failed = failure.is_some();
             stats.ms = start.elapsed().as_millis() as u64;
+            if op.query.near().is_some() {
+                reply.measured_plan(plan.render(&op, mode, None, &effects));
+            }
             reply.execution(
                 &stats,
                 effects.returned,
@@ -272,18 +278,28 @@ impl Prepared<'_> {
                 ));
             }
         }
+        let sort = self.sort.as_ref();
+        if let Some(sort) = sort {
+            sort.validate_collection()?;
+        }
         if query.text().is_some() || query.near().is_some() {
-            return Err(Error::unsupported("specialized write explain plan"));
+            let search = crate::aggregate::SearchConsumer::Write {
+                single: mode != Mode::Many,
+                sort,
+            };
+            let input = search.prepare(tx, (db, name), query, &policy, hint, req.strict)?;
+            let parsed = query.explain_secondary_parsed()?;
+            return Ok((
+                Plan::Read(Box::new(input), Order::Unsorted),
+                Some(parsed),
+                policy.active(),
+            ));
         }
         let parsed = if query.trivially_false() {
             doc! {"$alwaysFalse":1}
         } else {
             query.explain_secondary_parsed()?
         };
-        let sort = self.sort.as_ref();
-        if let Some(sort) = sort {
-            sort.validate_collection()?;
-        }
         let natural_sort = sort.and_then(|s| s.natural_reverse);
         let natural_hint = hint.natural_direction()?;
         if natural_sort.is_some() && hint.index() {
@@ -409,7 +425,7 @@ impl Effects {
 
 impl Plan {
     fn execute(
-        &self,
+        &mut self,
         tx: &mut DocumentTransaction<'_>,
         op: &Prepared<'_>,
         mode: Mode,
@@ -426,7 +442,7 @@ impl Plan {
             Self::Express { id, clustered } => {
                 if let Some(row) = tx.get(ns.0, ns.1, id)? {
                     stats.docs = 1;
-                    stats.keys = u64::from(!clustered);
+                    stats.keys = u64::from(!*clustered);
                     effects.matched(op, row, true, clock)?;
                 }
             }

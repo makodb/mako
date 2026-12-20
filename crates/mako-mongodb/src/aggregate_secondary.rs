@@ -363,7 +363,7 @@ impl Pipeline {
         else {
             return Ok(None);
         };
-        let source = if let Some(secondary) = &self.secondary {
+        let mut source = if let Some(secondary) = &self.secondary {
             if secondary.has_trial() {
                 return Ok(None);
             }

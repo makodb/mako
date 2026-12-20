@@ -216,6 +216,9 @@ impl Pipeline {
             }
             self.feed_explain(None, Some((tx, ns.0)))?;
             if request.verbosity != Verbosity::QueryPlanner {
+                if matches!(plan.access, Access::Geo(_)) {
+                    reply.measured_plan(plan.render(None));
+                }
                 reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
             }
         }

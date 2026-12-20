@@ -158,6 +158,9 @@ impl Request<'_> {
         let mut parsed = None;
         let mut query = self.query.clone();
         let input = if !exists {
+            if query.text().is_some() && hint.explicit() {
+                return Err(Error::bad_value("text and hint not allowed in same query"));
+            }
             Some(Plan::Scan(Box::new(Source::eof())))
         } else if fast {
             None
@@ -178,10 +181,14 @@ impl Request<'_> {
                         .format_count(tx, attempted)
                     })
                 })?;
-            parsed = Some(predicate);
+            parsed = Some(if query.text().is_some() {
+                query.explain_secondary_parsed()?
+            } else {
+                predicate
+            });
             Some(source)
         };
-        let input = match input {
+        let mut input = match input {
             Some(Plan::Trials(mut executor, indexes)) => {
                 let trials = executor.explain_candidates(tx, ns, &indexes, &query)?;
                 let winner = &trials[0];
@@ -275,7 +282,7 @@ impl Request<'_> {
         if request.verbosity != Verbosity::QueryPlanner {
             let mut stats = Stats::default();
             let executed = Instant::now();
-            let failure = if let Some(source) = &input {
+            let failure = if let Some(source) = &mut input {
                 source
                     .visit(tx, ns, &query, &mut stats, |_| Ok(self.accept(&mut counts)))
                     .err()
@@ -289,6 +296,13 @@ impl Request<'_> {
                 None
             };
             stats.ms = executed.elapsed().as_millis() as u64;
+            if query.near().is_some() {
+                reply.measured_plan(render(
+                    input.as_ref().map(|s| s.render(None)),
+                    None,
+                    &counts,
+                ));
+            }
             reply.execution(
                 &stats,
                 0,
@@ -322,7 +336,10 @@ impl Request<'_> {
         parsed: &Document,
     ) -> Result<Plan> {
         if query.text().is_some() || query.near().is_some() {
-            return Err(Error::unsupported("specialized count explain plan"));
+            let top = self.limit.and_then(|limit| limit.checked_add(self.skip));
+            let search = crate::aggregate::SearchConsumer::Count { top };
+            let source = search.prepare(tx, (db, name), query, policy, hint, self.api_strict)?;
+            return Ok(Plan::Scan(Box::new(source)));
         }
         let mut indexes = self.indexes(tx, (db, name), policy, hint)?;
         if !hint.secondary() {

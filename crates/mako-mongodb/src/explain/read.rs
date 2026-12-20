@@ -22,7 +22,7 @@ pub(crate) fn number(n: u64) -> Bson {
     i32::try_from(n).map_or_else(|_| Bson::Int64(n as i64), Bson::Int32)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Stats {
     pub branches: Vec<Stats>,
     pub intersection: Option<Box<IntersectionStats>>,
@@ -39,6 +39,7 @@ pub(crate) struct Stats {
     pub ms: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct IntersectionStats {
     pub failed: [u64; 2],
     pub scans: [Stats; 2],
@@ -102,6 +103,7 @@ enum Path {
         cluster: Option<Box<Range>>,
     },
     Index(Box<Indexed>),
+    Search(Box<crate::aggregate::SearchRead>),
     Intersection(Box<Pair>),
 }
 
@@ -196,6 +198,13 @@ pub(crate) fn covers_fields(pattern: &Document, fields: &Document) -> bool {
 }
 
 impl Source {
+    pub(crate) fn search(input: crate::aggregate::SearchRead) -> Self {
+        Self {
+            path: Path::Search(Box::new(input)),
+            filter: Document::new(),
+        }
+    }
+
     pub fn eof() -> Self {
         Self {
             path: Path::Eof,
@@ -522,6 +531,7 @@ impl Source {
         let node = |kind| stage(kind, &self.filter, stats, s.works, s.matched, eof);
         match &self.path {
             Path::Eof => node("EOF"),
+            Path::Search(input) => input.render(stats.is_some()),
             Path::Intersection(pair) => {
                 intersection_stage(&pair.fields[0], &pair.fields[1], &self.filter, stats)
             }
@@ -565,13 +575,16 @@ impl Source {
     /// False from the visitor stops immediately. Keep the terminal work step
     /// separate from early termination so that limits report accurate isEOF.
     pub fn visit(
-        &self,
+        &mut self,
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         query: &Query,
         stats: &mut Stats,
         mut visit: impl FnMut(Option<Document>) -> Result<bool>,
     ) -> Result<()> {
+        if let Path::Search(input) = &mut self.path {
+            return input.visit(tx, ns, stats, visit);
+        }
         self.visit_from(tx, ns, query, stats, Delivery::default(), |_, row| {
             visit(row)
         })
@@ -619,6 +632,7 @@ impl Source {
         };
         match &self.path {
             Path::Eof => stats.works = 1,
+            Path::Search(_) => unreachable!("command searches execute through visit"),
             Path::Intersection(_) => unreachable!("multi-plan executor owns the two input scans"),
             Path::Point(id) => {
                 stats.works = 1;

@@ -14,13 +14,15 @@ use std::time::Instant;
 
 #[path = "aggregate_explain_native.rs"]
 mod native;
+#[path = "aggregate_explain_search.rs"]
+mod search_find;
 #[path = "aggregate_explain_stages.rs"]
 mod stages;
 #[path = "aggregate_explain_text.rs"]
 mod text;
 #[path = "aggregate_explain_text_or.rs"]
 mod text_or;
-pub(crate) use text_or::TextFind;
+pub(crate) use search_find::{SearchConsumer, SearchFind, SearchRead};
 #[path = "aggregate_explain_trial.rs"]
 mod trial;
 
@@ -30,6 +32,7 @@ enum Access {
     Scan,
     Text(Box<crate::secondary_scan::TextInput>),
     TextOr(Box<text_or::Union>),
+    Geo(Box<crate::geo::near::Proximity>),
 }
 
 struct Project {
@@ -130,7 +133,30 @@ impl Pipeline {
             let parsed = plan.query.explain_secondary_parsed()?;
             return self.explain_plan(tx, ns, request, terminal, plan, (parsed, false, started));
         }
-        if self.search.is_some() || self.source_prefix.is_some() {
+        if let Some(search::Search::Proximity(mut source)) = self.search.take() {
+            source
+                .resolve(tx, db, name, hint, self.api_strict)
+                .map_err(Error::before_execution)?;
+            let (index, query, allow_disk) = source.explain_input();
+            let parsed = query.explain_secondary_parsed()?;
+            let geo =
+                crate::geo::near::Proximity::new(index, &query, Some(source), allow_disk, None)?;
+            let plan = Plan {
+                access: Access::Geo(Box::new(geo)),
+                source: Source::eof(),
+                query,
+                projection: None,
+                skip: 0,
+                skip_keys: 0,
+                limit: None,
+                sort: None,
+                sort_from_keys: false,
+            };
+            let reply =
+                Response::plan(request, ns, Some(parsed), false, started, plan.render(None));
+            return self.explain_stages(tx, ns, request, plan, reply, terminal);
+        }
+        if self.source_prefix.is_some() {
             return Err(Error::unsupported(
                 "explain for this aggregation source is not implemented",
             ));
@@ -637,6 +663,10 @@ impl Plan {
         if let Access::TextOr(union) = &self.access {
             return union.cursor_access(tx, ns);
         }
+        if let Access::Geo(geo) = &self.access {
+            geo.access(tx, ns.0);
+            return Ok(());
+        }
         if let Access::Text(text) = &self.access {
             text.access(tx, ns.0);
             Ok(())
@@ -658,6 +688,9 @@ impl Plan {
             if failure.is_some() {
                 metrics.failed = true;
                 metrics.read.stopped = true;
+            }
+            if matches!(self.access, Access::Geo(_)) {
+                reply.measured_plan(self.render(None));
             }
             reply.execution(
                 &metrics.read,
@@ -736,6 +769,8 @@ impl Plan {
             })?;
         } else if let Access::TextOr(union) = &mut self.access {
             union.visit(tx, ns, &mut metrics.read, buffered, accept)?;
+        } else if let Access::Geo(geo) = &mut self.access {
+            geo.visit(tx, &self.query, &mut metrics.read, accept)?;
         } else {
             self.source.visit_from(
                 tx,
@@ -774,6 +809,15 @@ impl Plan {
     }
 
     fn render_with_branch(&self, metrics: Option<&Metrics>, branch: Option<Document>) -> Document {
+        self.render_tree(metrics, branch, false)
+    }
+
+    fn render_tree(
+        &self,
+        metrics: Option<&Metrics>,
+        branch: Option<Document>,
+        preserve_record: bool,
+    ) -> Document {
         let empty = Metrics::default();
         let m = metrics.unwrap_or(&empty);
         let s = &m.read;
@@ -798,6 +842,7 @@ impl Plan {
             Access::Scan => self.source.render(stats),
             Access::Text(text) => text.render(metrics.is_some()),
             Access::TextOr(union) => union.render(metrics, branch),
+            Access::Geo(geo) => geo.render(stats),
         };
         let late_fetch = matches!(&self.access,Access::TextOr(u) if u.fetch_late);
         let cursor_eof = if self.sort.is_some() {
@@ -841,9 +886,11 @@ impl Plan {
             }
             sorted.insert(
                 "type",
-                if self.sort_from_keys
+                if preserve_record
+                    || self.sort_from_keys
                     || matches!(&self.access, Access::Text(text) if text.scored)
                     || matches!(&self.access, Access::TextOr(u) if u.sort_default)
+                    || matches!(&self.access, Access::Geo(_) if sort.index_pattern().is_none())
                 {
                     "default"
                 } else {
@@ -858,6 +905,11 @@ impl Plan {
             }
             if (self.sort_from_keys || late_fetch) && input.get_str("stage") == Ok("FETCH") {
                 let child = input.remove("inputStage").unwrap();
+                // A write can stop at the first sorted row. A FETCH
+                // above that sort has not exhausted its own input.
+                if preserve_record && m.trial_eof == Some(false) {
+                    input.insert("isEOF", 0);
+                }
                 sorted.insert("inputStage", child);
                 input.insert("inputStage", sorted);
             } else {

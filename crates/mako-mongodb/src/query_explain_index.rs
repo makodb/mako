@@ -63,6 +63,18 @@ impl Query {
         let mut result = Document::new();
         for field in &plan.components {
             let mut values = self.explain_values(field.name.as_bytes(), field.hashed)?;
+            if self
+                .near()
+                .is_some_and(|(path, _)| path.join_names(".") == field.name)
+            {
+                for interval in &field.logical.intervals {
+                    for endpoint in [&interval.lower, &interval.upper] {
+                        if let Some(value) = crate::ordered_key::cell_value(&endpoint.key) {
+                            values.insert(endpoint.key.to_vec(), value);
+                        }
+                    }
+                }
+            }
             for value in [
                 Bson::MinKey,
                 Bson::MaxKey,

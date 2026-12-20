@@ -3443,6 +3443,79 @@ It passed 270,565 comparisons in 228 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Proximity execution and search plans across commands
+
+[Near](https://www.mongodb.com/docs/v8.0/reference/operator/query/near/),
+[nearSphere](https://www.mongodb.com/docs/v8.0/reference/operator/query/nearSphere/) and
+[geoNear](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/geoNear/) expand an index search in
+distance order. An initial probe checks neighboring cells at progressively
+coarser resolutions. The interval width then tracks how many candidates
+reach their actual distance. Planar and spherical scans share a cell
+budget algorithm with the key generator. They preserve distinct bounds
+for binary planar keys, numeric S2 cells and legacy S2 strings. Compound
+searches include scalar constraints on ordinary columns during density
+probes and range scans. A planar suffix filter can fall back to inspecting
+a packed array. A polar search clamps both ends of the latitude interval
+before calculating its longitude expansion.
+
+[Explain](https://www.mongodb.com/docs/v8.0/reference/explain-results/) now shows the chosen proximity
+index, intervals, per-range fetches and index scans. The aggregation
+cursor reports the rows a pipeline consumes separately from the rows it
+reads into the batch. Count, distinct, update, delete and findAndModify
+also share the measured search source for proximity and text requests.
+Count can avoid an outer fetch for a mixed text union. Ordered writes
+preserve the record and stop after the requested image. The write tests
+verify unchanged documents on both servers.
+
+The comparisons check the interval endpoints, inclusivity, buffered
+and returned counts, index metadata, ordinary bounds and filters.
+Physical cell coverings can differ. Each server must reconcile its
+own scanned keys and fetched documents with the command totals. The
+comparisons do not require identical cell lists or visit counts across
+different storage engines. The Node.js driver checks both batch counts
+at the date line and verifies that a simulated delete leaves both rows.
+
+Two independent MongoDB 8.0.38 recordings matched for each trace.
+
+| Trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `explain_proximity` | 1,822 | `d5668be038690a47b7041484efe8a70882ebead446c672e62e42bc9eb52e7a29` |
+| `explain_geo_indexes` | 513 | `3564f59fbe22a33dbc20a28a95942110d4e77d2b3e356b07a2886f5241b8c499` |
+| `geo_index_results` | 1,817 | `06830d2810253cd41486188f277bbe01b56f30cec0806d04696b97be24813cf6` |
+| `explain_search_commands` | 1,098 | `d89657bd24c7a18d0aeea3e8ffbdfc7c629e239d032cd1c2de1403b33d681feb` |
+
+Remaining work includes competing hinted and partial plans, general
+multikey compounding, additional metadata and view shapes, concurrency,
+resource limits, failure counters and tie ordering after a spill.
+The adaptive width estimate uses the in-memory portion of the sort
+buffer. Spilled candidates still participate in the final ordered merge.
+
+All 219,069 cases across 165 in-memory traces passed in 393 groups,
+along with strict Clippy. The incremental executable with SHA-256
+`de3f88b7e36ace483b293481df637cd5724e9d125f435bf7caecc642c217f4da`
+passed 96,961 live checks across 52 suites.
+
+### Isolated Node diagnostics
+
+An earlier whole run on tree `4c9edbdc685e9821e9c3718dfab1b69367d36e86`
+finished the Python comparisons and failed decoding MongoDB's global
+log in the Node diagnostics script. A standalone reproduction with
+`raw_field_name_paths` followed by `getLog` confirmed that MongoDB
+8.0.38 retained the bytes `c0 af` from a nested index path in a log
+string. Strict PyMongo decoding also rejected this string. The shared
+Node clients now run first on a fresh Mako and MongoDB pair. The runner
+checks the server version and the actual Mako executable digest against
+the Python run. All raw-byte comparisons and both drivers' strict
+decoding checks remain enabled.
+
+Tree `11b1b23d58989afbde179a50df0b2c80cff99f9f` passed formatting, strict
+Clippy and 889 native tests. The same snapshot produced binary SHA-256
+`2648c257ba69b494a591f54c6351faacd51c2171fddb668bf870c42af18bfab5`.
+It passed 281,369 comparisons in 237 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -3,6 +3,8 @@
 //! convert back to radians after measuring the closest stored geometry.
 use super::parse::{elements, json_point, pair, text};
 mod distance;
+mod explain;
+pub(crate) use explain::Proximity;
 mod search;
 use super::Pair;
 use crate::arithmetic::as_double;

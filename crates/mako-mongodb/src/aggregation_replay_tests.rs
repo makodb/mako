@@ -162,6 +162,10 @@ const WINDOW_DEMAND: &str = "window_demand.hex";
 const EXPLAIN_CURSOR_BATCHES: &str = "explain_cursor_batches.hex";
 const EXPLAIN_AGGREGATE_TEXT: &str = "explain_aggregate_text.hex";
 const EXPLAIN_TEXT_OR: &str = "explain_text_or.hex";
+const EXPLAIN_PROXIMITY: &str = "explain_proximity.hex";
+const EXPLAIN_SEARCH_COMMANDS: &str = "explain_search_commands.hex";
+const EXPLAIN_GEO_INDEXES: &str = "explain_geo_indexes.hex";
+const GEO_INDEX_RESULTS: &str = "geo_index_results.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -289,6 +293,88 @@ fn native_execution(root: &Document, logical: &Document) -> Bson {
     Bson::Document(out)
 }
 
+// The native covering can split the same region into different ranges.
+// Match each range to the common plan shape and verify all work totals.
+fn proximity_ranges(mut root: &mut Document) -> Option<(i64, i64)> {
+    fn count(node: &Document, name: &str) -> i64 {
+        match node.get(name) {
+            Some(Bson::Int64(n)) if *n >= 0 => *n,
+            Some(Bson::Int32(n)) if *n >= 0 => i64::from(*n),
+            _ => panic!("invalid counter {name}"),
+        }
+    }
+    let (mut keys, mut docs) = (0, 0);
+    while !matches!(
+        root.get_str("stage"),
+        Ok("GEO_NEAR_2D" | "GEO_NEAR_2DSPHERE")
+    ) {
+        if root.contains_key("docsExamined") {
+            docs += count(root, "docsExamined");
+        }
+        root = root.get_document_mut("inputStage").ok()?;
+    }
+    let mut shape = None;
+    let children = match root.remove("inputStages") {
+        Some(Bson::Array(children)) => children,
+        _ => root.remove("inputStage").into_iter().collect(),
+    };
+    for entry in children {
+        let fetch = entry.as_document().unwrap();
+        assert_eq!(fetch.get_str("stage").unwrap(), "FETCH");
+        let scan = fetch.get_document("inputStage").unwrap();
+        assert_eq!(scan.get_str("stage").unwrap(), "IXSCAN");
+        assert!(scan
+            .get_document("indexBounds")
+            .unwrap()
+            .keys()
+            .eq(scan.get_document("keyPattern").unwrap().keys()));
+        let mut fields: Document = [
+            "stage",
+            "keyPattern",
+            "indexName",
+            "isMultiKey",
+            "multiKeyPaths",
+            "isUnique",
+            "isSparse",
+            "isPartial",
+            "indexVersion",
+            "direction",
+            "filter",
+        ]
+        .into_iter()
+        .filter_map(|k| scan.get(k).map(|v| (k, v.clone())))
+        .collect();
+        let pattern = scan.get_document("keyPattern").unwrap();
+        let ordinary: Document = scan
+            .get_document("indexBounds")
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| !matches!(pattern.get_str(*key), Ok("2d" | "2dsphere")))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if !ordinary.is_empty() {
+            fields.insert("indexBounds", ordinary);
+        }
+        let mut current = bson::doc! {"stage":"FETCH","inputStage":fields};
+        if let Some(filter) = fetch.get("filter") {
+            current.insert("filter", filter.clone());
+        }
+        assert!(shape.as_ref().is_none_or(|s| s == &current));
+        shape = Some(current);
+        if root.contains_key("nReturned") {
+            assert!(count(scan, "keysExamined") >= count(scan, "nReturned"));
+            assert!(count(fetch, "docsExamined") >= count(fetch, "nReturned"));
+            count(scan, "seeks");
+            keys += count(scan, "keysExamined");
+            docs += count(fetch, "docsExamined");
+        }
+    }
+    if let Some(shape) = shape {
+        root.insert("inputStage", shape);
+    }
+    Some((keys, docs))
+}
+
 fn explain_result(reply: &Document) -> Document {
     fn stage(node: &Document) -> Bson {
         let mut output = Document::new();
@@ -407,6 +493,19 @@ fn explain_result(reply: &Document) -> Document {
     if let Ok(optimized) = planner.get_bool("optimizedPipeline") {
         result.insert("optimizedPipeline", optimized);
         result.insert("command", reply.get_document("command").unwrap().clone());
+    }
+    if proximity_ranges(result.get_document_mut("winningPlan").unwrap()).is_some() {
+        if let Ok(stages) = result.get_document_mut("executionStages") {
+            let (keys, docs) = proximity_ranges(stages).unwrap();
+            assert_eq!(
+                result.remove("totalKeysExamined"),
+                Some(crate::explain::read::number(keys as u64))
+            );
+            assert_eq!(
+                result.remove("totalDocsExamined"),
+                Some(crate::explain::read::number(docs as u64))
+            );
+        }
     }
     result
 }
@@ -592,6 +691,9 @@ fn normalize_explain_stage(stage: &mut Document) {
     if let Ok(cursor) = stage.get_document_mut("$cursor") {
         *cursor = explain_result(cursor);
     }
+    if let Ok(cursor) = stage.get_document_mut("$geoNearCursor") {
+        *cursor = explain_result(cursor);
+    }
     stage.remove("executionTimeMillisEstimate");
     if stage.contains_key("$_internalSetWindowFields") && stage.contains_key("nReturned") {
         let output = stage
@@ -764,7 +866,9 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) -> Option<String>
         }
         let actual = observe(&mut context, &row);
         let expected = row.get_document("expected").unwrap();
-        if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
+        let encoded = crate::codec::encode(&actual)
+            .unwrap_or_else(|error| panic!("{case}: invalid result {error:?} in {actual:?}"));
+        if encoded != crate::codec::encode(expected).unwrap() {
             differences.push(case.to_owned());
             if report {
                 replay_diff::report(case, &actual, expected);
@@ -1197,6 +1301,74 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn geo_index_results_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GEO_INDEX_RESULTS, 1817));
+}
+
+#[test]
+fn geo_index_results_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            GEO_INDEX_RESULTS,
+            1817,
+        );
+    });
+}
+
+#[test]
+fn explain_geo_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GEO_INDEXES, 513));
+}
+
+#[test]
+fn explain_geo_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_GEO_INDEXES,
+            513,
+        );
+    });
+}
+
+#[test]
+fn explain_search_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_SEARCH_COMMANDS, 1098));
+}
+
+#[test]
+fn explain_search_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_SEARCH_COMMANDS,
+            1098,
+        );
+    });
+}
+
+#[test]
+fn explain_proximity_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_PROXIMITY, 1822));
+}
+
+#[test]
+fn explain_proximity_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_PROXIMITY,
+            1822,
         );
     });
 }

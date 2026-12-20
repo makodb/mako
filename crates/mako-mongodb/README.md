@@ -298,8 +298,12 @@ allocation tests split into six disjoint sets of ten cases. Each group
 records counts and the tested binary's SHA-256 under
 `mongodb-results/independent/group-N/checks.json`. The runner checks
 all expected suite names and both server identities before producing
-the combined report. Tests that depend on setup order, lifecycle
-checks and Node drivers keep their existing execution paths.
+the combined report. Tests that depend on setup order and lifecycle
+checks keep their existing execution paths. The shared Node drivers
+run on their own pair of servers. This lets the driver decode `getLog`
+strictly even when raw BSON tests leave non-UTF-8 field paths in
+MongoDB's in-memory log. Both server identities must match the
+Python comparisons.
 
 For a long staged run, set `MAKO_MONGODB_INTEGRATION_RESUME=1` on the
 initial run and on each retry. Completed groups can be reused when the

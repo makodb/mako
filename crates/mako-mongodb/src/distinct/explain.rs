@@ -45,7 +45,10 @@ impl Request<'_> {
         let (db, name) = ns;
         let policy = tx.index_filter(db, name, &self.query, None, Vec::new, &self.hint)?;
         let mut query = self.query.clone();
-        let parsed = if query.trivially_false() {
+        if !exists && self.requires_text_index() {
+            tx.text_entry(db, name)?;
+        }
+        let mut parsed = if query.trivially_false() {
             doc! {"$alwaysFalse":1}
         } else {
             query.explain_secondary_parsed()?
@@ -53,8 +56,13 @@ impl Request<'_> {
         let plan = if !exists || query.trivially_false() {
             simple(Plan::Read(Source::eof()))
         } else {
-            self.prepare(tx, ns, &policy, &mut query, &parsed)
-                .map_err(|e| self.plan_error(tx, e, db, name))?
+            let plan = self
+                .prepare(tx, ns, &policy, &mut query, &parsed)
+                .map_err(|e| self.plan_error(tx, e, db, name))?;
+            if self.requires_text_index() {
+                parsed = query.explain_secondary_parsed()?;
+            }
+            plan
         };
         let mut plan = match plan {
             Prepared::Simple(plan) => plan,
@@ -110,6 +118,9 @@ impl Request<'_> {
             let mut stats = Stats::default();
             let failure = plan.execute(tx, ns, &query, &mut stats).err();
             stats.ms = start.elapsed().as_millis() as u64;
+            if query.near().is_some() {
+                reply.measured_plan(plan.render(None));
+            }
             reply.execution(&stats, stats.matched, plan.render(Some(&stats)), failure);
         }
         Ok(reply.finish())
@@ -123,10 +134,18 @@ impl Request<'_> {
         query: &mut Query,
         parsed: &Document,
     ) -> Result<Prepared> {
-        if self.requires_text_index() || query.near().is_some() {
-            return Err(Error::unsupported("specialized distinct explain plan"));
-        }
         let hint = policy.hint(&self.hint);
+        if self.requires_text_index() || query.near().is_some() {
+            let source = crate::aggregate::SearchConsumer::Distinct.prepare(
+                tx,
+                (db, name),
+                query,
+                policy,
+                hint,
+                false,
+            )?;
+            return Ok(simple(Plan::Read(source)));
+        }
         let index = match self.select(tx, db, name, policy, hint)? {
             Selection::Competing(indexes, positions) => {
                 let trial = crate::secondary_trial::Executor::read_choices(

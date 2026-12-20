@@ -16,7 +16,7 @@ from bson import BSON, Binary, Code, DBRef, Decimal128, Int64, ObjectId, Regex, 
 from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
-from live_comparisons import compare, run_cases, shared_node_drivers, worker_count
+from live_comparisons import compare, isolated_node_drivers, run_cases, worker_count
 from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from explain_cases import explain_envelopes, explain_find, explain_wire
@@ -429,6 +429,10 @@ from window_demand_cases import window_demand_cases
 from explain_cursor_batches_cases import explain_cursor_batches_cases
 from explain_aggregate_text_cases import explain_aggregate_text_cases
 from explain_text_or_cases import explain_text_or_cases
+from explain_proximity_cases import explain_proximity_cases
+from explain_search_commands_cases import explain_search_commands_cases
+from explain_geo_indexes_cases import explain_geo_indexes_cases
+from geo_index_results_cases import geo_index_results_cases
 from text_or_results_cases import text_or_results_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
@@ -1641,6 +1645,7 @@ def main():
     (results / "integration.json").unlink(missing_ok=True)
     jobs = worker_count("MAKO_MONGODB_INTEGRATION_JOBS")
     suites = independent_suites()
+    node_version, node_digest, drivers = isolated_node_drivers(results)
     if jobs > 1:
         expected_version, expected_digest, counts = compare(
             suites, results / "independent", jobs, PARTITIONS, keep_going=True,
@@ -1671,13 +1676,13 @@ def main():
                     addresses = [line.split("=", 1)[1], f"127.0.0.1:{port}"]
                     wait_ready(addresses[0], mako)
                     wait_ready(addresses[1], reference)
-                    if jobs > 1:
-                        with client(addresses[1]) as connection:
-                            version = connection.server_info()["version"]
-                        with Path(f"/proc/{mako.pid}/exe").open("rb") as executable:
-                            digest = hashlib.file_digest(executable, "sha256").hexdigest()
-                        if (version, digest) != (expected_version, expected_digest):
-                            raise RuntimeError("server version or executable changed during integration")
+                    with client(addresses[1]) as connection:
+                        version = connection.server_info()["version"]
+                    with Path(f"/proc/{mako.pid}/exe").open("rb") as executable:
+                        digest = hashlib.file_digest(executable, "sha256").hexdigest()
+                    if (version, digest) != (node_version, node_digest) or (
+                            jobs > 1 and (version, digest) != (expected_version, expected_digest)):
+                        raise RuntimeError("server version or executable changed during integration")
                     cold_clock = pipeline_cold_clock_cases(addresses, client)
                     read_deadline_count = (read_deadline_validation(addresses, client)
                                            + read_deadline_execution(addresses, client)
@@ -1864,6 +1869,10 @@ def main():
                     explain_cursor_batches_checks = explain_cursor_batches_cases(addresses, client)
                     explain_aggregate_text_checks = explain_aggregate_text_cases(addresses, client)
                     explain_text_or_checks = explain_text_or_cases(addresses, client)
+                    explain_proximity_checks = explain_proximity_cases(addresses, client)
+                    explain_search_commands_checks = explain_search_commands_cases(addresses, client)
+                    explain_geo_indexes_checks = explain_geo_indexes_cases(addresses, client)
+                    geo_index_results_checks = geo_index_results_cases(addresses, client)
                     text_or_results_checks = text_or_results_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
@@ -1908,7 +1917,6 @@ def main():
                     totals = family_totals(counts)
                     totals["python_pipeline_update_cases"] += cold_clock
                     totals["python_index_hashed_cases"] += index_hashed_restart_count
-                    drivers = shared_node_drivers(addresses)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
                               "shared_node_drivers": drivers,
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
@@ -2082,6 +2090,10 @@ def main():
                               "python_explain_cursor_batches_cases": explain_cursor_batches_checks,
                               "python_explain_aggregate_text_cases": explain_aggregate_text_checks,
                               "python_explain_text_or_cases": explain_text_or_checks,
+                              "python_explain_proximity_cases": explain_proximity_checks,
+                              "python_explain_search_commands_cases": explain_search_commands_checks,
+                              "python_explain_geo_indexes_cases": explain_geo_indexes_checks,
+                              "python_geo_index_results_cases": geo_index_results_checks,
                               "python_text_or_results_cases": text_or_results_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,

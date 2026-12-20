@@ -181,6 +181,10 @@ from window_demand_cases import window_demand_cases
 from explain_cursor_batches_cases import explain_cursor_batches_cases
 from explain_aggregate_text_cases import explain_aggregate_text_cases
 from explain_text_or_cases import explain_text_or_cases
+from explain_proximity_cases import explain_proximity_cases
+from explain_search_commands_cases import explain_search_commands_cases
+from explain_geo_indexes_cases import explain_geo_indexes_cases
+from geo_index_results_cases import geo_index_results_cases
 from text_or_results_cases import text_or_results_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
@@ -444,6 +448,10 @@ SUITES = {suite.__name__: suite for suite in (
     explain_cursor_batches_cases,
     explain_aggregate_text_cases,
     explain_text_or_cases,
+    explain_proximity_cases,
+    explain_search_commands_cases,
+    explain_geo_indexes_cases,
+    geo_index_results_cases,
     text_or_results_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,

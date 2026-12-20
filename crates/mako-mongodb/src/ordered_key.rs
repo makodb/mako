@@ -15,11 +15,54 @@ pub(crate) fn encode(value: &Bson) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+/// Geographic index endpoints are generated cells, so they do not
+/// occur among the predicate literals. Their original types are known.
+/// Recover the signed S2 integer without a floating-point conversion.
+pub(crate) fn cell_value(key: &[u8]) -> Option<Bson> {
+    let value = match key {
+        [17, prefix @ .., 0, 0] => Bson::String(std::str::from_utf8(prefix).ok()?.to_owned()),
+        [_, 0, 0, 0, 8, 128, bytes @ ..] if bytes.len() == 8 => Bson::Binary(bson::Binary {
+            subtype: 128u8.into(),
+            bytes: bytes.to_vec(),
+        }),
+        [_, 3] => Bson::Int64(0),
+        [_, sign @ (2 | 4), payload @ ..] if (6..=24).contains(&payload.len()) => {
+            let mask = if *sign == 2 { 0xff } else { 0 };
+            let mut exponent = [0; 4];
+            for (a, b) in exponent.iter_mut().zip(payload) {
+                *a = *b ^ mask;
+            }
+            let digits = &payload[4..payload.len() - 1];
+            let places = u32::from_be_bytes(exponent) ^ (1 << 31);
+            let power = places.checked_sub(digits.len() as u32)?;
+            let mut magnitude = 0i128;
+            for b in digits {
+                let digit = (b ^ mask).checked_sub(b'0')?;
+                if digit > 9 {
+                    return None;
+                }
+                magnitude = magnitude * 10 + i128::from(digit);
+            }
+            magnitude = magnitude.checked_mul(10i128.checked_pow(power)?)?;
+            let signed = if *sign == 2 { -magnitude } else { magnitude };
+            Bson::Int64(signed.try_into().ok()?)
+        }
+        _ => return None,
+    };
+    (encode(&value).ok()? == key).then_some(value)
+}
+
 /// Index bounds may end inside a UTF-8 sequence, unlike stored BSON strings.
 pub(crate) fn string_boundary(bytes: &[u8]) -> Vec<u8> {
     let mut key = vec![17];
     string(bytes, &mut key);
     key
+}
+
+pub(crate) fn array_component(key: &[u8], descending: bool) -> bool {
+    let mask = if descending { 255 } else { 0 };
+    key.first()
+        .is_some_and(|byte| byte ^ mask == tag(&Bson::Array(Vec::new())))
 }
 
 fn tag(value: &Bson) -> u8 {
@@ -155,6 +198,29 @@ mod tests {
         let length = bytes.len() as i32;
         bytes[..4].copy_from_slice(&length.to_le_bytes());
         crate::codec::decode(&bytes).unwrap().remove("").unwrap()
+    }
+
+    #[test]
+    fn exact_geographic_endpoints_round_trip() {
+        for n in [
+            i64::MIN,
+            -3210000,
+            -1,
+            0,
+            1,
+            1000,
+            360287970189639680,
+            i64::MAX,
+        ] {
+            let value = Bson::Int64(n);
+            assert_eq!(cell_value(&encode(&value).unwrap()), Some(value));
+        }
+        let value = Bson::Binary(bson::Binary {
+            subtype: 128u8.into(),
+            bytes: vec![0xff; 8],
+        });
+        assert_eq!(cell_value(&encode(&value).unwrap()), Some(value));
+        assert_eq!(cell_value(&encode(&Bson::Double(0.1)).unwrap()), None);
     }
 
     #[test]

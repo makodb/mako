@@ -197,6 +197,14 @@ impl Source {
         self.index.as_ref().map(|i| i.id)
     }
 
+    pub(crate) fn explain_input(&mut self) -> (Index, Query, bool) {
+        (
+            self.index.take().expect("resolved geographic index"),
+            self.filter.clone(),
+            self.allow_disk,
+        )
+    }
+
     pub(crate) fn resolve(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -247,7 +255,12 @@ impl Source {
         };
         let mut selector = Document::new();
         selector.insert(field, predicate);
-        let query = self.filter.clone().and(Query::parse(&selector)?);
+        let near = Query::parse(&selector)?;
+        let query = if self.filter.match_all() {
+            near
+        } else {
+            self.filter.clone().and(near)
+        };
         if hint.natural_direction()?.is_some() {
             return Err(Error::bad_value(
                 "geoNear expression not allowed with $natural hint",
@@ -305,6 +318,10 @@ impl Source {
         let Some(document) = self.rows.as_mut().unwrap().next()? else {
             return Ok(None);
         };
+        self.decorate(document).map(Some)
+    }
+
+    pub(crate) fn decorate(&self, document: Document) -> Result<Value> {
         let (path, near) = self.filter.near().expect("resolved proximity filter");
         let hit = near.closest(&document, path)?.ok_or_else(|| {
             Error::new(
@@ -328,7 +345,7 @@ impl Source {
         if let Some(path) = &self.location {
             row = assign(&row, path, point.clone());
         }
-        Ok(Some(row.with_proximity(distance, point)))
+        Ok(row.with_proximity(distance, point))
     }
 }
 

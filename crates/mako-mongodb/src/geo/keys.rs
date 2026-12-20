@@ -230,16 +230,26 @@ impl Grid {
         Ok(self.encode(x, y))
     }
 
-    pub(super) fn encode(self, x: f64, y: f64) -> Bson {
+    pub(super) fn coordinate(self, n: f64) -> u32 {
         let scale = 4294967296. / (self.max - self.min);
-        let encode = |n: f64| ((n - self.min) * scale) as u32;
-        let (x, y) = (encode(x), encode(y));
+        ((n - self.min) * scale) as u32
+    }
+
+    pub(super) fn encode(self, x: f64, y: f64) -> Bson {
+        Self::key_bytes(Self::prefix(
+            self.coordinate(x),
+            self.coordinate(y),
+            self.bits,
+        ))
+    }
+
+    pub(super) fn prefix(x: u32, y: u32, level: u32) -> u64 {
         let mut code = 0u64;
-        for shift in (32 - self.bits)..32 {
+        for shift in (32 - level)..32 {
             code |= u64::from((x >> shift) & 1) << (2 * shift + 1);
             code |= u64::from((y >> shift) & 1) << (2 * shift);
         }
-        Self::key_bytes(code)
+        code
     }
 
     pub(super) fn key_bytes(code: u64) -> Bson {
@@ -250,19 +260,18 @@ impl Grid {
     }
 }
 
+pub(super) fn cell_key(id: CellId, version: u8) -> Bson {
+    if version == 3 {
+        Bson::Int64(id.id() as i64)
+    } else {
+        Bson::String(id.to_debug_string().replace('/', "f"))
+    }
+}
+
 fn spherical_keys(doc: &Document, path: &FieldName, item: &Bson, version: u8) -> Result<Vec<Bson>> {
     let result = covering(path, item, version);
     match result {
-        Ok(cells) => Ok(cells
-            .into_iter()
-            .map(|id| {
-                if version == 3 {
-                    Bson::Int64(id.id() as i64)
-                } else {
-                    Bson::String(id.to_debug_string().replace('/', "f"))
-                }
-            })
-            .collect()),
+        Ok(cells) => Ok(cells.into_iter().map(|id| cell_key(id, version)).collect()),
         Err(e) if e.code == 2 => {
             let mut message = b"Can't extract geo keys: ".to_vec();
             bson_diagnostic::document(&mut message, doc)?;

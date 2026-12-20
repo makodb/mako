@@ -75,7 +75,20 @@ impl Sort {
     pub fn explain_pattern(&self) -> Document {
         self.fields
             .iter()
-            .map(|(path, ascending)| {
+            .enumerate()
+            .map(|(i, (path, ascending))| {
+                // Internal metadata slots are not BSON field names.
+                if path == &[TEXT_SCORE] || path == &[DISTANCE] {
+                    let name = if path == &[TEXT_SCORE] {
+                        "textScore"
+                    } else {
+                        "geoNearDistance"
+                    };
+                    return (
+                        format!("$computed{i}").into(),
+                        Bson::Document(bson::doc! {"$meta":name}),
+                    );
+                }
                 (
                     path.join_names("."),
                     Bson::Int32(if *ascending { 1 } else { -1 }),
@@ -653,6 +666,27 @@ impl Sorter {
         )?)
     }
 
+    /// Estimate the next search radius using the rows released in this
+    /// ring, including hits buffered by an earlier covering. The heuristic
+    /// needs only the 300 and 600 thresholds. Never reopen a spill run.
+    pub(crate) fn interval_population(&self, lower: f64, upper: f64) -> Result<usize> {
+        if self.records.len() < 300 {
+            return Ok(0);
+        }
+        let mut count = 0;
+        for record in self.records.iter().rev() {
+            crate::session_cache::check_interrupt()?;
+            let d = record.key[0].as_f64().unwrap();
+            if d >= lower && d < upper && d >= record.key[1].as_f64().unwrap() {
+                count += 1;
+                if count > 600 {
+                    break;
+                }
+            }
+        }
+        Ok(count)
+    }
+
     pub(crate) fn enough_within(&self, radius: f64) -> bool {
         self.top.is_some_and(|limit| {
             self.records.len() >= limit
@@ -667,6 +701,35 @@ impl Sorter {
                     .count()
                     == limit
         })
+    }
+
+    // A limit above a proximity FETCH counts only rows accepted by its
+    // residual. Keep all scanned records for the execution statistics.
+    // Expressions must be evaluated just once in final distance order.
+    pub(crate) fn enough_matching(
+        &self,
+        radius: f64,
+        limit: usize,
+        filter: &crate::query::Query,
+    ) -> Result<bool> {
+        if filter.uses_expression() || self.records.len() < limit {
+            return Ok(false);
+        }
+        let mut count = 0;
+        for record in &self.records {
+            crate::session_cache::check_interrupt()?;
+            let distance = record.key[0].as_f64().unwrap();
+            if distance < radius
+                && distance >= record.key[1].as_f64().unwrap()
+                && filter.matches(&crate::codec::decode(&record.document)?)?
+            {
+                count += 1;
+                if count == limit {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn push_record(&mut self, record: Record) -> Result<()> {

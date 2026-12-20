@@ -1,5 +1,6 @@
 //! Geographic ranges are candidate filters. FETCH always rechecks the
 //! original geometry because a cell can intersect only part of a region.
+use super::cover;
 use super::index::Kind;
 use super::{Pair, Part, Predicate, Shape};
 use crate::error::Result;
@@ -83,7 +84,7 @@ impl Shape {
                 };
                 grid.bounds(lo, hi)
             }
-            Kind::Sphere(3) => self.spherical_bounds(0., None),
+            Kind::Sphere(3) => self.spherical_bounds(0., 3, None),
             Kind::Sphere(_) => Ok(Bounds::all()),
         }
     }
@@ -91,6 +92,7 @@ impl Shape {
     pub(super) fn spherical_bounds(
         &self,
         inner: f64,
+        version: u8,
         mut visited: Option<&mut CellUnion>,
     ) -> Result<Bounds> {
         let coverer = RegionCoverer {
@@ -98,9 +100,24 @@ impl Shape {
             max_cells: 20,
             ..Default::default()
         };
+        // Near searches must preserve boundary candidates even for a
+        // zero radius. The exact distance is checked after the fetch.
+        let proximity = visited.is_some();
+        let cap = |point, radius| {
+            let cap = Cap::from_center_angle(point, Angle::from_radians(radius));
+            if proximity && cap.height() < 1e-15 {
+                Cap::from_center_height(point, 1e-15)
+            } else {
+                cap
+            }
+        };
         let mut cells = BTreeSet::new();
         let mut cover = |cells: &mut BTreeSet<CellId>, region: &dyn Region| {
-            let covering = coverer.covering(region);
+            let covering = if proximity {
+                cover::proximity(region, &coverer)?
+            } else {
+                coverer.covering(region)
+            };
             if let Some(previous) = visited.as_deref_mut() {
                 // Subtracting earlier rings can split a coarse cell. Only scan
                 // children intersecting this ring, leaving the rest for later.
@@ -118,29 +135,27 @@ impl Shape {
             } else {
                 cells.extend(covering.cell_ids().iter().copied());
             }
+            Ok::<_, crate::error::Error>(())
         };
         match self {
             Shape::Cap(point, radius) if inner > 0. => {
                 use s2rst::s2::region_intersection::RegionIntersection;
-                let outer = Cap::from_center_angle(*point, Angle::from_radians(*radius));
+                let outer = cap(*point, *radius);
                 let hole = Cap::from_center_angle(*point, Angle::from_radians(inner));
                 let ring = RegionIntersection::from_regions(vec![
                     Box::new(outer),
                     Box::new(hole.complement()),
                 ]);
-                cover(&mut cells, &ring);
+                cover(&mut cells, &ring)?;
             }
-            Shape::Cap(point, radius) => cover(
-                &mut cells,
-                &Cap::from_center_angle(*point, Angle::from_radians(*radius)),
-            ),
+            Shape::Cap(point, radius) => cover(&mut cells, &cap(*point, *radius))?,
             Shape::Geometry(parts) => {
                 for part in parts {
                     crate::session_cache::check_interrupt()?;
                     match part {
-                        Part::Point(p) => cover(&mut cells, &s2rst::s2::Cell::from_point(*p)),
-                        Part::Line(l) => cover(&mut cells, l),
-                        Part::Area { polygon, .. } => cover(&mut cells, polygon.as_ref()),
+                        Part::Point(p) => cover(&mut cells, &s2rst::s2::Cell::from_point(*p))?,
+                        Part::Line(l) => cover(&mut cells, l)?,
+                        Part::Area { polygon, .. } => cover(&mut cells, polygon.as_ref())?,
                     }
                     if cells.len() > 512 {
                         return Ok(Bounds::all());
@@ -152,11 +167,11 @@ impl Shape {
         let mut ranges = Vec::new();
         // A stored curve or area may use a coarser covering than the query.
         // Include each ancestor as well as all descendant keys in the cell.
-        let key = |c: CellId| Bson::Int64(c.id() as i64);
+        let coarsest = if version == 3 { 2 } else { 7 };
         let mut parents = BTreeSet::new();
         for mut cell in cells {
-            ranges.push(interval(key(cell.range_min()), key(cell.range_max()))?);
-            while cell.level().as_u8() > 2 {
+            ranges.push(cell_range(cell, version)?);
+            while cell.level().as_u8() > coarsest {
                 cell = cell.parent();
                 if !parents.insert(cell) {
                     break;
@@ -164,10 +179,33 @@ impl Shape {
             }
         }
         for cell in parents {
-            ranges.push(Bounds::point(crate::ordered_key::encode(&key(cell))?));
+            ranges.push(Bounds::point(crate::ordered_key::encode(
+                &super::keys::cell_key(cell, version),
+            )?));
         }
         Ok(Bounds::union_all(ranges))
     }
+}
+
+pub(super) fn cell_range(cell: CellId, version: u8) -> Result<Bounds> {
+    let key = |id| super::keys::cell_key(id, version);
+    if version == 3 {
+        return interval(key(cell.range_min()), key(cell.range_max()));
+    }
+    // In the older string representation every descendant extends
+    // its parent's base-four prefix. Exclude the next prefix.
+    let Bson::String(prefix) = key(cell) else {
+        unreachable!()
+    };
+    Ok(Bounds::range(
+        Endpoint::new(crate::ordered_key::string_boundary(prefix.as_bytes()), true),
+        Endpoint::new(
+            crate::ordered_key::string_boundary(&crate::secondary_bounds::successor(
+                prefix.as_bytes(),
+            )),
+            false,
+        ),
+    ))
 }
 
 fn interval(a: Bson, b: Bson) -> Result<Bounds> {
@@ -219,6 +257,33 @@ impl Tile {
 }
 
 impl super::index::Grid {
+    /// The cells touching the vertex closest to the search origin. At
+    /// the boundary discard cells outside the index's coordinate range.
+    pub(super) fn neighbors(self, origin: Pair, level: u32) -> Result<Bounds> {
+        if level == 0 {
+            return Ok(Bounds::all());
+        }
+        let edge = 1u64 << (32 - level);
+        let starts = |value| {
+            let v = (u64::from(self.coordinate(value)) + edge / 2) & !(edge - 1);
+            [v.checked_sub(edge), Some(v)]
+                .into_iter()
+                .flatten()
+                .filter_map(|start| u32::try_from(start).ok())
+        };
+        let mut ranges = Vec::with_capacity(4);
+        for x in starts(origin.x) {
+            for y in starts(origin.y) {
+                let prefix = Self::prefix(x, y, level);
+                ranges.push(interval(
+                    Self::key_bytes(prefix),
+                    Self::key_bytes(prefix | (u64::MAX >> (2 * level))),
+                )?);
+            }
+        }
+        Ok(Bounds::union_all(ranges))
+    }
+
     fn bounds(self, lo: Pair, hi: Pair) -> Result<Bounds> {
         self.cover(
             |cell| cell.overlaps(lo, hi),
@@ -251,7 +316,6 @@ impl super::index::Grid {
         overlaps: impl Fn(Tile) -> bool,
         contains: impl Fn(Tile) -> bool,
     ) -> Result<Bounds> {
-        const BUDGET: usize = 16;
         let root = Tile {
             lo: Pair {
                 x: self.min,
@@ -267,18 +331,14 @@ impl super::index::Grid {
         if !overlaps(root) {
             return Ok(Bounds::empty());
         }
-        let mut pending = std::collections::VecDeque::from([root]);
-        let mut final_cells = Vec::new();
-        while let Some(cell) = pending.pop_front() {
-            if cell.level < self.bits && !contains(cell) {
-                let children = cell.children(&overlaps);
-                if pending.len() + final_cells.len() + children.len() <= BUDGET {
-                    pending.extend(children);
-                    continue;
-                }
-            }
-            final_cells.push(cell);
-        }
+        let final_cells = cover::refine(
+            [root],
+            0,
+            16,
+            |cell| cell.level as u8,
+            |cell| Some((cell, cell.level >= self.bits || contains(cell))),
+            |cell| cell.children(&overlaps).into_iter(),
+        )?;
         let mut result = Bounds::empty();
         for cell in final_cells {
             let mask = u64::MAX.checked_shr(cell.level * 2).unwrap_or(0);

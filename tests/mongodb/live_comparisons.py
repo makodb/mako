@@ -138,6 +138,20 @@ def compare_group(suites, results, part=None, identity=None):
     return version, digest, counts
 
 
+def isolated_node_drivers(results):
+    # Raw BSON tests can leave non-UTF-8 field paths in the reference
+    # server's in-memory log. A fresh pair preserves strict Node decoding
+    # of getLog and keeps the raw-byte coverage in the Python suite.
+    drivers = []
+
+    def run(addresses, client):
+        drivers.extend(shared_node_drivers(addresses))
+        return len(drivers)
+
+    version, digest, _ = compare_group({"node_all": run}, results / "node")
+    return version, digest, drivers
+
+
 def compare(suites, results, jobs, partitions=None, *, resume=False, keep_going=False):
     if not suites:
         raise ValueError("select at least one comparison")

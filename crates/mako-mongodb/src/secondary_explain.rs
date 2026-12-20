@@ -347,6 +347,21 @@ impl Cursor {
         limit: Option<usize>,
     ) -> Result<Document> {
         let started = Instant::now();
+        if self.query.near().is_some()
+            || self.text.is_some() && !self.query.text_alternatives().is_empty()
+        {
+            return crate::aggregate::SearchFind {
+                index: self.index.as_ref().unwrap().clone(),
+                text: self.text.take(),
+                query: self.query.clone(),
+                projection: self.projection.clone(),
+                allow_disk: self.allow_disk,
+                return_key: self.return_key,
+                skip: skip as u64,
+                limit: limit.map(|n| n as u64),
+            }
+            .explain(tx, namespace, request);
+        }
         if self.text.is_some() {
             return self.explain_text(
                 tx,

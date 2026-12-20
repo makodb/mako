@@ -35,6 +35,75 @@ impl Query {
         query
     }
 
+    /// Split exact scalar conjuncts on companion keys from residual
+    /// predicates. Compounding unrelated array elements is unsafe, so
+    /// keep those predicates on the document.
+    pub(crate) fn proximity_constraints(
+        &self,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<(Vec<crate::index_bounds::Bounds>, Query, Query)> {
+        use crate::index_bounds::Bounds;
+        use bson::{Bson, FieldPath};
+        fn simple(c: &Condition) -> bool {
+            match c {
+                Condition::Compare(_, v) => !matches!(
+                    v,
+                    Bson::Array(_) | Bson::Document(_) | Bson::Null | Bson::MinKey | Bson::MaxKey
+                ),
+                Condition::In(children) | Condition::And(children) => {
+                    !children.is_empty() && children.iter().all(simple)
+                }
+                _ => false,
+            }
+        }
+        let pattern = index.spec.get_document("key").unwrap();
+        let mut fields = vec![Bounds::all(); pattern.len()];
+        let mut residual = self
+            .without_near()
+            .without_partial_guarantees(&index.spec)?;
+        residual.simplify_explain_residual();
+        let predicates = match residual.root {
+            Expression::And(children) => children,
+            expression => vec![expression],
+        };
+        let mut covered = Vec::new();
+        let mut other = Vec::new();
+        let same = crate::collation::matches_index(&index.spec);
+        for expression in predicates {
+            if let Expression::Field(path, c) = &expression {
+                let name = path.join_names(".");
+                let pos = pattern.iter().position(|(field, direction)| {
+                    *field == name
+                        && matches!(direction, Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_))
+                });
+                if let Some(pos) = pos {
+                    let scalar = index
+                        .paths
+                        .as_ref()
+                        .is_some_and(|paths| paths[pos].is_empty());
+                    if scalar && simple(c) && (same || super::secondary::independent(c)) {
+                        if let Some(bounds) = super::bounds::secondary_condition(c, false)? {
+                            fields[pos] = fields[pos].intersect(&bounds);
+                            covered.push(expression);
+                            continue;
+                        }
+                    }
+                }
+            }
+            other.push(expression);
+        }
+        let build = |predicates| {
+            let mut query = Query {
+                root: Expression::And(predicates),
+                literal_id: false,
+                classic_group: self.classic_group,
+            };
+            query.simplify_explain_residual();
+            query
+        };
+        Ok((fields, build(covered), build(other)))
+    }
+
     /// Revalidate the membership of a record previously selected through
     /// an index. A concurrent update can change its nearest location.
     pub(crate) fn recheck_selected(&self, document: &bson::Document) -> Result<bool> {

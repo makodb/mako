@@ -899,7 +899,26 @@
         "crates/mako-mongodb/src/text_search/scan.rs",
         "crates/mako-mongodb/src/query_text.rs",
         "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
-        "tests/mongodb/text_or_results_cases.py"
+        "tests/mongodb/text_or_results_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1756,7 +1775,8 @@
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
         "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit.",
         "Ordered indexes bound selected field-to-constant $expr comparisons including per-row lookup variables. Additional compound paths, arrays, wildcards, partial indexes, competing predicates and collations need comparison.",
-        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage."
+        "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1997,7 +2017,14 @@
         "crates/mako-mongodb/src/regex.rs",
         "crates/mako-mongodb/src/secondary_type_bounds.rs",
         "crates/mako-mongodb/tests/fixtures/explain_index_predicates.hex",
-        "tests/mongodb/explain_index_predicates_cases.py"
+        "tests/mongodb/explain_index_predicates_cases.py",
+        "crates/mako-mongodb/src/find_modify_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ]
     },
     "create": {
@@ -2329,7 +2356,26 @@
         "crates/mako-mongodb/src/storage/collection_stats.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_indexes.hex",
         "tests/mongodb/clustered_indexes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py"
       ]
     },
     "createRole": {
@@ -2579,7 +2625,8 @@
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
-        "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes."
+        "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2763,7 +2810,15 @@
         "crates/mako-mongodb/src/update_tree.rs",
         "crates/mako-mongodb/src/command_catalog.rs",
         "crates/mako-mongodb/tests/fixtures/explain_write_options.hex",
-        "tests/mongodb/explain_write_options_cases.py"
+        "tests/mongodb/explain_write_options_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ]
     },
     "distinct": {
@@ -2785,7 +2840,8 @@
         "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, additional view options and exact work counters still need testing.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
-        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing."
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2999,7 +3055,14 @@
         "crates/mako-mongodb/src/query_explain_index.rs",
         "crates/mako-mongodb/src/secondary_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
-        "tests/mongodb/explain_collation_bounds_cases.py"
+        "tests/mongodb/explain_collation_bounds_cases.py",
+        "crates/mako-mongodb/src/find_modify_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ]
     },
     "drop": {
@@ -3632,7 +3695,27 @@
         "tests/mongodb/explain_text_or_cases.py",
         "crates/mako-mongodb/src/query_text.rs",
         "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
-        "tests/mongodb/text_or_results_cases.py"
+        "tests/mongodb/text_or_results_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py"
       ],
       "gaps": [
         "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
@@ -3640,7 +3723,7 @@
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
         "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics",
-        "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata.",
+        "Text OR plans include alternative branches. Extend large trials, nested branches, failure cases, work counters and plan cache metadata.",
         "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
         "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, additional view options, errors and precise work accounting remain open.",
@@ -3669,7 +3752,9 @@
         "Selected scalar, multikey and compound paths distinguish tight bounds, index filters and record filters. Mixed Boolean predicates, sibling multikey fields, partial and collated paths, plan trials, large regexes and all BSON type boundaries need further comparison. Some logical index checks still rehydrate the original BSON from storage.",
         "Explain shares the cursor batch policy for selected classic, native, distinct and competing paths. Remaining work includes metadata byte accounting, plan cache feedback, nested and sharded sources, compound native joins with trial winners, spill and interruption timing.",
         "Window plans share sort selection and support computed partition projections. Check additional mixed-window lookahead, large and nonfinite bounds, error order, partition key collisions, per-function memory and spills.",
-        "Text aggregation explain covers ordinary, scored and native grouped plans. Extend nested Boolean branches, combined metadata, language and collation variants, score ties with early limits, profile details, resource failures and view rewrites."
+        "Text aggregation explain covers ordinary, scored and native grouped plans. Extend nested Boolean branches, combined metadata, language and collation variants, score ties with early limits, profile details, resource failures and view rewrites.",
+        "Proximity plans include measured interval bounds and counts, selected compound keys and legacy spherical levels. Audit array and partial index bounds, physical covering differences, spills, equal-distance order, concurrent changes and resource failures.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ]
     },
     "filemd5": {
@@ -4389,7 +4474,26 @@
         "crates/mako-mongodb/src/query_text.rs",
         "crates/mako-mongodb/src/aggregate_source.rs",
         "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
-        "tests/mongodb/text_or_results_cases.py"
+        "tests/mongodb/text_or_results_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py"
       ]
     },
     "findAndModify": {
@@ -4409,7 +4513,8 @@
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
-        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing."
+        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -4592,7 +4697,15 @@
         "tests/mongodb/explain_write_sorts_cases.py",
         "crates/mako-mongodb/src/document.rs",
         "crates/mako-mongodb/tests/fixtures/write_selection.hex",
-        "tests/mongodb/write_selection_cases.py"
+        "tests/mongodb/write_selection_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ]
     },
     "flushRouterConfig": {
@@ -6814,7 +6927,8 @@
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
-        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing."
+        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
+        "Count, distinct and single-statement write explanations exercise text and distance scans. Extend mixed branch trials, locale combinations, metadata projections, restricted API precedence, hints and error paths."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -7212,7 +7326,15 @@
         "tests/mongodb/explain_write_sorts_cases.py",
         "crates/mako-mongodb/src/document.rs",
         "crates/mako-mongodb/tests/fixtures/write_selection.hex",
-        "tests/mongodb/write_selection_cases.py"
+        "tests/mongodb/write_selection_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ]
     },
     "updateRole": {
@@ -7922,11 +8044,37 @@
         "tests/mongodb/near_commands_cases.py",
         "tests/mongodb/near_options_cases.py",
         "crates/mako-mongodb/tests/fixtures/near_options.hex",
-        "crates/mako-mongodb/tests/fixtures/near_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/near_commands.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/find_modify_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py"
       ],
       "gaps": [
         "Full audit of equal-distance ordering, multikey and compound plans, explicit hints and partial index implication, large geometries, numerical boundaries and raw BSON.",
-        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning."
+        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning.",
+        "Proximity plans include measured interval bounds and counts, selected compound keys and legacy spherical levels. Audit array and partial index bounds, physical covering differences, spills, equal-distance order, concurrent changes and resource failures."
       ]
     },
     "$nearSphere": {
@@ -7948,11 +8096,37 @@
         "tests/mongodb/near_commands_cases.py",
         "tests/mongodb/near_options_cases.py",
         "crates/mako-mongodb/tests/fixtures/near_options.hex",
-        "crates/mako-mongodb/tests/fixtures/near_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/near_commands.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/find_modify_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/aggregate_explain_text_or.rs",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py"
       ],
       "gaps": [
         "Full audit of equal-distance ordering, multikey and compound plans, explicit hints and partial index implication, large geometries, numerical boundaries and raw BSON.",
-        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning."
+        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning.",
+        "Proximity plans include measured interval bounds and counts, selected compound keys and legacy spherical levels. Audit array and partial index bounds, physical covering differences, spills, equal-distance order, concurrent changes and resource failures."
       ]
     },
     "$nin": {
@@ -8120,7 +8294,15 @@
         "crates/mako-mongodb/src/aggregate_source.rs",
         "crates/mako-mongodb/src/secondary_scan.rs",
         "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
-        "tests/mongodb/text_or_results_cases.py"
+        "tests/mongodb/text_or_results_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/find_modify_explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_search_commands.hex",
+        "tests/mongodb/explain_search_commands_cases.py",
+        "tests/mongodb/geo_driver.mjs"
       ],
       "gaps": [
         "Audit legacy text index versions, language dictionaries, malformed input, resource limits, extremely long terms, embedded NULs and nested arrays.",
@@ -9909,7 +10091,29 @@
         "crates/mako-mongodb/src/storage/index_read.rs",
         "crates/mako-mongodb/src/secondary_scan.rs",
         "crates/mako-mongodb/tests/fixtures/text_or_results.hex",
-        "tests/mongodb/text_or_results_cases.py"
+        "tests/mongodb/text_or_results_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py"
       ],
       "gaps": [
         "Remaining metadata fields including recordId, indexKey, sortKey and search metadata. Audit all paths for geographic metadata.",
@@ -12383,11 +12587,30 @@
         "tests/mongodb/geo_near_cases.py",
         "tests/mongodb/geo_driver.mjs",
         "tests/mongodb/near_options_cases.py",
-        "crates/mako-mongodb/tests/fixtures/near_options.hex"
+        "crates/mako-mongodb/tests/fixtures/near_options.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_search.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/geo/near/explain.rs",
+        "crates/mako-mongodb/src/ordered_key.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_proximity.hex",
+        "tests/mongodb/explain_proximity_cases.py",
+        "crates/mako-mongodb/src/geo/bounds.rs",
+        "crates/mako-mongodb/src/geo/cover.rs",
+        "crates/mako-mongodb/src/geo/keys.rs",
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_geo_indexes.hex",
+        "tests/mongodb/explain_geo_indexes_cases.py",
+        "crates/mako-mongodb/tests/fixtures/geo_index_results.hex",
+        "tests/mongodb/geo_index_results_cases.py"
       ],
       "gaps": [
         "Time series, concurrent cursor changes, exact resource limits, optimization, distance ties, geometry boundaries, and distributed execution.",
-        "Audit index competition, error ordering, nested pipelines and metadata propagation through all stages."
+        "Audit index competition, error ordering, nested pipelines and metadata propagation through all stages.",
+        "Proximity plans include measured interval bounds and counts, selected compound keys and legacy spherical levels. Audit array and partial index bounds, physical covering differences, spills, equal-distance order, concurrent changes and resource failures."
       ]
     },
     "$graphLookup": {
@@ -13798,6 +14021,17 @@
     }
   },
   "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Read getLog global after creating an index with a non-UTF-8 nested field path.",
+      "reference_behavior": "The in-memory log can retain the original bytes of the index key. PyMongo and Node reject the resulting BSON string during strict UTF-8 decoding.",
+      "mako_behavior": "Keep raw field names in user BSON. Server log messages are valid strings. Run Node diagnostics on an independent server pair to keep strict decoding enabled for both drivers.",
+      "evidence": [
+        "tests/mongodb/raw_field_name_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/live_comparisons.py"
+      ]
+    },
     {
       "reference_version": "8.0.38",
       "case": "Bounded dataSize on a clustered collection with a non-simple default collation.",
