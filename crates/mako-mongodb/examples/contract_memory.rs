@@ -1,6 +1,7 @@
 //! Loopback-only contract target. Closing the controller's stdin ends the run.
 use mako_mongodb::document::Engine;
 use mako_mongodb::server::{self, Config};
+use mako_mongodb::startup::Startup;
 use mako_mongodb::storage::Store;
 use std::io;
 use std::net::TcpListener;
@@ -9,8 +10,15 @@ use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut args: Vec<_> = std::env::args().collect();
+    args.extend(["--dbpath".into(), ":memory:".into()]);
+    let startup = Startup::parse(args)?.ok_or("expected server arguments")?;
     let config = Config {
-        engine: Some(Engine::new(Store::in_memory()?)),
+        engine: Some(Engine::for_listener(
+            Store::in_memory()?,
+            startup,
+            listener.local_addr()?,
+        )?),
         ..Config::default()
     };
     let shutdown = Arc::new(AtomicBool::new(false));

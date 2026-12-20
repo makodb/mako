@@ -205,6 +205,7 @@ class Step:
     flags: int = 0
     reopen_before: bool = False
     review: SourceReview | None = None
+    pending: Contains | None = None
 
     @property
     def command(self):
@@ -215,6 +216,7 @@ class Step:
 class History:
     name: str
     steps: tuple[Step, ...]
+    profile: str = "standalone"
 
 
 def ok(**fields):

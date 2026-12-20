@@ -1,7 +1,8 @@
 # Executable interface semantics
 
-Version 8.0, standalone profile, operations on private ordinary collections
-with no competing writers. This is a **partial specification**.
+Version 8.0, standalone and single-member replica profiles, operations
+on private ordinary collections with no competing writers. This is a
+**partial specification**.
 [Rules](rules.json) identify the approved obligations and evidence.
 [The transition system](mongo80/model.py) and its pure subroutines define
 the executable part. Each [history](mongo80/histories.py) is a witness.
@@ -28,7 +29,8 @@ and `Σ` remains unchanged. Domain rejection cannot be translated into a
 predicted server error. A specified server failure is itself a transition
 with an explicit error predicate and effect.
 
-Execution has a separate environment `ρ`, initially empty. It substitutes
+Execution has a separate environment `ρ`, initially empty apart from
+the replica profile's own deployment address. It substitutes
 bound handles into the next request. The adapter transmits that request to
 a single endpoint, inspects the envelope and checks `P(reply, ρ)`.
 A successful check can bind a new opaque value. A failed check publishes
@@ -36,6 +38,19 @@ no bindings. Subsequent requests cannot change expected rows, counts,
 errors or rule selection based on a reply. Stop the failing history and
 report the first failing step with the clause IDs. No observation crosses
 a history or a target boundary.
+
+## Single-member replica set
+
+The [replica profile](mongo80/replica.py) starts with an unconfigured
+local process. The harness supplies its loopback port in the symbolic
+address `member`. Use [one member with a local hostname](https://www.mongodb.com/docs/v8.0/reference/replica-configuration/)
+and ID zero. After [initiation](https://www.mongodb.com/docs/v8.0/reference/command/replSetInitiate/),
+repeat hello only for a successful but nonwritable observation. A
+malformed reply fails immediately. A 30-second harness limit bounds the
+wait and makes no assertion about election latency. Require a writable
+primary with the declared set, host list and session timeout before
+checking the configuration and [PRIMARY state](https://www.mongodb.com/docs/v8.0/reference/replica-states/).
+Only the complete setup permits further histories in this profile.
 
 ## Values and predicates
 

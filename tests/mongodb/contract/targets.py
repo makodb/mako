@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from sources import CACHE, HOME, obtain
+from mongo80.replica import SET_NAME
 
 
 def build_mako(memory, offline):
@@ -107,15 +108,20 @@ class Endpoint:
 class Deployment:
     """Own one child at a time. Only its private directory survives interruption."""
 
-    def __init__(self, target, binary, data):
+    def __init__(self, target, binary, data, profile="standalone"):
         self.target = target
+        self.profile = profile
         self.binary = binary
         self.data = data
         self.stack = ExitStack()
 
     def __enter__(self):
-        self.endpoint = self.stack.enter_context(server(self.target, self.binary, self.data))
+        self._start()
         return self
+
+    def _start(self):
+        child = server(self.target, self.binary, self.data, self.profile)
+        self.endpoint = self.stack.enter_context(child)
 
     def __exit__(self, *exc):
         return self.stack.__exit__(*exc)
@@ -133,11 +139,11 @@ class Deployment:
             raise RuntimeError("expected controlled interruption of the owned child process")
         self.endpoint.interrupted = True
         self.stack.close()
-        self.endpoint = self.stack.enter_context(server(self.target, self.binary, self.data))
+        self._start()
 
 
 @contextmanager
-def server(target, binary, data):
+def server(target, binary, data, profile):
     """Each target gets an empty temporary directory, never the user's data."""
     log = data / "startup.log"
     if target == "mongodb":
@@ -153,6 +159,10 @@ def server(target, binary, data):
         args = [binary]
     else:
         raise ValueError("unknown target")
+    if profile == "replica":
+        args.extend(["--replSet", SET_NAME, "--oplogSize", "64"])
+    elif profile != "standalone":
+        raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as proc:
         try:

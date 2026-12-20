@@ -19,6 +19,7 @@ class Call:
 class ClientHistory:
     name: str
     steps: tuple[Call, ...]
+    profile: str = "standalone"
 
 
 def event(command, absent=()):

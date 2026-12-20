@@ -11,6 +11,7 @@ import uuid
 
 import contract
 import driver
+from mongo80 import replica
 from mongo80.terms import Violation, check
 from sources import CACHE
 import targets
@@ -26,11 +27,24 @@ def record(report):
     print(f"Report {path}", flush=True)
 
 
+def selected(suite, case):
+    plans = contract.compile_plans(suite)
+    if case:
+        plans = [h for h in plans if h.name == case]
+    if not plans:
+        raise ValueError(f"no such history {case}")
+    if any(p.profile == "replica" for p in plans) and not any(p.name == replica.BOOTSTRAP for p in plans):
+        plans = [contract.compile_plans("replica")[0], *plans]
+    return plans
+
+
 def execute(target, plans, deployment, report, adapter):
-    passed = Counter()
+    passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
     for plan in plans:
-        env = {}
+        if plan.profile != deployment.profile:
+            raise ValueError(f"wrong deployment for {plan.name}")
+        env = {"member": f"localhost:{deployment.port}"} if plan.profile == "replica" else {}
         step = plan.steps[0]
         index = 0
         try:
@@ -63,21 +77,20 @@ def execute(target, plans, deployment, report, adapter):
                         pending.clear()
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError) as error:
-            failure = {"history": plan.name, "step": index, "command": step.command,
+            failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                        "obligations": list(step.rules), "reason": str(error)[:600],
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {error}", flush=True)
+            if plan.name == replica.BOOTSTRAP:
+                report["blocked"] = [h.name for h in plans if h.name != replica.BOOTSTRAP]
+                break
     report["passingWitnesses"] = dict(passed)
 
 
 def run(args):
     version = contract.contract_id()
-    plans = contract.compile_plans(args.suite)
-    if args.case:
-        plans = [h for h in plans if h.name == args.case]
-    if not plans:
-        raise ValueError(f"no such history {args.case}")
+    plans = selected(args.suite, args.case)
     excluded = []
     if args.target == "memory":
         excluded = [p.name for p in plans if any(getattr(s, "reopen_before", False) for s in p.steps)]
@@ -90,17 +103,21 @@ def run(args):
         "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
-        "sourceReviews": [],
+        "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in plans)),
     }
-    with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
-            tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
+    with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
         start = time.monotonic()
-        with targets.Deployment(args.target, binary, Path(tmp)) as deployment:
-            execute(args.target, plans, deployment, report, adapter)
+        for profile in report["deploymentHistories"]:
+            group = [p for p in plans if p.profile == profile]
+            if profile == "replica" and group[0].name != replica.BOOTSTRAP:
+                raise ValueError("replica bootstrap missing or out of order")
+            with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
+                    targets.Deployment(args.target, binary, Path(tmp), profile) as deployment:
+                execute(args.target, group, deployment, report, adapter)
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")

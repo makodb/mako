@@ -23,7 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import stable_client
-from mongo80 import concerns
+from mongo80 import concerns, replica
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -104,10 +104,16 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        bound = set()
+        if plan.profile not in ("standalone", "replica"):
+            raise ValueError(f"unknown deployment {plan.profile}")
+        bound = {"member"} if plan.profile == "replica" else set()
         silent = False
         for step in plan.steps:
             if layer == "wire":
+                if step.pending and (plan.name != replica.BOOTSTRAP or plan.profile != "replica"
+                                     or step.command != "hello" or list(handles(step.pending))
+                                     or step.review or step.flags or step.reopen_before):
+                    raise ValueError(f"invalid primary wait in {plan.name}")
                 if silent and step.reopen_before:
                     raise ValueError(f"{plan.name} unobserved silent writes before reopen")
                 silent = step.expect is None
@@ -178,7 +184,8 @@ def _suites():
     aggregate = list(aggregate_histories())
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
-    plans = histories() + catalog + bulk + aggregate + stable + concern
+    rs = [replica.bootstrap()]
+    plans = histories() + catalog + bulk + aggregate + stable + concern + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
     ledger.options(plans + storage)
@@ -191,7 +198,7 @@ def _suites():
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "all": plans + clients + storage}
+            "replica": rs, "all": plans + clients + storage}
 
 
 def compile_plans(suite="wire"):
@@ -214,6 +221,7 @@ def coverage(details=False, command=None):
     registry = rulebook()
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
+              "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "sourceReviews": {key: {"witnesses": n, "reason": registry[key]["sourceReview"]}
                                 for key, n in reviews.items()},

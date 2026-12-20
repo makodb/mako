@@ -122,6 +122,11 @@ driver checks inherited and explicit settings, getMore omissions and local
 errors. All 72 offline checks passed. Each standalone profile passed its
 own nine concern histories with 67 steps.
 
+The one-member replica profile exercises initialization, discovery,
+configuration and member status. Each target passed its separate setup
+history. All 76 offline checks passed, including rejection of a foreign
+host, a malformed election reply and a failed setup.
+
 Open work includes replicated concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 

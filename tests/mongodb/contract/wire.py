@@ -2,6 +2,7 @@
 
 import socket
 import struct
+import time
 
 from bsoncodec import cstring, decode, encode, i32
 from mongo80.terms import Violation, check, resolve
@@ -63,7 +64,7 @@ def read_exact(connection, n):
     return bytes(out)
 
 
-def exchange(connection, number, step, env):
+def observe(connection, number, step, env):
     request = resolve(step.request, env)
     connection.sendall(frame(number, request, step.sequence, step.flags))
     if step.expect is None:
@@ -72,8 +73,28 @@ def exchange(connection, number, step, env):
     length, = struct.unpack("<i", prefix)
     if not 26 <= length <= MAX_FRAME:
         raise Violation(f"wire.frame invalid declared length {length}")
-    value = reply(prefix + read_exact(connection, length - 4), number)
-    check(step.expect, value, env)
+    return reply(prefix + read_exact(connection, length - 4), number)
+
+
+def exchange(connection, number, step, env):
+    deadline = time.monotonic() + 30 if step.pending else None
+    while True:
+        value = observe(connection, number, step, env)
+        if step.expect is None:
+            return None
+        try:
+            check(step.expect, value, env)
+            break
+        except Violation as error:
+            if not step.pending:
+                raise
+            try:
+                check(step.pending, value, {})
+            except Violation:
+                raise error from None
+            if time.monotonic() >= deadline:
+                raise TimeoutError("no writable primary within 30 seconds")
+            time.sleep(0.05)
     if step.review:
         try:
             check(step.review.expect, value, {})

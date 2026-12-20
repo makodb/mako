@@ -119,8 +119,9 @@ can supply context without every operator on it having a witness.
 
 ## Checking a target
 
-Choose **one** deployment per invocation. Each run compiles expectations
-before it opens a connection and starts a temporary loopback-only server.
+Choose **one target** per invocation. Each run compiles expectations
+before it opens a connection. The controller starts a fresh loopback-only
+process for each required deployment profile, one at a time.
 No external endpoint, expected-output file or other report can be supplied.
 The controller tears down the process and data directory when the run ends.
 
@@ -135,6 +136,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bul
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
@@ -164,6 +166,12 @@ review decision can close it. Never substitute a value from an endpoint.
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent
 targets. A memory verdict records these histories as inapplicable.
+
+The [replica profile](mongo80/replica.py) uses one local member. Its
+setup is itself a checked history. A filtered case includes the required
+setup automatically. A failed setup blocks all dependent histories in
+that profile. This profile cannot demonstrate replication to another
+member, an election between voters or failover.
 
 The default target suite runs both raw OP_MSG and the pinned C driver.
 `--suite wire` skips the driver build. `--suite client` exercises
