@@ -535,6 +535,14 @@ and keep independent validation open. The error code is unspecified.
 The initial memory and durable runs each failed the three rejection
 obligations. Separate histories keep each mode independently observable.
 
+Mako change `7c9a7d305` implements the written restriction from
+`42e9b043b` after parsing the output target. It leaves ordinary writes,
+`$merge` and planner-only explanations available. The memory and durable
+runs each passed 15 histories and 121 steps with exit 3 for the open
+review. Memory also passed the 224 output steps and 155 merge steps
+with their existing source review. Four focused Rust tests, formatting
+and Clippy passed. The vendored BSON lifetime warnings remain.
+
 ### Metadata validation
 
 **Open source review for `metadata.sparse`.** The
