@@ -347,6 +347,17 @@ accept the startup verbosity document. Startup failures retain a failed
 verdict and identify blocked histories without saving startup logs.
 There are 363 mandatory rules.
 
+Mako change `33e460a7d` adds integer component documents at startup.
+Eleven focused Rust tests, formatting and Clippy passed. Memory passed
+ten settings histories with 85 steps.
+
+The full run at `4dc448fc6db59aff` passed all mandatory steps on each
+target. Memory ran 270 histories and 2,313 steps. Durable Mako ran
+274 histories and 2,340 steps, including four recovery histories.
+The separate 8.0.38 specification run executed 274 histories and
+2,340 steps. Each returned status 3 for the two open source reviews
+above. No whole-interface pass is claimed.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs
