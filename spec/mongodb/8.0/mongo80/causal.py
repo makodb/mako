@@ -1,0 +1,101 @@
+"""Causal read and write obligations for a single voting data-bearing member."""
+
+from dataclasses import replace
+
+from .histories import seed
+from .sessions import Sessions
+from .snapshot import majority
+from .terms import Bind, Contains, Kind, Ref, TimeFloor, require
+
+
+def cluster(stamp):
+    return Contains({"clusterTime": stamp, "signature": Contains({"hash": Kind.BINARY, "keyId": Kind.INT64})})
+
+
+class Clock:
+    """One session. Never predict a literal server timestamp."""
+
+    def __init__(self):
+        self.operation = None
+        self.cluster = None
+        self.serial = 0
+
+    def observe(self):
+        self.serial += 1
+        op = Bind("operation" + str(self.serial), TimeFloor(self.operation) if self.operation else Kind.LOGICAL_TIME)
+        ct = Bind("cluster" + str(self.serial), TimeFloor(self.cluster) if self.cluster else Kind.LOGICAL_TIME)
+        self.operation, self.cluster = Ref(op.name), Ref(ct.name)
+        return {"operationTime": op, "$clusterTime": cluster(ct)}
+
+    def concern(self, *, level=None, enabled=True):
+        rc = {"level": level} if level else {}
+        if self.operation and enabled:
+            rc["afterClusterTime"] = self.operation
+        return {"readConcern": rc} if rc else {}
+
+
+class Causal(Sessions):
+    def __init__(self, name):
+        super().__init__("causal_" + name)
+        self.clock = Clock()
+        self.reader = self.start()
+
+    def issue_causal(self, request):
+        require(self.reader in self.active, "active causal session")
+        cmd = next(iter(request))
+        require(cmd in ("insert", "update", "delete", "findAndModify", "find", "distinct", "aggregate"),
+                "causal command")
+        require("readConcern" not in request, "read concern derived from causality")
+        reading = cmd in ("find", "distinct", "aggregate")
+        if reading:
+            require(self.issue(request, self.reader) is None, "single batch causal read")
+        else:
+            majority(self.model, request)
+        step = self.model.steps.pop()
+        rules = list(step.rules)
+        if not reading:
+            rules.append("session.attach")
+        rc = self.clock.concern(level="majority" if reading else None)
+        if self.clock.operation:
+            rules.append("causal.read" if reading else "causal.write")
+        rules.append("causal.clocks")
+        body = {**step.request, **rc, "lsid": {"id": self.reader}}
+        expect = Contains({**step.expect.fields, **self.clock.observe()}, step.expect.absent)
+        self.model.steps.append(replace(step, request=body, expect=expect, rules=tuple(rules)))
+
+
+def histories():
+    for cmd in ("insert", "update", "delete", "findAndModify"):
+        m = Causal(cmd)
+        c = m.collection
+        majority(m.model, {"insert": c, "documents": seed()})
+        m.issue_causal({"find": c, "sort": {"_id": 1}})
+        change = {"$inc": {"v": 12}}
+        key = {"_id": 4}
+        m.issue_causal({
+            "insert": {"insert": c, "documents": [{"_id": 6, "v": 60}]},
+            "update": {"update": c, "updates": [{"q": key, "u": change}]},
+            "delete": {"delete": c, "deletes": [{"q": key, "limit": 1}]},
+            "findAndModify": {"findAndModify": c, "query": key, "update": change, "new": True},
+        }[cmd])
+        m.issue_causal({"find": c, "sort": {"_id": 1}})
+        m.manage("endSessions", m.reader)
+        yield m.finish()
+
+    for duplicate in (False, True):
+        m = Causal("error" if duplicate else "sequence")
+        c = m.collection
+        if duplicate:
+            majority(m.model, {"insert": c, "documents": seed()})
+            m.issue_causal({"insert": c, "documents": [{"_id": 1, "v": 0}]})
+        else:
+            m.issue_causal({"insert": c, "documents": seed()})
+        m.issue_causal({"find": c, "sort": {"_id": 1}})
+        m.issue_causal({"update": c, "updates": [{"q": {"_id": 2}, "u": {"$inc": {"v": 3}}}]})
+        m.issue_causal({"aggregate": c, "pipeline": [{"$sort": {"_id": 1}}], "cursor": {}})
+        m.issue_causal({"insert": c, "documents": [{"_id": 6, "v": 60}]})
+        m.issue_causal({"delete": c, "deletes": [{"q": {"_id": 1}, "limit": 1}]})
+        m.issue_causal({"distinct": c, "key": "v"})
+        m.issue_causal({"find": c, "sort": {"_id": 1}})
+        m.manage("endSessions", m.reader)
+        yield m.finish()

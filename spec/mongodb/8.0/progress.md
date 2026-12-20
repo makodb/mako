@@ -197,7 +197,13 @@ All 106 offline checks passed. Each target passed seven histories with
 90 steps. There are now 252 mandatory rules with 23 partial C entry points.
 Future times, expiration and sharded snapshots remain open.
 
-Open work includes replicated concerns, causal reads,
+Spec `e53c518cfeca2587` adds causal reads and writes plus public clock
+getters and advancement. All 110 offline checks passed. The independent
+8.0.38 run passed 11 histories with 160 steps. Initial Mako checks
+exposed a gap in `causal.write` for time-only read concerns on writes.
+The specification has 262 mandatory rules and 27 partial C entry points.
+
+Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
 

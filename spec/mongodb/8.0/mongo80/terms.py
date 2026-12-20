@@ -59,6 +59,8 @@ class Kind(Enum):
     NONNEGATIVE = "nonnegative integer"
     COUNTER = "nonnegative int64"
     LOGICAL_TIME = "positive BSON timestamp"
+    BINARY = "generic binary"
+    INT64 = "int64"
     LIVE_CURSOR = "nonzero int64"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
@@ -69,6 +71,10 @@ class Kind(Enum):
     def accepts(self, value):
         if self is Kind.LOGICAL_TIME:
             return type(value) is Timestamp and value.value > 0
+        if self is Kind.BINARY:
+            return type(value) is Binary and value.subtype == 0 and type(value.data) is bytes
+        if self is Kind.INT64:
+            return type(value) is Long
         if self is Kind.UNIT_DOUBLE:
             return type(value) is float and 0.0 <= value <= 1.0
         if self is Kind.NONEMPTY:
@@ -93,9 +99,15 @@ class Kind(Enum):
 
 
 @dataclass(frozen=True)
+class TimeFloor:
+    """A logical time at or after the timestamp bound to an earlier step."""
+    lower: Ref
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind
+    kind: Kind | TimeFloor
     fresh: bool = False
 
 
@@ -158,6 +170,11 @@ def resolve(value, bindings):
 def _match(pattern, value, env, path):
     if type(pattern) is Ref:
         pattern = resolve(pattern, env)
+    if type(pattern) is TimeFloor:
+        lower = resolve(pattern.lower, env)
+        if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)
+                and value.value >= lower.value):
+            return
     if type(pattern) is Increment:
         baseline = resolve(pattern.base, env)
         if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:

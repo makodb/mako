@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import snapshot, snapshot_client, stable_client
+from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, IfPresent, Ref
 import ledger
@@ -39,7 +39,10 @@ def contract_id():
 
 
 def handles(pattern):
-    if isinstance(pattern, (Ref, Bind)):
+    if isinstance(pattern, Bind):
+        yield from handles(pattern.kind)
+        yield pattern
+    elif isinstance(pattern, Ref):
         yield pattern
     elif type(pattern) is dict:
         for child in pattern.values():
@@ -98,6 +101,10 @@ def rulebook(docs=None, driver=None):
 
 def driver_events(plan, step, seen, drops):
     events = step.expect.fields["events"]
+    clock = "client.clock_reply" in step.rules
+    if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
+            or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
+        raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
     if optional != ([2] if "client.read_more_loss" in step.rules else []):
         raise ValueError(f"{plan.name} invalid optional command event")
@@ -218,7 +225,8 @@ def _suites():
     txn = list(transactions.histories())
     retry_wire = list(retry.histories())
     snapshot_wire = list(snapshot.histories())
-    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire]
+    causal_wire = list(causal.histories())
+    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire]
     plans = histories() + catalog + bulk + aggregate + stable + concern + rs
     storage = list(storage_histories())
     validate(plans + storage, rules)
@@ -237,13 +245,16 @@ def _suites():
     clients.extend(retry_clients)
     snapshot_clients = list(stable_client.ordinary(snapshot_client.histories()))
     clients.extend(snapshot_clients)
+    causal_clients = list(stable_client.ordinary(causal_client.histories()))
+    clients.extend(causal_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + session_clients + txn_clients + retry_clients + snapshot_clients,
+            "replica": rs + [c for c in clients if c.profile == "replica"],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
+            "causal": causal_wire + causal_clients,
             "all": plans + clients + storage}
 
 

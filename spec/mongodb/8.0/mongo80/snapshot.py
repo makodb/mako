@@ -10,7 +10,7 @@ from .terms import Bind, Contains, IfPresent, Kind, Ref, Step, fail, require
 
 def majority(model, request):
     """Acknowledge the operation before using its effect as a read precondition."""
-    require(next(iter(request)) in ("insert", "update", "delete") and "writeConcern" not in request,
+    require(next(iter(request)) in ("insert", "update", "delete", "findAndModify") and "writeConcern" not in request,
             "explicit majority write")
     model.issue(request)
     step = model.steps.pop()

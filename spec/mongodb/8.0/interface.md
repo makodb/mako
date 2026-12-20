@@ -81,6 +81,34 @@ across operations. Retryable writes are disabled for these histories.
 Enabling both snapshot and causal consistency or issuing an unacknowledged
 write in an explicit session fails before an application command is sent.
 
+## Causal consistency
+
+The [causal model](mongo80/causal.py) tracks operation and cluster time
+in a majority session on one voting member. Treat them as separate BSON
+timestamps. Bind both on acknowledged replies, including per-item errors.
+Each subsequent majority read includes its level and the preceding
+operation time as `afterClusterTime`. Require [read-your-writes and
+monotonic reads](https://www.mongodb.com/docs/v8.0/core/read-isolation-consistency-recency/#causal-consistency-guarantees).
+For writes the [concern specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L106-L124)
+allows a read concern containing only that time bound. The
+[C driver tests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/causal_consistency/causal-consistency-write-commands.json#L1-L12)
+include replica sets. The raw histories exercise insert, update, delete
+and findAndModify independently with subsequent data checks.
+
+The [C client](mongo80/causal_client.py) checks explicit session defaults,
+opt-out, concern merging and getMore. Observe the two fields in the
+command-succeeded callbacks and check the getters against the final
+clock of each call. A subsequent command must gossip a cluster time
+at least as recent as the session's prior value. Local advances take
+the larger unsigned pair, comparing seconds before increments.
+Synthetic times exercise local calls only.
+
+The pinned [get_cluster_time return description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_session_get_cluster_time.rst#L21-L24)
+inverts the empty case. The [sessions specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L243-L247),
+[getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L837-L848)
+and [bundled test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-client-session.c#L874-L877)
+all require NULL on a fresh session. Use that reading.
+
 ## Snapshot sessions
 
 The [snapshot model](mongo80/snapshot.py) keeps a map from times to frozen
@@ -205,6 +233,7 @@ sort and pipeline inputs is preserved.
 | `Bag(V)` | Same multiset of ground values, with multiplicities and no order requirement. |
 | `Bind(x,K)` | x is fresh and the observed value has kind K. Bind it only on success. |
 | `Ref(x)` | The value equals the binding of x including its BSON type. |
+| `TimeFloor(x)` | Positive BSON timestamp at or after the previously bound logical time x. |
 | `IfPresent(P)` | An optional field or final array element. If present, its value satisfies P. |
 
 The [wire rules](rules.json) use a single-response OP_MSG profile. All

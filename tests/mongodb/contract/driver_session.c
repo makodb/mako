@@ -98,15 +98,36 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_BOOL(output, "success", *session != NULL);
         return true;
     }
+    if (!*session) {
+        return false;
+    }
     if (!strcmp(api, "mongoc_client_session_get_lsid")) {
-        if (!*session) {
-            exit(2);
-        }
         BSON_APPEND_DOCUMENT(output, "lsid", mongoc_client_session_get_lsid(*session));
-    } else if (!strcmp(api, "mongoc_client_session_get_snapshot_time")) {
-        if (!*session) {
+    } else if (!strcmp(api, "mongoc_client_session_get_operation_time")) {
+        uint32_t timestamp, increment;
+        mongoc_client_session_get_operation_time(*session, &timestamp, &increment);
+        BSON_APPEND_TIMESTAMP(output, "operationTime", timestamp, increment);
+    } else if (!strcmp(api, "mongoc_client_session_advance_operation_time")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "time") || !BSON_ITER_HOLDS_TIMESTAMP(&it)) {
             exit(2);
         }
+        uint32_t timestamp, increment;
+        bson_iter_timestamp(&it, &timestamp, &increment);
+        mongoc_client_session_advance_operation_time(*session, timestamp, increment);
+    } else if (!strcmp(api, "mongoc_client_session_get_cluster_time")) {
+        const bson_t *value = mongoc_client_session_get_cluster_time(*session);
+        if (value) {
+            BSON_APPEND_DOCUMENT(output, "cluster", value);
+        } else {
+            BSON_APPEND_NULL(output, "cluster");
+        }
+    } else if (!strcmp(api, "mongoc_client_session_advance_cluster_time")) {
+        bson_t cluster;
+        subdoc(req, "cluster", &cluster);
+        mongoc_client_session_advance_cluster_time(*session, &cluster);
+        bson_destroy(&cluster);
+    } else if (!strcmp(api, "mongoc_client_session_get_snapshot_time")) {
         uint32_t timestamp = 0, increment = 0;
         bson_error_t error = {0};
         bool available = mongoc_client_session_get_snapshot_time(*session, &timestamp, &increment, &error);
@@ -127,7 +148,7 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
         mongoc_client_session_destroy(*session);
         *session = NULL;
     } else {
-        return *session && transaction(*session, api, req, output);
+        return transaction(*session, api, req, output);
     }
     BSON_APPEND_BOOL(output, "success", true);
     return true;
