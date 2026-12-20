@@ -49,6 +49,29 @@
 {"suite": "countDocuments-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
 {"suite": "countDocuments-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
 {"suite": "countDocuments-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "findOneAndUpdate-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndUpdate-let", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndUpdate-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields"]}
+{"suite": "findOneAndUpdate-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields"]}
+{"suite": "findOneAndUpdate-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "findOneAndUpdate-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndUpdate-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-let", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndReplace-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "findOneAndReplace-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-let", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndDelete-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "findOneAndDelete-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndUpdate-errorResponse", "testIndex": 0, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
+{"suite": "findOneAndUpdate-errorResponse", "testIndex": 1, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}

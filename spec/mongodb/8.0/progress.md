@@ -81,6 +81,14 @@ rules across update, findAndModify and bulkWrite. Public collection
 and client bulk APIs check array encoding. The source audit covers 51
 applicable examples across 23 selected files.
 
+Spec `b49f86f817fe14e1` adds index builds over existing keys, rejected
+atomic writes and C find-and-modify options. The 173 rules include partial
+witnesses for 25 commands, 81 candidate option paths and 13 C entry points.
+The audit checks 68 published examples across 33 files. Memory passed 815
+steps and durable Mako passed 823. MongoDB 8.0.38 passed 823 steps in its
+standalone profile. The remaining 133 commands are visible in
+`coverage --details`.
+
 ## 4. Sessions and deployments
 
 Open work includes read and write concerns, client retry and session rules,

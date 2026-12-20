@@ -110,6 +110,14 @@ class Model:
         require(argument == self.collection, "unexpected collection")
         if command == "findAndModify":
             require(not state.live, "concurrent updates not in this profile")
+            if "hint" in request:
+                hint = request.pop("hint")
+                rules.add("atomic.hint")
+                if hint == "not_installed":
+                    require(hint not in state.catalog.indexes, "hint must be absent")
+                    return fail(), None
+                require(hint in ("_id_", {"_id": 1}), "only the primary index is modeled")
+            request.pop("comment", None)
             bypass = request.pop("bypassDocumentValidation", False)
             require(type(bypass) is bool, "boolean bypass only")
             reject = state.catalog.constraint(state.data, rules, bypass)

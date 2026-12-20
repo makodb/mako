@@ -100,6 +100,11 @@ def atomic_errors():
     m.issue({"createIndexes": c, "indexes": [index]})
     m.issue({"listIndexes": c})
     m.issue({"find": c, "sort": {"_id": 1}})
+    m.issue({"findAndModify": c, "query": {"_id": 1}, "update": {"k": 3, "v": 7}, "hint": "_id_"})
+    m.issue({"findAndModify": c, "query": {"_id": 1}, "update": {"k": 4}, "new": True,
+             "hint": {"_id": 1}, "comment": "replace"})
+    m.issue({"findAndModify": c, "query": {"_id": 1}, "remove": True, "hint": "not_installed"})
+    m.issue({"find": c, "sort": {"_id": 1}})
     yield m.finish()
 
     for kind in ("unique", "validation"):

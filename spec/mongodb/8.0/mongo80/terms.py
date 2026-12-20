@@ -214,5 +214,8 @@ def ok(**fields):
     return Contains({"ok": Number(1), **fields}, ("writeErrors", "writeConcernError"))
 
 
-def fail(code):
+def fail(code=None):
+    if code is None:
+        return Contains({"ok": Number(0), "code": IfPresent(Kind.INTEGER),
+                         "errmsg": IfPresent(Kind.NONEMPTY)})
     return Contains({"ok": Number(0), "code": Number(code, integral=True), "errmsg": Kind.NONEMPTY})

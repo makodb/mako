@@ -176,10 +176,10 @@ def variables(request, rules):
     return bindings(request["let"], None, rules, {})
 
 
-def replace(doc, rules):
+def replace(doc, rules, rule="update.replace"):
     validate(doc)
     require("_id" not in doc or type(doc["_id"]) is int, "unsupported replacement id")
-    rules.add("update.replace")
+    rules.add(rule)
 
     def apply(row, inserting=False):
         require(doc.get("_id", row["_id"]) == row["_id"], "replacement cannot change identity")
@@ -297,6 +297,9 @@ def find_and_modify(data, request, rules, reject=None):
         if type(request["update"]) is list:
             require("arrayFilters" not in request, "array filters on pipeline update")
             apply = pipeline(request["update"], rules, scope)
+        elif type(request["update"]) is dict and not any(k.startswith("$") for k in request["update"]):
+            require("arrayFilters" not in request, "array filters on replacement")
+            apply = replace(request["update"], rules, "atomic.replace")
         else:
             apply = modifications(request["update"], rules, selector, request.get("arrayFilters"))
         status["updatedExisting"] = before is not None

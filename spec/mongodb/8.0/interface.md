@@ -209,6 +209,15 @@ The warn witness checks whether the write succeeds, with log contents
 still open. Multikey constraints, competing failures and concurrent
 catalog operations remain outside this slice.
 
+Before adding a unique index, check the scalar keys of existing documents.
+A failed build leaves the index set unchanged. For a rejected atomic
+modification, the command itself fails. The
+[published driver definitions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/findOneAndUpdate-errorResponse.json#L39-L127)
+require the conflicting key for duplicate writes and the failing document
+identifier and details for invalid post-images. Test both through the
+[C options API](mongo80/atomic_client.py). Failure of a missing index hint
+has a command-level status check. The code is unspecified in that case.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed

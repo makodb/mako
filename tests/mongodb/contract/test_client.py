@@ -53,6 +53,17 @@ class ClientTests(unittest.TestCase):
         for event in events:
             self.assertEqual(event["command"].fields["comment"], {"operation": 7})
 
+    def test_find_and_modify_errors_are_visible_to_the_application(self):
+        for history, code in (("duplicate", 11000), ("reject", 121)):
+            _, setup, command, read = self.steps(history)
+            self.assertEqual(setup.request["api"], "mongoc_collection_write_command_with_opts")
+            self.assertFalse(command.expect.fields["success"])
+            check(command.expect.fields["error"], {"domain": "server", "code": code,
+                                                   "message": "failed"}, {})
+            with self.assertRaises(Violation):
+                check(command.expect.fields["reply"], {"ok": 0, "code": code, "errmsg": "failed"}, {})
+            self.assertEqual(read.expect.fields["rows"], [{"_id": 1, "x": "shared"}])
+
     def test_id_witness(self):
         [step, follow] = self.steps("identity")
         oid = ObjectId(b"0123456789ab")

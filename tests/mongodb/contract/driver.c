@@ -107,6 +107,31 @@ static bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) 
     return ok;
 }
 
+static bool find_modify(mongoc_collection_t *coll, const bson_t *req, const bson_t *filter,
+                        const bson_t *update, const bson_t *extra, bson_t *reply, bson_error_t *error) {
+    mongoc_find_and_modify_opts_t *opts = mongoc_find_and_modify_opts_new();
+    mongoc_find_and_modify_flags_t flags = MONGOC_FIND_AND_MODIFY_NONE;
+    if (bson_has_field(req, "remove")) flags |= MONGOC_FIND_AND_MODIFY_REMOVE;
+    if (bson_has_field(req, "upsert")) flags |= MONGOC_FIND_AND_MODIFY_UPSERT;
+    if (bson_has_field(req, "new")) flags |= MONGOC_FIND_AND_MODIFY_RETURN_NEW;
+    bson_t sort, fields;
+    subdoc(req, "sort", &sort);
+    subdoc(req, "fields", &fields);
+    if (!mongoc_find_and_modify_opts_set_flags(opts, flags) ||
+        (bson_has_field(req, "update") && !mongoc_find_and_modify_opts_set_update(opts, update)) ||
+        (bson_has_field(req, "sort") && !mongoc_find_and_modify_opts_set_sort(opts, &sort)) ||
+        (bson_has_field(req, "fields") && !mongoc_find_and_modify_opts_set_fields(opts, &fields)) ||
+        !mongoc_find_and_modify_opts_append(opts, extra)) {
+        fprintf(stderr, "Could not set find and modify options\n");
+        exit(2);
+    }
+    bool ok = mongoc_collection_find_and_modify_with_opts(coll, filter, opts, reply, error);
+    mongoc_find_and_modify_opts_destroy(opts);
+    bson_destroy(&fields);
+    bson_destroy(&sort);
+    return ok;
+}
+
 static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
     if (!strcmp(api, "mongoc_bulkwrite_execute")) {
@@ -135,7 +160,14 @@ static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
         ok = count >= 0;
     } else {
         bson_t reply;
-        if (!strcmp(api, "mongoc_collection_insert_one")) {
+        if (!strcmp(api, "mongoc_collection_find_and_modify_with_opts")) {
+            ok = find_modify(coll, req, &filter, &update, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_write_command_with_opts")) {
+            bson_t command;
+            subdoc(req, "command", &command);
+            ok = mongoc_collection_write_command_with_opts(coll, &command, &opts, &reply, &error);
+            bson_destroy(&command);
+        } else if (!strcmp(api, "mongoc_collection_insert_one")) {
             ok = mongoc_collection_insert_one(coll, &doc, &opts, &reply, &error);
         } else if (!strcmp(api, "mongoc_collection_insert_many")) {
             ok = insert_many(coll, req, &opts, &reply, &error);

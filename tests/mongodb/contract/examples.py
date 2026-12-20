@@ -7,6 +7,7 @@ and facts about the checks in the inventory. No payloads become fixtures.
 import json
 
 from mongo80.client import Client, example_call
+from mongo80.atomic_client import AtomicClient
 from mongo80.bulk_client import execute as execute_bulk
 from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
@@ -15,6 +16,8 @@ COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
 SUITES = ("find", "updateOne-sort", "replaceOne-sort", "aggregate", "aggregate-allowdiskuse", "aggregate-let",
           "updateOne-let", "updateMany-let", *(name + "-comment" for name in COMMENT))
 BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline")
+ATOMIC = tuple(f"findOneAnd{method}-{option}" for method in ("Update", "Replace", "Delete")
+               for option in ("let", "comment", "hint")) + ("findOneAndUpdate-errorResponse",)
 
 
 def version(text):
@@ -43,6 +46,8 @@ def implies(published, modeled, path):
     if modeled is Kind.LIVE_CURSOR and published == {"$$type": ["int", "long"]}:
         return
     if modeled is Kind.UNIT_DOUBLE and published == {"$$type": "double"}:
+        return
+    if modeled is Kind.DOCUMENT and published == {"$$type": "object"}:
         return
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
@@ -104,6 +109,49 @@ def audit(data, test, name):
     return checks
 
 
+def audit_atomic(data, test, name):
+    [initial] = data["initialData"]
+    client = AtomicClient("audit")
+    client.collection = initial["collectionName"]
+    client.insert(initial["documents"], many=True)
+    *setup, op = test["operations"]
+    for before in setup:
+        args = before["arguments"]
+        if before["name"] == "createIndex":
+            client.setup({"createIndexes": client.collection, "indexes": [
+                {"key": args["keys"], "name": "x_1", "unique": args["unique"]}]})
+        elif before["name"] == "modifyCollection" and args["collection"] == client.collection:
+            client.setup({"collMod": client.collection, "validator": args["validator"]})
+        else:
+            raise ValueError(f"{name} unexpected setup")
+    call = client.modify(op["name"], op["arguments"])
+    expected = call.expect.fields
+    checks = []
+    if "expectError" in op:
+        error = op["expectError"]
+        if expected["success"] or set(error) != {"errorCode", "errorResponse"}:
+            raise ValueError(f"{name} unmodeled error")
+        implies(error["errorCode"], expected["error"].fields["code"], name + ".error")
+        implies(error["errorResponse"], expected["reply"], name + ".errorResponse")
+        checks.extend(("errorCode", "errorResponse"))
+    elif not expected["success"]:
+        raise ValueError(f"{name} unexpected error")
+    if "expectResult" in op:
+        implies(op["expectResult"], expected["reply"].fields["value"], name + ".result")
+        checks.append("resultFields")
+    if "expectEvents" in test:
+        [group] = test["expectEvents"]
+        [started] = group["events"]
+        [event] = expected["events"]
+        implies(started["commandStartedEvent"]["command"], event["command"], name + ".started")
+        checks.append("startedFields")
+    if "outcome" in test:
+        [entry] = test["outcome"]
+        check(entry["documents"], [client.data[k] for k in sorted(client.data)], {}, name + ".outcome")
+        checks.append("finalDocuments")
+    return checks
+
+
 def namespace(entry):
     return entry["databaseName"] + "." + entry["collectionName"]
 
@@ -151,9 +199,9 @@ def audit_bulk(data, test, name):
 
 def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
-    for suite in SUITES:
+    for suite in (*SUITES, *ATOMIC):
         data = json.loads((folder / (suite + ".json")).read_text())
-        if data.get("runOnRequirements"):
+        if data.get("runOnRequirements") and (suite not in ATOMIC or not applicable(data)):
             raise ValueError(f"unexpected global guard in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}
@@ -163,7 +211,8 @@ def extract(root):
             if not applicable(test):
                 yield {**record, "status": "other-version"}
             else:
-                checks = audit(data, test, f"{suite}[{index}]")
+                audit_test = audit_atomic if suite in ATOMIC else audit
+                checks = audit_test(data, test, f"{suite}[{index}]")
                 yield {**record, "status": "checked", "assertions": checks}
     for suffix in BULK:
         suite = "client-bulkWrite-" + suffix
