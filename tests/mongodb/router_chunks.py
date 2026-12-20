@@ -176,6 +176,10 @@ def merge_eligible(conn, direct, command, checks):
         for key, value in [("minSnapshotHistoryWindowInSeconds", 0), ("transactionLifetimeLimitSeconds", 1)]:
             restore[key] = direct.admin.command({"setParameter": 1, key: value})["was"]
         poll(lambda: time.time() > since + 3)
+        # Eligibility uses the primary's logical clock. An idle member may
+        # have seen no new writes while wall time crossed the threshold.
+        note = direct.admin.command({"appendOplogNote": 1, "data": {"merge": ns}})
+        assert note["operationTime"].time > since + 1, note
         for limit in [2, 3, None]:
             command({**merge, **({"maxNumberOfChunksToMerge": limit} if limit else {})})
             checks.append(layout(conn, "eligible"))

@@ -33,10 +33,15 @@
         "crates/mako-mongodb/src/storage/routing/replacement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_replacement.py",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "crates/mako-mongodb/src/router/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
+        "crates/mako-mongodb/src/router/tests/resharding.rs",
+        "tests/mongodb/router_reshard.py"
       ],
       "gaps": [
-        "The config shard checks for a tracked namespace and matching operation type. Operations involving remote shards, cancellation during transfer and distributed recovery remain open."
+        "The config shard checks operation provenance and persists a cancellation decision. Cross-owner cancellation, interruption during the decision and exact version advancement by phase remain open."
       ]
     },
     "abortTransaction": {
@@ -1575,7 +1580,12 @@
         "crates/mako-mongodb/src/storage/routing/replacement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_replacement.py",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "crates/mako-mongodb/src/router/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
+        "crates/mako-mongodb/src/router/tests/resharding.rs",
+        "tests/mongodb/router_reshard.py"
       ],
       "gaps": [
         "Cancellation and expedited completion use durable decisions and a local worker. More phase-specific decisions, retries, distributed cleanup and timing checks remain open."
@@ -1960,7 +1970,12 @@
         "crates/mako-mongodb/src/storage/routing/replacement.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_replacement.py",
-        "tests/mongodb/router_security.py"
+        "tests/mongodb/router_security.py",
+        "crates/mako-mongodb/src/router/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
+        "crates/mako-mongodb/src/router/tests/resharding.rs",
+        "tests/mongodb/router_reshard.py"
       ],
       "gaps": [
         "Cancellation and expedited completion use durable decisions and a local worker. More phase-specific decisions, retries, distributed cleanup and timing checks remain open."
@@ -7959,12 +7974,22 @@
       ]
     },
     "reshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard.rs",
+        "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
+        "crates/mako-mongodb/src/router/tests/resharding.rs",
+        "tests/mongodb/router_reshard.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config shard can reshard populated collections, build and reuse indexes, assign zones and explicit ranges, and resume from saved boundaries after restart. Multiple owners, independent donor and recipient pipelines, placement history, exact sampling under skew, a durable replay history for completed requests, concurrent writes at scale and time-series edge cases remain open.",
+        "The planner retains up to 100 MiB of in-memory samples. It rejects an oversized coordinator document. The final pass and index build block writes during one local transaction. Out-of-order ranges are rejected before storing state to avoid blocking later requests."
       ]
     },
     "revokePrivilegesFromRole": {
@@ -16053,6 +16078,16 @@
     }
   },
   "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Reshard a collection with two adjacent ranges covering the full key space but listed in descending order in shardDistribution.",
+      "reference_behavior": "The disposable config shard returned FailedToParse 9 and retained an active preparing-to-donate record. Resharding another collection then failed with 338 and cleanupReshardCollection timed out after five seconds.",
+      "mako_behavior": "Reject the reversed range order with FailedToParse 9 before recording a coordinator decision. Preserve the original placement and permit subsequent requests.",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/routing/reshard/ranges.rs",
+        "crates/mako-mongodb/src/router/tests/resharding.rs"
+      ]
+    },
     {
       "reference_version": "8.0.38",
       "case": "Building an index on a local collection during initial sync of a newly initiated voter.",

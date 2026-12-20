@@ -44,12 +44,23 @@ impl DocumentTransaction<'_> {
         arguments: &Document,
     ) -> Result<Option<Admission>> {
         let Ok(fields) = row.get_document("reshardingFields") else {
+            if !self.scan("config", OPERATIONS, None, 1)?.is_empty() {
+                let ns = row.get_str("_id").map_err(|_| invalid())?;
+                return Err(Error::new(338,"ReshardCollectionInProgress",format!("Only one resharding operation is allowed to be active at a time, aborting resharding op for {ns}")));
+            }
             return Ok(None);
         };
         let uuid = fields.get("uuid").ok_or_else(invalid)?;
         let record = self.get("config", OPERATIONS, uuid)?.ok_or_else(invalid)?;
+        let saved = record.get_document("arguments").map_err(|_| invalid())?;
         if record.get_str("provenance") != Ok(provenance)
-            || record.get_document("arguments").ok() != Some(arguments)
+            || saved.len() != arguments.len()
+            || saved.iter().any(|(k, v)| arguments.get(k) != Some(v))
+            || saved.get_document("key").is_ok_and(|key| {
+                arguments
+                    .get_document("key")
+                    .is_ok_and(|other| !key.keys().eq(other.keys()))
+            })
         {
             return Err(Error::new(117,"ConflictingOperationInProgress","Another reshard collection with different arguments is already running for the same namespace"));
         }
@@ -82,7 +93,7 @@ impl DocumentTransaction<'_> {
         if to.is_some_and(|name| name != "config") {
             return self.rejected_replacement(&row,Error::new(20,"IllegalOperation","Cannot migrate data in a cluster before a second shard has been successfully added"));
         }
-        self.admit_replacement(row, "unshardCollection", key, arguments, millis)
+        self.admit_replacement(row, "unshardCollection", key, arguments, millis, None)
     }
 
     pub(super) fn admit_replacement(
@@ -92,6 +103,7 @@ impl DocumentTransaction<'_> {
         key: Document,
         arguments: Document,
         millis: i64,
+        plan: Option<reshard::Plan>,
     ) -> Result<Admission> {
         let original = identity(&row, "uuid")?;
         let ns = row.get_str("_id").map_err(|_| invalid())?;
@@ -99,8 +111,38 @@ impl DocumentTransaction<'_> {
         let start = DateTime::now();
         let ready = DateTime::from_millis(start.timestamp_millis().saturating_add(millis));
         let uuid = Uuid::new();
-        let job = doc! {"_id":uuid,"ns":ns,"sourceUUID":original,"reshardingKey":&key,"provenance":provenance,
-        "arguments":arguments,"state":"applying","startTime":start,"readyAt":ready};
+        let mut job = doc! {"_id":uuid,"ns":ns,"sourceUUID":original,"ui":original,"reshardingKey":&key,"provenance":provenance,
+        "tempNs":format!("{db}.system.resharding.{original}"),"sourceKey":row.get_document("key").map_err(|_|invalid())?,
+        "active":true,"state":"applying","startTime":start,"readyAt":ready};
+        if let Some(plan) = plan {
+            job.insert("splitPoints", plan.points);
+            job.insert("shardKeyIndex", plan.index);
+            job.insert(
+                "forceRedistribution",
+                arguments.get_bool("forceRedistribution").unwrap_or(false),
+            );
+            if let Some(id) = arguments.get("reshardingUUID") {
+                job.insert("userReshardingUUID", id);
+            }
+            for field in [
+                "numInitialChunks",
+                "numSamplesPerChunk",
+                "shardDistribution",
+                "zones",
+            ] {
+                if let Some(value) = arguments.get(field) {
+                    job.insert(field, value);
+                }
+            }
+        }
+        job.insert("arguments", arguments);
+        if crate::codec::encode(&job)?.len() > crate::MAX_BSON_BYTES {
+            return Err(Error::new(
+                10334,
+                "BSONObjectTooLarge",
+                "Resharding coordinator state exceeds the BSON document limit",
+            ));
+        }
         let fields = doc! {"uuid":uuid,"state":"applying","startTime":start,"provenance":provenance,
         "donorFields":{"tempNs":format!("{db}.system.resharding.{original}"),"reshardingKey":key,"recipientShardIds":["config"]}};
         row.insert("reshardingFields", fields);
@@ -148,7 +190,7 @@ impl DocumentTransaction<'_> {
         let ns = job.get_str("ns").map_err(|_| invalid())?;
         let (db, coll) = ns.split_once('.').ok_or_else(invalid)?;
         let key = job.get_document("reshardingKey").map_err(|_| invalid())?;
-        let points = [bound(key, Bson::MinKey), bound(key, Bson::MaxKey)];
+        let reshard = job.get_str("provenance") == Ok("reshardCollection");
         let mut meta = self.metadata(db, coll, false)?.ok_or_else(invalid)?;
         if meta.uuid != identity(job, "sourceUUID")? {
             return Err(invalid());
@@ -160,6 +202,24 @@ impl DocumentTransaction<'_> {
                 format!("index build in progress for {ns}"),
             ));
         }
+        if reshard {
+            self.check_reshard_records(db, coll, key)?;
+        }
+        // Remove the old constraints inside this transaction before creating
+        // a new shard-key index. A failed index build rolls back both.
+        self.remove_placement(&row, true)?;
+        let points = if reshard {
+            self.install_reshard_index(db, coll, key, &meta, job)?;
+            self.install_reshard_zones(ns, job)?;
+            meta = self.metadata(db, coll, false)?.ok_or_else(invalid)?;
+            job.get_array("splitPoints")
+                .map_err(|_| invalid())?
+                .iter()
+                .map(|v| v.as_document().cloned().ok_or_else(invalid))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![bound(key, Bson::MinKey), bound(key, Bson::MaxKey)]
+        };
         self.forget_indexes(db, &meta);
         meta.generation = ObjectId::new().bytes();
         meta.uuid = identity(job, "_id")?;
@@ -171,15 +231,18 @@ impl DocumentTransaction<'_> {
                 db.into(),
                 coll.into(),
             ));
-        self.remove_placement(&row, true)?;
         row.remove("reshardingFields");
         row.insert("lastmodEpoch", ObjectId::new());
         row.insert("lastmod", DateTime::now());
         row.insert("timestamp", self.clock.timestamp()?);
         row.insert("uuid", meta.uuid);
         row.insert("key", key);
-        row.insert("unique", false);
-        row.insert("unsplittable", true);
+        if reshard {
+            row.remove("unsplittable");
+        } else {
+            row.insert("unique", false);
+            row.insert("unsplittable", true);
+        }
         self.install_placement(&row, &points, 4)?;
         self.retire_replacement(job)?;
         Ok(doc! {"ok":1.0})

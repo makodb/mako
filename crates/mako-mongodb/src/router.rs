@@ -19,6 +19,7 @@ pub(crate) mod metadata;
 mod placement;
 pub(crate) mod replacement;
 pub(crate) mod reply;
+pub(crate) mod reshard;
 #[cfg(test)]
 mod tests;
 pub(crate) mod zone;
@@ -219,7 +220,9 @@ pub(crate) fn execute(
     let mut refinement = None;
     let mut placement = None;
     let mut replacement = None;
+    let mut reshard = None;
     match name {
+        "reshardCollection" => reshard = Some(reshard::Reshard::parse(cmd)?),
         "unshardCollection"
         | "abortUnshardCollection"
         | "abortMoveCollection"
@@ -277,6 +280,9 @@ pub(crate) fn execute(
         return change.execute(node, store, worker, cmd);
     }
     if let Some(change) = replacement {
+        return change.execute(node, store, worker);
+    }
+    if let Some(change) = reshard {
         return change.execute(node, store, worker);
     }
     let (address, host) = node.config_address()?;

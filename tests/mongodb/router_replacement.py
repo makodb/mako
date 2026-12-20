@@ -112,6 +112,17 @@ def unshard(conn, command, checks):
     conn.shop[name].drop()
 
 
+def timeout_error(reply):
+    # mongos may expire locally or include a remote request id, endpoint
+    # and absolute deadline. Validate the reason before discarding those.
+    assert reply.get("code") == 50 and reply.get("codeName") == "MaxTimeMSExpired", reply
+    message = reply["errmsg"]
+    assert message == "operation exceeded time limit" or (
+        message.startswith("Request ") and " timed out, deadline was " in message and "RemoteCommand" in message
+    ), reply
+    return reply["codeName"]
+
+
 def controls(conn, direct, address, checks):
     name = "cancelplacement"
     ns = "shop." + name
@@ -157,8 +168,7 @@ def controls(conn, direct, address, checks):
     previous = prepare(conn, name)
     with fast_placement(direct, 4500):
         reply = send(address, {"unshardCollection": ns, "maxTimeMS": 800, "$db": "admin"})
-        assert reply.get("code") == 50, reply
-        checks.append((reply["codeName"], reply["errmsg"]))
+        checks.append(timeout_error(reply))
         poll(lambda: conn.config.collections.find_one({"_id": ns}).get("reshardingFields"))
         conn.shop[name].insert_one({"_id": 42, "x": 42})
         conn.admin.command({"commitReshardCollection": ns})

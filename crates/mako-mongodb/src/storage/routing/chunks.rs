@@ -17,11 +17,17 @@ fn indivisible() -> Error {
     )
 }
 
-fn shard_key(key: &Document, record: &Document) -> Result<Document> {
+pub(super) fn shard_key(key: &Document, record: &Document) -> Result<Document> {
     key.iter()
         .map(|(field, kind)| {
             let name = field.as_str().ok_or_else(invalid)?;
-            let value = sharded::component(record, name).ok_or_else(invalid)?;
+            let value = sharded::component(record, name).ok_or_else(|| {
+                Error::new(
+                    61,
+                    "ShardKeyNotFound",
+                    "Shard key cannot contain array values or array descendants.",
+                )
+            })?;
             Ok((field.clone(), key_value(kind, value)?))
         })
         .collect()

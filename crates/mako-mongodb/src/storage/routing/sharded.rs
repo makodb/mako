@@ -1,7 +1,7 @@
 //! Routing catalog entries are tied to the physical collection UUID.
 //! The index, collection row and first chunk commit together.
 use super::*;
-use crate::router::collection::{format_key, hashed, ShardCollection};
+use crate::router::collection::{bucket_key, format_key, hashed, shard_index, ShardCollection};
 use bson::DateTime;
 
 fn incompatible(message: impl Into<String>) -> Error {
@@ -32,7 +32,7 @@ pub(super) fn preserves_uniqueness(spec: &Document, key: &Document) -> Result<bo
     prefix(pattern, key, false)
 }
 
-fn id_key(key: &Document) -> bool {
+pub(super) fn id_key(key: &Document) -> bool {
     key.len() == 1 && key.contains_key("_id") && !hashed(key)
 }
 
@@ -159,7 +159,11 @@ impl DocumentTransaction<'_> {
         {
             return Err(incompatible("Please create an index that starts with the proposed shard key before sharding the collection. "));
         }
-        self.create_empty_indexes(db, coll, &[request.index(series)?])?;
+        self.create_empty_indexes(
+            db,
+            coll,
+            &[shard_index(request.key, request.unique, series)?],
+        )?;
         let updated = self.metadata(db, coll, false)?.ok_or_else(invalid)?;
         for index in &updated.indexes {
             if self.compatible_index(index, key)? {
@@ -199,9 +203,9 @@ impl DocumentTransaction<'_> {
             request.series.as_ref()
         };
         let physical;
-        let bucket_key;
+        let physical_key;
         let (coll, key) = if let Some(series) = series {
-            bucket_key = request.bucket_key(series)?;
+            physical_key = bucket_key(request.key, series)?;
             if current.is_none() {
                 series.validate_names(db, coll)?;
                 let mut options = crate::collection_validation_options::Options::default();
@@ -211,7 +215,7 @@ impl DocumentTransaction<'_> {
                 self.create_timeseries(db, coll, series, &options, &context)?;
             }
             physical = format!("{}{coll}", crate::timeseries::PREFIX);
-            (physical.as_str(), &bucket_key)
+            (physical.as_str(), &physical_key)
         } else {
             (coll, request.key)
         };

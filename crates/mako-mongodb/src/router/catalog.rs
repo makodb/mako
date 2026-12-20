@@ -219,6 +219,7 @@ pub(super) fn handles(name: &str) -> bool {
             | "abortReshardCollection"
             | "cleanupReshardCollection"
             | "commitReshardCollection"
+            | "reshardCollection"
     )
 }
 
@@ -260,6 +261,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "removeShard" => "remove a shard from the system.",
         "removeShardFromZone" => "removes a shard from the zone",
         "replSetGetStatus" => "Not supported through mongos",
+        "reshardCollection" => "Reshard an already sharded collection on a new shard key.",
         "setClusterParameter" => "Set a cluster wide parameter on every node",
         "setDefaultRWConcern" => "Sets the default read or write concern for a cluster",
         "setIndexCommitQuorum" => "Resets the commitQuorum for the given index builds in a collection. Usage:\n{\n    setIndexCommitQuorum: <string> collection name,\n    indexNames: array<string> list of index names,\n    commitQuorum: <string|number|object> option to define the required quorum for\n                  the index builds to commit\n}",
@@ -314,6 +316,7 @@ pub(crate) fn listing() -> Document {
                 ("abortReshardCollection", false, true),
                 ("cleanupReshardCollection", false, true),
                 ("commitReshardCollection", false, true),
+                ("reshardCollection", false, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

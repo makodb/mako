@@ -4926,6 +4926,38 @@ idle merge eligibility on the reference. A repeat of that phase using
 the same binary passed. A second run using the same binary and an
 explicit primary clock advance also passed.
 
+## Replace a shard key on the embedded owner
+
+[reshardCollection](https://www.mongodb.com/docs/v8.0/reference/command/reshardCollection/)
+uses the durable coordinator for the new key, optional zones and
+recipient ranges. It validates existing index eligibility, persists
+sampled boundaries across restart and builds a compatible index when
+the request permits one. The final handoff rechecks documents written
+during the operation. The coordinator supports
+[commitReshardCollection](https://www.mongodb.com/docs/v8.0/reference/command/commitReshardCollection/)
+and [abortReshardCollection](https://www.mongodb.com/docs/v8.0/reference/command/abortReshardCollection/).
+Time-series requests use the physical bucket key.
+
+The 8.0.38 reference returned code 9 for a reversed list of otherwise
+valid ranges but kept the operation active. Another collection was
+then blocked and cleanup timed out. Mako returns the parse error before
+recording work. The fixture checks that a subsequent valid request can
+start. The chunk merge test advances the primary clock with
+`appendOplogNote` after the retention interval so that idle runs test
+eligibility against an advancing logical timestamp.
+
+The build with digest prefix `a88a0718` passed strict Clippy, 19 focused
+native tests and 2,159 router comparisons, including 891 authorization
+checks. The reservoir uses a bounded sample and does not spill. Exact
+sample selection, large coordinator records, the write pause while
+building an index and moving ranges to a separate recipient remain open.
+The tests check legal randomized boundaries and invariants separately
+from deterministic errors.
+
+The sharding release with digest prefix `48c710bdfc7e97e9` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 14:28 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -185,59 +185,71 @@ impl<'a> ShardCollection<'a> {
             series,
         })
     }
+}
 
-    pub(crate) fn index(&self, series: Option<&crate::timeseries::Series>) -> Result<Document> {
-        let name = self
-            .key
-            .iter()
-            .map(|(k, v)| {
-                format!(
-                    "{k}_{}",
-                    if v.as_str() == Some("hashed") {
-                        "hashed"
-                    } else {
-                        "1"
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("_");
-        let mut spec = doc! {"key":self.key,"name":name};
-        if let Some(series) = series {
-            spec.insert(
-                "key",
-                crate::timeseries::index::physical_key(series.meta.as_deref(), self.key),
-            );
-        }
-        if self.unique {
-            spec.insert("unique", true);
-        }
-        crate::index_spec::normalize(&spec)
+pub(crate) fn shard_index(
+    key: &Document,
+    unique: bool,
+    series: Option<&crate::timeseries::Series>,
+) -> Result<Document> {
+    let name = key
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "{k}_{}",
+                if v.as_str() == Some("hashed") {
+                    "hashed"
+                } else {
+                    "1"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("_");
+    let mut spec = doc! {"key":key,"name":name};
+    if let Some(series) = series {
+        spec.insert(
+            "key",
+            crate::timeseries::index::physical_key(series.meta.as_deref(), key),
+        );
     }
+    if unique {
+        spec.insert("unique", true);
+    }
+    crate::index_spec::normalize(&spec)
+}
 
-    pub(crate) fn bucket_key(&self, series: &crate::timeseries::Series) -> Result<Document> {
-        let mut key = Document::new();
-        for (i, (field, kind)) in self.key.iter().enumerate() {
-            if let Some(path) = crate::timeseries::index::meta_path(series.meta.as_deref(), field) {
-                key.insert(path, kind);
-            } else if field.as_str() == Some(series.time.as_str()) {
-                if i + 1 != self.key.len() {
-                    return Err(Error::new(5914000,"Location5914000",format!("the time field '{field}' can be only at the end of the shard key pattern")));
-                }
-                if kind.as_str() == Some("hashed") {
-                    return Err(Error::new(880031,"Location880031",format!("Invalid shard key for time-series collection: {}. Shard keys on the time field must be ascending or descending (numbers only).",format_key(self.key)?)));
-                }
-                key.insert(format!("control.min.{field}"), kind);
-            } else {
+pub(crate) fn bucket_key(
+    pattern: &Document,
+    series: &crate::timeseries::Series,
+) -> Result<Document> {
+    let mut key = Document::new();
+    for (i, (field, kind)) in pattern.iter().enumerate() {
+        if let Some(path) = crate::timeseries::index::meta_path(series.meta.as_deref(), field) {
+            key.insert(path, kind);
+        } else if field.as_str() == Some(series.time.as_str()) {
+            if i + 1 != pattern.len() {
                 return Err(Error::new(
-                    5914001,
-                    "Location5914001",
-                    "only the time field or meta field can be part of shard key pattern",
+                    5914000,
+                    "Location5914000",
+                    format!(
+                        "the time field '{field}' can be only at the end of the shard key pattern"
+                    ),
                 ));
             }
+            if kind.as_str() == Some("hashed") {
+                return Err(Error::new(880031,"Location880031",format!("Invalid shard key for time-series collection: {}. Shard keys on the time field must be ascending or descending (numbers only).",format_key(pattern)?)));
+            }
+            key.insert(format!("control.min.{field}"), kind);
+        } else {
+            return Err(Error::new(
+                5914001,
+                "Location5914001",
+                "only the time field or meta field can be part of shard key pattern",
+            ));
         }
-        Ok(key)
     }
+    Ok(key)
 }
 
 pub(crate) fn hashed(key: &Document) -> bool {

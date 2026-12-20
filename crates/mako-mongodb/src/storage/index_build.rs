@@ -425,6 +425,25 @@ impl DocumentTransaction<'_> {
         Ok(temporary)
     }
 
+    /// The old placement has been removed in this transaction. Build the
+    /// supporting index against the final contents before publishing the
+    /// new UUID. An error rolls back every batch along with the catalog.
+    pub(super) fn build_placement_index(
+        &mut self,
+        db: &str,
+        name: &str,
+        spec: &Document,
+    ) -> Result<()> {
+        let started = self.start_indexes(db, name, std::slice::from_ref(spec))?;
+        for build in started.builds {
+            let mut progress = ScanProgress::new();
+            while !self.scan_secondary_batch(db, name, &build, &mut progress)? {
+                crate::session_cache::check_interrupt()?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn create_empty_indexes(
         &mut self,
         database: &str,

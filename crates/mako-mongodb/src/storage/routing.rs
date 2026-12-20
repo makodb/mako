@@ -6,6 +6,7 @@ mod balancing;
 mod chunks;
 mod refine;
 pub(crate) mod replacement;
+mod reshard;
 mod round;
 mod sharded;
 mod zone;

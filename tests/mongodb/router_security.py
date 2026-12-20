@@ -35,7 +35,7 @@ def run(anonymous, address):
         {"movePrimary": "shop", "to": "config"}, {"changePrimary": "shop", "to": "config"},
         {"unshardCollection": ns, "toShard": "absent"}, {"abortUnshardCollection": ns},
         {"abortMoveCollection": ns}, {"abortReshardCollection": ns}, {"commitReshardCollection": ns},
-        {"cleanupReshardCollection": ns},
+        {"cleanupReshardCollection": ns}, {"reshardCollection": ns, "key": {"x": 1}},
     ]
 
     def exercise(user, conn):
