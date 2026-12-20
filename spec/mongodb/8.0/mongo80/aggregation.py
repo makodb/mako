@@ -40,7 +40,7 @@ def pipeline(rows, stages, rules, let=None, mode=None):
             match = collation.matcher(arg, rules, mode)
             rows = [row for row in rows if match(row)]
         elif name == "$sort":
-            rows = order(rows, arg, rules, mode)
+            rows = order(rows, arg, rules, mode, allow_unique=True)
             ordered = True
         elif name in ("$project", "$unset", "$set", "$addFields", "$replaceWith", "$replaceRoot"):
             rows = transform(rows, name, arg, rules, scope)

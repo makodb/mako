@@ -84,7 +84,50 @@ def implies(published, modeled, path):
         raise ValueError(f"{path} disagrees with published driver assertion")
 
 
+def audit_output(data, test, name):
+    [initial, *other] = data["initialData"]
+    [operation] = test["operations"]
+    [entity] = [e["collection"] for e in data["createEntities"]
+                if e.get("collection", {}).get("id") == operation["object"]]
+    if (entity["collectionName"] != initial["collectionName"] or operation["name"] != "aggregate"
+            or test.get("runOnRequirements") and not applicable(test)):
+        raise ValueError(f"unreviewed output operation in {name}")
+    args = operation["arguments"]
+    end = args["pipeline"][-1]
+    target = end["$out"] if "$out" in end else end["$merge"]["into"]
+    if other and (len(other) != 1 or other[0]["databaseName"] != initial["databaseName"]
+                  or other[0]["collectionName"] != target or other[0]["documents"]):
+        raise ValueError(f"unreviewed output collection in {name}")
+    client, dest = Client("input"), Client("output")
+    client.collection, dest.collection = initial["collectionName"], target
+    client.insert(initial["documents"], many=True)
+    dest.catalog.exists = bool(other)
+    options = entity.get("collectionOptions", {})
+    if set(options) - {"readConcern"}:
+        raise ValueError(f"unreviewed collection options in {name}")
+    inherited = options.get("readConcern", {}).get("level")
+    call = execute_output(client, dest, args["pipeline"], inherited=inherited,
+                          **{k: v for k, v in args.items() if k != "pipeline"})
+    [group] = test["expectEvents"]
+    [started] = group["events"]
+    [event] = call.expect.fields["events"]
+    implies(started["commandStartedEvent"]["command"], event["command"], name + ".started")
+    if "expectError" in operation:
+        if operation["expectError"] != {"isError": True} or call.expect.fields["success"] or "outcome" in test:
+            raise ValueError(f"unexpected output error in {name}")
+        return ["startedFields", "isError"]
+    if not call.expect.fields["success"] or "expectResult" in operation:
+        raise ValueError(f"unexpected output result in {name}")
+    [outcome] = test["outcome"]
+    if outcome["collectionName"] != dest.collection or outcome["databaseName"] != initial["databaseName"]:
+        raise ValueError(f"incorrect output namespace in {name}")
+    check(outcome["documents"], [dest.data[k] for k in sorted(dest.data)], {}, name + ".finalDocuments")
+    return ["startedFields", "finalDocuments"]
+
+
 def audit(data, test, name):
+    if name.startswith("aggregate-let[") and "$out" in test["operations"][0]["arguments"]["pipeline"][-1]:
+        return audit_output(data, test, name)
     if name.startswith("find-allowdiskuse[") and "initialData" not in data:
         # Command monitoring only. There is no assertion about result rows.
         [entity] = [e["collection"] for e in data["createEntities"] if "collection" in e]
@@ -103,20 +146,7 @@ def audit(data, test, name):
     if initial["documents"]:
         client.insert(initial["documents"], many=True)
     args = operation["arguments"]
-    result_collection = client
-    if operation["name"] == "aggregate" and "$out" in args["pipeline"][-1]:
-        [destination] = other
-        if destination["databaseName"] != initial["databaseName"]:
-            raise ValueError("unreviewed database for output")
-        result_collection = Client("output")
-        result_collection.collection = destination["collectionName"]
-        result_collection.catalog.exists = True
-        call = execute_output(client, result_collection, args["pipeline"],
-                              **{k: v for k, v in args.items() if k != "pipeline"})
-        if not call.expect.fields["success"]:
-            raise ValueError("expected successful output")
-    else:
-        call = example_call(client, operation["name"], args)
+    call = example_call(client, operation["name"], args)
     expected = call.expect.fields
     [group] = test["expectEvents"]
     started = [ev["commandStartedEvent"]["command"] for ev in group["events"]
@@ -129,8 +159,8 @@ def audit(data, test, name):
         checks.append("resultFields")
     if "outcome" in test:
         [outcome] = test["outcome"]
-        rows = [result_collection.data[k] for k in sorted(result_collection.data)]
-        if (outcome["collectionName"] != result_collection.collection
+        rows = [client.data[k] for k in sorted(client.data)]
+        if (outcome["collectionName"] != client.collection
                 or outcome["databaseName"] != initial["databaseName"] or outcome["documents"] != rows):
             raise ValueError(f"{name} final document state disagrees with driver definition")
         checks.append("finalDocuments")
@@ -349,6 +379,17 @@ def extract(root):
                 audit_test = audit_atomic if suite in ATOMIC else audit
                 checks = audit_test(data, test, f"{suite}[{index}]")
                 yield {**record, "status": "checked", "assertions": checks}
+    for suite in ("aggregate-merge", "aggregate-out-readConcern"):
+        data = json.loads((folder / (suite + ".json")).read_text())
+        [guard] = data["runOnRequirements"]
+        if (set(guard) - {"topologies", "serverless", "minServerVersion"}
+                or "replicaset" not in guard.get("topologies", ["replicaset"])
+                or guard.get("serverless", "forbid") != "forbid"
+                or version(guard["minServerVersion"]) > (8, 0, 0)):
+            raise ValueError(f"unreviewed writing pipeline profile in {suite}")
+        for index, test in enumerate(data["tests"]):
+            checks = audit_output(data, test, f"{suite}[{index}]")
+            yield {"suite": suite, "testIndex": index, "status": "checked", "assertions": checks}
     for suffix in BULK:
         suite = "client-bulkWrite-" + suffix
         data = json.loads((folder / (suite + ".json")).read_text())

@@ -161,6 +161,29 @@ All 202 offline tests passed. The source audit now includes the output
 example with `let`. Of 157 selected examples, 132 have checked
 assertions and 25 target other versions.
 
+### Merge action combinations
+
+Spec `a0493b91cb677e85` checks the [8.0 merge stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/),
+alternate keys, incoming variables, mixed validation failures and
+inherited read concerns on both output stages. Of 166 selected examples,
+141 now have checked assertions, 35 limited to versioned API fields.
+The independent 8.0.38 check passed 29 of 30 histories and 152 of 155
+steps. The acceptance claim for one action pair needs review.
+
+**Open source review for `merge.inert_accept`.** The stage manual lists
+`keepExisting` and `discard` separately. It does not say whether they
+can be paired. Preserve the original acceptance prediction under review.
+Require unchanged input and destination and either rejection or an
+empty result cursor. Both actions have mandatory witnesses in other
+pairs. No server error identity is inferred.
+
+Spec `dc7b16a2059b6209` passed 209 offline tests and verified 662
+documents and libmongoc 2.6.1. The independent 8.0.38 run passed all
+30 mandatory histories and 155 steps, returning 3 for the open review.
+Before the Mako fix, memory passed 26 histories and 147 steps.
+Durable Mako passed 26 histories and 147 steps. Each violated
+`output.linearizable` on both stages, including via the C client.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

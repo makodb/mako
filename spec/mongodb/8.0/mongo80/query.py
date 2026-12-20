@@ -29,10 +29,13 @@ def literal(value):
     return value
 
 
-def order(rows, spec, rules, mode=None):
+def order(rows, spec, rules, mode=None, *, allow_unique=False):
     # Do not impose a tie-breaker on the server. Require a unique final key.
-    require(type(spec) is dict and spec and next(reversed(spec)) == "_id",
-            "sort requires a unique _id suffix")
+    require(type(spec) is dict and spec, "explicit sort required")
+    last = next(reversed(spec))
+    if last != "_id":
+        require(allow_unique and rows and all(type(row.get(last)) is int for row in rows)
+                and len({row[last] for row in rows}) == len(rows), "unique integer suffix required")
     rules.add("query.sort")
     for key, direction in reversed(spec.items()):
         simple(key)

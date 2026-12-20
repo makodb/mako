@@ -7,16 +7,25 @@ from .query import nat
 from .terms import Contains, Kind, require
 
 
-def execute(source, destination, stages, *, wrapped=False, **opts):
+def execute(source, destination, stages, *, wrapped=False, inherited=None, **opts):
     require(source.collection != destination.collection and source.data, "two collections")
     batch = nat(opts.get("batchSize", 0))
     options = {k: v for k, v in opts.items() if k != "batchSize"}
+    if inherited is not None:
+        require("readConcern" not in opts, "collection concern only")
+        options["readConcern"] = {"level": inherited}
     effect = evaluate(("contract", source.collection), ("contract", destination.collection), source.data,
                       destination.catalog, destination.data, stages, options, set())
+    require(not effect.review, "action pairing under source review")
     command = {"aggregate": source.collection, "pipeline": stages,
                "cursor": {"batchSize": batch} if batch else {}, **options}
     args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
     rules = ["client.output"]
+    if inherited is not None:
+        args["collectionReadConcern"] = inherited
+        rules.append("client.output_read")
+    if "$merge" in stages[-1]:
+        rules.append("client.output_merge")
     if "batchSize" in opts:
         rules.append("client.output_batch")
     if "let" in opts:

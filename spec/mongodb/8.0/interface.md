@@ -460,6 +460,28 @@ attempting a conflicting insert, including after reopening the store.
 These postconditions exercise failure atomicity. Concurrent visibility,
 self-output, time series and sharded destinations remain open.
 
+For [`$merge`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/)
+the [decision model](mongo80/merge.py) requires distinct scalar keys in
+the incoming rows. Find a destination match by `_id` or a single
+alternative field backed by a unique index with simple collation.
+The default merges fields on a match and inserts on a miss.
+`replace` drops old fields absent from the input and `keepExisting`
+preserves the entire matching row. An update pipeline sees the old
+row as its input, with the incoming row available through `$$new` or
+explicit `let` bindings. Preserve the stored identifier when omitted
+on an alternate-key match. Reject a conflicting identifier. Check
+`fail` on isolated rows and `discard` with both matches and misses.
+On strict validation errors, retain every valid write, leave invalid
+ones unapplied and require command failure. Multiple conflicting input
+keys, compound matches and general partial failure ordering are open.
+See the [pairing review](progress.md#merge-action-combinations).
+
+On one voting primary the [aggregate read concern](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/#read-concern)
+rules admit local, available and majority for these two stages.
+Reject linearizable without writing. Check the C client's inherited
+collection concern, started command, cursor result and destination state
+independently, including on rejection.
+
 An output pipeline returns an empty result cursor. The [C driver](mongo80/output_client.py)
 suppresses a zero batch size for such a pipeline and preserves an
 explicit positive one. Drain it and check for a cursor error before

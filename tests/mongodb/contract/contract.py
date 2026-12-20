@@ -24,7 +24,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import bulk as bulk_model, bulk_client, collation_cases, output, output_client
+from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -282,6 +282,8 @@ def _suites():
     bulk.extend(bulk_options)
     aggregate = list(aggregate_histories())
     outputs = list(output.histories())
+    merged = list(merge_cases.histories())
+    outputs.extend(merged)
     aggregate.extend(outputs)
     output_reopen = output.recovery()
     stable = list(stable_histories(sources.rows("stable")))
@@ -294,6 +296,8 @@ def _suites():
     events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories(),
               *stream_images.histories(), *stream_expanded.histories()]
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
+    output_levels = list(merge_cases.concern_histories())
+    rs.extend(output_levels)
     diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
@@ -342,6 +346,8 @@ def _suites():
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)
     output_clients = list(stable_client.ordinary(output_client.histories()))
+    merge_clients = list(stable_client.ordinary(merge_cases.clients()))
+    output_clients.extend(merge_clients)
     clients.extend(output_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
@@ -361,7 +367,8 @@ def _suites():
             "cursors": windows + tail_clients,
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,
-            "output": outputs + output_clients + [output_reopen],
+            "output": outputs + output_levels + output_clients + [output_reopen],
+            "merge": merged + output_levels + merge_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

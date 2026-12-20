@@ -77,6 +77,15 @@
 {"suite": "findOneAndDelete-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
 {"suite": "findOneAndUpdate-errorResponse", "testIndex": 0, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
 {"suite": "findOneAndUpdate-errorResponse", "testIndex": 1, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
+{"suite": "aggregate-merge", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-merge", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-merge", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-merge", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-merge", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-out-readConcern", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-out-readConcern", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-out-readConcern", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-out-readConcern", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "isError"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
 {"suite": "client-bulkWrite-ordered", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}

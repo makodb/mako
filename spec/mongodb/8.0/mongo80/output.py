@@ -3,10 +3,10 @@
 from copy import deepcopy
 from dataclasses import dataclass
 
-from . import aggregation, writes
+from . import aggregation, merge, writes
 from .model import Model
 from .query import fields, simple
-from .terms import Bag, Contains, History, Kind, Long, Step, fail, ok, require
+from .terms import Bag, Contains, History, Kind, Long, OneOf, SourceReview, Step, fail, ok, require
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,7 @@ class Effect:
     documents: dict
     exists: bool
     replaced: bool = False
+    review: str = ""
 
 
 def target(spec, database):
@@ -28,7 +29,7 @@ def evaluate(source, destination, documents, catalog, current, stages, options, 
     """Derive state before publishing any change to either collection."""
     require(source != destination and type(stages) is list and stages, "distinct output collection")
     require(all(type(s) is dict and len(s) == 1 for s in stages), "one stage per document")
-    fields(options, [], ["let", "writeConcern", "bypassDocumentValidation"])
+    fields(options, [], ["let", "writeConcern", "readConcern", "bypassDocumentValidation"])
     if "writeConcern" in options:
         wc = options["writeConcern"]
         fields(wc, ["w"])
@@ -39,15 +40,34 @@ def evaluate(source, destination, documents, catalog, current, stages, options, 
     if "bypassDocumentValidation" in options:
         rules.add("output.bypass")
     db = source[0]
-    outputs = [(i, stage["$out"]) for i, stage in enumerate(stages) if "$out" in stage]
-    require(len(outputs) == 1 and target(outputs[0][1], db) == destination,
-            "output destination must match the modeled collection")
+    outputs = [(i, k, arg) for i, stage in enumerate(stages) for k, arg in stage.items()
+               if k in ("$out", "$merge")]
+    require(len(outputs) == 1, "one collection-writing stage")
+    index, stage, arg = outputs[0]
+    into = arg if stage == "$out" else merge.settings(arg)[0]["into"]
+    require(target(into, db) == destination, "output must match the modeled collection")
     retain = Effect(False, current, catalog.exists)
-    if outputs[0][0] != len(stages) - 1:
+    if index != len(stages) - 1:
         rules.add("output.terminal")
         return retain
+    if "readConcern" in options:
+        fields(options["readConcern"], ["level"])
+        level = options["readConcern"]["level"]
+        require(level in ("majority", "available", "local", "linearizable"), "one voting member")
+        if level == "linearizable":
+            rules.add("output.linearizable")
+            return retain
+        rules.add("output.read")
     result = aggregation.pipeline(list(documents.values()), stages[:-1], rules, options.get("let"))
     rows = result.members if type(result) is Bag else result
+    if stage == "$merge":
+        require("let" not in options, "no nested command scope")
+        effect = Effect(*merge.apply(rows, arg, catalog, current, bypass, rules))
+        if merge.settings(arg)[2:] == ("keepExisting", "discard"):
+            require(effect.success and catalog.exists and effect.documents == current,
+                    "only inert pairs on an existing destination are under review")
+            return Effect(True, current, True, review="merge.inert_accept")
+        return effect
     rules.add("stage.out")
     if db != destination[0]:
         rules.add("output.database")
@@ -105,7 +125,12 @@ class Output:
             expected = ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": []}))
         else:
             expected = fail()
-        self.steps.append(Step(tuple(sorted(rules)), command, expected))
+        review = None
+        if effect.review:
+            review = SourceReview(effect.review, expected)
+            expected = OneOf((expected, fail()))
+            rules = {"wire.frame", "wire.body", "merge.inert"}
+        self.steps.append(Step(tuple(sorted(rules)), command, expected, review=review))
         dst.state.data = publish(dst.state.catalog, effect)
         dst.state.durable = False
 
@@ -120,9 +145,9 @@ class Output:
         if dst.state.catalog.exists:
             self.issue(dst, {"listIndexes": dst.collection})
 
-    def finish(self):
+    def finish(self, profile="standalone"):
         require(not self.source.state.live and not self.destination.state.live, "leaked cursor")
-        return History(self.name, tuple(self.steps))
+        return History(self.name, tuple(self.steps), profile)
 
 
 def example(name, *, cross=False, duplicate=False):
