@@ -6,18 +6,20 @@ mod checkpoint;
 mod command;
 mod database;
 mod disk_usage;
+mod replication;
 mod transaction;
 
 pub use checkpoint::Checkpoint;
 pub use command::{
     ApplyOutcome, Command, CommandBody, Mutation, Outcome, OutcomeKind, Position, RequestId,
-    MAX_COMMAND_BYTES, MAX_KEY_BYTES, MAX_OPERATIONS,
+    MAX_COMMAND_BYTES, MAX_KEY_BYTES, MAX_OPERATIONS, MAX_REPLICATED_BYTES,
 };
 #[cfg(feature = "test-hooks")]
 pub use database::ApplyFault;
 pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
 pub use mrx_rocks::{BlockLayout, FileRetention};
+pub use replication::replication_frames;
 pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

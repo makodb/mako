@@ -17,7 +17,29 @@ pub(crate) fn version(sync_writes: bool) -> u32 {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Command(pub Option<Arc<[u8]>>);
+pub(crate) struct Command(
+    #[serde(serialize_with = "write_command", deserialize_with = "read_command")]
+    pub  Option<Arc<[u8]>>,
+);
+
+// Use the bulk byte path for large AppendEntries. Bincode's length and
+// payload encoding are identical to the original optional byte sequence.
+fn write_command<S: serde::Serializer>(
+    value: &Option<Arc<[u8]>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    value
+        .as_deref()
+        .map(serde_bytes::Bytes::new)
+        .serialize(serializer)
+}
+
+fn read_command<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Arc<[u8]>>, D::Error> {
+    let bytes = Option::<&serde_bytes::Bytes>::deserialize(deserializer)?;
+    Ok(bytes.map(|b| Arc::from(b.as_ref())))
+}
 impl Command {
     pub fn entry(&self, term: u64) -> RaftEntry<Self> {
         // `has_value` describes an existing log entry, including internal no-ops.
@@ -153,6 +175,16 @@ impl raft_store::Codec<Command> for CommandCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bulk_command_encoding_matches_the_original_sequence() {
+        for bytes in [None, Some(Arc::from([])), Some(Arc::from([1, 0, 2, 255]))] {
+            let before = encode(&bytes).unwrap();
+            assert_eq!(before, encode(&Command(bytes.clone())).unwrap());
+            let after: Command = decode(&before).unwrap();
+            assert_eq!(after.0, bytes);
+        }
+    }
     #[test]
     fn positions_above_u32_survive_wire_and_core_restore() {
         let position = Position {

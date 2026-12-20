@@ -4457,6 +4457,23 @@ The earlier collection statistics release with digest prefix `cb11e867b92fd149`
 completed at 09:48 UTC on 2026-12-20. It passed 2,295,764 Python
 comparisons and 110 Node scenarios across 107 scripts.
 
+## Replicating large document changes
+
+A legal 16 MiB document can require more than one Raft entry once the
+operation log and indexes are included. STO now accepts a bounded series
+of ordered frames for one certified transaction. The durable staging
+area survives recovery and checkpoint transfer. Only a verified final
+frame can publish the rows and request outcome. A term change or
+unrelated decision invalidates an incomplete prefix.
+
+The ordinary command limit stays at 32 MiB. The assembled change set is
+limited to 128 MiB including internal rows. Larger transactions, indexes
+with extensive fanout and exact error precedence need more coverage.
+Build `4a8e8b91` passed the 16 MiB failover case and rejection above
+the BSON limit, 51 group and 1,007 single-voter comparisons, 36,669 live
+comparisons across 68 suites, strict Clippy, 30 STO tests and the
+three-voter storage test. The Raft host passed 23 tests.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

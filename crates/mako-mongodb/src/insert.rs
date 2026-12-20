@@ -36,7 +36,9 @@ pub(crate) fn validate_size_depth(document: &Document) -> Result<usize> {
         return Err(Error::new(
             10334,
             "BSONObjectTooLarge",
-            "document exceeds 16 MiB",
+            format!(
+                "object to insert too large. size in bytes: {bytes}, max size: {MAX_BSON_BYTES}"
+            ),
         ));
     }
     for value in document.values() {

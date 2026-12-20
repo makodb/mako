@@ -1,4 +1,5 @@
 use crate::command::{digest, put_u64, Decoder};
+use crate::replication::{Part, Segment, STAGING};
 use crate::transaction::{Adapter, Key, KeyMeta, RangeState};
 use crate::{
     core, mutex, ApplyOutcome, Command, CommandBody, Error, Outcome, OutcomeKind, Position,
@@ -371,7 +372,15 @@ impl Database {
             .transpose()
     }
     pub fn apply(&self, position: Position, bytes: &[u8]) -> Result<ApplyOutcome> {
-        let command = match Command::decode(bytes) {
+        self.apply_command(position, bytes, crate::MAX_COMMAND_BYTES)
+    }
+    fn apply_command(
+        &self,
+        position: Position,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<ApplyOutcome> {
+        let command = match Command::decode_with_limit(bytes, limit) {
             Ok(command) => command,
             Err(error) => {
                 self.fence();
@@ -382,19 +391,37 @@ impl Database {
             self.fence();
             return Err(Error::WrongGroup);
         }
-        self.apply_record(position, Some((&command, bytes)))
+        self.apply_record(position, Some((&command, bytes)), None)
+    }
+
+    /// Apply one entry returned by `replication_frames`. A nonterminal entry
+    /// advances the durable prefix without publishing a request outcome.
+    pub fn apply_replication_frame(
+        &self,
+        position: Position,
+        bytes: &[u8],
+    ) -> Result<ApplyOutcome> {
+        match Segment::parse(self.group, bytes) {
+            Ok(None) => self.apply_command(position, bytes, crate::MAX_REPLICATED_BYTES),
+            Ok(Some(frame)) => self.apply_record(position, None, Some(frame)),
+            Err(error) => {
+                self.fence();
+                Err(error)
+            }
+        }
     }
     pub fn advance_applied(&self, position: Position) -> Result<ApplyOutcome> {
-        self.apply_record(position, None)
+        self.apply_record(position, None, None)
     }
     fn apply_record(
         &self,
         position: Position,
         command: Option<(&Command, &[u8])>,
+        frame: Option<Segment<'_>>,
     ) -> Result<ApplyOutcome> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_serving()?;
-        let result = self.apply_locked(position, command);
+        let result = self.apply_locked(position, command, frame);
         if result.is_err() {
             self.fence();
         }
@@ -404,21 +431,31 @@ impl Database {
         &self,
         position: Position,
         command: Option<(&Command, &[u8])>,
+        frame: Option<Segment<'_>>,
     ) -> Result<ApplyOutcome> {
         if position.index == 0 || position.term == 0 {
             return Err(Error::InvalidCommand("zero Raft position"));
         }
         let rocks = self.rocks();
         let previous = read_position(&rocks)?;
-        let hash = digest(command.map_or(&[][..], |(_, bytes)| bytes));
+        // Replay checks bind the exact log entry. The STO decision must
+        // instead match the hash of the original certified command.
+        let physical = digest(
+            frame
+                .as_ref()
+                .map_or_else(|| command.map_or(&[][..], |(_, bytes)| bytes), |f| f.bytes),
+        );
+        let hash = frame.as_ref().map_or(physical, |f| f.hash);
         let mut entry = position.term.to_be_bytes().to_vec();
-        entry.extend_from_slice(&hash);
+        entry.extend_from_slice(&physical);
         if position.index <= previous.index {
             if rocks.get(&entry_key(position.index))?.as_deref() != Some(entry.as_slice()) {
                 return Err(Error::Corruption("conflicting replay position".into()));
             }
             let outcome = command
-                .map(|(command, _)| self.outcome(command.request))
+                .map(|(command, _)| command.request)
+                .or_else(|| frame.as_ref().and_then(Segment::outcome))
+                .map(|request| self.outcome(request))
                 .transpose()?
                 .flatten();
             return Ok(ApplyOutcome {
@@ -441,10 +478,34 @@ impl Database {
             return Err(Error::Corruption("regressing applied term".into()));
         }
         let mut batch = Vec::<(Vec<u8>, Option<Cow<'_, [u8]>>)>::new();
+        let decoded;
+        let command = if let Some(frame) = frame {
+            let pending = if frame.offset == 0 {
+                None
+            } else {
+                rocks.get(STAGING)?
+            };
+            match frame.append(position, previous, pending)? {
+                Part::Prefix(prefix) => {
+                    batch.push((STAGING.to_vec(), Some(prefix.into())));
+                    None
+                }
+                Part::Complete(full) => {
+                    batch.push((STAGING.to_vec(), None));
+                    decoded = full;
+                    Some(&decoded)
+                }
+            }
+        } else {
+            if previous.term != position.term && previous.index > 0 {
+                batch.push((STAGING.to_vec(), None));
+            }
+            command.map(|(command, _)| command)
+        };
         let mut duplicate = false;
         let mut published = Vec::<(Key, u64)>::new();
         let mut data_generation = None;
-        let outcome = if let Some((command, _)) = command {
+        let outcome = if let Some(command) = command {
             if let Some(existing) = rocks.get(&outcome_key(command.request))? {
                 let (old_hash, outcome) = decode_outcome(command.request, &existing)?;
                 if hash != old_hash {

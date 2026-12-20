@@ -470,14 +470,18 @@ impl Transaction<'_> {
     }
 
     pub(crate) fn commit(self) -> Result<()> {
-        self.finish(false)
+        self.finish(false, false)
+    }
+
+    pub(crate) fn commit_replica(self) -> Result<()> {
+        self.finish(false, true)
     }
 
     pub(crate) fn complete_read_only(self) -> Result<()> {
-        self.finish(true)
+        self.finish(true, false)
     }
 
-    fn finish(self, read_only: bool) -> Result<()> {
+    fn finish(self, read_only: bool, replicated: bool) -> Result<()> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
@@ -494,7 +498,11 @@ impl Transaction<'_> {
                     next_index(database)?
                 };
                 let mut prepared = transaction.prepare(request(index))?;
-                prepared.certify()?;
+                if replicated {
+                    prepared.certify_replicated()?;
+                } else {
+                    prepared.certify()?;
+                }
                 if read_only || prepared.is_read_only() {
                     prepared.complete_read_only()?;
                 } else if let Some(group) = &database.group {
@@ -503,7 +511,13 @@ impl Transaction<'_> {
                     let bytes = prepared.take_bytes()?;
                     prepared.mark_submitted()?;
                     prepared.mark_committed()?;
-                    if let Err(error) = database.apply(Position { index, term: 1 }, &bytes) {
+                    let at = Position { index, term: 1 };
+                    let applied = if replicated {
+                        database.apply_replication_frame(at, &bytes)
+                    } else {
+                        database.apply(at, &bytes)
+                    };
+                    if let Err(error) = applied {
                         let _ = prepared.mark_apply_failed();
                         return Err(error);
                     }
@@ -512,7 +526,7 @@ impl Transaction<'_> {
                 Ok::<(), Error>(())
             }
             #[cfg(any(test, feature = "test-memory"))]
-            TransactionKind::Memory(transaction) => transaction.commit(read_only),
+            TransactionKind::Memory(transaction) => transaction.commit(read_only, replicated),
         }?;
         if let Some(overlay) = self.overlay {
             overlay.apply();

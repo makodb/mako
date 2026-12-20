@@ -884,6 +884,15 @@ impl Prepared<'_> {
     /// The service holds its short certification/proposal gate across this call
     /// and local Raft admission, but never across quorum or application waiting.
     pub fn certify(&mut self) -> Result<()> {
+        self.certify_with_limit(MAX_COMMAND_BYTES)
+    }
+    /// Use the replication redo budget for auxiliary rows such as an oplog.
+    /// The returned bytes must be applied with `apply_replication_frame`.
+    pub fn certify_replicated(&mut self) -> Result<()> {
+        self.certify_with_limit(crate::MAX_REPLICATED_BYTES)
+    }
+
+    fn certify_with_limit(&mut self, limit: usize) -> Result<()> {
         self.db.ensure_serving()?;
         self.core.certify().map_err(commit_error)?;
         if !self.read_only {
@@ -904,8 +913,13 @@ impl Prepared<'_> {
                 })
                 .map_err(core)?;
             mutations.sort_unstable_by(|a, b| (a.table, a.key).cmp(&(b.table, b.key)));
-            let bytes =
-                encode_transaction(self.db.group, self.request, mutations.iter().copied(), None)?;
+            let bytes = encode_transaction(
+                self.db.group,
+                self.request,
+                mutations.iter().copied(),
+                None,
+                limit,
+            )?;
             self.command_hash = Some(crate::command::digest(&bytes));
             self.bytes = Some(bytes);
         }

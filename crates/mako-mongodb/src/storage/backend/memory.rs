@@ -393,7 +393,7 @@ impl Transaction {
         self.selected.is_some()
     }
 
-    pub(super) fn commit(self, require_read_only: bool) -> Result<()> {
+    pub(super) fn commit(self, require_read_only: bool, replicated: bool) -> Result<()> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
@@ -444,7 +444,12 @@ impl Transaction {
         if count_delta != 0 {
             bytes = bytes.checked_add(16).ok_or(Error::TooLarge)?;
         }
-        if bytes > MAX_COMMAND_BYTES || self.writes.len() > MAX_OPERATIONS {
+        let limit = if replicated {
+            sto_rocksdb::MAX_REPLICATED_BYTES
+        } else {
+            MAX_COMMAND_BYTES
+        };
+        if bytes > limit || self.writes.len() > MAX_OPERATIONS {
             return Err(Error::TooLarge);
         }
         state.leases.retain(|lease| lease.strong_count() != 0);

@@ -45,7 +45,7 @@ impl StateMachine for Machine {
     fn apply(&self, p: Position, bytes: Option<&[u8]>) -> Result<(), String> {
         let at = storage_position(p);
         match bytes {
-            Some(bytes) => self.0.apply(at, bytes),
+            Some(bytes) => self.0.apply_replication_frame(at, bytes),
             None => self.0.advance_applied(at),
         }
         .map(|_| ())
@@ -74,6 +74,7 @@ impl StateMachine for Machine {
 pub(crate) struct Group {
     host: Host,
     confirmed: AtomicU64,
+    max_entry: usize,
 }
 
 impl Database {
@@ -92,11 +93,13 @@ impl Database {
             true,
             BlockLayout::LargeValues,
         )?;
+        let max_entry = config.max_command_bytes;
         let host = Host::start(config, Arc::new(Machine(Arc::clone(&db))))
             .map_err(|e| Error::Storage(e.to_string()))?;
         let group = Group {
             host,
             confirmed: AtomicU64::new(0),
+            max_entry,
         };
         let table = group.bootstrap(&db)?;
         Ok((
@@ -211,9 +214,26 @@ impl Group {
         if term == 0 || self.term() != term {
             return Err(Error::InvalidState(LOST));
         }
-        let bytes = prepared.take_bytes()?;
+        let mut frames = sto_rocksdb::replication_frames(prepared.take_bytes()?, self.max_entry)?;
+        let terminal = frames
+            .pop()
+            .ok_or(Error::InvalidState("empty replicated command"))?;
+        // Avoid submitting new writes through a stale leader after quorum loss.
+        // An election during admission still fails the host's term check.
+        if !self.confirm(term, Duration::from_secs(2)) {
+            return Err(Error::InvalidState(LOST));
+        }
         prepared.mark_submitted()?;
-        let proposal = match self.host.propose(term, bytes) {
+        // The document commit gate keeps the frames contiguous. The prefix
+        // alone cannot apply a write. Until we attempt terminal admission we
+        // can authoritatively reject the transaction on any transport error.
+        for frame in frames {
+            if self.host.propose(term, frame).is_err() {
+                prepared.reject()?;
+                return Err(Error::InvalidState(LOST));
+            }
+        }
+        let proposal = match self.host.propose(term, terminal) {
             Ok(proposal) => proposal,
             Err(AdmissionError::Unknown) => {
                 prepared.mark_unknown()?;

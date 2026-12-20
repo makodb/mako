@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from bson import Binary
+from bson import Binary, BSON
 from pymongo import MongoClient, ReadPreference
 from pymongo.errors import AutoReconnect, OperationFailure
 
@@ -194,6 +194,26 @@ def concern(group, leader, w, code=None):
     return w, reply["n"], error
 
 
+def boundary(group, connection):
+    rows = connection.group.max_document
+    row = {"_id": 1, "payload": b""}
+    limit = 16 * 1024 * 1024
+    row["payload"] = b"x" * (limit - len(BSON.encode(row)))
+    assert len(BSON.encode(row)) == limit
+    assert rows.insert_one(row).inserted_id == 1
+    group.visible("max_document", [row])
+    oversized = {"_id": 2, "payload": row["payload"] + b"!"}
+    try:
+        rows.insert_one(oversized)
+    except OperationFailure as exc:
+        assert exc.code == 10334
+        error = exc.details["errmsg"]
+    else:
+        raise AssertionError("server accepted a document over 16 MiB")
+    assert rows.count_documents({}) == 1
+    return [len(row["payload"]), error]
+
+
 def minority(group):
     leader = group.primary()
     address = group.hosts[leader]
@@ -227,6 +247,7 @@ def run(group, script):
         checks += [concern(group, leader, 3), concern(group, leader, 4, 100),
                    concern(group, leader, "missing", 79)]
         checks.append(node(group, script, leader, "start"))
+        checks += boundary(group, conn)
         checks += retry_writes.recovery(conn, primary, sid, False)
         checks += transactions.recover(conn, primary, False)
         events, token = replica_changes.recovery(conn)
@@ -256,6 +277,7 @@ def run(group, script):
         assert restored == identity
         checks += more
         group.visible("rows", [{"_id": 1, "n": 1}])
+        assert len(BSON.encode(conn.group.max_document.find_one())) == 16 * 1024 * 1024
         checks.append(node(group, script, current, "restart"))
         checks.append(concern(group, current, 3))
         checks.append(list(conn.group.rows.find()))

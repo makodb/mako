@@ -373,7 +373,11 @@ impl Store {
                 index_changes,
                 ..
             } = transaction;
-            inner.commit()?;
+            if self.replica.get().is_some() || self.group().is_some() {
+                inner.commit_replica()?;
+            } else {
+                inner.commit()?;
+            }
             if let Some(node) = self.replica.get() {
                 oplog.commit(&node.oplog);
             }
