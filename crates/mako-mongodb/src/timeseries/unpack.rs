@@ -230,6 +230,7 @@ impl Unpack {
         }
         explanation.insert(SPAN, span);
         for field in [
+            "assumeNoMixedSchemaData",
             "computedMetaProjFields",
             "eventFilter",
             "wholeBucketFilter",
@@ -237,6 +238,9 @@ impl Unpack {
             "fixedBuckets",
         ] {
             if let Some(v) = spec.get(field) {
+                if v == &Bson::Boolean(false) {
+                    continue;
+                }
                 explanation.insert(field, v.clone());
             }
         }
@@ -290,8 +294,25 @@ impl Unpack {
         self.explanation = spec;
     }
 
-    pub(crate) fn explain(&self) -> Document {
-        doc! {"$_internalUnpackBucket":self.explanation.clone()}
+    pub(crate) fn explain(&self) -> Result<Document> {
+        let mut spec = self.explanation.clone();
+        // Do not require an explain serialization on ordinary reads.
+        // Preserve literal filters supplied to the raw unpack stage.
+        if let Some(query) = self
+            .event
+            .as_ref()
+            .filter(|_| !spec.contains_key("eventFilter"))
+        {
+            let compatible = spec.remove("sbeCompatible");
+            if let Some(whole) = &self.whole {
+                spec.insert("wholeBucketFilter", whole.explain_pipeline_match()?);
+            }
+            spec.insert("eventFilter", query.explain_pipeline_match()?);
+            if let Some(flag) = compatible {
+                spec.insert("sbeCompatible", flag);
+            }
+        }
+        Ok(doc! {"$_internalUnpackBucket":spec})
     }
 
     pub(crate) fn physical_hint(&self, pattern: &Document) -> crate::hint::Hint {
@@ -319,10 +340,29 @@ impl Unpack {
         Query::parse_partial(&expression).ok()
     }
 
-    pub(crate) fn bucket_match(&self, query: &Query) -> Option<Query> {
-        let mut predicate = self
+    pub(crate) fn paired(&self) -> bool {
+        self.filter_span.is_some()
+            && self.explanation.get_bool("assumeNoMixedSchemaData") == Ok(true)
+    }
+
+    pub(crate) fn filter_events(&mut self, query: Query) -> Option<Query> {
+        let matcher = query.serialize_matcher().ok();
+        self.event = Some(query);
+        let matcher = matcher?;
+        self.whole = self
             .filters()?
-            .candidate(&query.serialize_matcher().ok()?)?;
+            .whole(&matcher)
+            .and_then(|predicate| Query::parse_partial(&predicate).ok());
+        self.candidate(&matcher)
+    }
+
+    pub(crate) fn bucket_match(&self, query: &Query) -> Option<Query> {
+        self.candidate(&query.serialize_matcher().ok()?)
+    }
+
+    fn candidate(&self, matcher: &Document) -> Option<Query> {
+        let bounded = self.paired() && !self.explanation.contains_key("usesExtendedRange");
+        let mut predicate = self.filters()?.read_candidate(matcher, bounded)?;
         predicate.optimize().ok()?;
         (!predicate.match_all()).then_some(predicate)
     }

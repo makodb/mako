@@ -37,17 +37,28 @@ impl Filter<'_> {
     // all branches of a disjunction or omit it entirely. Build geographic
     // nodes directly so the internal operator stays out of the public parser.
     pub(super) fn candidate(&self, input: &Document) -> Option<Query> {
+        self.read_candidate(input, false)
+    }
+
+    pub(super) fn read_candidate(&self, input: &Document, bounded: bool) -> Option<Query> {
+        if bounded {
+            if let Ok(time) = input.get_document(self.time) {
+                if let Some(query) = self.bounded_time(time) {
+                    return Query::parse_partial(&query).ok();
+                }
+            }
+        }
         if let Ok(terms) = input.get_array("$and") {
             return terms
                 .iter()
                 .filter_map(Bson::as_document)
-                .filter_map(|part| self.candidate(part))
+                .filter_map(|part| self.read_candidate(part, bounded))
                 .reduce(Query::and);
         }
         if let Ok(terms) = input.get_array("$or") {
             let children = terms
                 .iter()
-                .map(|v| self.candidate(v.as_document()?))
+                .map(|v| self.read_candidate(v.as_document()?, bounded))
                 .collect::<Option<Vec<_>>>()?;
             return Some(Query::any_of(children));
         }
@@ -70,6 +81,117 @@ impl Filter<'_> {
             }
         }
         Query::parse_partial(&self.translate(input).ok()?).ok()
+    }
+
+    // For a fresh series the first four ObjectId bytes are the unsigned
+    // seconds of the rounded bucket start. Only use that layout while the
+    // catalog guarantees it. Extended dates wrap in those same four bytes.
+    fn bounded_time(&self, predicate: &Document) -> Option<Document> {
+        let (op, operand) = predicate.iter().next()?;
+        if op == "$in" {
+            let branches = operand
+                .as_array()?
+                .iter()
+                .map(|v| self.bounded_time(&doc! {"$eq":v}))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(match branches.len() {
+                0 => doc! {"$alwaysFalse":1},
+                1 => branches.into_iter().next()?,
+                _ => doc! {"$or":branches},
+            });
+        }
+        let date = operand.as_datetime()?.timestamp_millis();
+        let op = op.as_str()?;
+        let lower = matches!(op, "$gt" | "$gte" | "$eq");
+        let upper = matches!(op, "$lt" | "$lte" | "$eq");
+        if !lower && !upper {
+            return None;
+        }
+        let end = i64::from(u32::MAX) * 1000;
+        if date < 0 || date > end {
+            let impossible = if date < 0 { upper } else { lower };
+            return Some(if impossible {
+                doc! {"$alwaysFalse":1}
+            } else {
+                Document::new()
+            });
+        }
+        let oid = |seconds: i64, high: bool| {
+            let mut bytes = if high { [0xff; 12] } else { [0; 12] };
+            bytes[..4].copy_from_slice(&(seconds as u32).to_be_bytes());
+            bson::oid::ObjectId::from_bytes(bytes)
+        };
+        let min = format!("control.min.{}", self.time);
+        let max = format!("control.max.{}", self.time);
+        let mut parts = Vec::new();
+        if lower {
+            let strict = op == "$gt";
+            let start = date - self.span_ms;
+            let cmp = if strict {
+                "$_internalExprGt"
+            } else {
+                "$_internalExprGte"
+            };
+            let bound = oid(start.max(0) / 1000, strict && start >= 0);
+            parts.push(doc! {"_id":{(if strict {"$gt"} else {"$gte"}):bound}});
+            parts.push(doc! {max.clone():{cmp:operand}});
+            if start >= 0 {
+                parts.push(doc! {min.clone():{cmp:DateTime::from_millis(start)}});
+            }
+        }
+        if upper {
+            let strict = op == "$lt";
+            let stop = date + self.span_ms;
+            let cmp = if strict {
+                "$_internalExprLt"
+            } else {
+                "$_internalExprLte"
+            };
+            let bound = oid((date + 999) / 1000, !strict);
+            parts.push(doc! {"_id":{(if strict {"$lt"} else {"$lte"}):bound}});
+            parts.push(doc! {min:{cmp:operand}});
+            if stop <= end {
+                parts.push(doc! {max:{cmp:DateTime::from_millis(stop)}});
+            }
+        }
+        Some(join(parts))
+    }
+
+    // Sufficient conditions have the opposite composition rule from
+    // candidates. One true disjunct suffices, every conjunct must hold.
+    pub(super) fn whole(&self, input: &Document) -> Option<Document> {
+        if let Ok(terms) = input.get_array("$and") {
+            let clauses = terms
+                .iter()
+                .map(|v| self.whole(v.as_document()?))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(join(clauses));
+        }
+        if let Ok(terms) = input.get_array("$or") {
+            let mut clauses = terms
+                .iter()
+                .filter_map(|v| self.whole(v.as_document()?))
+                .collect::<Vec<_>>();
+            return match clauses.len() {
+                0 => None,
+                1 => clauses.pop(),
+                _ => Some(doc! {"$or":clauses}),
+            };
+        }
+        if let Some(meta) = self.metadata(input) {
+            return Some(meta);
+        }
+        let condition = input.get_document(self.time).ok()?;
+        let (op, v) = condition.iter().next()?;
+        v.as_datetime()?;
+        let min = format!("control.min.{}", self.time);
+        let max = format!("control.max.{}", self.time);
+        match op.as_str()? {
+            "$eq" => Some(doc! {"$and":[{min:condition},{max:condition}]}),
+            "$gt" | "$gte" => Some(doc! {min:condition}),
+            "$lt" | "$lte" => Some(doc! {max:condition}),
+            _ => None,
+        }
     }
 
     pub(super) fn metadata(&self, input: &Document) -> Option<Document> {

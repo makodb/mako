@@ -1425,6 +1425,9 @@ impl DocumentTransaction<'_> {
         previous: Option<&Document>,
     ) -> Result<()> {
         self.insert_secondary_indexes(database, collection, metadata, document, record, previous)?;
+        if !metadata.extended_range && metadata.options.contains_key("timeseries") {
+            self.check_bucket_time(database, collection, metadata, document)?;
+        }
         if metadata.capped() {
             self.write_capped(metadata, document, previous)?;
         }

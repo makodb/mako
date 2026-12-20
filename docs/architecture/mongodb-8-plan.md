@@ -3943,6 +3943,48 @@ It passed 368,121 comparisons in 311 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Time-series read plans
+
+MongoDB's [time-series indexes](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-index/)
+operate on buckets. The paired view expands with the catalog's range
+information. The pipeline splits out metadata, pushes necessary
+conditions into the physical scan and retains event predicates for
+individual rows. Sufficient predicates allow the unpack stage to accept
+an entire bucket. A disjunction of bounded clustered scans deduplicates
+by record identity before unpacking. Tests compare the [winning plans](https://www.mongodb.com/docs/v8.0/reference/explain-results/),
+trial alternatives, actual examination counts and residual stages.
+
+[Extended dates](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-limitations/)
+can wrap around the seconds in an ObjectId. The server remembers a
+rounded bucket start outside the signed 32-bit seconds interval. The
+flag stays set across deletes and restarts. Fresh generations start
+with bounds enabled. Older time-series catalogs without the flag use
+the conservative scan. Durable tests exercise the epoch, the January
+2038 transition, overlapping prefixes, deletion and recreation.
+
+Two MongoDB 8.0.38 recordings of 1,566 cases had SHA-256
+`02aeb2ac2190e1ad306ea450a330a020126c4d22368641da45a88c3696ae403a`.
+Independent branches of the unpack event filter were ordered by field
+for comparison after the reference returned both permutations. The
+client command and planner branch ordering remain significant.
+The memory and durable runs passed. The final binary SHA-256
+`8b4731e29a73df3b8a6c0475aa7d7f0fdc6b751524b5c2ff1ab8a8d46ed146ba`
+passed 58,111 live comparisons across 49 suites, including the Node.js
+overlap check. The four-worker in-memory replay passed 239,466 cases
+from 185 traces in 417 groups in 439.51 seconds.
+
+Further work includes projections with event filters, time-ordered
+sorts, native unpack stages, more hints and compound index trials,
+collations, count and distinct plans, write explanations, extended
+dates on mixed-schema buckets and catalog changes during cursor reads.
+
+The full matrix for the geospatial and bucket statistics snapshot
+`e61d7af005b9993d41052687d2df0dc513f2bde0` finished on December 20, 2026.
+The pinned release binary with SHA-256
+`4391830066e77ed72019d4d9c32482a196c74db980e077538ae5fd1f2b7f5570`
+passed 2,292,727 Python comparisons, 107 shared Node.js scripts and 110
+Node.js scenarios in 105 minutes and 47 seconds.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

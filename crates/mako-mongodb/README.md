@@ -867,6 +867,14 @@ and exact syntax and stack diagnostics remain open.
   MongoDB 8.0. Additional index patterns, bucket filtering, large
   measurement rollover and bucket eviction need more comparison.
   Run `bash scripts/test_mongodb.sh compare timeseries_measurements_cases timeseries_unpack_cases timeseries_reads_cases timeseries_interop_cases node_timeseries`.
+- For time-series `find` and `aggregate`, `explain` shows the expanded bucket
+  command, physical scan, residual unpack filter and execution counters.
+  A metadata predicate can select whole buckets. A time predicate can
+  narrow a clustered scan using the rounded bucket start. The catalog
+  remembers extended dates across deletion and restart. Older catalogs
+  without this flag use the conservative scan. These plan checks cover
+  single-node reads, including overlapping intervals and index trials.
+  Run `bash scripts/test_mongodb.sh compare explain_timeseries_cases node_timeseries`.
 - Time-series secondary indexes translate metadata paths and ordered
   extrema to keys on physical buckets. Creation, listing, grouped
   failures, visibility, hints, partial filters, partial TTL and removal

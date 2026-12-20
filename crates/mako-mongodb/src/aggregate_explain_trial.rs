@@ -218,10 +218,10 @@ impl Pipeline {
         for index in tx.ordered_read_indexes(db, name)? {
             if index.dedup()
                 || self.api_strict && index.spec.get_bool("sparse") == Ok(true)
-                || !index
-                    .spec
-                    .get_document("key")
-                    .is_ok_and(|k| k.len() == 1 && k.values().all(|v| v.as_str().is_none()))
+                || !index.spec.get_document("key").is_ok_and(|k| {
+                    (k.len() == 1 || clustered && crate::timeseries::is_bucket(name))
+                        && k.values().all(|v| v.as_str().is_none())
+                })
             {
                 continue;
             }

@@ -346,7 +346,7 @@ impl Pipeline {
                 Transform::DocumentsArray(projection)=>doc!{"$project":projection.explain_pipeline()?},
                 Transform::DocumentsRoot=>doc!{"$replaceRoot":{"newRoot":"$_tempDocumentsField"}},
             },
-            Stage::Unpack(u)=>u.explain(),
+            Stage::Unpack(u)=>u.explain()?,
             Stage::MeasurementDistance(d)=>d.explain(),
             Stage::Unwind(u)=>u.explain(),
             Stage::Sample(sort)=>doc!{"$sample":{"size":sort.top.unwrap_or(0) as i64}},

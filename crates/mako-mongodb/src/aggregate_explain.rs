@@ -12,6 +12,8 @@ use crate::{
 use bson::doc;
 use std::time::Instant;
 
+#[path = "aggregate_explain_clustered_or.rs"]
+mod clustered_or;
 #[path = "aggregate_explain_native.rs"]
 mod native;
 #[path = "aggregate_explain_search.rs"]
@@ -30,6 +32,7 @@ enum Access {
     Empty,
     Express { clustered: bool },
     Scan,
+    Subplan(Option<clustered_or::Union>),
     Text(Box<crate::secondary_scan::TextInput>),
     TextOr(Box<text_or::Union>),
     Geo(Box<crate::geo::near::Proximity>),
@@ -424,14 +427,31 @@ impl Pipeline {
             ordered = true;
             Source::point(query.express_point_id().unwrap())
         } else {
-            access = Access::Scan;
+            // Classic planning tries both sides of a root disjunction
+            // before falling back to one scan when a branch lacks an index.
+            access = if !choice.explicit
+                && !choice.filtered
+                && choice.index.is_none()
+                && trial_source.is_none()
+                && self.native_stage_count == 0
+                && (clustered || !self.source_order.identifier())
+                && query.root_disjunction()
+            {
+                Access::Subplan(if clustered && self.source_sort.is_none() {
+                    clustered_or::Union::plan(&query)?
+                } else {
+                    None
+                })
+            } else {
+                Access::Scan
+            };
             if let Some(source) = trial_source {
                 source
             } else if let Some(index) = choice.index {
                 query.prepare_secondary_expression_constants(&index)?;
                 Source::secondary(&query, index, count_scan)?
             } else if clustered {
-                let parsed = query.explain_document()?;
+                let parsed = query.explain_secondary_parsed()?;
                 if query.needs_record_comparison() {
                     query.bind_record_comparisons()?;
                 }
@@ -767,6 +787,8 @@ impl Plan {
                     Some(Value::from_document(doc)?.with_text_score(Some(score))),
                 )
             })?;
+        } else if let Access::Subplan(Some(union)) = &self.access {
+            union.visit(tx, ns, &mut metrics.read, buffered, accept)?;
         } else if let Access::TextOr(union) = &mut self.access {
             union.visit(tx, ns, &mut metrics.read, buffered, accept)?;
         } else if let Access::Geo(geo) = &mut self.access {
@@ -839,7 +861,8 @@ impl Plan {
                 }
                 return root;
             }
-            Access::Scan => self.source.render(stats),
+            Access::Scan | Access::Subplan(None) => self.source.render(stats),
+            Access::Subplan(Some(union)) => union.render(stats),
             Access::Text(text) => text.render(metrics.is_some()),
             Access::TextOr(union) => union.render(metrics, branch),
             Access::Geo(geo) => geo.render(stats),
@@ -947,7 +970,9 @@ impl Plan {
             limit.insert("inputStage", input);
             input = limit;
         }
-        if matches!(&self.access,Access::TextOr(u) if u.subplan) {
+        if matches!(&self.access, Access::Subplan(_))
+            || matches!(&self.access,Access::TextOr(u) if u.subplan)
+        {
             let mut wrapper = stage(
                 "SUBPLAN",
                 &Document::new(),

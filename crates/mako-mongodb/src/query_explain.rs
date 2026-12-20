@@ -335,15 +335,22 @@ fn sorted_members(mut values: Vec<Bson>) -> Result<Vec<Bson>> {
 fn remove_rewrites(document: &mut Document) {
     for (_, value) in document.iter_mut() {
         if let Bson::Array(children) = value {
-            children.retain(|child| {
-                !child.as_document().is_some_and(|child| {
-                    child.values().any(|value| {
-                        value.as_document().is_some_and(|value| {
-                            value.keys().any(|name| name.starts_with("$_internalExpr"))
+            // Only the extra bound paired with an $expr is redundant.
+            // Bucket min/max comparisons are themselves the fetch filter.
+            if children
+                .iter()
+                .any(|v| v.as_document().is_some_and(|d| d.contains_key("$expr")))
+            {
+                children.retain(|child| {
+                    !child.as_document().is_some_and(|child| {
+                        child.values().any(|value| {
+                            value.as_document().is_some_and(|value| {
+                                value.keys().any(|name| name.starts_with("$_internalExpr"))
+                            })
                         })
                     })
-                })
-            });
+                });
+            }
             for child in children {
                 if let Bson::Document(child) = child {
                     remove_rewrites(child);

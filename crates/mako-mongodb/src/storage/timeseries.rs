@@ -59,6 +59,45 @@ impl Bucket {
 }
 
 impl DocumentTransaction<'_> {
+    /// Check the rounded start, even on direct writes to the bucket namespace.
+    /// The maximum measurement can cross the boundary within the same bucket.
+    pub(super) fn check_bucket_time(
+        &mut self,
+        db: &str,
+        name: &str,
+        metadata: &Collection,
+        bucket: &Document,
+    ) -> Result<()> {
+        let in_range = || {
+            let time = metadata
+                .options
+                .get_document("timeseries")
+                .ok()?
+                .get_str("timeField")
+                .ok()?;
+            let start = bucket
+                .get_document("control")
+                .ok()?
+                .get_document("min")
+                .ok()?
+                .get_datetime(time)
+                .ok()?
+                .timestamp_millis();
+            let seconds = i32::try_from(start.div_euclid(1000)).ok()?;
+            let id = bucket.get_object_id("_id").ok()?;
+            (seconds >= 0 && id.bytes()[..4] == seconds.to_be_bytes()).then_some(())
+        };
+        if in_range().is_none() {
+            let mut latest = self
+                .lookup_collection(db, name)?
+                .expect("writing existing bucket");
+            latest.extended_range = true;
+            self.inner
+                .put(self.table, &catalog_key(db, name)?, &latest.encode()?)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn view_information(
         &mut self,
         database: &str,

@@ -234,6 +234,12 @@ impl Query {
     pub(crate) fn secondary_residual(&self, plan: &crate::secondary_bounds::Plan) -> Result<Query> {
         fn exact(value: &Condition) -> bool {
             match value {
+                // A bounded non-multikey bucket comparison is exact if
+                // missing and null (one key on disk) give the same result.
+                Condition::Internal(op, value) => {
+                    let rank = crate::compare::rank(value);
+                    op.accepts(0.cmp(&rank)) == op.accepts(5.cmp(&rank))
+                }
                 Condition::Compare(_, value) => !matches!(
                     value,
                     bson::Bson::Null

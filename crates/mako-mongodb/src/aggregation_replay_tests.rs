@@ -185,6 +185,7 @@ const TIMESERIES_COUNTS: &str = "timeseries_counts.hex";
 const TIMESERIES_STATS: &str = "timeseries_stats.hex";
 const COLLECTION_COUNTERS: &str = "collection_counters.hex";
 const TIMESERIES_OUTPUT: &str = "timeseries_output.hex";
+const EXPLAIN_TIMESERIES: &str = "explain_timeseries.hex";
 const TEXT_OR_RESULTS: &str = "text_or_results.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
@@ -699,6 +700,13 @@ fn normalize_metrics(context: &mut Context, command: &Document, reply: &mut Docu
 }
 
 fn normalize_explain_stage(stage: &mut Document) {
+    if let Ok(branches) = stage
+        .get_document_mut("$_internalUnpackBucket")
+        .and_then(|u| u.get_document_mut("eventFilter"))
+        .and_then(|filter| filter.get_array_mut("$or"))
+    {
+        branches.sort_by_key(|branch| branch.as_document().and_then(|d| d.keys().next()).cloned());
+    }
     if let Ok(union) = stage.get_document_mut("$unionWith") {
         for nested in union.get_array_mut("pipeline").unwrap() {
             normalize_explain_stage(nested.as_document_mut().unwrap());
@@ -933,6 +941,89 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn explain_timeseries_date_ranges_survive_restart() {
+    fn run(ctx: &mut Context, mut cmd: Document) -> Document {
+        cmd.insert("$db", "time_filter");
+        let reply = ctx.execute(&cmd, 1);
+        assert_eq!(reply.get_f64("ok"), Ok(1.0), "{cmd:?}: {reply:?}");
+        assert!(!reply.contains_key("writeErrors"), "{reply:?}");
+        reply
+    }
+    fn flag(ctx: &mut Context) -> bool {
+        let reply = run(
+            ctx,
+            doc! {"explain":{"find":"clock","filter":{}},"verbosity":"queryPlanner"},
+        );
+        let pipeline = reply
+            .get_document("command")
+            .unwrap()
+            .get_array("pipeline")
+            .unwrap();
+        pipeline[0]
+            .as_document()
+            .unwrap()
+            .get_document("$_internalUnpackBucket")
+            .unwrap()
+            .get_bool("usesExtendedRange")
+            .unwrap()
+    }
+    fn check(ctx: &mut Context, ms: i64, n: usize) {
+        let at = bson::DateTime::from_millis(ms);
+        let reply = run(ctx, doc! {"find":"clock","filter":{"at":at}});
+        let docs = reply
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        assert_eq!(docs.len(), n, "{ms} {docs:?}");
+        for row in docs {
+            assert_eq!(row.as_document().unwrap().get_datetime("at"), Ok(&at));
+        }
+    }
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        let open = || Context::new(Engine::new(Store::open(directory.path()).unwrap())).unwrap();
+        let create = || doc! {"create":"clock","timeseries":{"timeField":"at","metaField":"group"}};
+        let put = |ms: i64| doc! {"insert":"clock","documents":[{"_id":ms,"group":ms,"at":bson::DateTime::from_millis(ms)}]};
+        let mut ctx = open();
+        run(&mut ctx, create());
+        for ms in [0, 1, 3_600_000, 2_147_483_648_000] {
+            run(&mut ctx, put(ms));
+            check(&mut ctx, ms, 1);
+            assert!(!flag(&mut ctx));
+        }
+        drop(ctx);
+        let mut ctx = open();
+        assert!(!flag(&mut ctx));
+        check(&mut ctx, -1, 0);
+        run(&mut ctx, put(-1));
+        assert!(flag(&mut ctx));
+        run(&mut ctx, put(4_294_967_296_001));
+        drop(ctx);
+        let mut ctx = open();
+        assert!(flag(&mut ctx));
+        for ms in [-1, 0, 1, 3_600_000, 2_147_483_648_000, 4_294_967_296_001] {
+            check(&mut ctx, ms, 1);
+        }
+        run(
+            &mut ctx,
+            doc! {"delete":"clock","deletes":[{"q":{},"limit":0}]},
+        );
+        assert!(flag(&mut ctx));
+        run(&mut ctx, doc! {"drop":"clock"});
+        run(&mut ctx, create());
+        assert!(!flag(&mut ctx));
+        // The first minute boundary above signed 32-bit seconds.
+        run(&mut ctx, put(2_147_483_700_000));
+        assert!(flag(&mut ctx));
+        drop(ctx);
+        let mut ctx = open();
+        assert!(flag(&mut ctx));
+        check(&mut ctx, 2_147_483_700_000, 1);
+    });
 }
 
 #[test]
@@ -1583,6 +1674,23 @@ fn text_or_results_reference_on_mako() {
             Store::open(directory.path()).unwrap(),
             TEXT_OR_RESULTS,
             1584,
+        );
+    });
+}
+
+#[test]
+fn explain_timeseries_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_TIMESERIES, 1566));
+}
+
+#[test]
+fn explain_timeseries_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_TIMESERIES,
+            1566,
         );
     });
 }

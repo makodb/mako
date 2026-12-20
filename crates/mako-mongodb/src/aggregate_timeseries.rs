@@ -76,3 +76,58 @@ pub(super) fn push_cardinality(
     stages.splice(..matches + 2, replacement);
     Ok(mapped)
 }
+
+/// Move metadata predicates onto bucket keys. Extrema only constrain
+/// candidate buckets, so test the original measurement predicates as
+/// each event is unpacked, before the next pipeline stage sees it.
+pub(super) fn push_filters(stages: &mut Vec<Stage>, hint: &Hint) -> Result<Option<Box<Hint>>> {
+    let [Stage::Unpack(unpack), Stage::Match(_), tail @ ..] = stages.as_slice() else {
+        return Ok(None);
+    };
+    if !unpack.paired() || matches!(tail.first(), Some(Stage::GeoNear(_))) {
+        return Ok(None);
+    }
+    let Stage::Match(mut events) = stages.remove(1) else {
+        unreachable!()
+    };
+    events.optimize()?;
+    if events.match_all() {
+        return Ok(None);
+    }
+    let Stage::Unpack(unpack) = &mut stages[0] else {
+        unreachable!()
+    };
+    let (mut buckets, events) = if let Some(meta) = &unpack.meta {
+        events.split_for_transform(
+            &|path| {
+                if path.first()?.as_str()? != meta {
+                    return None;
+                }
+                let mut mapped = path.to_vec();
+                mapped[0] = "meta".into();
+                Some(mapped)
+            },
+            true,
+        )
+    } else {
+        (None, Some(events))
+    };
+    if let Some(mut events) = events {
+        events.optimize()?;
+        if let Some(candidate) = unpack.filter_events(events) {
+            buckets = Some(match buckets {
+                Some(meta) => meta.and(candidate),
+                None => candidate,
+            });
+        }
+    }
+    let Some(buckets) = buckets else {
+        return Ok(None);
+    };
+    let mapped = match hint {
+        Hint::Index(Bson::Document(pattern)) => Some(Box::new(unpack.physical_hint(pattern))),
+        _ => None,
+    };
+    stages.insert(0, Stage::Match(buckets));
+    Ok(mapped)
+}

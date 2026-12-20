@@ -22,6 +22,9 @@ pub(crate) struct Collection {
     // Version 5 stores ordinary rows in insertion order. Older catalogs
     // keep their original _id layout through option and index rewrites.
     pub(super) sequence_keys: bool,
+    // A bucket whose rounded start lies outside the signed 32-bit
+    // seconds interval disables ObjectId pruning for this generation.
+    pub(super) extended_range: bool,
     // Legacy catalogs kept the _id tree under the record namespace. A
     // rebuild publishes a new tree without moving or rewriting records.
     pub identifier: [u8; 12],
@@ -265,6 +268,7 @@ impl Collection {
             id,
             order: CatalogOrder::default(),
             sequence_keys: true,
+            extended_range: false,
             identifier: id,
             identifier_version: 2,
             generation: ObjectId::new().bytes(),
@@ -287,6 +291,7 @@ impl Collection {
                 id,
                 order: CatalogOrder::default(),
                 sequence_keys: false,
+                extended_range: false,
                 identifier: id,
                 identifier_version: 2,
                 generation: id,
@@ -424,11 +429,19 @@ impl Collection {
             }
             _ => return Err(invalid()),
         };
+        // Catalogs predating this field may contain pre-epoch buckets.
+        // Retain the conservative scan until the series is replaced.
+        let extended_range = match document.get("usesExtendedRange") {
+            Some(Bson::Boolean(value)) if options.contains_key("timeseries") => *value,
+            None => options.contains_key("timeseries"),
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             options,
             order,
             identifier_version,
             sequence_keys: version == 5,
+            extended_range,
             id,
             identifier,
             generation,
@@ -475,6 +488,9 @@ impl Collection {
         }
         if version >= 3 {
             value.insert("options", self.options.clone());
+        }
+        if self.options.contains_key("timeseries") {
+            value.insert("usesExtendedRange", self.extended_range);
         }
         if version >= 2 {
             value.insert(

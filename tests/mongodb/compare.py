@@ -204,6 +204,7 @@ from timeseries_counts_cases import timeseries_counts_cases
 from timeseries_stats_cases import timeseries_stats_cases
 from collection_counters_cases import collection_counters_cases
 from timeseries_output_cases import timeseries_output_cases
+from explain_timeseries_cases import explain_timeseries_cases
 from timeseries_interop_cases import timeseries_interop_cases
 from timeseries_index_builds_cases import timeseries_index_builds_cases
 from text_or_results_cases import text_or_results_cases
@@ -500,6 +501,7 @@ SUITES = {suite.__name__: suite for suite in (
     timeseries_stats_cases,
     collection_counters_cases,
     timeseries_output_cases,
+    explain_timeseries_cases,
     timeseries_interop_cases,
     timeseries_index_builds_cases,
     text_or_results_cases,

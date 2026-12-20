@@ -338,7 +338,7 @@ fn collect_condition(
                 .entry(crate::ordered_key::encode(&value)?)
                 .or_insert(value);
         }
-        Condition::Compare(_, value) => {
+        Condition::Compare(_, value) | Condition::Internal(_, value) => {
             values
                 .entry(crate::ordered_key::encode(value)?)
                 .or_insert_with(|| value.clone());

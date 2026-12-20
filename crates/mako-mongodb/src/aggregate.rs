@@ -943,6 +943,7 @@ impl Pipeline {
         let source_stages = usize::from(!collection_source);
         let mut stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
         let bucket_hint = timeseries::push_cardinality(&mut stages, context, allow_disk, hint)?;
+        let bucket_hint = timeseries::push_filters(&mut stages, hint)?.or(bucket_hint);
         let mut pipeline = Self::from_stages_cached(
             stages,
             bucket_hint.as_deref().unwrap_or(hint),

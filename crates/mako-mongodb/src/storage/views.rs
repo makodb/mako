@@ -135,8 +135,22 @@ impl DocumentTransaction<'_> {
         let requested = collection;
         let mut collection = collection.to_owned();
         let mut definitions = Vec::new();
-        while let Some(view) = self.view_definition(database, &collection)? {
-            if !definitions.is_empty() || self.bucket_for_view(database, &view)?.is_none() {
+        while let Some(mut view) = self.view_definition(database, &collection)? {
+            if let Some(bucket) = self.bucket_for_view(database, &view)? {
+                // Runtime bucket flags are part of the expanded command,
+                // never of the definition stored in system.views.
+                let spec = view.pipeline[0]
+                    .as_document_mut()
+                    .unwrap()
+                    .get_document_mut("$_internalUnpackBucket")
+                    .unwrap();
+                spec.insert("assumeNoMixedSchemaData", true);
+                spec.insert("usesExtendedRange", bucket.metadata.extended_range);
+                spec.insert("fixedBuckets", false);
+                if !definitions.is_empty() {
+                    view.check_ordering(None)?;
+                }
+            } else {
                 view.check_ordering(None)?;
             }
             if definitions.len() == 19 {
