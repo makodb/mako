@@ -203,18 +203,26 @@ pub(super) fn handles(name: &str) -> bool {
             | "mergeAllChunksOnShard"
             | "clearJumboFlag"
             | "refineCollectionShardKey"
+            | "addShardToZone"
+            | "removeShardFromZone"
+            | "updateZoneKeyRange"
+            | "balancerCollectionStatus"
+            | "configureCollectionBalancing"
+            | "setAllowMigrations"
     )
 }
 
 pub(super) fn help(name: &str) -> Option<&'static str> {
     Some(match name {
+        "addShardToZone" => "adds a shard to zone",
         "aggregate" => "Runs the sharded aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.",
         "appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
         "autoSplitVector" => "Returns the split points for a chunk, given a range and the maximum chunk size.",
+        "balancerCollectionStatus" | "configureCollectionBalancing" => "command to check whether the chunks of a given collection are in a quiesced state or there are any which need to be moved because of (1) draining shards, (2) zone violation or (3) imbalance between shards",
         "balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
         "changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
         "clearJumboFlag" => "clears the jumbo flag of the chunk that contains the key\n   { clearJumboFlag : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n",
-        "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
+        "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
         "configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
         "enableSharding" => "Create a database with the provided options.",
         "fsync" => "invoke fsync on all shards belonging to the cluster",
@@ -231,6 +239,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "planCacheClear" => "Drops one or all plan cache entries for a collection.",
         "planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
         "refineCollectionShardKey" => "Adds a suffix to the shard key of an existing collection ('refines the shard key').",
+        "removeShardFromZone" => "removes a shard from the zone",
         "replSetGetStatus" => "Not supported through mongos",
         "setClusterParameter" => "Set a cluster wide parameter on every node",
         "setDefaultRWConcern" => "Sets the default read or write concern for a cluster",
@@ -240,6 +249,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "split" => " example: - split the shard that contains give key\n   { split : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n example: - split the shard that contains the key with this as the middle\n   { split : 'alleyinsider.blog.posts' , middle : { ts : 1 } }\n NOTE: this does not move the chunks, it just creates a logical separation.",
         "transitionFromDedicatedConfigServer" => "transition from dedicated config server to config shard",
         "transitionToDedicatedConfigServer" => "transition to dedicated config server",
+        "updateZoneKeyRange" => "assigns/remove a range of a sharded collection to a zone",
         _ => return None,
     })
 }
@@ -268,6 +278,12 @@ pub(crate) fn listing() -> Document {
                 ("mergeAllChunksOnShard", false, true),
                 ("clearJumboFlag", true, true),
                 ("refineCollectionShardKey", false, true),
+                ("addShardToZone", true, true),
+                ("removeShardFromZone", true, true),
+                ("updateZoneKeyRange", true, true),
+                ("balancerCollectionStatus", false, true),
+                ("configureCollectionBalancing", false, true),
+                ("setAllowMigrations", false, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

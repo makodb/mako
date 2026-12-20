@@ -176,6 +176,15 @@ impl Access {
                 |(db, c)| self.requirement(db, c, name),
             ),
             "balancerStatus" => self.ns("config", "settings", "find"),
+            "addShardToZone" | "removeShardFromZone" => self.ns("config", "shards", "update"),
+            "updateZoneKeyRange" => {
+                self.ns("config", "tags", "update") && self.ns("config", "tags", "remove")
+            }
+            "balancerCollectionStatus" => self.ns("config", "collections", "find"),
+            "configureCollectionBalancing" => self.ns("config", "collections", "update"),
+            "setAllowMigrations" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, "moveChunk")),
             "balancerStart" | "balancerStop" => self.ns("config", "settings", "update"),
             "movePrimary" | "moveprimary" | "changePrimary" => self.database(coll, "moveChunk"),
             "transitionFromDedicatedConfigServer"

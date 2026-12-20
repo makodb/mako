@@ -2,9 +2,12 @@
 //! database updates both catalogs in a single storage transaction.
 use super::*;
 use bson::{Timestamp, Uuid};
+mod balancing;
 mod chunks;
 mod refine;
+mod round;
 mod sharded;
+mod zone;
 
 pub(crate) fn invalid() -> Error {
     Error::new(
@@ -12,6 +15,28 @@ pub(crate) fn invalid() -> Error {
         "InvalidReplicaSetConfig",
         "inconsistent config server identity",
     )
+}
+
+fn sorted_ranges(mut rows: Vec<Document>) -> Result<Vec<Document>> {
+    let _binary = crate::collation::Collation::default().enter();
+    for row in &rows {
+        let lo = row.get_document("min").map_err(|_| invalid())?;
+        let hi = row.get_document("max").map_err(|_| invalid())?;
+        if !crate::compare::compare_documents(lo, hi)?.is_lt() {
+            return Err(invalid());
+        }
+    }
+    let mut failure = None;
+    rows.sort_by(|a, b| {
+        crate::compare::compare(&a["min"], &b["min"]).unwrap_or_else(|e| {
+            failure = Some(e);
+            std::cmp::Ordering::Equal
+        })
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(rows)
 }
 
 pub(crate) fn no_shard(db: &str, requested: bool) -> Error {
@@ -210,6 +235,7 @@ impl DocumentTransaction<'_> {
             let coll = &row.get_str("_id").map_err(|_| invalid())?[prefix.len()..];
             self.drop_routing_collection(db, coll)?;
         }
+        self.drop_zones(|ns| ns.starts_with(&prefix))?;
         if self.internal_write(|tx| tx.delete("config", "databases", &Bson::String(db.into())))? {
             self.inner.delete(self.table, &case_key(db))?;
         }

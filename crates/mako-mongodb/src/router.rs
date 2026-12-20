@@ -11,12 +11,14 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::sync::Mutex;
 
+pub(crate) mod balancing;
 pub(crate) mod catalog;
 pub(crate) mod chunk;
 pub(crate) mod collection;
 pub(crate) mod reply;
 #[cfg(test)]
 mod tests;
+pub(crate) mod zone;
 
 thread_local! {
     static ROUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -146,16 +148,7 @@ impl Balancer {
     pub(crate) fn round(&self, store: &Store, worker: &mut Worker, node: &Node) -> Result<()> {
         let (address, _) = node.config_address()?;
         let mut rounds = self.lock()?;
-        let enabled = store.read_transaction(worker, |tx| {
-            if !tx.balancing()? {
-                return Ok(false);
-            }
-            // With a single placement target there can be no inter-shard
-            // transfer. Check that the shard's identity still matches.
-            tx.verify_router(&address)?;
-            Ok(true)
-        })?;
-        if enabled {
+        if store.balance_round(worker, &address, &node.limits)? {
             *rounds = rounds.saturating_add(1);
         }
         Ok(())
@@ -198,18 +191,24 @@ pub(crate) fn execute(
         "enableSharding"
             | "shardCollection"
             | "refineCollectionShardKey"
+            | "setAllowMigrations"
             | "transitionFromDedicatedConfigServer"
             | "transitionToDedicatedConfigServer"
             | "movePrimary"
             | "changePrimary"
     );
+    let mut balance = None;
+    let mut refinement = None;
     match name {
         "shardCollection" | "mergeChunks" | "split" => {
             collection::namespace(target)?;
         }
         "clearJumboFlag" | "mergeAllChunksOnShard" => chunk::validate(name, cmd)?,
+        "balancerCollectionStatus" | "configureCollectionBalancing" | "setAllowMigrations" => {
+            balance = Some(balancing::Change::parse(name, cmd)?);
+        }
         "refineCollectionShardKey" => {
-            collection::Refine::parse(cmd)?;
+            refinement = Some(collection::Refine::parse(cmd)?);
         }
         "transitionFromDedicatedConfigServer" | "transitionToDedicatedConfigServer" => {
             crate::ddl_request::fields(
@@ -246,10 +245,20 @@ pub(crate) fn execute(
         store.transaction(worker, |tx| tx.shard_collection(&request))?;
         return Ok(doc! {"collectionsharded":request.ns,"ok":1.0});
     }
+    if let Some(change) = balance {
+        return if name == "balancerCollectionStatus" {
+            store.read_transaction(worker, |tx| tx.collection_balancing(&change))
+        } else {
+            store.transaction(worker, |tx| tx.collection_balancing(&change))
+        };
+    }
+    if let Some(refinement) = refinement {
+        return store.transaction(worker, |tx| tx.refine(&refinement));
+    }
     match name {
-        "refineCollectionShardKey" => {
-            let refinement = collection::Refine::parse(cmd)?;
-            return store.transaction(worker, |tx| tx.refine(&refinement));
+        "addShardToZone" | "removeShardFromZone" | "updateZoneKeyRange" => {
+            let change = zone::Change::parse(name, cmd)?;
+            store.transaction(worker, |tx| tx.zone(&change))?;
         }
         "split" | "mergeChunks" | "mergeAllChunksOnShard" | "clearJumboFlag" => {
             return chunk::execute(node, store, worker, name, cmd);

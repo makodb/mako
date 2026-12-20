@@ -291,6 +291,11 @@ impl DocumentTransaction<'_> {
                 .expect("paired bucket");
             return Ok(doc! {"nIndexesWas":count as i32, "ns":format!("{db}.{logical}"),"ok":1.0});
         }
+        if crate::router::active() {
+            // A zone can predate both collection and routing table.
+            let ns = format!("{db}.{name}");
+            self.drop_zones(|candidate| candidate == ns)?;
+        }
         if self.drop_view(db, name)? {
             return Ok(doc! {"ok":1.0,"ns":format!("{db}.{name}")});
         }

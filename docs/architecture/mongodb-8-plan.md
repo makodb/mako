@@ -4818,6 +4818,30 @@ checks and 31 TLS comparisons.
 The binary also passed 1,020 single-member, 279 three-member and 588
 config-shard router comparisons.
 
+## Config shard zones and balancing
+
+The router can [assign a zone](https://www.mongodb.com/docs/v8.0/reference/command/addShardToZone/),
+remove it, [change key ranges](https://www.mongodb.com/docs/v8.0/reference/command/updateZoneKeyRange/),
+[set balancing options](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/),
+control migration permissions and report [collection status](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/).
+The config primary reads a consistent snapshot, computes affected
+chunks and rechecks ownership and versions when applying each change.
+The worker respects nested backup locks. Adjacent zones share a split
+point. Each resulting chunk receives its own version. Automatic merging
+observes both history windows. Requested defragmentation combines local
+chunks within one zone, even above the configured size threshold.
+
+The build with digest prefix `95201803` passed 13 focused native tests,
+strict Clippy and 833 comparisons across two driver cycles. The probes
+covered disabled and active balancing, duplicate boundaries, age limits,
+cancellation between rounds and restart. The one-owner model still needs
+cross-shard movement, precise progress reporting, scheduling windows,
+concurrent changes and cancellation within a round.
+
+The durable oplog release with digest prefix `e57e3ca9c4c9f150` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 12:55 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

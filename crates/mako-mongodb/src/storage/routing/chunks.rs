@@ -131,25 +131,45 @@ impl DocumentTransaction<'_> {
         i: usize,
         point: Document,
     ) -> Result<()> {
-        if !compare(map.point(i, "min")?, &point)?.is_lt()
-            || !compare(&point, map.point(i, "max")?)?.is_lt()
-        {
-            return Err(indivisible());
+        self.split_at(map, i, &[point])
+    }
+
+    /// All cuts of one original range form a single split. Allocate a
+    /// version for each resulting chunk and retain the leftmost identity.
+    pub(super) fn split_at(
+        &mut self,
+        map: &mut ChunkMap,
+        i: usize,
+        points: &[Document],
+    ) -> Result<()> {
+        let mut chunk = map.chunks.get(i).ok_or_else(invalid)?.clone();
+        let end = map.point(i, "max")?.clone();
+        let mut lower = map.point(i, "min")?;
+        for upper in points.iter().chain([&end]) {
+            if !compare(lower, upper)?.is_lt() {
+                return Err(indivisible());
+            }
+            lower = upper;
         }
-        let mut left = map.chunks.get(i).ok_or_else(invalid)?.clone();
-        let mut right = left.clone();
-        left.insert("max", &point);
-        left.insert("lastmod", map.bump()?);
-        left.insert("jumbo", false);
-        right.insert("_id", ObjectId::new());
-        right.insert("min", point);
-        right.insert("lastmod", map.bump()?);
-        right.insert("jumbo", false);
-        self.update_routing_row("chunks", &left)?;
-        self.internal_write(|tx| {
-            tx.insert("config", "chunks", &right)?;
-            Ok(())
-        })
+        if points.is_empty() {
+            return Ok(());
+        }
+        chunk.insert("jumbo", false);
+        for (j, upper) in points.iter().chain([&end]).enumerate() {
+            chunk.insert("max", upper);
+            chunk.insert("lastmod", map.bump()?);
+            if j == 0 {
+                self.update_routing_row("chunks", &chunk)?;
+            } else {
+                chunk.insert("_id", ObjectId::new());
+                chunk.insert("min", &points[j - 1]);
+                self.internal_write(|tx| {
+                    tx.insert("config", "chunks", &chunk)?;
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn clear_jumbo(&mut self, map: &mut ChunkMap, i: usize) -> Result<()> {
@@ -206,10 +226,26 @@ impl DocumentTransaction<'_> {
         limit: i32,
         millis: Option<i32>,
     ) -> Result<()> {
+        let zones = self.zones(map.ns()?)?;
+        let edges = ZoneEdges::new(map, &zones)?;
+        for (first, last) in self.auto_merges(map, &edges, limits, limit, millis)? {
+            self.merge_chunks(map, first, last, true)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn auto_merges(
+        &mut self,
+        map: &ChunkMap,
+        edges: &ZoneEdges,
+        limits: &Limits,
+        limit: i32,
+        millis: Option<i32>,
+    ) -> Result<Vec<(usize, usize)>> {
         let start = Instant::now();
         let age = limits.lifetime().max(limits.window()).as_secs();
         let seconds = u64::from(self.clock.timestamp()?.time);
-        let zones = self.routing_rows("tags", |tag| tag.get("ns") == map.row.get("_id"))?;
+        let mut merges = Vec::new();
         let mut remaining = usize::try_from(limit).unwrap_or(0);
         let mut begin = None;
         for i in 0..=map.chunks.len() {
@@ -217,22 +253,11 @@ impl DocumentTransaction<'_> {
             if remaining < 2 {
                 break;
             }
-            let mut barrier = false;
             let eligible = if let Some(chunk) = map.chunks.get(i) {
                 let since = chunk
                     .get_timestamp("onCurrentShardSince")
                     .map_err(|_| invalid())?;
-                let min = map.point(i, "min")?;
-                let max = map.point(i, "max")?;
-                let mut crosses = false;
-                for zone in &zones {
-                    for field in ["min", "max"] {
-                        let edge = zone.get_document(field).map_err(|_| invalid())?;
-                        barrier |= compare(min, edge)?.is_eq();
-                        crosses |= compare(min, edge)?.is_lt() && compare(edge, max)?.is_lt();
-                    }
-                }
-                !crosses
+                !edges.cuts.contains_key(&i)
                     && chunk.get_str("shard") == Ok("config")
                     && chunk.get_bool("jumbo") != Ok(true)
                     && u64::from(since.time).saturating_add(age) < seconds
@@ -240,9 +265,9 @@ impl DocumentTransaction<'_> {
                 false
             };
             if let Some(first) = begin {
-                if !eligible || barrier || i - first == remaining {
+                if !eligible || edges.barriers.contains(&i) || i - first == remaining {
                     if i - first >= 2 {
-                        self.merge_chunks(map, first, i - 1, true)?;
+                        merges.push((first, i - 1));
                         remaining -= i - first;
                     }
                     begin = None;
@@ -256,6 +281,39 @@ impl DocumentTransaction<'_> {
                 begin = Some(i);
             }
         }
-        Ok(())
+        Ok(merges)
+    }
+}
+
+/// A range boundary either already separates two chunks or requires a
+/// split. Adjacent zones can share an endpoint. Count that cut only once.
+#[derive(Default)]
+pub(super) struct ZoneEdges {
+    pub cuts: BTreeMap<usize, Vec<Document>>,
+    pub barriers: BTreeSet<usize>,
+}
+impl ZoneEdges {
+    pub fn new(map: &ChunkMap, zones: &[Document]) -> Result<Self> {
+        let mut result = Self::default();
+        for zone in zones {
+            for field in ["min", "max"] {
+                let edge = zone.get_document(field).map_err(|_| invalid())?;
+                let i = map.locate(edge)?;
+                if compare(map.point(i, "min")?, edge)?.is_eq() {
+                    result.barriers.insert(i);
+                } else if compare(edge, map.point(i, "max")?)?.is_lt() {
+                    let points = result.cuts.entry(i).or_default();
+                    if let Some(last) = points.last() {
+                        match compare(last, edge)? {
+                            std::cmp::Ordering::Equal => continue,
+                            std::cmp::Ordering::Greater => return Err(invalid()),
+                            _ => (),
+                        }
+                    }
+                    points.push(edge.clone());
+                }
+            }
+        }
+        Ok(result)
     }
 }

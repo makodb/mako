@@ -502,3 +502,157 @@ fn rollback_after_chunk_or_refinement_writes_restores_the_entire_catalog() {
         Bson::Document(doc! {"x":Bson::MaxKey,"y":Bson::MaxKey})
     );
 }
+
+fn balance(store: &Arc<Store>) {
+    let store = store.clone();
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        let node = store.replica.get().unwrap();
+        node.balancer.round(&store, &mut worker, node).unwrap()
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn placement_waits_for_balancer_start_and_last_backup_unlock() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    ok(&mut router, doc! {"balancerStop":1});
+    let ns = "shop.stock";
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    ok(&mut router, doc! {"addShardToZone":"config","zone":"west"});
+    for i in [1, 2] {
+        ok(
+            &mut router,
+            doc! {"updateZoneKeyRange":ns,"min":{"x":i},"max":{"x":i+1},"zone":"west"},
+        );
+    }
+    let before = version(&mut router, ns);
+    code(
+        &mut router,
+        doc! {"removeShardFromZone":"config","zone":"west"},
+        163,
+    );
+    code(
+        &mut router,
+        doc! {"updateZoneKeyRange":ns,"min":{"x":1},"max":{"x":3},"zone":"west"},
+        178,
+    );
+    assert_eq!(
+        first_batch(&mut router, "config", "tags", doc! {"ns":ns}).len(),
+        2
+    );
+    assert_eq!(
+        ok(&mut router, doc! {"balancerCollectionStatus":ns}).get_str("firstComplianceViolation"),
+        Ok("zoneViolation")
+    );
+    balance(&store);
+    assert_eq!(version(&mut router, ns), before);
+    ok(&mut router, doc! {"balancerStart":1});
+    router.routed = false;
+    for _ in 0..2 {
+        ok(&mut router, doc! {"fsync":1,"lock":true});
+    }
+    for _ in 0..2 {
+        balance(&store);
+        router.routed = true;
+        assert_eq!(version(&mut router, ns), before);
+        router.routed = false;
+        ok(&mut router, doc! {"fsyncUnlock":1});
+    }
+    router.routed = true;
+    balance(&store);
+    let after = version(&mut router, ns);
+    assert_eq!(after.get_timestamp("version").unwrap().increment, 4);
+    assert_eq!(after.get_array("chunks").unwrap().len(), 4);
+    assert_eq!(
+        ok(&mut router, doc! {"balancerCollectionStatus":ns}).get_bool("balancerCompliant"),
+        Ok(true)
+    );
+    balance(&store);
+    assert_eq!(version(&mut router, ns), after);
+}
+
+#[test]
+fn defragmentation_merges_past_target_size_but_respects_zone_edges_and_cancellation() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    let ns = "shop.readings";
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    ok(&mut router, doc! {"addShardToZone":"config","zone":"west"});
+    ok(
+        &mut router,
+        doc! {"updateZoneKeyRange":ns,"min":{"x":2},"max":{"x":4},"zone":"west"},
+    );
+    let payload = "a".repeat(530_000);
+    ok(
+        &mut router,
+        doc! {"insert":"readings","documents":[{"_id":1,"x":0,"s":&payload},{"_id":2,"x":1,"s":&payload}],"$db":"shop"},
+    );
+    for i in 1..=4 {
+        ok(&mut router, doc! {"split":ns,"middle":{"x":i}});
+    }
+    let configure = doc! {"configureCollectionBalancing":ns,"chunkSize":1,"defragmentCollection":true,"enableAutoMerger":false};
+    ok(&mut router, configure.clone());
+    let before = version(&mut router, ns);
+    ok(
+        &mut router,
+        doc! {"configureCollectionBalancing":ns,"defragmentCollection":false},
+    );
+    balance(&store);
+    assert_eq!(version(&mut router, ns), before);
+    ok(&mut router, configure);
+    balance(&store);
+    let current = version(&mut router, ns);
+    let ranges = current.get_array("chunks").unwrap();
+    assert_eq!(ranges.len(), 3);
+    for (i, bound) in [2, 4].iter().enumerate() {
+        assert_eq!(
+            ranges[i].as_array().unwrap()[1],
+            Bson::Document(doc! {"x":*bound})
+        );
+    }
+    assert_eq!(
+        ok(&mut router, doc! {"balancerCollectionStatus":ns}).get_bool("balancerCompliant"),
+        Ok(true)
+    );
+    assert_eq!(
+        first_batch(&mut router, "shop", "readings", doc! {}).len(),
+        2
+    );
+}
+
+#[test]
+fn failed_zone_presplit_preserves_ranges_and_index_catalog() {
+    let mut router = config_shard();
+    let ns = "shop.buckets";
+    ok(&mut router, doc! {"addShardToZone":"config","zone":"west"});
+    ok(
+        &mut router,
+        doc! {"updateZoneKeyRange":ns,"min":{"x":Bson::MinKey},"max":{"x":5},"zone":"west"},
+    );
+    let tags = first_batch(&mut router, "config", "tags", doc! {"ns":ns});
+    for key in [doc! {"y":1}, doc! {"x":"hashed"}] {
+        code(&mut router, doc! {"shardCollection":ns,"key":key}, 72);
+        assert_eq!(
+            tags,
+            first_batch(&mut router, "config", "tags", doc! {"ns":ns})
+        );
+        assert!(first_batch(&mut router, "config", "collections", doc! {"_id":ns}).is_empty());
+        code(&mut router, doc! {"listIndexes":"buckets","$db":"shop"}, 26);
+    }
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    assert_eq!(
+        version(&mut router, ns).get_array("chunks").unwrap().len(),
+        2
+    );
+    ok(&mut router, doc! {"drop":"buckets","$db":"shop"});
+    assert!(first_batch(&mut router, "config", "tags", doc! {"ns":ns}).is_empty());
+    ok(
+        &mut router,
+        doc! {"removeShardFromZone":"config","zone":"west"},
+    );
+}

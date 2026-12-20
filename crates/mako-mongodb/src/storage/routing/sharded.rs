@@ -1,7 +1,7 @@
 //! Routing catalog entries are tied to the physical collection UUID.
 //! The index, collection row and first chunk commit together.
 use super::*;
-use crate::router::collection::{bound, format_key, hashed, ShardCollection};
+use crate::router::collection::{format_key, hashed, ShardCollection};
 use bson::DateTime;
 
 fn incompatible(message: impl Into<String>) -> Error {
@@ -217,9 +217,6 @@ impl DocumentTransaction<'_> {
             }
             return Ok(());
         }
-        if request.presplit {
-            return Err(Error::new(31387,"Location31387","'presplitHashedZones' is only supported when the collection is empty, zones are set up and shard key pattern has a hashed field"));
-        }
         let meta = self.metadata(db, coll, true)?.ok_or_else(invalid)?;
         if meta.capped() {
             return Err(incompatible("can't shard a capped collection"));
@@ -227,6 +224,7 @@ impl DocumentTransaction<'_> {
         if meta.collation().is_some() && !request.simple {
             return Err(Error::bad_value("If no collation was specified, the collection collation must be {locale: 'simple'}"));
         }
+        let points = self.initial_bounds(&format!("{db}.{coll}"), key, &meta, request.presplit)?;
         self.ensure_shard_index(db, coll, &meta, request, key, series)?;
         let at = self.clock.timestamp()?;
         let mut row = doc! {"_id":format!("{db}.{coll}"),"lastmodEpoch":ObjectId::new(),"lastmod":DateTime::now(),"timestamp":at,
@@ -237,37 +235,29 @@ impl DocumentTransaction<'_> {
         if let Some(collation) = meta.collation() {
             row.insert("defaultCollation", collation);
         }
-        let chunk = doc! {"_id":ObjectId::new(),"uuid":meta.uuid,"min":bound(key,Bson::MinKey),"max":bound(key,Bson::MaxKey),
-        "shard":"config","lastmod":Timestamp{time:1,increment:0},"onCurrentShardSince":at,"history":[{"validAfter":at,"shard":"config"}]};
         self.internal_write(|tx| {
             tx.insert("config", "collections", &row)?;
-            tx.insert("config", "chunks", &chunk)?;
+            for (i,pair) in points.windows(2).enumerate(){
+                let increment=u32::try_from(i).map_err(|_|invalid())?;
+                let chunk = doc! {"_id":ObjectId::new(),"uuid":meta.uuid,"min":&pair[0],"max":&pair[1],
+                    "shard":"config","lastmod":Timestamp{time:1,increment},"onCurrentShardSince":at,
+                    "history":[{"validAfter":at,"shard":"config"}]};
+                tx.insert("config", "chunks", &chunk)?;
+            }
             Ok(())
         })
     }
 
     pub(crate) fn routing_chunks(&mut self, row: &Document) -> Result<Vec<Document>> {
         let id = row.get("uuid").ok_or_else(invalid)?;
-        let mut chunks = self.routing_rows("chunks", |d| d.get("uuid") == Some(id))?;
-        if chunks.iter().any(|chunk| {
-            chunk.get_document("min").is_err()
-                || chunk.get_document("max").is_err()
-                || chunk.get_timestamp("lastmod").is_err()
-        }) {
+        let chunks = self.routing_rows("chunks", |d| d.get("uuid") == Some(id))?;
+        if chunks
+            .iter()
+            .any(|chunk| chunk.get_timestamp("lastmod").is_err())
+        {
             return Err(invalid());
         }
-        let _binary = crate::collation::Collation::default().enter();
-        let mut failure = None;
-        chunks.sort_by(|a, b| {
-            crate::compare::compare(&a["min"], &b["min"]).unwrap_or_else(|e| {
-                failure = Some(e);
-                std::cmp::Ordering::Equal
-            })
-        });
-        if let Some(err) = failure {
-            return Err(err);
-        }
-        Ok(chunks)
+        sorted_ranges(chunks)
     }
 
     pub(crate) fn shard_version(&mut self, db: &str, coll: &str, full: bool) -> Result<Document> {

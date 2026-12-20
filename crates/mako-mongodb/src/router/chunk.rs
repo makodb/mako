@@ -73,7 +73,7 @@ pub(super) fn legacy_error(message: impl Into<String>) -> Document {
     doc! {"ok":0.0,"errmsg":message.into()}
 }
 
-pub(super) fn field_value(name: &str, value: &Bson) -> Result<String> {
+pub(crate) fn field_value(name: &str, value: &Bson) -> Result<String> {
     let mut bytes = Vec::new();
     crate::bson_diagnostic::value(&mut bytes, value)?;
     Ok(format!("{name}: {}", String::from_utf8_lossy(&bytes)))
@@ -203,6 +203,10 @@ impl ChunkMap {
             }
         })?;
         let chunks = tx.routing_chunks(&row)?;
+        Self::from_sorted(row, chunks)
+    }
+
+    pub(crate) fn from_sorted(row: Document, chunks: Vec<Document>) -> Result<Self> {
         let version = chunks
             .iter()
             .filter_map(|c| c.get_timestamp("lastmod").ok())

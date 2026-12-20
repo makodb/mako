@@ -1,0 +1,259 @@
+//! Compute placement work on a committed read snapshot. Recheck the
+//! collection identity, versions and ranges under the catalog gate before
+//! changing any rows. A concurrent split, rename or policy edit wins.
+use super::chunks::ZoneEdges;
+use super::*;
+use crate::{parameters::Limits, router::chunk::ChunkMap};
+
+struct Plan {
+    map: ChunkMap,
+    zones: Vec<Document>,
+    edits: Edits,
+}
+enum Edits {
+    Split(BTreeMap<usize, Vec<Document>>),
+    Defragment(Vec<(usize, usize)>),
+    Automatic(Vec<(usize, usize)>),
+}
+
+impl Store {
+    pub(crate) fn balance_round(
+        &self,
+        worker: &mut Worker,
+        address: &str,
+        limits: &Limits,
+    ) -> Result<bool> {
+        let _binary = crate::collation::Collation::default().enter();
+        let plans = self.read_transaction(worker, |tx| {
+            if !tx.balancing()? {
+                return Ok(None);
+            }
+            tx.verify_router(address)?;
+            tx.round_plans(limits).map(Some)
+        })?;
+        let Some(plans) = plans else { return Ok(false) };
+        for plan in plans {
+            let mut gate = self.lock_catalog()?;
+            // Do not wait for an unlock while holding the balancer mutex.
+            if !self.diagnostic_write_allowed()? {
+                break;
+            }
+            self.transaction_under_gate(worker, &mut gate, |tx| tx.apply_placement(plan))?;
+        }
+        Ok(true)
+    }
+}
+
+fn uuid(row: &Document) -> Result<[u8; 16]> {
+    crate::session::uuid("uuid", row.get("uuid").ok_or_else(invalid)?)
+}
+
+impl DocumentTransaction<'_> {
+    fn automatic_merging(&mut self) -> Result<bool> {
+        Ok(self
+            .get("config", "settings", &Bson::String("automerge".into()))?
+            .is_none_or(|row| row.get_bool("enabled") != Ok(false)))
+    }
+
+    fn round_plans(&mut self, limits: &Limits) -> Result<Vec<Plan>> {
+        let auto = self.automatic_merging()?;
+        let rows = self.routing_rows("collections", |row| row.get_bool("noBalance") != Ok(true))?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Group both catalogs once per round. Idle collections require no
+        // extra scans, write transactions or replicated metadata changes.
+        let mut chunks = BTreeMap::new();
+        for chunk in self.routing_rows("chunks", |_| true)? {
+            chunks
+                .entry(uuid(&chunk)?)
+                .or_insert_with(Vec::new)
+                .push(chunk);
+        }
+        let mut ranges = BTreeMap::new();
+        for zone in self.routing_rows("tags", |_| true)? {
+            let ns = zone.get_str("ns").map_err(|_| invalid())?.to_owned();
+            ranges.entry(ns).or_insert_with(Vec::new).push(zone);
+        }
+        let mut plans = Vec::new();
+        for row in rows {
+            crate::session_cache::check_interrupt()?;
+            let ns = row.get_str("_id").map_err(|_| invalid())?;
+            let parts = chunks.remove(&uuid(&row)?).ok_or_else(invalid)?;
+            let zones = sorted_ranges(ranges.remove(ns).unwrap_or_default())?;
+            let defrag = row.get_bool("defragmentCollection") == Ok(true);
+            let eligible = auto && parts.len() > 1 && row.get_bool("enableAutoMerge") != Ok(false);
+            if !defrag && !eligible && zones.is_empty() {
+                continue;
+            }
+            let map = ChunkMap::from_sorted(row, sorted_ranges(parts)?)?;
+            let edges = ZoneEdges::new(&map, &zones)?;
+            let edits = if defrag {
+                let merges = if map.row.get_str("defragmentationPhase") == Ok("finished")
+                    || map.chunks.len() < 2
+                {
+                    Vec::new()
+                } else {
+                    compact_ranges(&map, &zones)?
+                };
+                Edits::Defragment(merges)
+            } else if !edges.cuts.is_empty() {
+                Edits::Split(edges.cuts)
+            } else if eligible {
+                let merges = self.auto_merges(&map, &edges, limits, 1000, Some(100))?;
+                if merges.is_empty() {
+                    continue;
+                }
+                Edits::Automatic(merges)
+            } else {
+                continue;
+            };
+            plans.push(Plan { map, zones, edits });
+        }
+        Ok(plans)
+    }
+
+    fn apply_placement(&mut self, plan: Plan) -> Result<()> {
+        let Plan {
+            mut map,
+            zones,
+            edits,
+        } = plan;
+        let ns = map.ns()?;
+        let (db, name) = ns.split_once('.').ok_or_else(invalid)?;
+        if !self.balancing()?
+            || self.routing_entry(db, name)?.as_ref() != Some(&map.row)
+            || self.zones(ns)? != zones
+            || self.routing_chunks(&map.row)? != map.chunks
+        {
+            return Ok(());
+        }
+        match edits {
+            Edits::Split(cuts) => {
+                for (i, points) in cuts {
+                    self.split_at(&mut map, i, &points)?;
+                }
+            }
+            Edits::Automatic(merges) => {
+                if self.automatic_merging()? {
+                    for (first, last) in merges {
+                        self.merge_chunks(&mut map, first, last, true)?;
+                    }
+                }
+            }
+            Edits::Defragment(merges) => {
+                for (first, last) in merges {
+                    self.merge_chunks(&mut map, first, last, false)?;
+                }
+                map.row.remove("defragmentCollection");
+                map.row.remove("defragmentationPhase");
+                self.update_routing_row("collections", &map.row)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// The first defragmentation step coalesces neighboring ranges with the
+// same owner and zone. Size drives subsequent movement to other shards,
+// so on a single shard this step needs no scan of the collection. A zone
+// must contain a whole chunk to label it. The next round splits any newly
+// uncovered zone boundaries.
+fn compact_ranges(map: &ChunkMap, zones: &[Document]) -> Result<Vec<(usize, usize)>> {
+    use crate::compare::compare_documents as compare;
+    let mut groups = Vec::new();
+    let mut first = 0;
+    let mut current = None;
+    let mut ranges = zones.iter().peekable();
+    for (i, chunk) in map.chunks.iter().enumerate() {
+        let min = map.point(i, "min")?;
+        let max = map.point(i, "max")?;
+        let mut label = None;
+        while let Some(zone) = ranges.peek() {
+            let lo = zone.get_document("min").map_err(|_| invalid())?;
+            let hi = zone.get_document("max").map_err(|_| invalid())?;
+            if !compare(hi, min)?.is_gt() {
+                ranges.next();
+                continue;
+            }
+            if !compare(lo, min)?.is_gt() && !compare(hi, max)?.is_lt() {
+                label = Some(zone.get_str("tag").map_err(|_| invalid())?);
+            }
+            break;
+        }
+        if chunk.get_bool("jumbo") == Ok(true) || chunk.get_str("shard") != Ok("config") {
+            if i > first + 1 {
+                groups.push((first, i - 1));
+            }
+            first = i + 1;
+        } else if current != label {
+            if i > first + 1 {
+                groups.push((first, i - 1));
+            }
+            first = i;
+        }
+        current = label;
+    }
+    if map.chunks.len() > first + 1 {
+        groups.push((first, map.chunks.len() - 1));
+    }
+    Ok(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::{collection::ShardCollection, zone::Change};
+
+    #[test]
+    fn stale_balance_plans_cannot_overwrite_new_chunks_or_removed_zones() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let ns = "shop.placements";
+        let (min, max) = (doc! {"x":1}, doc! {"x":2});
+        let policy = |add| Change::Range {
+            ns,
+            min: &min,
+            max: &max,
+            zone: if add { Some("west") } else { None },
+        };
+        let limits = Limits::default();
+        store.transaction(&mut worker, |tx| {
+            tx.init_router("cfg/localhost:1")?;
+            tx.activate_shard("cfg/localhost:1")?;
+            tx.shard_collection(&ShardCollection::parse(
+                &doc! {"shardCollection":ns,"key":{"x":1}},
+                "shardCollection",
+            )?)?;
+            tx.zone(&Change::Membership {
+                shard: "config",
+                zone: "west",
+                add: true,
+            })?;
+            tx.zone(&policy(true))
+        })?;
+        for split in [true, false] {
+            let mut plans = store.read_transaction(&mut worker, |tx| tx.round_plans(&limits))?;
+            assert_eq!(plans.len(), 1);
+            let plan = plans.pop().unwrap();
+            store.transaction(&mut worker, |tx| {
+                if split {
+                    let mut map = ChunkMap::load(tx, ns, false)?;
+                    tx.split_chunk(&mut map, 0, doc! {"x":0})?;
+                } else {
+                    tx.zone(&policy(false))?;
+                }
+                Ok(())
+            })?;
+            store.transaction(&mut worker, |tx| tx.apply_placement(plan))?;
+            store.read_transaction(&mut worker, |tx| {
+                let current = ChunkMap::load(tx, ns, false)?;
+                assert_eq!(current.chunks.len(), 2);
+                assert_eq!(current.point(0, "max")?, &doc! {"x":0});
+                assert_eq!(current.version.increment, 2);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}
