@@ -188,6 +188,7 @@ impl Cursor {
         collection: &str,
         hint: &Hint,
         api_strict: bool,
+        range: Option<&crate::hint::FindRange<'_>>,
     ) -> Result<()> {
         let Hint::Index(value) = hint else {
             unreachable!("secondary hint required")
@@ -197,6 +198,18 @@ impl Cursor {
         else {
             return Ok(());
         };
+        if let Some(range) = range {
+            let pattern = index
+                .catalog_spec()
+                .get_document("key")
+                .expect("catalog key");
+            let bounds = range.for_index(pattern)?;
+            self.dedup = index.dedup();
+            self.query.prepare_secondary_expression_constants(&index)?;
+            self.bounds = crate::secondary_bounds::Plan::from_logical(&index, vec![bounds])?;
+            // A predicate-derived alternative could visit keys outside the range.
+            return self.open_scan(index);
+        }
         self.resolve_index(index)
     }
 
@@ -375,6 +388,10 @@ impl Cursor {
                 }
             }
         }
+        self.open_scan(index)
+    }
+
+    fn open_scan(&mut self, index: Index) -> Result<()> {
         if let Some(sort) = &self.sort {
             if let Some(reverse) = index_order(&index, sort, &self.bounds)? {
                 self.reverse = reverse;
@@ -776,6 +793,7 @@ mod tests {
                     "rows",
                     &Hint::Index(Bson::String("elements".into())),
                     false,
+                    None,
                 )?;
                 let (rows, more) =
                     scoped.page(tx, "compound", "rows", 10, true, &mut 0, &mut None)?;
@@ -799,6 +817,7 @@ mod tests {
                     "rows",
                     &Hint::Index(Bson::String("merge".into())),
                     false,
+                    None,
                 )?;
                 assert!(merged.merge.is_some());
                 let (rows, more) =
@@ -876,7 +895,7 @@ mod tests {
             let mut remaining = None;
             store
                 .transaction(&mut worker, |tx| {
-                    cursor.resolve(tx, "ranges", "rows", &hint, false)
+                    cursor.resolve(tx, "ranges", "rows", &hint, false, None)
                 })
                 .unwrap();
             let mut ids = Vec::new();
@@ -932,7 +951,7 @@ mod tests {
         let mut skip = 0;
         store
             .transaction(&mut worker, |tx| {
-                cursor.resolve(tx, "secondary", "rows", &hint, false)?;
+                cursor.resolve(tx, "secondary", "rows", &hint, false, None)?;
                 let (rows, more) =
                     cursor.page(tx, "secondary", "rows", 2, true, &mut skip, &mut remaining)?;
                 assert_eq!(rows, vec![doc! {"_id":1}, doc! {"_id":2}]);
@@ -958,7 +977,7 @@ mod tests {
         );
         store
             .transaction(&mut worker, |tx| {
-                active.resolve(tx, "secondary", "rows", &hint, false)
+                active.resolve(tx, "secondary", "rows", &hint, false, None)
             })
             .unwrap();
         store

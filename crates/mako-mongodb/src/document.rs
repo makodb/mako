@@ -3110,18 +3110,10 @@ impl Context {
             "help",
         ];
         let mut unsupported = None;
-        let mut view_option = None;
         let tailable = command.get_bool("tailable") == Ok(true);
         let return_key = command.get_bool("returnKey") == Ok(true);
         for (key, _) in command {
-            if views::is_find_field(key) {
-                if !tailable
-                    && !matches!(key.as_str(), Some("returnKey" | "showRecordId"))
-                    && !views::handled_find_option(command, key)
-                {
-                    view_option.get_or_insert(key);
-                }
-            } else if key == "writeConcern" && explain.is_some() {
+            if views::is_find_field(key) || (key == "writeConcern" && explain.is_some()) {
                 continue;
             } else if key == "writeConcern" {
                 unsupported.get_or_insert_with(|| {
@@ -3340,20 +3332,16 @@ impl Context {
         {
             return self.find_view(command, explain);
         }
-        // These options are parsed for view conversion. Their ordinary find
-        // execution remains unsupported until its separate implementation.
-        if text {
-            view_option = command.keys().find(|key| {
-                views::is_find_field(key)
-                    && !views::handled_find_option(command, key)
-                    && !matches!(
-                        key.as_str(),
-                        Some("min" | "max" | "returnKey" | "showRecordId")
-                    )
-            });
-        }
-        if let Some(field) = view_option {
-            return Err(crate::ddl_request::unknown("FindCommandRequest", field));
+        // Text queries validate min/max in the text planner.
+        let range = if text {
+            None
+        } else {
+            crate::hint::FindRange::parse(command)?
+        };
+        if range.is_some() && (tailable || proximity) {
+            return Err(Error::unsupported(
+                "find bounds require an ordinary index scan",
+            ));
         }
         let (cursor, explanation, batch, more) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
@@ -3378,6 +3366,11 @@ impl Context {
                 } else {
                     natural_sort.or(hint.natural_direction()?)
                 };
+                if range.is_some() && (!hint.index() || policy.active()) {
+                    return Err(Error::bad_value(
+                        "find min and max require an effective index hint",
+                    ));
+                }
                 let reverse = direction.unwrap_or(false);
                 let disable_point = disable_point || !policy.identifier();
                 // The reference's literal _id fast path does not evaluate a sort.
@@ -3482,13 +3475,14 @@ impl Context {
                 let index_sort = primary
                     && (crate::collation::matches_identifier() || policy.forward_clustered_sort)
                     && sort.as_ref().is_some_and(Sort::sorts_identifier);
-                let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
-                    query.identifier_trials()?
-                } else {
-                    None
-                };
+                let trial =
+                    if primary && range.is_none() && !plan_eof && (sort.is_none() || index_sort) {
+                        query.identifier_trials()?
+                    } else {
+                        None
+                    };
                 let trial_reverse = index_sort.then(|| !sort.as_ref().unwrap().fields[0].1);
-                let branches = if primary {
+                let branches = if primary && range.is_none() {
                     query.identifier_branches()?.map(|branches| {
                         let order = if index_sort {
                             crate::index_branches::Order::Sorted(
@@ -3503,7 +3497,10 @@ impl Context {
                     None
                 };
                 let bounds = if primary {
-                    query.identifier_bounds()?.map(Arc::new)
+                    match &range {
+                        Some(range) => Some(Arc::new(range.for_index(&doc! {"_id": 1})?)),
+                        None => query.identifier_bounds()?.map(Arc::new),
+                    }
                 } else {
                     None
                 };
@@ -3757,6 +3754,7 @@ impl Context {
                                 collection,
                                 hint,
                                 command.get_bool("apiStrict").unwrap_or(false),
+                                range.as_ref(),
                             )?;
                         }
                     } else {

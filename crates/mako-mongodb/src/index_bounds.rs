@@ -43,6 +43,14 @@ pub(crate) struct Interval {
 }
 
 impl Interval {
+    pub fn all() -> Self {
+        // The ordered-key type tags for MinKey and MaxKey delimit every value.
+        Self {
+            lower: Endpoint::new(vec![1], true),
+            upper: Endpoint::new(vec![129], true),
+        }
+    }
+
     fn valid(&self) -> bool {
         self.lower.key < self.upper.key
             || (self.lower.key == self.upper.key && self.lower.inclusive && self.upper.inclusive)
@@ -68,8 +76,9 @@ impl Bounds {
     }
 
     pub fn all() -> Self {
-        // The ordered-key type tags for MinKey and MaxKey delimit every value.
-        Self::range(Endpoint::new(vec![1], true), Endpoint::new(vec![129], true))
+        Self {
+            intervals: vec![Interval::all()],
+        }
     }
 
     pub fn point(key: Vec<u8>) -> Self {
