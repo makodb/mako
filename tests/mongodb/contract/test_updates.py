@@ -6,6 +6,25 @@ from mongo80.terms import Unsupported, Violation, check
 
 
 class UpdateTests(unittest.TestCase):
+    def test_positional_selection_and_count(self):
+        m = Model("positional", "c")
+        m.issue({"insert": "c", "documents": [{"_id": 1, "x": [2, 3, 2, 3]}]})
+        m.issue({"update": "c", "updates": [{"q": {"x": 2}, "u": {"$set": {"x.$": 8}}}]})
+        self.assertEqual(m.state.data[1]["x"], [8, 3, 2, 3])
+        m.issue({"update": "c", "updates": [
+            {"q": {}, "u": {"$inc": {"x.$[n]": 1}}, "arrayFilters": [{"n": {"$gte": 3}}]}]})
+        self.assertEqual(m.state.data[1]["x"], [9, 4, 2, 4])
+        check(m.steps[-1].expect, {"ok": 1, "n": 1, "nModified": 1}, {})
+        with self.assertRaises(Violation):
+            check(m.steps[-1].expect, {"ok": 1, "n": 1, "nModified": 3}, {})
+
+    def test_push_order(self):
+        m = Model("ordering", "c")
+        m.issue({"insert": "c", "documents": [{"_id": 1, "v": [5, 3, 2]}]})
+        push = {"$slice": 3, "$sort": 1, "$position": 1, "$each": [6, 1]}
+        m.issue({"update": "c", "updates": [{"q": {}, "u": {"$push": {"v": push}}}]})
+        self.assertEqual(m.state.data[1]["v"], [1, 2, 3])
+
     def test_sorted_single_and_images(self):
         m = Model("image", "c")
         m.issue({"insert": "c", "documents": [{"_id": 1, "v": 7}, {"_id": 2, "v": 7}]})

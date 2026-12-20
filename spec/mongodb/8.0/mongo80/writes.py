@@ -3,6 +3,7 @@
 from copy import deepcopy
 from math import isfinite
 
+from .array_updates import ARRAY, compile_change
 from .query import fields, literal, order, predicate, project, simple
 from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, ok, require
 
@@ -63,8 +64,11 @@ MODIFIERS = {
 }
 
 
-def modifications(update, rules):
+def modifications(update, rules, selector, filters):
     require(type(update) is dict and update, "expected modifiers")
+    if filters is not None or any(k in ARRAY or (type(v) is dict and any("." in p for p in v))
+                                  for k, v in update.items()):
+        return compile_change(update, selector, filters, rules)
     changed = set()
     for name, args in update.items():
         require(name in MODIFIERS, f"unsupported modifier {name}")
@@ -151,7 +155,7 @@ def update(data, request, rules):
     n = modified = 0
     inserted = []
     for index, op in enumerate(operations):
-        fields(op, ["q", "u"], ["upsert", "multi", "sort"])
+        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters"])
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
         selected = choose(data, op["q"], op.get("sort"), multi, rules)
@@ -159,10 +163,10 @@ def update(data, request, rules):
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
         if type(op["u"]) is dict and "_id" in op["u"]:
-            require(not upsert and not multi, "only single replacements")
+            require(not upsert and not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:
-            apply = modifications(op["u"], rules)
+            apply = modifications(op["u"], rules, op["q"], op.get("arrayFilters"))
         if multi:
             rules.add("update.multi")
         if upsert:
@@ -207,7 +211,7 @@ def delete(data, request, rules):
 
 def find_and_modify(data, request, rules):
     fields(request, ["findAndModify"],
-           ["query", "sort", "update", "remove", "new", "upsert", "fields"])
+           ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters"])
     remove = request.get("remove", False)
     upsert = request.get("upsert", False)
     after = request.get("new", False)
@@ -225,7 +229,7 @@ def find_and_modify(data, request, rules):
             del data[before["_id"]]
     else:
         rules.update(("atomic.change", "atomic.value"))
-        apply = modifications(request["update"], rules)
+        apply = modifications(request["update"], rules, selector, request.get("arrayFilters"))
         status["updatedExisting"] = before is not None
         if upsert:
             fields(selector, ["_id"])

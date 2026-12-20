@@ -14,7 +14,7 @@ class LedgerTests(unittest.TestCase):
         self.assertNotIn("sort", paths)
         self.assertEqual(paths["updates[].q"]["typeLabel"], "document")
         self.assertGreater(paths["updates[].q"]["occurrences"], 0)
-        self.assertEqual(paths["updates[].arrayFilters"]["status"], "open")
+        self.assertEqual(paths["updates[].arrayFilters"]["status"], "witnessed")
         query = {"updates": [{"multi": False}, {"multi": True}, {"q": {}}]}
         self.assertEqual(values(query, "updates[].multi"), [False, True])
 

@@ -199,8 +199,46 @@ def mutations():
     yield m.finish()
 
 
+def array_writes():
+    m = Model("array-modifiers", "edits")
+    c = m.collection
+    m.issue({"insert": c, "documents": [{"_id": 1, "a": [4, 1, 3, 1], "other": "keep"}]})
+    for change in [
+        {"$set": {"info.city.code": 3}},
+        {"$push": {"a": {"$slice": -4, "$sort": 1, "$position": 1, "$each": [6, 2, 5]}}},
+        {"$push": {"a": {"$position": 1, "$each": [2, 1]}}},
+        {"$pop": {"a": -1}}, {"$pop": {"a": 1}},
+        {"$push": {"a": 5}}, {"$pull": {"a": {"$gt": 4}}},
+        {"$pullAll": {"a": [1, 4]}}, {"$addToSet": {"tags": "v"}},
+        {"$addToSet": {"tags": {"$each": ["v", "v"]}}},
+    ]:
+        m.issue({"update": c, "updates": [{"q": {"_id": 1}, "u": change}]})
+        read_all(m)
+    yield m.finish()
+
+    m = Model("position-selection", "positions")
+    c = m.collection
+    m.issue({"insert": c, "documents": [
+        {"_id": 1, "v": [1, 3, 3], "a": [{"p": 2}, {"p": 7}, {"p": 9}]},
+        {"_id": 2, "v": [4], "a": [{"p": 4}]},
+    ]}, sequence="documents")
+    for op in [
+        {"q": {"v": 3}, "u": {"$set": {"v.$": 8}}},
+        {"q": {}, "u": {"$inc": {"v.$[]": 1}}, "multi": True},
+        {"q": {}, "u": {"$inc": {"a.$[item].p": -1}}, "multi": True,
+         "arrayFilters": [{"item.p": {"$gte": 7}}]},
+        {"q": {"_id": 1}, "u": {"$pull": {"a": {"p": {"$gt": 5}}}}},
+    ]:
+        m.issue({"update": c, "updates": [op]})
+        read_all(m)
+    m.issue({"findAndModify": c, "query": {"_id": 1}, "new": True,
+             "update": {"$set": {"v.$[n]": 0}}, "arrayFilters": [{"n": {"$gt": 3}}]})
+    read_all(m)
+    yield m.finish()
+
+
 def histories():
-    return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *bounded()]
+    return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *array_writes(), *bounded()]
 
 
 def storage_histories():

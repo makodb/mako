@@ -85,14 +85,20 @@ unordered set and count uses cardinality after the requested window.
   that item. Report its zero-based position and error code 11000. Stop for
   ordered writes. Continue for independent unordered items. Exclude
   unordered conflicts between new items with the same key.
-- For update, select rows in D. A single update requires at most one match
-  in this deterministic subset. Apply disjoint top-level modifiers. The
+- For update, select rows in D. A single update requires a unique match
+  or a deterministic sort when more than one row qualifies. Apply
+  disjoint modifiers, a replacement or a single [array or dotted change](mongo80/array_updates.py).
+  A filtered positional update counts each changed document once. The
   successful count is matches plus inserted upserts. The modified count
   excludes no-ops and upserts. With an explicit equality on `_id` and
   upsert enabled, an empty selection creates the modified base document.
 - Delete removes all matches at limit zero. At limit one, the history must
   pin a unique match or no match. Read back the resulting state. Write
   counts alone cannot prove the intended effect.
+- A single `findAndModify` transition selects a unique row, updates or
+  removes it, and returns the projected original or requested new image.
+  A miss can insert an upsert with an explicit integer key. No concurrency
+  or scheduling property is inferred from these sequential witnesses.
 
 Given a stable small result sequence `V` and batch bound `b`, take the
 prefix of size `min(b, |V|)`. If rows remain and the command did not
