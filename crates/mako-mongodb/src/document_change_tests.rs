@@ -1,0 +1,115 @@
+//! Exercise cursor pinning and notifications without the network layer.
+use super::super::*;
+
+fn primary(store: Arc<Store>) -> Arc<Engine> {
+    let options = crate::startup::Startup::parse(
+        ["mako-mongodb", "--dbpath", "unused", "--replSet", "rs"]
+            .map(String::from)
+            .to_vec(),
+    )
+    .unwrap()
+    .unwrap();
+    let engine = Engine::for_listener(store, options, "127.0.0.1:27018".parse().unwrap()).unwrap();
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    let r = ctx.execute(&doc! {"replSetInitiate":1,"$db":"admin"}, 1);
+    assert_eq!(r.get_f64("ok"), Ok(1.0), "{r:?}");
+    engine
+}
+
+fn open(ctx: &mut Context) -> i64 {
+    let r=ctx.execute(&doc!{"aggregate":"c","pipeline":[{"$changeStream":{}}],"cursor":{"batchSize":0},"$db":"db"},1);
+    let cursor = r.get_document("cursor").unwrap_or_else(|_| panic!("{r:?}"));
+    assert!(cursor.contains_key("postBatchResumeToken"));
+    cursor.get_i64("id").unwrap()
+}
+
+fn get(ctx: &mut Context, id: i64) -> Document {
+    ctx.execute(
+        &doc! {"getMore":id,"collection":"c","maxTimeMS":5000,"$db":"db"},
+        2,
+    )
+}
+
+fn pinned(engine: &Engine, id: i64) {
+    let until = Instant::now() + Duration::from_secs(4);
+    loop {
+        if engine.cursors.lock().unwrap().pinned.contains_key(&id) {
+            return;
+        }
+        assert!(Instant::now() < until, "getMore did not acquire a pin");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn waiting_stream_sees_committed_writes_and_releases_cancelled_pins() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store);
+        let mut ctx = Context::new(engine.clone()).unwrap();
+        let id = open(&mut ctx);
+        let wait = std::thread::spawn({
+            let engine = engine.clone();
+            move || get(&mut Context::new(engine).unwrap(), id)
+        });
+        pinned(&engine, id);
+        let written = ctx.execute(&doc! {"insert":"c","documents":[{"_id":3}],"$db":"db"}, 1);
+        let r = wait.join().unwrap();
+        let cursor = r.get_document("cursor").unwrap_or_else(|_| panic!("{r:?}"));
+        let batch = cursor.get_array("nextBatch").unwrap();
+        assert_eq!(batch.len(), 1);
+        let event = batch[0].as_document().unwrap();
+        assert_eq!(event.get_document("fullDocument"), Ok(&doc! {"_id":3}));
+        assert_eq!(event.get("clusterTime"), written.get("operationTime"));
+        assert_eq!(event.get("_id"), cursor.get("postBatchResumeToken"));
+        let wait = std::thread::spawn({
+            let engine = engine.clone();
+            move || get(&mut Context::new(engine).unwrap(), id)
+        });
+        pinned(&engine, id);
+        let r = ctx.execute(&doc! {"killCursors":"c","cursors":[id],"$db":"db"}, 1);
+        assert_eq!(
+            r.get_array("cursorsKilled").unwrap(),
+            &vec![Bson::Int64(id)]
+        );
+        let interrupted = wait.join().unwrap();
+        assert_eq!(interrupted.get_i32("code"), Ok(237), "{interrupted:?}");
+        assert_eq!(get(&mut ctx, id).get_i32("code"), Ok(43));
+        assert!(engine.cursors.lock().unwrap().pinned.is_empty());
+    }
+}
+
+#[test]
+fn filtered_stream_survives_many_log_pages_and_preserves_resume_position() {
+    let engine = primary(Store::in_memory().unwrap());
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    let id = open(&mut ctx);
+    let docs = (0..280)
+        .map(|i| Bson::Document(doc! {"_id":i}))
+        .collect::<Vec<_>>();
+    let written = ctx.execute(&doc! {"insert":"other","documents":docs,"$db":"db"}, 1);
+    assert_eq!(written.get_i32("n"), Ok(280), "{written:?}");
+    let written = ctx.execute(
+        &doc! {"insert":"c","documents":[{"_id":1},{"_id":2}],"$db":"db"},
+        1,
+    );
+    assert_eq!(written.get_i32("n"), Ok(2));
+    let r = get(&mut ctx, id);
+    let batch = r
+        .get_document("cursor")
+        .unwrap()
+        .get_array("nextBatch")
+        .unwrap();
+    assert_eq!(batch.len(), 2);
+    let token = batch[0].as_document().unwrap().get_document("_id").unwrap();
+    let r=ctx.execute(&doc!{"aggregate":"c","pipeline":[{"$changeStream":{"resumeAfter":token}}],"cursor":{},"$db":"db"},1);
+    let resumed = r
+        .get_document("cursor")
+        .unwrap()
+        .get_array("firstBatch")
+        .unwrap();
+    assert_eq!(resumed, &batch[1..]);
+}

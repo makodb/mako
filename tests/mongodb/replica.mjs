@@ -75,7 +75,51 @@ try {
     }
     const after = await changes.find().sort({_id: 1}).toArray();
     assert.deepEqual(after.map(r => r.n), [10, 10, 10]);
-    console.log(JSON.stringify({values, after}));
+    const watched = db.collection('events_' + cycle);
+    const options = {maxAwaitTimeMS: 75, batchSize: 1, fullDocument: 'updateLookup'};
+    const live = watched.watch([], options);
+    const seen = [];
+    try {
+        // The driver sends aggregate lazily when the first result is requested.
+        assert.equal(await live.tryNext(), null);
+        const initial = live.resumeToken;
+        assert.equal(typeof initial._data, 'string');
+        await watched.insertOne({_id: 1, n: 2});
+        const inserted = await live.next();
+        assert.equal(inserted.operationType, 'insert');
+        assert.deepEqual(inserted.documentKey, {_id: 1});
+        assert.deepEqual(inserted._id, live.resumeToken);
+        seen.push(inserted.operationType);
+        await watched.updateOne({_id: 1}, {$inc: {n: 1}});
+        const update = await live.next();
+        assert.equal(update.operationType, 'update');
+        assert.equal(update.fullDocument.n, 3);
+        assert.deepEqual(update.updateDescription.updatedFields, {n: 3});
+        const resumed = watched.watch([], {...options, resumeAfter: inserted._id});
+        try {
+            assert.deepEqual(await resumed.next(), update);
+            seen.push(update.operationType);
+            await watched.drop();
+            const dropped = await resumed.next();
+            const terminal = await resumed.next();
+            assert.equal(dropped.operationType, 'drop');
+            assert.equal(terminal.operationType, 'invalidate');
+            seen.push(dropped.operationType, terminal.operationType);
+            const following = watched.watch([{$match: {operationType: 'insert'}}],
+                {...options, startAfter: terminal._id});
+            try {
+                await watched.insertOne({_id: 9});
+                assert.equal((await following.next()).fullDocument._id, 9);
+            } finally {
+                await following.close();
+            }
+        } finally {
+            await resumed.close();
+        }
+    } finally {
+        await live.close();
+    }
+    console.log(JSON.stringify({values, after, seen}));
 } finally {
     await client.close();
 }

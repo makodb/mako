@@ -58,7 +58,7 @@ fn object(
     let mut removed = Document::new();
     let mut updated = Document::new();
     let mut inserted = Document::new();
-    let mut children = Document::new();
+    let mut children = Vec::new();
     for key in before.keys() {
         if !after.contains_key(key) {
             removed.insert(key, false);
@@ -77,10 +77,25 @@ fn object(
             continue;
         }
         if let Some(sub) = child(context.at(key), old, value, depth + 1) {
-            children.insert(format!("s{}", key.as_str()?), sub);
+            children.push((key, sub));
         } else {
             updated.insert(key, value.clone());
         }
+    }
+    // Modifier paths are visited in update order. Preserve post-image
+    // order for insertions because the replay appends those fields.
+    let order = |a: &bson::FieldName, b: &bson::FieldName| {
+        crate::update::path_order(std::slice::from_ref(a), std::slice::from_ref(b))
+    };
+    if !context.pipeline {
+        for section in [&mut removed, &mut updated] {
+            if section.len() > 1 {
+                let mut fields = std::mem::take(section).into_iter().collect::<Vec<_>>();
+                fields.sort_by(|a, b| order(&a.0, &b.0));
+                section.extend(fields);
+            }
+        }
+        children.sort_by(|a, b| order(a.0, b.0));
     }
     let mut out = Document::new();
     for (key, section) in [("d", removed), ("u", updated), ("i", inserted)] {
@@ -88,7 +103,9 @@ fn object(
             out.insert(key, section);
         }
     }
-    out.extend(children);
+    for (key, sub) in children {
+        out.insert(format!("s{}", key.as_str()?), sub);
+    }
     Some(out)
 }
 

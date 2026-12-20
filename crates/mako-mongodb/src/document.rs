@@ -162,6 +162,7 @@ enum DocumentInput {
 }
 
 enum CursorSource {
+    Changes(Box<crate::change_stream::Stream>),
     Aggregate {
         pipeline: Box<crate::aggregate::Pipeline>,
         collection: String,
@@ -534,6 +535,7 @@ impl Engine {
                         "MAKO AGGREGATE"
                     }
                     CursorSource::Operations { .. } => "MAKO CURRENT_OP",
+                    CursorSource::Changes(_) => "MAKO CHANGE STREAM",
                     CursorSource::Secondary(_) => "MAKO SECONDARY_SCAN",
                     CursorSource::Trial(_) => "MAKO MULTI_PLAN",
                     CursorSource::Data { .. } => "MAKO DOCUMENT_SCAN",
@@ -2466,6 +2468,49 @@ impl Context {
                 .store
                 .read_transaction(&mut self.worker, |tx| tx.reject_view(database, name))?;
         }
+        if crate::replica::active() {
+            if let Some(position) = values.iter().position(|v| {
+                v.as_document()
+                    .is_some_and(|s| s.contains_key("$changeStream"))
+            }) {
+                if position != 0 {
+                    return Err(crate::change_stream::misplaced());
+                }
+                let options = values[0]
+                    .as_document()
+                    .expect("validated stage")
+                    .get_document("$changeStream")
+                    .map_err(|_| Error::bad_value("Invalid $changeStream options"))?;
+                crate::deployment_stage::change_stream_options(options, context.api_strict())?;
+                let stages = crate::change_stream::stages(&values[1..])?;
+                let pipeline = crate::aggregate::Pipeline::parse_external(stages, &context, false)?;
+                if explain.is_some() {
+                    return Err(Error::unsupported(
+                        "Explaining a change stream is not implemented",
+                    ));
+                }
+                let stream = self.engine.store.read_transaction(&mut self.worker, |tx| {
+                    crate::change_stream::Stream::open(tx, database, collection, options, pipeline)
+                })?;
+                let mut cursor = Cursor {
+                    diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+                    database: database.into(),
+                    collection: collection.unwrap_or("$cmd.aggregate").into(),
+                    api: command::ApiParameters::from_validated(command),
+                    collation: crate::collation::current(),
+                    session: crate::session::Metadata::parse(command)?.id,
+                    generation: None,
+                    identifier: None,
+                    source: CursorSource::Changes(Box::new(stream)),
+                    remaining: None,
+                    skip: 0,
+                    remaining_time: None,
+                    touched: Instant::now(),
+                };
+                let (batch, more) = self.page(&mut cursor, batch_size)?;
+                return self.first_batch(cursor, batch, more);
+            }
+        }
         let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
         if let Some(target) = &output {
             target.validate(&self.engine.store, &mut self.worker)?;
@@ -3583,6 +3628,7 @@ impl Context {
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
         let catalog = matches!(cursor.source, CursorSource::Catalog { .. });
+        let token = cursor.resume_token();
         let id = self.register_cursor(cursor, batch.len(), more)?;
         if catalog {
             return Ok(
@@ -3595,6 +3641,7 @@ impl Context {
             id,
             "firstBatch",
             batch,
+            token,
         ))
     }
 
@@ -3624,7 +3671,7 @@ impl Context {
                 }
             };
             crate::session_cache::check_interrupt()?;
-            if cursor.tail().is_none() {
+            if cursor.tail().is_none() && !cursor.awaits_data() {
                 cursor.remaining_time = crate::operation::remaining_time();
             }
             cursors.opened += 1;
@@ -3671,6 +3718,20 @@ impl Context {
                         })
                     })?;
             }
+        }
+        if let CursorSource::Changes(stream) = &mut cursor.source {
+            let first = cursor.diagnostic.is_new();
+            return self
+                .engine
+                .store
+                .read_transaction(&mut self.worker, |tx| stream.page(tx, batch_size, first))
+                .map_err(|error| {
+                    error.with_executor_context(if first {
+                        "PlanExecutor error during aggregation"
+                    } else {
+                        "Executor error during getMore"
+                    })
+                });
         }
         if let CursorSource::Operations { pipeline, source } = &mut cursor.source {
             return pipeline
@@ -3852,6 +3913,7 @@ impl Context {
             .returned(batch.len());
         pin.cursor.as_mut().expect("pinned cursor").remaining_time =
             crate::operation::remaining_time();
+        let token = pin.cursor.as_ref().expect("pinned cursor").resume_token();
         pin.finish(more)?;
         Ok(cursor_response(
             database,
@@ -3859,6 +3921,7 @@ impl Context {
             if more { id } else { 0 },
             "nextBatch",
             batch,
+            token,
         ))
     }
 
@@ -4079,9 +4142,13 @@ fn cursor_response(
     id: i64,
     batch_field: &str,
     batch: Vec<Document>,
+    token: Option<Document>,
 ) -> Document {
     let mut cursor = Document::new();
     cursor.insert(batch_field, batch);
+    if let Some(token) = token {
+        cursor.insert("postBatchResumeToken", token);
+    }
     cursor.insert("id", id);
     cursor.insert("ns", format!("{database}.{collection}"));
     doc! { "cursor": cursor,"ok": 1.0 }

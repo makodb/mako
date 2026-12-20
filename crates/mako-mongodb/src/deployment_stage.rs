@@ -93,7 +93,7 @@ pub(crate) fn change_stream_api(options: &Document, strict: bool) -> Result<()> 
     Ok(())
 }
 
-fn change_stream(options: &Document, strict: bool) -> Result<bool> {
+pub(crate) fn change_stream_options(options: &Document, strict: bool) -> Result<()> {
     change_stream_api(options, strict)?;
     for (field, value) in options {
         let path = format!("{CHANGE}.{field}");
@@ -145,6 +145,11 @@ fn change_stream(options: &Document, strict: bool) -> Result<bool> {
             _ => return Err(unknown(CHANGE, field)),
         }
     }
+    Ok(())
+}
+
+fn change_stream(options: &Document, strict: bool) -> Result<bool> {
+    change_stream_options(options, strict)?;
     Err(Error::new(
         40573,
         "Location40573",

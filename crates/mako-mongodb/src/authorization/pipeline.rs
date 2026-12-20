@@ -65,6 +65,20 @@ impl Access {
             .and_then(|s| s.keys().next())
             .and_then(bson::FieldName::as_str);
         let action = match first {
+            Some("$changeStream") => {
+                let scope = if db == "admin" && collection.is_none() {
+                    ""
+                } else {
+                    db
+                };
+                if !["find", "changeStream"]
+                    .into_iter()
+                    .all(|action| self.ns(scope, collection.unwrap_or_default(), action))
+                {
+                    return false;
+                }
+                ""
+            }
             Some("$listCatalog") => {
                 if !self.list_catalog(db, collection) {
                     return false;

@@ -684,12 +684,14 @@ fn rename_target(mut value: &Bson, path: &[bson::FieldName]) -> Result<()> {
     Ok(())
 }
 
-fn path_order(left: &[bson::FieldName], right: &[bson::FieldName]) -> Ordering {
+pub(crate) fn path_order(left: &[bson::FieldName], right: &[bson::FieldName]) -> Ordering {
     for (left, right) in left.iter().zip(right) {
         // MongoDB orders unpadded digit-prefixed components by length, then
         // bytes. Other components, including zero-padded names, use byte order.
         let numeric = |part: &bson::FieldName| {
-            part.as_bytes()[0].is_ascii_digit() && (part.len() == 1 || !part.starts_with('0'))
+            !part.is_empty()
+                && part.as_bytes()[0].is_ascii_digit()
+                && (part.len() == 1 || !part.starts_with('0'))
         };
         let order = if numeric(left) && numeric(right) {
             left.len().cmp(&right.len()).then_with(|| left.cmp(right))

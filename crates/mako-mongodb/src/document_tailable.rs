@@ -122,7 +122,23 @@ impl Cursor {
     }
 
     pub(super) fn awaits_data(&self) -> bool {
-        self.tail().is_some_and(|state| state.await_data)
+        self.wait_target().is_some()
+    }
+
+    fn wait_target(&self) -> Option<[u8; 12]> {
+        if let CursorSource::Changes(stream) = &self.source {
+            return Some(stream.id);
+        }
+        self.tail()
+            .filter(|state| state.await_data)
+            .map(|state| state.id)
+    }
+
+    pub(super) fn resume_token(&self) -> Option<Document> {
+        match &self.source {
+            CursorSource::Changes(stream) => Some(stream.token.clone()),
+            _ => None,
+        }
     }
 
     pub(super) fn tail_page(
@@ -271,12 +287,12 @@ impl Context {
         batch_size: usize,
         wait_until: Option<Instant>,
     ) -> Result<(Vec<Document>, bool)> {
-        let Some(state) = cursor.tail().filter(|state| state.await_data) else {
+        let Some(target) = cursor.wait_target() else {
             return self.page(cursor, batch_size);
         };
         let until = wait_until.unwrap_or_else(|| Instant::now() + Duration::from_secs(1));
         let store = self.engine.store.clone();
-        let mut subscription = store.subscribe_capped(state.id);
+        let mut subscription = store.subscribe_capped(target);
         let mut resumed = false;
         loop {
             let (rows, more) = self.page(cursor, batch_size).map_err(|e| {

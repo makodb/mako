@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retries, multi-command transactions, snapshot reads, concern defaults and local commit quorums. Distributed and prepared transactions, more conflict and timeout cases, secondary reads and multi-node acknowledgments remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voter records a durable capped log alongside committed changes. Resumable events, peer replication, elections, failover, rollback and distributed semantics remain open. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | One voter supports durable resumable streams for collections, databases and the deployment. More event and recovery cases, operational commands, peer replication, elections, rollback, failover and distributed semantics remain open. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -4231,6 +4231,38 @@ replica tests and strict Clippy passed. Four in-process workers replayed
 Release tree `e8050469` finished on 2026-12-20 at 08:25 UTC with
 2,295,648 Python checks and 110 Node scenarios across 107 scripts. The
 saved binary digest starts with `1a7487173a4de98e`.
+
+## Single-member change streams and driver recovery
+
+A `$changeStream` cursor seeks the local log by timestamp. The cursor
+preserves the operation index within a transaction, including filtered
+operations. Typed tokens identify the collection and operation. High-water
+marks advance on empty batches. A new committed snapshot is obtained for
+each page and released before an idle wait. A pinned cursor observes
+kill requests and wakes on writes. Collection, database and cluster
+scopes require both find and changeStream privileges.
+
+Ordinary events include document keys, timestamps, wall times and
+version 2 update descriptions. The cursor can look up the latest row
+by collection UUID. Expanded DDL covers creation, index builds and drops,
+collMod, rename and drop. The stream invalidates on the relevant rename
+or drop. The driver can start after that notification. Transforms must
+preserve the resume token. Unsupported blocking stages fail during
+construction.
+
+The PyMongo 4.18.0 and Node 7.7.0 replica suite passed 782 comparisons
+against MongoDB 8.0.38. The checks include token bytes for numeric,
+object, string, date and binary identifiers, repeated transaction
+resumption, nested array paths, projected streams, invalidated names
+and reconnecting after durable reopen. Both native backends passed
+cursor cancellation during a wait and committed write notification.
+Fourteen native replica tests and strict Clippy passed.
+
+Additional KeyString types, pre-images, splitting large events, more
+catalog and system events, retention, explain, secondary reads and
+failover still need coverage. See the [change stream stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/),
+[event formats](https://www.mongodb.com/docs/v8.0/reference/change-events/) and
+[driver specification](https://specifications.readthedocs.io/en/latest/change-streams/change-streams/).
 
 ## References
 

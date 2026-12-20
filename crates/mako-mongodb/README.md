@@ -96,6 +96,27 @@ configuration, concurrent retries, lost replies, snapshot cursors,
 transaction callback retries, expiration, log records and restart checks
 against MongoDB 8.0.38.
 
+PyMongo and the Node driver can watch one collection, a database or the
+single member. Save the resume token after processing the corresponding
+event. A stream can restart from a saved token while the local oplog still
+holds the event. Use `start_after` to restart after invalidation.
+
+```python
+with client.shop.orders.watch(full_document="updateLookup",
+                              max_await_time_ms=500) as stream:
+    client.shop.orders.insert_one({"sku": "book"})
+    event = next(stream)
+    saved = event["_id"]
+
+with client.shop.orders.watch(resume_after=saved, max_await_time_ms=500) as stream:
+    print(stream.try_next())
+```
+
+Use `show_expanded_events=True` for index and DDL events. The stream
+accepts filters and per-document transformations that preserve the token.
+Large event splitting, historical images, some BSON token encodings,
+internal sources and failover still need work.
+
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
 lists 162 command reference entries, 32 query operators/modifiers and 22 update
@@ -1562,8 +1583,8 @@ and exact syntax and stack diagnostics remain open.
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
-complete session lifecycle/expiration coverage, transactions spanning requests,
-full authorization and TLS coverage, change streams and distributed execution remain
+complete session lifecycle/expiration coverage, distributed transactions,
+full authorization and TLS coverage, remaining change stream options and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
 intermediate computed-array sizes also need a wider audit. Read preferences

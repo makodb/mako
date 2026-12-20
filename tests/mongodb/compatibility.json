@@ -152,7 +152,8 @@
         "Time-series expansion tracks extended bucket starts and uses clustered time bounds where safe. Additional sort, group, projection, subpipeline and alternate index combinations are open.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
-        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open."
+        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open.",
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Large-event framing, retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -1000,7 +1001,14 @@
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/replica/config.rs",
         "crates/mako-mongodb/src/write_concern.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/change_stream.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/change_stream/token.rs",
+        "crates/mako-mongodb/src/change_stream/description.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ]
     },
     "analyzeShardKey": {
@@ -5881,7 +5889,8 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killcursors/",
       "gaps": [
         "authorization and session ownership",
-        "full error semantics"
+        "full error semantics",
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Large-event framing, retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5907,7 +5916,15 @@
         "crates/mako-mongodb/tests/fixtures/tailable.hex",
         "tests/mongodb/tailable_cases.py",
         "tests/mongodb/tailable_runtime_cases.py",
-        "tests/mongodb/tailable_driver.mjs"
+        "tests/mongodb/tailable_driver.mjs",
+        "crates/mako-mongodb/src/change_stream.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/change_stream/token.rs",
+        "crates/mako-mongodb/src/change_stream/description.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py",
+        "tests/mongodb/replica.mjs"
       ]
     },
     "killOp": {
@@ -8345,7 +8362,8 @@
         "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
-        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work."
+        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
+        "Single-member change streams support post-batch resume tokens and cancellable waits. Large-event framing, retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8518,7 +8536,14 @@
         "tests/mongodb/transactions.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/storage/journal.rs",
-        "tests/mongodb/replica_oplog.py"
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/change_stream.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/change_stream/token.rs",
+        "crates/mako-mongodb/src/change_stream/description.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py"
       ]
     }
   },
@@ -13151,11 +13176,19 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
         "tests/mongodb/deployment_stages_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/change_stream.rs",
+        "crates/mako-mongodb/src/change_stream/event.rs",
+        "crates/mako-mongodb/src/change_stream/token.rs",
+        "crates/mako-mongodb/src/change_stream/description.rs",
+        "crates/mako-mongodb/src/storage/journal/scan.rs",
+        "crates/mako-mongodb/src/document_change_tests.rs",
+        "tests/mongodb/replica_changes.py",
+        "tests/mongodb/replica.mjs"
       ],
       "gaps": [
-        "Covers validation and the standalone deployment restriction. Nested pipelines, ordered duplicate fields, mixed error precedence and authorization still need audits.",
-        "Replication, event capture, start timestamps, resume token semantics, pre-images and post-images, stream invalidation, long-lived cursors and recovery are pending."
+        "Collection, database and cluster scopes run on a single member. Driver tests cover CRUD, expanded DDL, transaction order, invalidations, updateLookup, filtered events, idle responses, resume options and restart. Cross-member recovery, system events, sharding and internal namespaces require further work.",
+        "Exact pre-images and post-images, event splitting, view and time-series events, explain, rare KeyString encodings, malformed tokens, more interruptions and additional authorization and error-precedence cases remain open."
       ]
     },
     "$changeStreamSplitLargeEvent": {

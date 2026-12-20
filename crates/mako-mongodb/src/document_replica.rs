@@ -222,3 +222,7 @@ impl Context {
         Ok(reply)
     }
 }
+
+#[cfg(test)]
+#[path = "document_change_tests.rs"]
+mod change_tests;

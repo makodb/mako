@@ -6,6 +6,7 @@ use crate::replica::{participant::Attempt, OPLOG};
 use bson::{DateTime, Timestamp};
 
 mod diff;
+mod scan;
 
 const DEFAULT_BYTES: i64 = 256 * 1024 * 1024;
 

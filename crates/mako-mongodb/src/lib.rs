@@ -21,6 +21,7 @@ mod branch_rows;
 mod bson_diagnostic;
 mod capped;
 mod catalog;
+mod change_stream;
 #[cfg(test)]
 mod checksum_tests;
 mod cluster_parameters;

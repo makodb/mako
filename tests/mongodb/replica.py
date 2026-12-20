@@ -18,6 +18,7 @@ from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
 import replica_oplog
+import replica_changes
 import replica_concern
 import retry_writes
 import transactions
@@ -226,6 +227,15 @@ def run(paths, binary, log, directory, node_script):
         results += replica_oplog.check(conn, address)
         results += replica_oplog.ddl(conn)
         results += replica_oplog.differences(conn)
+        with discovered(address) as streams:
+            results += replica_changes.check(streams)
+            results += replica_changes.identifiers(streams)
+            results += replica_changes.ddl(streams)
+            results += replica_changes.transactions(streams)
+            results += replica_changes.pipeline(streams)
+            entries, saved = replica_changes.recovery(streams)
+            results += entries
+            results += replica_changes.validation(streams)
         results += transactions.counters(conn, address)
         results += transactions.statements(conn, address)
         results += transactions.driver(address, SET)
@@ -254,6 +264,8 @@ def run(paths, binary, log, directory, node_script):
         results += driver_checks(paths, address, "restart", node_script)
         results += retry_writes.recovery(conn, address, session_id, True)
         results += transactions.recover(conn, address, True)
+        with discovered(address) as streams:
+            results += replica_changes.recovery(streams, saved)
         results += replica_oplog.check(conn, address, reopened=True)
         results += replica_concern.check(conn, address, reopened=True)
         results += replica_concern.defaults(conn, address, reopened=True)
