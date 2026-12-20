@@ -23,7 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import stable_client
-from mongo80 import concerns, replica, retry, session_client, sessions, transaction_client, transactions
+from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -108,6 +108,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"unknown deployment {plan.profile}")
         bound = {"member"} if plan.profile == "replica" else set()
         silent = False
+        seen_commands = set()
+        drops = 0
         for step in plan.steps:
             if layer == "wire":
                 if step.pending and (plan.name != replica.BOOTSTRAP or plan.profile != "replica"
@@ -123,6 +125,18 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} invalid silent request")
             if layer == "client" and step.request["api"] not in exports:
                 raise ValueError(f"unknown C entry point {step.request['api']}")
+            if layer == "client":
+                loss = "dropReply" in step.request
+                if (loss != ("client.retry_lost" in step.rules)
+                        or loss != ("interruptedReply" in step.expect.fields)):
+                    raise ValueError(f"{plan.name} incomplete reply-loss rule")
+                if loss:
+                    drops += 1
+                    if (drops > 1 or plan.profile != "replica" or not plan.retry_writes
+                            or step.request["dropReply"] != step.command or step.command in seen_commands
+                            or len(step.expect.fields["events"]) != 2):
+                        raise ValueError(f"{plan.name} invalid reply-loss schedule")
+                seen_commands.update(e["name"] for e in step.expect.fields["events"])
             if not step.rules:
                 raise ValueError(f"step lacks evidence in {plan.name}")
             review = getattr(step, "review", None)
@@ -202,11 +216,14 @@ def _suites():
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
     clients.extend(txn_clients)
+    retry_clients = list(stable_client.ordinary(retry_client.histories()))
+    clients.extend(retry_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + session_clients + txn_clients, "sessions": session_wire + session_clients,
-            "transactions": txn + txn_clients, "retry": retry_wire,
+            "replica": rs + session_clients + txn_clients + retry_clients,
+            "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
+            "retry": retry_wire + retry_clients,
             "all": plans + clients + storage}
 
 

@@ -184,4 +184,9 @@ adapter emits typed observations to the checker and has no expectations.
 Each history uses its own client and private collections. Failed local validation
 must produce an empty list of command-started events.
 
+The retry suite includes controlled loss of a reply on a private
+loopback connection. The adapter checks the withheld acknowledgment
+against a separate precompiled predicate. Only verdicts and digests
+survive the run. The specification has no access to those replies.
+
 For the current milestone record see [progress](progress.md).

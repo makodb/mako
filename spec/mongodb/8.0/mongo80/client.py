@@ -20,6 +20,7 @@ class ClientHistory:
     name: str
     steps: tuple[Call, ...]
     profile: str = "standalone"
+    retry_writes: bool = False
 
 
 def event(command, absent=()):

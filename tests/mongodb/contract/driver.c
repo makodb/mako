@@ -12,6 +12,13 @@ typedef struct {
     uint32_t count;
 } monitor_t;
 
+/* The library's default handler may write retry diagnostics to stdout,
+ * which is reserved exclusively for framed BSON observations. */
+static void driver_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
+    (void) data;
+    fprintf(stderr, "%s %s: %s\n", mongoc_log_level_str(level), domain, message);
+}
+
 static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
     char buffer[16];
     const char *key;
@@ -268,6 +275,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     mongoc_init();
+    mongoc_log_set_handler(driver_log, NULL);
     mongoc_client_t *client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
     mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();

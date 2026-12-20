@@ -6,6 +6,8 @@ import subprocess
 
 import bsoncodec
 import build_driver
+import loss
+from mongo80.terms import Violation
 from sources import HOME
 
 
@@ -23,8 +25,22 @@ def compile_adapter(directory, offline):
     return binary
 
 
-def observe(binary, port, steps):
-    uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites=false"
+def observe(binary, port, plan):
+    drops = [(i, s.request["dropReply"]) for i, s in enumerate(plan.steps) if "dropReply" in s.request]
+    if not drops:
+        return invoke(binary, port, plan)
+    [(index, name)] = drops
+    with loss.discard_first(port, name) as relay:
+        observations = invoke(binary, relay.server_address[1], plan)
+    if relay.discarded is not None:
+        observations[index]["interruptedReply"] = relay.discarded
+    return observations
+
+
+def invoke(binary, port, plan):
+    steps = plan.steps
+    retry = "true" if plan.retry_writes else "false"
+    uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
            "&retryReads=false&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
     batch = b"".join(bsoncodec.encode(step.request) for step in steps)
     try:
@@ -36,7 +52,10 @@ def observe(binary, port, steps):
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
     stream = bsoncodec.Reader(result.stdout)
-    observations = [stream.document() for _ in steps]
+    try:
+        observations = [stream.document() for _ in steps]
+    except Violation as error:
+        raise ValueError(f"malformed C adapter output: {error}") from error
     if stream.pos != stream.end:
         raise ValueError("unexpected extra libmongoc output")
     return observations

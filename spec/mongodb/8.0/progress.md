@@ -179,6 +179,12 @@ Four raw retry histories exercise effects, original images, ordered
 and unordered batches and serverStatus counters. All 97 offline checks
 passed. Each target passed 48 retry steps including replica setup.
 
+Spec `67bd393938150d84` adds eligibility and loss of a reply after
+successful insert, unordered insert batch, update or delete. Each target
+passed ten retry histories with 80 steps. All 100 offline checks passed.
+The model now has 239 mandatory rules and partial raw witnesses for
+35 commands. There are 123 non-removed commands without raw witnesses.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.

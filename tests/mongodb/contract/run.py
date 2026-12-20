@@ -49,7 +49,7 @@ def execute(target, plans, deployment, report, adapter):
         index = 0
         try:
             if "api" in step.request:
-                observations = driver.observe(adapter, deployment.port, plan.steps)
+                observations = driver.observe(adapter, deployment.port, plan)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
                     passed.update(step.rules)

@@ -140,6 +140,16 @@ retried command and N retried statements. Only the first execution
 contributes a transaction-table write. Use a dedicated deployment with
 no other client traffic or migrations.
 
+The [retrying C client](mongo80/retry_client.py) enables retryable writes
+on a fresh explicit session. For eligible writes require the next
+int64 transaction number. Multi-row updates and deletes omit that number.
+A [loopback test connection](../../../tests/mongodb/contract/loss.py)
+can withhold one complete reply to a predetermined command and disconnect.
+The emitted predicate for that reply independently requires success
+and the expected counts. The driver must emit two command events
+with the same session and number, produce the correct public result and
+leave exactly one data effect. No captured bytes are saved or sent again.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
