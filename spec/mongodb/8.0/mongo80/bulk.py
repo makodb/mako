@@ -32,6 +32,9 @@ def item(data, op, index, counts, rules):
         fields(op, ["update", "filter", "updateMods"], ["multi", "upsert"])
         change = {"q": op["filter"], "u": op["updateMods"], "multi": op.get("multi", False),
                   "upsert": op.get("upsert", False)}
+        require(not (change["upsert"] and change["multi"]), "only single upserts")
+        if not any(k.startswith("$") for k in op["updateMods"]):
+            rules.add("bulk.replace")
         reply = writes.update(data, {"update": "c", "updates": [change]}, set()).fields
         modified = reply["nModified"].value
         counts["nModified"] += modified
@@ -59,6 +62,37 @@ def item(data, op, index, counts, rules):
     return Contains(result, tuple(absent))
 
 
+def transition(states, namespace_count, operations, ordered, rules):
+    """Compute a fresh state and unfiltered indexed outcomes before pagination."""
+    require(operations and all(type(op) is dict and op for op in operations), "nonempty operations")
+    require(ordered is None or type(ordered) is bool, "ordered must be boolean")
+    used = set()
+    independent = set()
+    for op in operations:
+        kind = next(iter(op))
+        require(kind in ("insert", "update", "delete"), "unknown operation")
+        ns = nat(op[kind])
+        require(ns < namespace_count, "unbound namespace index")
+        used.add(ns)
+        if ordered is False:
+            require(kind == "insert", "only independent unordered inserts")
+            key = (ns, op["document"]["_id"])
+            require(key not in independent or key[1] in states.get(ns, {}), "unordered conflict")
+            independent.add(key)
+    require(used == set(range(namespace_count)), "use every declared namespace")
+    data = deepcopy(states)
+    counts = dict.fromkeys(COUNTS, 0)
+    results = []
+    for i, op in enumerate(operations):
+        source = data.setdefault(op[next(iter(op))], {})
+        outcome = item(source, op, i, counts, rules)
+        failed = "code" in outcome.fields
+        results.append(outcome)
+        if failed and ordered is not False:
+            break
+    return data, counts, results
+
+
 @dataclass
 class Bulk:
     database: str
@@ -67,23 +101,7 @@ class Bulk:
     steps: list = field(default_factory=list)
 
     def issue(self, operations, *, ordered=None, errors_only=None, batch_size=None, sequences=True):
-        require(operations and all(type(op) is dict and op for op in operations), "nonempty operations")
-        require(ordered is None or type(ordered) is bool, "ordered must be boolean")
         require(errors_only is None or type(errors_only) is bool, "errorsOnly must be boolean")
-        used = set()
-        independent = set()
-        for op in operations:
-            kind = next(iter(op))
-            require(kind in ("insert", "update", "delete"), "unknown operation")
-            ns = nat(op[kind])
-            require(ns < len(self.names), "unbound namespace index")
-            used.add(ns)
-            if ordered is False:
-                require(kind == "insert", "only independent unordered inserts")
-                key = (ns, op["document"]["_id"])
-                require(key not in independent, "unordered conflict")
-                independent.add(key)
-        require(used == set(range(len(self.names))), "use every declared namespace")
         info = [{"ns": self.database + "." + name} for name in self.names]
         body = {"bulkWrite": 1, "ops": deepcopy(operations), "nsInfo": info}
         rules = {*ENVELOPE, "bulk.request", "bulk.results"}
@@ -95,17 +113,9 @@ class Bulk:
         if errors_only is not None:
             body["errorsOnly"] = errors_only
             rules.add("bulk.errors")
-        data = deepcopy(self.states)
-        counts = dict.fromkeys(COUNTS, 0)
-        results = []
-        for i, op in enumerate(operations):
-            source = data.setdefault(op[next(iter(op))], {})
-            outcome = item(source, op, i, counts, rules)
-            failed = "code" in outcome.fields
-            if failed or not errors_only:
-                results.append(outcome)
-            if failed and ordered is not False:
-                break
+        data, counts, results = transition(self.states, len(self.names), operations, ordered, rules)
+        if errors_only:
+            results = [outcome for outcome in results if "code" in outcome.fields]
 
         next_batch = None
         if batch_size is not None:
@@ -147,6 +157,7 @@ def histories():
         {"update": 1, "filter": {"_id": 1}, "updateMods": {"$set": {"v": 5}}},
         {"update": 1, "filter": {"_id": 4}, "updateMods": {"$inc": {"v": 8}}, "upsert": True},
         {"delete": 0, "filter": {"_id": 2}, "multi": False},
+        {"update": 1, "filter": {"_id": 6}, "updateMods": {"v": 9}, "upsert": True},
     ], batch_size=2)
     yield m.finish()
 

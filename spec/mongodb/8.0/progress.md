@@ -50,6 +50,15 @@ The published C tests resolve the [per-item upsert count](interface.md#multi-nam
 for single updates. Open work includes broader DDL options, multikey
 behavior, deeper query and update operators, bulk and aggregation cases.
 
+Spec `7d06ad9739f39f4b` adds the libmongoc client bulk API. The source
+audit now checks 39 examples in 17 files, marks 12 for other versions
+and leaves three for future work. All 48 offline checks passed. Across
+121 rules there are partial witnesses for 25 commands, 70 of 435 candidate
+option paths and ten C calls. The memory profile passed 710 steps in 116
+histories. Durable Mako passed 718 steps in 118 histories, including
+recovery. The independent MongoDB 8.0.38 check passed its 118 histories.
+There are 133 non-removed commands without a raw witness at this point.
+
 ## 4. Sessions and deployments
 
 Open work includes read and write concerns, client retry and session rules,

@@ -18,6 +18,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
+from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -152,7 +153,7 @@ def _suites():
     storage = list(storage_histories())
     validate(plans + storage, rules)
     ledger.options(plans + storage)
-    clients = list(client_histories())
+    clients = [*client_histories(), *bulk_client_histories()]
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "all": plans + clients + storage}

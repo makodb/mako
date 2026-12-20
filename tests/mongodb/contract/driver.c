@@ -1,7 +1,7 @@
 /* A thin libmongoc adapter. No assertions about the target live in this file.
  * One local BSON request in, one BSON observation out. All ordinary protocol
  * work (including cursor iteration and command monitoring) uses libmongoc. */
-#include <mongoc/mongoc.h>
+#include "driver.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +31,7 @@ static void started(const mongoc_apm_command_started_t *event) {
     }
 }
 
-static const char *text(const bson_t *req, const char *name) {
+const char *text(const bson_t *req, const char *name) {
     bson_iter_t it;
     if (!bson_iter_init_find(&it, req, name) || !BSON_ITER_HOLDS_UTF8(&it)) {
         fprintf(stderr, "Missing adapter argument %s\n", name);
@@ -40,7 +40,7 @@ static const char *text(const bson_t *req, const char *name) {
     return bson_iter_utf8(&it, NULL);
 }
 
-static void subdoc(const bson_t *req, const char *name, bson_t *out) {
+void subdoc(const bson_t *req, const char *name, bson_t *out) {
     bson_iter_t it;
     uint32_t length;
     const uint8_t *data;
@@ -109,6 +109,10 @@ static bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) 
 
 static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_bulkwrite_execute")) {
+        invoke_bulk(client, req, output);
+        return;
+    }
     mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
     bson_t filter, opts, doc, update;
     subdoc(req, "filter", &filter);

@@ -91,7 +91,9 @@ def modifications(update, rules, selector, filters):
                 simple(value)
                 require(value != "_id" and value not in changed, "conflicting rename")
                 changed.add(value)
-            if name == "$bit":
+            if name in ("$set", "$setOnInsert"):
+                validate(value)
+            elif name == "$bit":
                 require(type(value) is dict and len(value) == 1, "one bitwise operator")
                 mode, mask = next(iter(value.items()))
                 require(mode in ("and", "or", "xor") and type(mask) is int, "integer mask")
@@ -121,7 +123,7 @@ def modifications(update, rules, selector, filters):
                 elif name == "$unset":
                     result.pop(key, None)
                 elif name == "$set" or (name == "$setOnInsert" and inserting):
-                    result[key] = value
+                    result[key] = deepcopy(value)
         return result
 
     return apply
@@ -142,7 +144,7 @@ def replace(doc, rules):
     require("_id" not in doc or type(doc["_id"]) is int, "unsupported replacement id")
     rules.add("update.replace")
 
-    def apply(row):
+    def apply(row, inserting=False):
         require(doc.get("_id", row["_id"]) == row["_id"], "replacement cannot change identity")
         return {"_id": row["_id"], **deepcopy(doc)}
 
@@ -170,7 +172,7 @@ def update(data, request, rules, reject=None):
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
         if type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"]):
-            require(not upsert and not multi and "arrayFilters" not in op, "only single replacements")
+            require(not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:
             apply = modifications(op["u"], rules, op["q"], op.get("arrayFilters"))

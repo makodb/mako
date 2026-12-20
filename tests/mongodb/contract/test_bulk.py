@@ -4,10 +4,44 @@ import contract
 import bsoncodec
 import wire
 from mongo80.bulk import Bulk
+from mongo80.bulk_client import execute
 from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class BulkTests(unittest.TestCase):
+    def test_error_result_is_absent_when_nothing_succeeded(self):
+        item = {"insertOne": {"namespace": "test.a", "document": {"_id": 1}}}
+        state = {"test.a": {1: {"_id": 1}}}
+        step, after = execute(state, {"models": [item, item], "ordered": False})
+        self.assertEqual(after, state)
+        self.assertIn("result", step.expect.absent)
+        self.assertEqual(set(step.expect.fields["exception"]["writeErrors"]), {"0", "1"})
+        with self.assertRaisesRegex(Violation, "result must be absent"):
+            check(step.expect, {"result": {}}, {})
+
+    def test_partial_result_uses_original_indexes(self):
+        args = {"ordered": False, "verboseResults": True, "models": [
+            {"insertOne": {"namespace": "test.a", "document": {"_id": i}}} for i in (1, 2)]}
+        step, after = execute({"test.a": {1: {"_id": 1}}}, args)
+        expect = step.expect.fields
+        self.assertFalse(expect["success"])
+        self.assertEqual(expect["result"]["insertResults"], {"1": {"insertedId": 2}})
+        self.assertEqual(set(expect["exception"]["writeErrors"]), {"0"})
+        self.assertEqual(set(after["test.a"]), {1, 2})
+
+    def test_c_defaults_and_detail_suppression(self):
+        args = {"models": [{"insertOne": {"namespace": ns, "document": {"_id": i}}}
+                           for i, ns in enumerate(("db.a", "db.b", "db.a"))]}
+        step, _ = execute({}, args)
+        [event] = step.expect.fields["events"]
+        cmd = event["command"].fields
+        self.assertIs(cmd["errorsOnly"], True)
+        self.assertIs(cmd["ordered"], True)
+        self.assertEqual([op["insert"] for op in cmd["ops"]], [0, 1, 0])
+        result = step.expect.fields["result"]
+        with self.assertRaises(Violation):
+            check(result, {**result, "insertResults": {}}, {})
+
     def test_index_is_original_even_when_success_is_filtered(self):
         plans = {h.name: h.steps for h in contract.compile_plans("bulk")}
         for ordered in (0, 1):

@@ -32,3 +32,23 @@
 {"suite": "countDocuments-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
 {"suite": "countDocuments-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
 {"suite": "countDocuments-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "client-bulkWrite-ordered", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-ordered", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-ordered", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-mixed-namespaces", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-results", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-results", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-results", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 0, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 1, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 2, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 3, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 4, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 5, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 6, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 7, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 8, "status": "checked", "assertions": ["partialResult"]}
+{"suite": "client-bulkWrite-update-options", "testIndex": 0, "status": "open"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 1, "status": "open"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 2, "status": "open"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}

@@ -16,6 +16,8 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             examples.implies({"x": {"$$unsetOrMatches": False}}, {"x": True}, "event")
         examples.implies({"x": {"$$unsetOrMatches": False}}, {}, "event")
+        with self.assertRaises(ValueError):
+            examples.implies({"x": {"$$exists": False}}, {"x": None}, "result")
 
     def test_comments_follow_cursor(self):
         step = self.steps("paged_comment")[1]

@@ -184,6 +184,17 @@ requires one for each individual upsert and zero aggregate matches.
 Adopt that precise interpretation for single updates. Size-based splitting,
 multi-upsert counts and encryption remain open.
 
+The [C bulk transition](mongo80/bulk_client.py) compiles a list of public
+models to operations with a first-use namespace table. Its defaults are
+ordered execution and summary results. Set `errorsOnly = !verboseResults`.
+For acknowledged writes let S be the set of indexes with a successful
+item outcome. Return a result exactly when S is nonempty. A verbose result
+partitions S into three maps keyed by the original decimal index.
+Replacement writes contribute to the update map. A summary omits all three.
+Write errors populate an independent exception map. A partial success
+produces both a result and an exception. The [C adapter](../../../tests/mongodb/contract/driver_bulk.c)
+observes the return structure using public getters.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

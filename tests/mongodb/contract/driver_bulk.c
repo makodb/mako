@@ -1,0 +1,116 @@
+/* Marshal public API inputs and observations. Do not infer results from APM events. */
+#include "driver.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
+    bson_iter_t it;
+    if (!bson_iter_init(&it, model) || !bson_iter_next(&it)) {
+        exit(2);
+    }
+    const char *method = bson_iter_key(&it);
+    bson_t args, filter, change;
+    subdoc(model, method, &args);
+    const char *ns = text(&args, "namespace");
+    subdoc(&args, "filter", &filter);
+    subdoc(&args, !strcmp(method, "insertOne") ? "document" :
+                  !strcmp(method, "replaceOne") ? "replacement" : "update", &change);
+    bool upsert = bson_iter_init_find(&it, &args, "upsert");
+    bson_error_t error = {0};
+    bool ok;
+    if (!strcmp(method, "insertOne")) {
+        ok = mongoc_bulkwrite_append_insertone(bulk, ns, &change, NULL, &error);
+    } else if (!strcmp(method, "updateOne")) {
+        mongoc_bulkwrite_updateoneopts_t *opts = mongoc_bulkwrite_updateoneopts_new();
+        if (upsert) {
+            mongoc_bulkwrite_updateoneopts_set_upsert(opts, bson_iter_bool(&it));
+        }
+        ok = mongoc_bulkwrite_append_updateone(bulk, ns, &filter, &change, opts, &error);
+        mongoc_bulkwrite_updateoneopts_destroy(opts);
+    } else if (!strcmp(method, "updateMany")) {
+        mongoc_bulkwrite_updatemanyopts_t *opts = mongoc_bulkwrite_updatemanyopts_new();
+        if (upsert) {
+            mongoc_bulkwrite_updatemanyopts_set_upsert(opts, bson_iter_bool(&it));
+        }
+        ok = mongoc_bulkwrite_append_updatemany(bulk, ns, &filter, &change, opts, &error);
+        mongoc_bulkwrite_updatemanyopts_destroy(opts);
+    } else if (!strcmp(method, "replaceOne")) {
+        mongoc_bulkwrite_replaceoneopts_t *opts = mongoc_bulkwrite_replaceoneopts_new();
+        if (upsert) {
+            mongoc_bulkwrite_replaceoneopts_set_upsert(opts, bson_iter_bool(&it));
+        }
+        ok = mongoc_bulkwrite_append_replaceone(bulk, ns, &filter, &change, opts, &error);
+        mongoc_bulkwrite_replaceoneopts_destroy(opts);
+    } else if (!strcmp(method, "deleteOne")) {
+        ok = mongoc_bulkwrite_append_deleteone(bulk, ns, &filter, NULL, &error);
+    } else if (!strcmp(method, "deleteMany")) {
+        ok = mongoc_bulkwrite_append_deletemany(bulk, ns, &filter, NULL, &error);
+    } else {
+        exit(2);
+    }
+    if (!ok) {
+        fprintf(stderr, "%s append failed: %s\n", method, error.message);
+        exit(2);
+    }
+    bson_destroy(&change);
+    bson_destroy(&filter);
+    bson_destroy(&args);
+}
+
+static void observe_result(bson_t *output, const mongoc_bulkwriteresult_t *res) {
+    bson_t value = BSON_INITIALIZER;
+    BSON_APPEND_INT64(&value, "insertedCount", mongoc_bulkwriteresult_insertedcount(res));
+    BSON_APPEND_INT64(&value, "upsertedCount", mongoc_bulkwriteresult_upsertedcount(res));
+    BSON_APPEND_INT64(&value, "matchedCount", mongoc_bulkwriteresult_matchedcount(res));
+    BSON_APPEND_INT64(&value, "modifiedCount", mongoc_bulkwriteresult_modifiedcount(res));
+    BSON_APPEND_INT64(&value, "deletedCount", mongoc_bulkwriteresult_deletedcount(res));
+    const bson_t *inserts = mongoc_bulkwriteresult_insertresults(res);
+    const bson_t *updates = mongoc_bulkwriteresult_updateresults(res);
+    const bson_t *deletes = mongoc_bulkwriteresult_deleteresults(res);
+    if (inserts) BSON_APPEND_DOCUMENT(&value, "insertResults", inserts);
+    if (updates) BSON_APPEND_DOCUMENT(&value, "updateResults", updates);
+    if (deletes) BSON_APPEND_DOCUMENT(&value, "deleteResults", deletes);
+    BSON_APPEND_DOCUMENT(output, "result", &value);
+    bson_destroy(&value);
+}
+
+void invoke_bulk(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+    mongoc_bulkwrite_t *bulk = mongoc_client_bulkwrite_new(client);
+    mongoc_bulkwriteopts_t *opts = mongoc_bulkwriteopts_new();
+    bson_iter_t it;
+    if (bson_iter_init_find(&it, req, "ordered")) {
+        mongoc_bulkwriteopts_set_ordered(opts, bson_iter_bool(&it));
+    }
+    if (bson_iter_init_find(&it, req, "verboseResults")) {
+        mongoc_bulkwriteopts_set_verboseresults(opts, bson_iter_bool(&it));
+    }
+    bson_t items;
+    subdoc(req, "models", &items);
+    bson_iter_init(&it, &items);
+    while (bson_iter_next(&it)) {
+        bson_t model;
+        subdoc(&items, bson_iter_key(&it), &model);
+        append_model(bulk, &model);
+        bson_destroy(&model);
+    }
+    bson_destroy(&items);
+    mongoc_bulkwritereturn_t ret = mongoc_bulkwrite_execute(bulk, opts);
+    BSON_APPEND_BOOL(output, "success", !ret.exc);
+    if (ret.res) {
+        observe_result(output, ret.res);
+        mongoc_bulkwriteresult_destroy(ret.res);
+    }
+    if (ret.exc) {
+        bson_t exc = BSON_INITIALIZER;
+        bson_error_t error = {0};
+        BSON_APPEND_BOOL(&exc, "topLevelError", mongoc_bulkwriteexception_error(ret.exc, &error));
+        BSON_APPEND_DOCUMENT(&exc, "writeErrors", mongoc_bulkwriteexception_writeerrors(ret.exc));
+        BSON_APPEND_DOCUMENT(&exc, "writeConcernErrors", mongoc_bulkwriteexception_writeconcernerrors(ret.exc));
+        BSON_APPEND_DOCUMENT(output, "exception", &exc);
+        bson_destroy(&exc);
+        mongoc_bulkwriteexception_destroy(ret.exc);
+    }
+    mongoc_bulkwriteopts_destroy(opts);
+    mongoc_bulkwrite_destroy(bulk);
+}

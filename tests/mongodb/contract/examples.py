@@ -7,11 +7,13 @@ and facts about the checks in the inventory. No payloads become fixtures.
 import json
 
 from mongo80.client import Client, example_call
+from mongo80.bulk_client import execute as execute_bulk
 from mongo80.terms import Bag, Contains, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
 SUITES = ("find", "updateOne-sort", "replaceOne-sort", *(name + "-comment" for name in COMMENT))
+BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options")
 
 
 def version(text):
@@ -40,6 +42,10 @@ def implies(published, modeled, path):
         return
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
+            if value == {"$$exists": False}:
+                if key in modeled:
+                    raise ValueError(f"{path}.{key} must be absent")
+                continue
             if type(value) is dict and "$$unsetOrMatches" in value:
                 if key not in modeled:
                     continue
@@ -86,6 +92,51 @@ def audit(data, test, name):
     return checks
 
 
+def namespace(entry):
+    return entry["databaseName"] + "." + entry["collectionName"]
+
+
+def audit_bulk(data, test, name):
+    [operation] = test["operations"]
+    if operation["name"] != "clientBulkWrite" or test.get("runOnRequirements"):
+        raise ValueError(f"unreviewed operation or guard in {name}")
+    initial = {namespace(entry): {row["_id"]: row for row in entry["documents"]}
+               for entry in data["initialData"]}
+    call, after = execute_bulk(initial, operation["arguments"])
+    expected = call.expect.fields
+    checks = []
+    if "expectError" in operation:
+        if expected["success"] or "exception" not in expected:
+            raise ValueError(f"{name} missing bulk exception")
+        published = operation["expectError"]["expectResult"]
+        if "$$unsetOrMatches" in published:
+            if "result" not in call.expect.absent:
+                raise ValueError(f"{name} expected no partial result")
+        else:
+            implies(published, expected["result"], name + ".partialResult")
+        checks.append("partialResult")
+    else:
+        if not expected["success"]:
+            raise ValueError(f"{name} unexpected bulk exception")
+        implies(operation["expectResult"], expected["result"], name + ".result")
+        checks.append("resultFields")
+    if "expectEvents" in test:
+        [group] = test["expectEvents"]
+        [started] = group["events"]
+        [event] = expected["events"]
+        implies(started["commandStartedEvent"],
+                {"commandName": event["name"], "databaseName": event["database"],
+                 "command": event["command"]}, name + ".started")
+        checks.append("startedFields")
+    if "outcome" in test:
+        for entry in test["outcome"]:
+            collection = after[namespace(entry)]
+            rows = [collection[key] for key in sorted(collection)]
+            check(entry["documents"], rows, {}, name + ".finalDocuments")
+        checks.append("finalDocuments")
+    return checks
+
+
 def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
     for suite in SUITES:
@@ -99,3 +150,19 @@ def extract(root):
             else:
                 checks = audit(data, test, f"{suite}[{index}]")
                 yield {**record, "status": "checked", "assertions": checks}
+    for suffix in BULK:
+        suite = "client-bulkWrite-" + suffix
+        data = json.loads((folder / (suite + ".json")).read_text())
+        [guard] = data["runOnRequirements"]
+        if guard.get("serverless", "forbid") != "forbid":
+            raise ValueError(f"unsupported serverless requirements in {suite}")
+        version_guard = {k: v for k, v in guard.items() if k != "serverless"}
+        if not applicable({"runOnRequirements": [version_guard]}):
+            raise ValueError(f"outside the 8.0 profile in {suite}")
+        for index, test in enumerate(data["tests"]):
+            record = {"suite": suite, "testIndex": index}
+            if suffix == "update-options" and index != 3:
+                yield {**record, "status": "open"}
+                continue
+            checks = audit_bulk(data, test, f"{suite}[{index}]")
+            yield {**record, "status": "checked", "assertions": checks}
