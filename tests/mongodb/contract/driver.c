@@ -132,8 +132,42 @@ static bool find_modify(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
+static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+    bson_t config;
+    subdoc(req, "serverApi", &config);
+    mongoc_server_api_version_t version;
+    if (!mongoc_server_api_version_from_string(text(&config, "version"), &version)) {
+        exit(2);
+    }
+    mongoc_server_api_t *api = mongoc_server_api_new(version);
+    bson_iter_t it;
+    if (bson_iter_init_find(&it, &config, "strict")) {
+        mongoc_server_api_strict(api, bson_iter_bool(&it));
+    }
+    if (bson_iter_init_find(&it, &config, "deprecationErrors")) {
+        mongoc_server_api_deprecation_errors(api, bson_iter_bool(&it));
+    }
+    bson_error_t error = {0};
+    bool ok = mongoc_client_set_server_api(client, api, &error);
+    BSON_APPEND_BOOL(output, "success", ok);
+    if (!ok) {
+        bson_t issue = BSON_INITIALIZER;
+        BSON_APPEND_BOOL(&issue, "alreadySet", error.domain == MONGOC_ERROR_CLIENT &&
+                         error.code == MONGOC_ERROR_CLIENT_API_ALREADY_SET);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        BSON_APPEND_DOCUMENT(output, "error", &issue);
+        bson_destroy(&issue);
+    }
+    mongoc_server_api_destroy(api);
+    bson_destroy(&config);
+}
+
 static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_client_set_server_api")) {
+        configure_api(client, req, output);
+        return;
+    }
     if (!strcmp(api, "mongoc_bulkwrite_execute")) {
         invoke_bulk(client, req, output);
         return;

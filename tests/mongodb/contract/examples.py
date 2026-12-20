@@ -9,6 +9,7 @@ import json
 from mongo80.client import Client, example_call
 from mongo80.atomic_client import AtomicClient
 from mongo80.bulk_client import execute as execute_bulk
+from mongo80.stable_client import API_KEYS, api_fields
 from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
@@ -197,6 +198,37 @@ def audit_bulk(data, test, name):
     return checks
 
 
+def api_examples(folder):
+    """Audit only the API fields on every event in the two versioned CRUD suites."""
+    for suffix in ("", "-strict"):
+        suite = "versioned_api/crud-api-version-1" + suffix
+        data = json.loads((folder / (suite + ".json")).read_text())
+        clients = {e["client"]["id"]: api_fields(e["client"]["serverApi"])
+                   for e in data["createEntities"] if "client" in e}
+        if not applicable(data):
+            raise ValueError(f"version guards changed in {suite}")
+        for index, test in enumerate(data["tests"]):
+            eligible = False
+            for guard in test.get("runOnRequirements", [{}]):
+                if guard.get("serverless", "forbid") != "forbid":
+                    raise ValueError("unreviewed serverless profile")
+                versions = {k: v for k, v in guard.items() if k != "serverless"}
+                eligible |= applicable({"runOnRequirements": [versions]})
+            if not eligible:
+                raise ValueError(f"unexpected version in {suite}")
+            events = 0
+            for group in test["expectEvents"]:
+                for ev in group["events"]:
+                    command = ev["commandStartedEvent"]["command"]
+                    settings = {key: command[key] for key in API_KEYS}
+                    implies(settings, clients[group["client"]], suite + ".api")
+                    events += 1
+            if not events:
+                raise ValueError("missing API observations")
+            yield {"suite": suite, "testIndex": index, "status": "checked",
+                   "assertions": ["apiFields"], "events": events}
+
+
 def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
     for suite in (*SUITES, *ATOMIC):
@@ -230,3 +262,4 @@ def extract(root):
                 continue
             checks = audit_bulk(data, test, f"{suite}[{index}]")
             yield {**record, "status": "checked", "assertions": checks}
+    yield from api_examples(folder.parents[1])

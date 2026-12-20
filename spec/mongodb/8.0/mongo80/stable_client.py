@@ -1,0 +1,76 @@
+"""libmongoc server API declaration, immutability and application events."""
+
+from dataclasses import replace
+
+from .client import Call, Client, ClientHistory
+from .histories import seed
+from .query import fields
+from .stable import API_KEYS
+from .terms import Contains, Kind, require
+
+
+def api_fields(config):
+    if config is None:
+        return Contains({}, API_KEYS)
+    fields(config, ["version"], ["strict", "deprecationErrors"])
+    require(config["version"] == "1", "only Stable API V1")
+    params = {"apiVersion": config["version"]}
+    for setting, key in (("strict", "apiStrict"), ("deprecationErrors", "apiDeprecationErrors")):
+        if setting in config:
+            require(type(config[setting]) is bool, "boolean API setting")
+            params[key] = config[setting]
+    return Contains(params, tuple(k for k in API_KEYS if k not in params))
+
+
+def configure(config, repeated=False):
+    api_fields(config)
+    request = {"api": "mongoc_client_set_server_api", "serverApi": config}
+    expected = {"events": [], "success": not repeated}
+    if repeated:
+        expected["error"] = Contains({"alreadySet": True, "message": Kind.NONEMPTY})
+    rule = "client.api_fixed" if repeated else "client.api_config"
+    return Call((rule,), None, request, Contains(expected, () if repeated else ("error",)))
+
+
+def annotate(call, config):
+    api = api_fields(config)
+    expected = dict(call.expect.fields)
+    if not expected["events"]:
+        return call
+    events = []
+    for event in expected["events"]:
+        cmd = event["command"]
+        require(not set(cmd.fields).intersection(API_KEYS), "manual API fields require a separate rule")
+        command = Contains({**cmd.fields, **api.fields}, cmd.absent + api.absent)
+        events.append({**event, "command": command})
+    expected["events"] = events
+    rule = "client.api_declared" if config is not None else "client.api_omitted"
+    rules = [*call.rules, rule]
+    if config and any(e["name"] == "getMore" for e in events):
+        rules.append("client.api_more")
+    return replace(call, rules=tuple(rules), expect=Contains(expected, call.expect.absent))
+
+
+def ordinary(histories):
+    for plan in histories:
+        yield replace(plan, steps=tuple(annotate(call, None) for call in plan.steps))
+
+
+def histories():
+    declarations = [{}, {"strict": True}, {"deprecationErrors": True},
+                    {"strict": False, "deprecationErrors": False},
+                    {"strict": True, "deprecationErrors": True}]
+    for i, flags in enumerate(declarations):
+        config = {"version": "1", **flags}
+        c = Client(f"api_{i}")
+        c.insert(seed(), many=True)
+        c.find({}, sort={"_id": 1}, batchSize=2)
+        c.update({"_id": 2}, {"$inc": {"v": 2}})
+        c.aggregate([{"$sort": {"_id": -1}}], batchSize=3)
+        c.delete({"_id": 1})
+        c.find({}, sort={"_id": 1})
+        setup = [configure(config)]
+        if i == 1:
+            setup.append(configure({"version": "1", "strict": False}, repeated=True))
+        calls = [annotate(call, config) for call in c.calls]
+        yield ClientHistory("driver-" + c.name, tuple(setup + calls))

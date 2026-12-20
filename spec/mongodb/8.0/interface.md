@@ -191,6 +191,14 @@ Record the API parameters at cursor creation and require them at each
 continuation. The mismatch case sends a cleanup request without assuming
 the server retained the cursor after rejecting a continuation.
 
+The [versioned C client](mongo80/stable_client.py) accepts one declaration
+before its first application call. A second setter call fails locally.
+The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/versioned-api.md#L97-L130)
+requires explicit false flags to be transmitted and absent options to stay
+absent on application commands, including every continuation. Command
+monitoring does not expose the initial handshake. Direct validation of
+the declared client's handshake remains open.
+
 For a disputed documentary obligation S, split the judgment into P and S.
 Require the ordinary predicate P before evaluating S. Retain the exact
 documented requirement in S. It must be ground and separately registered.

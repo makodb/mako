@@ -106,6 +106,12 @@ requests. Rule `api.missing` still requires rejection and the writes
 must leave the data unchanged. No server value replaces the documented
 identity. Each profile has a source-review verdict on this suite.
 
+Five C histories configure API v1 through the public setter. They cover
+explicit and implicit option values, an attempted reconfiguration and
+continuations. The audit checks API fields on 47 command events in 35
+published definitions across two versioned suites. No result or storage
+coverage is inferred from those event checks.
+
 Open work includes read and write concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 

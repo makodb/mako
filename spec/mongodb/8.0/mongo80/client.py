@@ -10,7 +10,7 @@ from . import aggregation, query, writes
 @dataclass(frozen=True)
 class Call:
     rules: tuple[str, ...]
-    command: str
+    command: str | None
     request: dict
     expect: Contains
 
