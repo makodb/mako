@@ -137,7 +137,8 @@ def markdown(report):
     yield "### Source questions"
     yield ""
     for key, review in sorted(report["sourceReviews"].items()):
-        yield f"- `{key}` has {review['witnesses']} checks under review. {review['reason']}"
+        unit = "check" if review["witnesses"] == 1 else "checks"
+        yield f"- `{key}` has {review['witnesses']} {unit} under review. {review['reason']}"
     if not report["sourceReviews"]:
         yield "No separate review predicates are registered."
     yield ""
