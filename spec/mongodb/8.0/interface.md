@@ -626,6 +626,14 @@ metadata. Require the 16 MiB BSON document limit. The [command listing](https://
 must advertise a core set as names or keys in a single list or document.
 Its field name, per-command descriptors and exhaustiveness remain open.
 
+Run [hostInfo](https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/)
+and getCmdLineOpts on admin. Validate system and OS field types, a
+nonempty argument list and a parsed options document. Host values
+and launch flags vary. The manual requires the caller to use admin.
+It leaves server enforcement outside this precondition unclear. Keep
+that rejection check under source review. Require a correctly shaped
+command reply and a successful subsequent admin call independently.
+
 For [collection and database statistics](mongo80/statistics.py) calculate
 logical bytes independently from the [libbson encoding](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libbson/src/bson/bson.c#L1553-L1589).
 The document contributes five bytes plus one type byte, a terminated key

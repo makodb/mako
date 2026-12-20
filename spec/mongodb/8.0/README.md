@@ -171,7 +171,8 @@ checks, records whether it matched and returns 3 if no ordinary check
 failed. This includes the default full suite while a review is open.
 Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
-[open review](progress.md#4-sessions-and-deployments). Only a new source
+open reviews for [Stable API](progress.md#4-sessions-and-deployments)
+and [hostInfo](progress.md#diagnostics). Only a new source
 review decision can close it. Never substitute a value from an endpoint.
 
 The storage suite checks journaled writes and explicit flushes across

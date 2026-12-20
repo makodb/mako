@@ -297,6 +297,20 @@ aggregation. All 143 offline checks passed. Each target passed 12
 diagnostic histories with 75 steps. There are 342 mandatory rules and
 43 partial commands.
 
+**Open source review for `diagnostic.host_scope`.** The
+[hostInfo page](https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/)
+directs callers to use admin. The inferred requirement to reject a
+non-admin request failed the independent 8.0.38 source check at
+`1560a61c30f9e5a3`. Neither the response schema nor the pinned driver
+resolves that inference. Keep rejection visible separately. No Mako
+change follows from this observation.
+
+Spec `b7d888874ad40e47` checks hostInfo and getCmdLineOpts through
+OP_MSG and the C driver. All 145 offline checks passed. Each target
+passed the 81 mandatory steps in 17 diagnostic histories and returned
+3 for `diagnostic.host_scope`. There are 345 mandatory rules and 45
+partial commands.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

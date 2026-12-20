@@ -2,7 +2,7 @@
 
 from .client import Call, ClientHistory
 from .terms import Bind, CommandList, Contains, Elements, History, IfPresent, Kind, Number, Ref, Step
-from .terms import VersionString, ok, require
+from .terms import OneOf, SourceReview, VersionString, fail, ok, require
 
 
 def diagnostic(request):
@@ -20,6 +20,20 @@ def diagnostic(request):
             rules.append("diagnostic.privileges")
         auth = Contains(fields, () if flag else ("authenticatedUserPrivileges",))
         reply = ok(authInfo=auth)
+    elif command == "hostInfo":
+        require(len(request) == 1, "no hostInfo arguments")
+        rules.append("diagnostic.host")
+        system = Contains({"currentTime": Kind.WALL_TIME, "hostname": Kind.NONEMPTY,
+                           "cpuAddrSize": Kind.ADDRESS_BITS, "numCores": Kind.POSITIVE,
+                           "numCoresAvailableToProcess": IfPresent(Kind.INTEGER), "cpuArch": Kind.NONEMPTY,
+                           "memSizeMB": Kind.POSITIVE, "memLimitMB": IfPresent(Kind.NONNEGATIVE),
+                           "numaEnabled": IfPresent(Kind.BOOLEAN)})
+        os = Contains({"type": Kind.NONEMPTY, "name": IfPresent(Kind.STRING), "version": IfPresent(Kind.STRING)})
+        reply = ok(system=system, os=os, extra=IfPresent(Kind.DOCUMENT))
+    elif command == "getCmdLineOpts":
+        require(len(request) == 1, "no getCmdLineOpts arguments")
+        rules.append("diagnostic.startup")
+        reply = ok(argv=Elements(Kind.STRING, 1), parsed=Kind.DOCUMENT)
     elif command == "buildInfo":
         require(len(request) == 1, "build summary without options")
         rules.append("diagnostic.build")
@@ -38,10 +52,21 @@ def diagnostic(request):
 
 
 def histories():
+    yield History("diagnostic_host", (diagnostic({"hostInfo": 1}),))
+    yield History("diagnostic_startup", (diagnostic({"getCmdLineOpts": 1}),))
     yield History("diagnostic_build", (diagnostic({"buildInfo": 1}),))
     yield History("diagnostic_commands", (diagnostic({"listCommands": 1}),))
     yield History("diagnostic_connection", tuple(diagnostic({"connectionStatus": 1, **opt}) for opt in
                   ({}, {"showPrivileges": True}, {"showPrivileges": False}, {})))
+
+
+def invalid():
+    valid = diagnostic({"hostInfo": 1})
+    # The caller is instructed to use admin. Enforcement outside that
+    # precondition is a separate, unresolved server obligation.
+    probe = Step(("wire.frame", "wire.body", "diagnostic.host_reply"), {"hostInfo": 1, "$db": "contract"},
+                 OneOf((fail(), valid.expect)), review=SourceReview("diagnostic.host_scope", fail()))
+    yield History("diagnostic_host_scope", (probe, valid))
 
 
 def clients():

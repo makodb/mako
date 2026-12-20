@@ -1,7 +1,7 @@
 import unittest
 
 import contract
-from mongo80.diagnostics import diagnostic
+from mongo80.diagnostics import diagnostic, invalid
 from mongo80.database_hash import DatabaseHash
 from mongo80.range_size import RangeSize
 from mongo80.usage import Usage
@@ -10,6 +10,31 @@ from mongo80.terms import Bind, Elements, Kind, Long, Unsupported, Violation, ch
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_host_scope_review_does_not_admit_an_empty_success(self):
+        [history] = invalid()
+        probe, valid = history.steps
+        self.assertEqual((probe.request["$db"], valid.request["$db"]), ("contract", "admin"))
+        self.assertEqual(probe.review.rule, "diagnostic.host_scope")
+        check(probe.review.expect, {"ok": 0}, {})
+        with self.assertRaises(Violation):
+            check(probe.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(probe.review.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(valid.expect, {"ok": 0}, {})
+
+    def test_host_and_launch_metadata_reject_invalid_shapes(self):
+        system = diagnostic({"hostInfo": 1}).expect.fields["system"].fields
+        for field, invalid in (("currentTime", 123), ("cpuAddrSize", 16), ("numCores", 0),
+                               ("memSizeMB", True), ("hostname", "")):
+            with self.assertRaises(Violation):
+                check(system[field], invalid, {})
+        opts = diagnostic({"getCmdLineOpts": 1}).expect
+        check(opts, {"ok": 1, "argv": ["server"], "parsed": {}}, {})
+        for bad in ([], ["server", False], {}):
+            with self.assertRaises(Violation):
+                check(opts, {"ok": 1, "argv": bad, "parsed": {}}, {})
+
     def test_usage_metrics_cannot_move_between_categories_or_collections(self):
         m = Usage("sample")
         m.issue({"insert": "active", "documents": [{"_id": 1}]})

@@ -261,7 +261,7 @@ def _suites():
     events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories(),
               *stream_images.histories(), *stream_expanded.histories()]
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
-    diagnostic = [*diagnostics.histories(), *statistics.histories(),
+    diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs
     storage = list(storage_histories())
