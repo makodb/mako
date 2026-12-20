@@ -20,6 +20,7 @@ from pymongo.read_preferences import Secondary
 from integration import client, process, wait_ready
 from retry_writes import send
 import replica_changes
+import replica_output
 import replica_security
 import retry_writes
 import transactions
@@ -742,6 +743,7 @@ def run(group, script):
         checks += [concern(group, leader, 3), concern(group, leader, 4, 100),
                    concern(group, leader, "missing", 79)]
         checks.append(node(group, script, leader, "start"))
+        checks += replica_output.run(group, leader, poll)
         checks += member_local(group)
         checks += local_metadata(group)
         checks += voter_expiration(group)
@@ -785,6 +787,7 @@ def run(group, script):
         group.ready(leader)
         current = group.primary()
         group.visible("restored", [{"_id": "after cut"}])
+        group.visible("copied", [{"_id": i, "v": i * 3} for i in range(137)])
         with client(group.hosts[leader]) as rejoined:
             table = rejoined.group.get_collection("max_document", read_preference=ReadPreference.SECONDARY_PREFERRED)
             restored_row = table.find_one({"_id": 3})

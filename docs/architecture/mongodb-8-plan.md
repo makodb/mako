@@ -5047,6 +5047,42 @@ discovery tests initially used fixed command counts that predated
 the collMod descriptor. Both now check command names. The final
 driver run reused the verified native build after a test-only change.
 
+## Publish secondary aggregation results on the primary
+
+Linux loopback voters now evaluate the source of
+[$out](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/out/)
+and [$merge](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/)
+on the selected secondary. Collection output from
+[mapReduce](https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/)
+uses the same writer. A secondary sends the last stage and an anonymous
+file descriptor to the elected primary over a local Unix socket.
+The transport checks the operating-system user and authenticates both
+peers with a key rotated on each election. The primary pins the target
+generation after comparing visible options and indexes, rechecks it at
+publication and honors cancellation while waiting for a backup lock.
+
+Tests inspect stored data and replies for deferred execution, original
+write concerns, script output modes, validation, collation, per-voter
+source data, time series, stale catalogs, permissions and causal reads
+while local application is paused. The Node driver checks which member
+receives the request on both sides of a failover. The fast build
+`da1edc6a` passed 13 focused output tests, strict Clippy, 11,116
+comparisons in 22 live suites, 1,150 single-member comparisons and
+432 three-member comparisons including 59 authorization checks.
+
+This forwarding path is limited to the fixed Linux loopback voter
+profile. Readers can lag after a successful reply. A caller requiring
+read-your-writes can use a causal read. Multi-host forwarding,
+non-Linux voters, exact partial progress for large interrupted merges
+and combined DDL, failover and crash races remain open.
+
+The authorization release with digest prefix `30560bd1d53a5104`
+passed 2,296,155 Python comparisons and 110 Node scenarios across
+107 scripts at 16:26 UTC on 2026-12-20. An initial run received the
+namespace-only response permitted by nonblocking time-series statistics.
+The retry reused completed groups and verified the original binary.
+The later statistics test adjustment bounds the wait for idle metrics.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -72,7 +72,7 @@ mod snapshot_read;
 mod timeseries;
 mod timeseries_activity;
 mod timeseries_insert;
-mod timeseries_output;
+pub(crate) mod timeseries_output;
 pub(crate) mod ttl;
 mod validate;
 mod views;
@@ -696,12 +696,41 @@ impl DocumentTransaction<'_> {
     // decision. Never advertise a reserved time until apply succeeds.
     const REPLICA_TIME: &'static [u8] = b"\x10opTime";
     const ELECTION: &'static [u8] = b"\x10election";
+    #[cfg(target_os = "linux")]
+    const OUTPUT_KEY: &'static [u8] = b"\x10primaryOutput";
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn primary_output_key(&mut self) -> Result<ring::hmac::Key> {
+        let secret = self
+            .inner
+            .get(self.table, Self::OUTPUT_KEY)?
+            .filter(|s| s.len() == 32)
+            .ok_or_else(|| Error::new(189, "PrimarySteppedDown", "No primary exists currently"))?;
+        Ok(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret))
+    }
 
     pub(crate) fn record_election(
         &mut self,
         at: bson::Timestamp,
         previous: bson::Timestamp,
     ) -> Result<()> {
+        // Rotate the local transport key in the same Raft decision as the
+        // election. This private record never appears in BSON or the oplog.
+        #[cfg(target_os = "linux")]
+        {
+            use ring::rand::SecureRandom;
+            let mut key = zeroize::Zeroizing::new([0u8; 32]);
+            ring::rand::SystemRandom::new()
+                .fill(key.as_mut())
+                .map_err(|_| {
+                    Error::new(
+                        1,
+                        "InternalError",
+                        "cannot initialize primary output transport",
+                    )
+                })?;
+            self.inner.put(self.table, Self::OUTPUT_KEY, key.as_ref())?;
+        }
         self.inner.put(
             self.table,
             Self::ELECTION,

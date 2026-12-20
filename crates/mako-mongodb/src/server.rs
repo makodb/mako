@@ -11,7 +11,7 @@ use std::time::Duration;
 // The owned BSON codec and response construction recurse through documents.
 // Wire commands can contain 200 levels; stored documents have a separate limit.
 // Reserve a fixed stack rather than depending on pthread stack-cache reuse.
-const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct Config {
     pub max_connections: usize,
@@ -65,6 +65,8 @@ pub fn serve_with_router(
     let next_connection = AtomicI64::new(1);
     let response_id = Arc::new(AtomicI32::new(1));
     let local = listener.local_addr()?;
+    #[cfg(target_os = "linux")]
+    let mut outputs = crate::document::relay::Listener::bind(config.engine.as_ref(), local)?;
     let host = std::fs::read_to_string("/etc/hostname")
         .ok()
         .map(|name| name.trim().to_owned())
@@ -114,6 +116,10 @@ pub fn serve_with_router(
     let result = (|| {
         while !shutdown.load(Ordering::Acquire) {
             workers.retain(|(_, worker)| !worker.is_finished());
+            #[cfg(target_os = "linux")]
+            if let Some(listener) = &mut outputs {
+                listener.accept()?;
+            }
             let mut idle = true;
             for (listener, routed) in
                 std::iter::once((&listener, false)).chain(router.iter().map(|r| (r, true)))
@@ -183,6 +189,8 @@ pub fn serve_with_router(
     for (stream, _) in &workers {
         let _ = stream.shutdown(Shutdown::Both);
     }
+    #[cfg(target_os = "linux")]
+    drop(outputs);
     for (_, worker) in workers {
         let _ = worker.join();
     }

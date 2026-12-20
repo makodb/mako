@@ -78,6 +78,26 @@ impl Error {
         self
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn from_primary(mut reply: Document) -> Self {
+        let invalid = || Self::new(1, "InternalError", "invalid response to secondary output");
+        let Ok(code) = reply.get_i32("code") else {
+            return invalid();
+        };
+        let Some(message) = reply.remove("errmsg") else {
+            return invalid();
+        };
+        let Some(bytes) = message.as_string_bytes() else {
+            return invalid();
+        };
+        reply.remove("ok");
+        reply.remove("code");
+        // Keep the peer's codeName in the details. The local error's
+        // fallback name has a static lifetime and must never be interned
+        // from an arbitrary remote string.
+        Self::from_bytes(code, "CommandFailed", bytes.to_vec()).with_details(reply)
+    }
+
     pub(crate) fn with_code(mut self, code: i32, name: &'static str) -> Self {
         self.code = code;
         self.name = name;

@@ -476,6 +476,8 @@ impl Connection {
             connection: self.id,
             active,
             socket,
+            #[cfg(target_os = "linux")]
+            output_sender: None,
         };
         Ok(Scope {
             previous: CURRENT.with(|slot| slot.replace(Some(current))),
@@ -510,6 +512,8 @@ struct Current {
     connection: i64,
     active: Arc<Active>,
     socket: Option<Arc<std::net::TcpStream>>,
+    #[cfg(target_os = "linux")]
+    output_sender: Option<std::os::unix::net::UnixStream>,
 }
 thread_local! { static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) }; }
 
@@ -794,40 +798,66 @@ impl Drop for PhaseScope {
     }
 }
 
-/// Poll the control descriptor without consuming bytes or changing socket
-/// options shared with the TLS reader. Only wait loops use this check.
+/// Close of the forwarding socket cancels pending output on the primary,
+/// including writes blocked behind a backup lock. Keep the descriptor
+/// private to this operation to avoid affecting the next worker request.
+#[cfg(target_os = "linux")]
+pub(crate) fn observe_output_sender(
+    stream: &std::os::unix::net::UnixStream,
+) -> std::io::Result<()> {
+    CURRENT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let operation = slot.as_mut().ok_or(std::io::ErrorKind::NotConnected)?;
+        operation.output_sender = Some(stream.try_clone()?);
+        Ok(())
+    })
+}
+
+fn client_disconnect() -> Error {
+    Error::new(
+        279,
+        "ClientDisconnect",
+        "operation was interrupted because a client disconnected",
+    )
+}
+
 pub(crate) fn check_wait() -> Result<()> {
     crate::session_cache::check_interrupt()?;
     if disconnected() {
-        return Err(Error::new(
-            279,
-            "ClientDisconnect",
-            "operation was interrupted because a client disconnected",
-        ));
+        return Err(client_disconnect());
     }
     Ok(())
 }
 
 pub(crate) fn disconnected() -> bool {
-    use rustix::event::{poll, PollFd, PollFlags, Timespec};
     CURRENT.with(|slot| {
-        let slot = slot.borrow();
-        let Some(socket) = slot.as_ref().and_then(|s| s.socket.as_deref()) else {
-            return false;
-        };
-        let flags = PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL;
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        let flags = flags | PollFlags::RDHUP;
-        let mut fds = [PollFd::new(socket, flags)];
-        matches!(poll(&mut fds, Some(&Timespec::default())), Ok(1))
-            && fds[0].revents().intersects(flags)
+        slot.borrow()
+            .as_ref()
+            .and_then(|s| s.socket.as_deref())
+            .is_some_and(socket_closed)
     })
+}
+
+/// Poll the control descriptor without consuming bytes or changing socket
+/// options shared with the TLS reader.
+fn socket_closed(socket: &impl std::os::fd::AsFd) -> bool {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    let flags = PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = flags | PollFlags::RDHUP;
+    let mut fds = [PollFd::new(socket, flags)];
+    matches!(poll(&mut fds, Some(&Timespec::default())), Ok(1))
+        && fds[0].revents().intersects(flags)
 }
 
 pub(crate) fn checked_interrupt() -> Result<()> {
     CURRENT.with(|slot| {
         if let Some(current) = slot.borrow().as_ref() {
             current.active.checks.fetch_add(1, Ordering::Relaxed);
+            #[cfg(target_os = "linux")]
+            if current.output_sender.as_ref().is_some_and(socket_closed) {
+                return Err(client_disconnect());
+            }
             if current
                 .active
                 .deadline

@@ -6,7 +6,11 @@ const client = new MongoClient(`mongodb://${address}/?replicaSet=${setName}`, {
     monitorCommands: true, serverSelectionTimeoutMS: 15000,
 });
 const numbered = [];
+const outputMembers = [];
 client.on('commandStarted', event => {
+    if (event.commandName === 'aggregate' && event.command.comment === 'replica output') {
+        outputMembers.push(event.address);
+    }
     if (['insert', 'update', 'delete', 'findAndModify', 'bulkWrite'].includes(event.commandName)) {
         numbered.push([event.commandName, event.command.txnNumber != null]);
     }
@@ -26,6 +30,19 @@ try {
         assert.equal(secondary.primary, hello.me);
         assert.deepEqual(await client.db('group').collection('rows').findOne(
             {_id: 1}, {readPreference: 'secondary'}), {_id: 1, n: cycle === 'start' ? 0 : 1});
+        const group = client.db('group');
+        const target = 'node_output';
+        const stage = cycle === 'start' ? {$out: target} : {$merge: target};
+        const result = await group.collection('rows').aggregate([stage], {
+            comment: 'replica output', readPreference: 'secondary',
+            writeConcern: {w: 3, wtimeoutMS: 15000},
+        }).toArray();
+        assert.deepEqual(result, []);
+        assert.equal(outputMembers.length, 1);
+        assert.ok(hello.hosts.includes(outputMembers[0]));
+        assert.notEqual(outputMembers[0], hello.me);
+        assert.deepEqual(await group.collection(target).findOne({_id: 1}),
+            {_id: 1, n: cycle === 'start' ? 0 : 1});
     } else {
         assert.equal(hello.primary, address);
     }

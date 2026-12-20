@@ -17,6 +17,10 @@ pub(crate) struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn output_command(&self) -> &Document {
+        &self.command
+    }
+
     pub(crate) fn routed_aggregate(&self) -> bool {
         self.routed
             && self

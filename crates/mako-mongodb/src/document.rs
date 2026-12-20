@@ -30,6 +30,9 @@ pub(crate) mod map_reduce;
 mod merge;
 #[path = "document_out.rs"]
 mod out;
+#[cfg(target_os = "linux")]
+#[path = "document_relay.rs"]
+pub(crate) mod relay;
 #[path = "document_replica.rs"]
 mod replica;
 #[path = "document_retry.rs"]
@@ -902,6 +905,8 @@ pub struct Context {
     engine: Arc<Engine>,
     worker: Worker,
     replicated: Option<Box<(Arc<Engine>, Worker)>>,
+    output_ack: Option<Document>,
+    forwarded_time: Option<bson::Timestamp>,
     pub(crate) authentication: crate::authorization::Connection,
     pub(crate) routed: bool,
     embedded: Option<crate::operation::Connection>,
@@ -916,6 +921,8 @@ impl Context {
             engine,
             worker,
             replicated: None,
+            output_ack: None,
+            forwarded_time: None,
             embedded: None,
         })
     }

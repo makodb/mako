@@ -785,6 +785,43 @@ fn kill_sessions_ends_idle_transaction_and_preserves_earlier_commits() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn output_from_a_secondary_cannot_cross_an_election_with_the_same_leader() {
+    let mut store = Store::in_memory().unwrap();
+    drop(primary(store.clone()));
+    let node = Arc::get_mut(&mut store).unwrap().replica.get_mut().unwrap();
+    node.peers = Some(
+        peers::Peers::parse(
+            "127.0.0.1:27018@127.0.0.1:27118,127.0.0.1:27019@127.0.0.1:27119",
+            "127.0.0.1:27018",
+            None,
+        )
+        .unwrap(),
+    );
+    let first = node.log_term();
+    let elect = |term: i64| {
+        let mut state = node.lock().unwrap();
+        state.group.leader = Some(1);
+        state.role = Role::Secondary {
+            until: Instant::now(),
+            maintenance: 0,
+        };
+        Arc::get_mut(state.member.as_mut().unwrap()).unwrap().term = term as i32;
+        node.log_term.store(-term, Ordering::Release);
+    };
+    elect(first);
+    let address = "127.0.0.1:27019".parse::<SocketAddr>().unwrap();
+    {
+        let _term = Scope::enter(node);
+        assert_eq!(node.output_primary().unwrap(), (address, first));
+        elect(first + 1);
+        assert_eq!(node.output_primary().unwrap_err().code, 189);
+    }
+    let _term = Scope::enter(node);
+    assert_eq!(node.output_primary().unwrap(), (address, first + 1));
+}
+
 #[test]
 fn old_term_cannot_publish_after_the_same_member_is_reelected() {
     let root = tempfile::tempdir().unwrap();

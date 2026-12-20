@@ -13,6 +13,13 @@ pub(crate) struct SeriesOutput {
     paired: bool,
 }
 
+#[cfg(target_os = "linux")]
+impl SeriesOutput {
+    pub(crate) fn publication_state(&self) -> (&[u8], bool) {
+        (self.original.as_deref().unwrap_or_default(), self.paired)
+    }
+}
+
 fn changed() -> Error {
     Error::new(
         125,

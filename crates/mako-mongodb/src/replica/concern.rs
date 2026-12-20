@@ -151,13 +151,34 @@ impl Node {
     // command error, with the normalized concern in the diagnostic.
     pub(crate) fn check_router_concern(&self, cmd: &Document) -> Result<()> {
         let concern = self.effective_write(cmd)?;
-        if let Err(mut err) = self.concern_config()?.check_write(&concern["w"]) {
-            let info = concern_error(&err, concern);
-            err.message.extend_from_slice(b"; Error details: ");
-            crate::bson_diagnostic::document(&mut err.message, &info)?;
-            return Err(err);
-        }
-        Ok(())
+        self.concern_config()?
+            .check_write(&concern["w"])
+            .map(|_| ())
+            .map_err(|e| output_error(e, concern))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn confirm_output(&self, store: &Store, cmd: &Document) -> Result<()> {
+        let concern = self.effective_write(cmd)?;
+        self.confirm_write(store, self.concern_config()?.as_ref(), &concern)
+            .map_err(|e| output_error(e, concern))
+    }
+
+    // Output publication can run inside getMore. Only the member that
+    // published the result can wait for the corresponding Raft position.
+    pub(crate) fn output_ack(&self, store: &Store, cmd: &Document) -> Result<Option<Document>> {
+        let concern = self.effective_write(cmd)?;
+        let member = self.concern_config()?;
+        Ok(self
+            .confirm_write(store, &member, &concern)
+            .err()
+            .map(|error| {
+                doc! {
+                    "code":error.code,"codeName":error.name,
+                    "errmsg":Bson::from_string_bytes(error.message.clone()),
+                    "errInfo":concern_error(&error,concern)
+                }
+            }))
     }
 
     pub(super) fn confirm_write(
@@ -259,7 +280,7 @@ impl Node {
                 name,
                 "insert" | "delete" | "update" | "bulkWrite" | "findAndModify" | "findandmodify"
             );
-        if reply.contains_key("help") || !(timed_out || waits_for_write(name, command, reply)) {
+        if reply.contains_key("help") || !(timed_out || waits_for_write(name, reply)) {
             return;
         }
         // A malformed write concern already failed the command's own parser.
@@ -288,6 +309,15 @@ impl Node {
     }
 }
 
+fn output_error(mut err: Error, concern: Document) -> Error {
+    let info = concern_error(&err, concern);
+    err.message.extend_from_slice(b"; Error details: ");
+    if let Err(error) = crate::bson_diagnostic::document(&mut err.message, &info) {
+        return error;
+    }
+    err
+}
+
 pub(super) fn concern_error(error: &Error, concern: Document) -> Document {
     let mut info = Document::new();
     if error.code == 64 {
@@ -297,7 +327,7 @@ pub(super) fn concern_error(error: &Error, concern: Document) -> Document {
     info
 }
 
-fn waits_for_write(name: &str, command: &Document, reply: &Document) -> bool {
+fn waits_for_write(name: &str, reply: &Document) -> bool {
     if reply.get_f64("ok") != Ok(1.0) {
         return matches!(
             (name, reply.get_i32("code")),
@@ -308,46 +338,40 @@ fn waits_for_write(name: &str, command: &Document, reply: &Document) -> bool {
                 | ("findAndModify" | "findandmodify", Ok(11000 | 121))
         );
     }
-    match name {
-        "aggregate" => command.get_array("pipeline").is_ok_and(|stages| {
-            stages.iter().any(|v| {
-                v.as_document()
-                    .is_some_and(|stage| stage.contains_key("$merge") || stage.contains_key("$out"))
-            })
-        }),
+    matches!(
+        name,
         "appendOplogNote"
-        | "insert"
-        | "update"
-        | "delete"
-        | "bulkWrite"
-        | "findAndModify"
-        | "findandmodify"
-        | "commitTransaction"
-        | "abortTransaction"
-        | "create"
-        | "createIndexes"
-        | "dropIndexes"
-        | "drop"
-        | "dropDatabase"
-        | "collMod"
-        | "renameCollection"
-        | "applyOps"
-        | "convertToCapped"
-        | "cloneCollectionAsCapped"
-        | "createUser"
-        | "updateUser"
-        | "dropUser"
-        | "dropAllUsersFromDatabase"
-        | "grantRolesToUser"
-        | "revokeRolesFromUser"
-        | "createRole"
-        | "updateRole"
-        | "dropRole"
-        | "dropAllRolesFromDatabase"
-        | "grantRolesToRole"
-        | "revokeRolesFromRole"
-        | "grantPrivilegesToRole"
-        | "revokePrivilegesFromRole" => true,
-        _ => false,
-    }
+            | "insert"
+            | "update"
+            | "delete"
+            | "bulkWrite"
+            | "findAndModify"
+            | "findandmodify"
+            | "commitTransaction"
+            | "abortTransaction"
+            | "create"
+            | "createIndexes"
+            | "dropIndexes"
+            | "drop"
+            | "dropDatabase"
+            | "collMod"
+            | "renameCollection"
+            | "applyOps"
+            | "convertToCapped"
+            | "cloneCollectionAsCapped"
+            | "createUser"
+            | "updateUser"
+            | "dropUser"
+            | "dropAllUsersFromDatabase"
+            | "grantRolesToUser"
+            | "revokeRolesFromUser"
+            | "createRole"
+            | "updateRole"
+            | "dropRole"
+            | "dropAllRolesFromDatabase"
+            | "grantRolesToRole"
+            | "revokeRolesFromRole"
+            | "grantPrivilegesToRole"
+            | "revokePrivilegesFromRole"
+    )
 }

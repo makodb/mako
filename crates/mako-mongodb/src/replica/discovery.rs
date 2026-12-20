@@ -220,8 +220,19 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn append_times(&self, reply: &mut Document, write: bool) {
-        let stamp = self.last();
+    pub(crate) fn append_times(
+        &self,
+        reply: &mut Document,
+        write: bool,
+        forwarded: Option<Timestamp>,
+    ) {
+        // A secondary reports the primary's operation time even if local
+        // application is paused. Future causal reads still wait on last().
+        let mut stamp = self.last();
+        if let Some(remote) = forwarded {
+            self.clock.observe(remote);
+            stamp = stamp.max(remote);
+        }
         if stamp.time == 0 {
             return;
         }

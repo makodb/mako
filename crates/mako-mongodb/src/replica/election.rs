@@ -455,6 +455,7 @@ impl Node {
             ));
         }
         if name == "aggregate"
+            && (self.peers.is_none() || !cfg!(target_os = "linux"))
             && cmd
                 .get_array("pipeline")
                 .ok()

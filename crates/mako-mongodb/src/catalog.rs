@@ -214,6 +214,38 @@ impl SnapshotWriter {
 }
 
 impl Snapshot {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.remaining == 0
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn send_output(self) -> Result<(File, usize)> {
+        if !self.first || self.limit != crate::MAX_BSON_BYTES {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "expected a new output snapshot",
+            ));
+        }
+        Ok((self.reader.into_inner(), self.remaining))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn receive_output(mut file: File, count: usize) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata().map_err(snapshot_io)?;
+        if !metadata.is_file() || metadata.nlink() != 0 || count as u64 > metadata.len() / 5 {
+            return Err(Error::new(1, "InternalError", "invalid output snapshot"));
+        }
+        file.rewind().map_err(snapshot_io)?;
+        Ok(Self {
+            reader: BufReader::new(file),
+            remaining: count,
+            first: true,
+            limit: crate::MAX_BSON_BYTES,
+        })
+    }
+
     #[cfg(test)]
     pub fn retained_bytes(&self) -> usize {
         self.reader.capacity()

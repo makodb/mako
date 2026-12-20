@@ -10,6 +10,33 @@ pub(super) struct Progress {
 }
 
 impl Node {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn output_primary(&self) -> Result<(SocketAddr, i64)> {
+        let state = self.lock()?;
+        let peers = self.peers.as_ref().ok_or_else(invalid_state)?;
+        let stopped = || Error::new(189, "PrimarySteppedDown", "No primary exists currently");
+        // A snapshot can take longer to evaluate than an election. Bind it
+        // to the term in which this operation was admitted as a secondary.
+        let started = MEMBER.get().filter(|&term| term < 0).ok_or_else(stopped)?;
+        if self.signed_term() != started
+            || state.member.as_ref().map(|m| i64::from(m.term)) != Some(-started)
+        {
+            return Err(stopped());
+        }
+        let leader = state
+            .group
+            .leader
+            .filter(|&id| id != peers.local)
+            .ok_or_else(stopped)?;
+        let address = peers
+            .hosts
+            .get(usize::from(leader))
+            .ok_or_else(invalid_state)?
+            .parse()
+            .map_err(|_| invalid_state())?;
+        Ok((address, -started))
+    }
+
     pub(super) fn local_index(&self) -> usize {
         self.peers.as_ref().map_or(0, |p| p.local as usize)
     }

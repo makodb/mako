@@ -4,6 +4,8 @@ import json
 import secrets
 import subprocess
 
+import replica_output
+
 from pymongo import MongoClient, ReadPreference
 from pymongo.errors import OperationFailure
 from pymongo.write_concern import WriteConcern
@@ -80,6 +82,33 @@ def run(group, set_name, script):
                 assert status["myState"] == (1 if i == leader else 2)
             with client(host, **credentials("reader")) as reader:
                 check_reader(reader, 1)
+        # Authorization happens on the member that reads the source.
+        # Exercise positive and negative checks over one authenticated
+        # connection as the primary updates its replicated privileges.
+        secondary = group.hosts[(leader + 1) % len(group.hosts)]
+        with client(secondary, **credentials("reader")) as reader:
+            def publish(mode, target="sink", **options):
+                return reader.secure.command(
+                    {**replica_output.output(mode, target), **options, "writeConcern": wc},
+                    read_preference=ReadPreference.SECONDARY)
+
+            for mode in replica_output.MODES:
+                denied(lambda: publish(mode))
+            grant = {"resource": {"db": "secure", "collection": "sink"},
+                     "actions": ["insert", "update", "remove"]}
+            admin.secure.command({"grantPrivilegesToRole": "observer", "privileges": [grant],
+                                  "writeConcern": wc})
+            for mode in replica_output.MODES:
+                denied(lambda: publish(mode, "other"))
+                denied(lambda: publish(mode, bypassDocumentValidation=True))
+                reply = publish(mode)
+                assert reply["ok"] and not reply.get("writeConcernError"), reply
+                checks.append((replica_output.result(reply), admin.secure.sink.find_one()))
+            admin.secure.command({"revokePrivilegesFromRole": "observer", "privileges": [grant],
+                                  "writeConcern": wc})
+            denied(lambda: publish("$out"))
+            denied(lambda: publish("$merge"))
+            assert admin.secure.other.find_one() is None
         observer = connect("reader")
         denied(lambda: observer.secure.rows.insert_one({"_id": 2}))
         admin.admin.command({"revokeRolesFromUser": "reader", "roles": [role], "writeConcern": wc})

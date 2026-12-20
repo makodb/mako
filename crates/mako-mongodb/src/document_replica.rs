@@ -156,6 +156,15 @@ impl Context {
         if let Some(target) = target {
             reply = target.reply(reply);
         }
+        if let Some(error) = self
+            .output_ack
+            .take()
+            .filter(|_| reply.get_f64("ok") == Ok(1.0))
+        {
+            reply.remove("ok");
+            reply.insert("writeConcernError", error);
+            reply.insert("ok", 1.0);
+        }
         if node.initialized() {
             if !local && !private {
                 node.acknowledge(store, name, command, &mut reply);
@@ -179,6 +188,7 @@ impl Context {
             node.append_times(
                 &mut reply,
                 write && !self.routed && !local && !private && !command.contains_key("autocommit"),
+                self.forwarded_time.take(),
             );
         }
         reply

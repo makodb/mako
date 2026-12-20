@@ -67,6 +67,45 @@ impl Default for Context {
 }
 
 impl Context {
+    // Once a secondary has evaluated the source, only the command-level
+    // bindings are needed to parse the terminal merge pipeline on its primary.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn output_constants(&self) -> Result<Document> {
+        let mut vars = Document::new();
+        let mut missing = Vec::new();
+        for (field, value) in &self.variables {
+            if let Some(value) = value {
+                vars.insert(field, value.materialize(crate::MAX_BSON_BYTES)?);
+            } else {
+                missing.push(Bson::from_string_bytes(field.as_bytes().to_vec()));
+            }
+        }
+        Ok(
+            bson::doc! {"now":self.now,"clusterTime":self.cluster_time,"strict":self.api_strict,
+            "db":self.database(),"let":vars,"missing":missing},
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn from_output_constants(fields: &Document) -> Result<Self> {
+        let invalid = || Error::bad_value("invalid output constants");
+        let mut context = Self {
+            now: *fields.get_datetime("now").map_err(|_| invalid())?,
+            cluster_time: fields.get_timestamp("clusterTime").ok(),
+            api_strict: fields.get_bool("strict").map_err(|_| invalid())?,
+            database: Some(fields.get_str("db").map_err(|_| invalid())?.to_owned()),
+            ..Self::default()
+        };
+        for (key, value) in fields.get_document("let").map_err(|_| invalid())? {
+            context.bind_lookup(key, Some(Value::from_bson(value.clone())?));
+        }
+        for field in fields.get_array("missing").map_err(|_| invalid())? {
+            let name = bson::FieldName::from(field.as_string_bytes().ok_or_else(invalid)?.to_vec());
+            context.bind_lookup(&name, None);
+        }
+        Ok(context)
+    }
+
     pub(crate) fn for_validator(&self) -> Self {
         let mut context = self.for_query();
         context.validator = true;

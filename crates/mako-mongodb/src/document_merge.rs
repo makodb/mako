@@ -314,6 +314,17 @@ impl Merge {
         self.on.len() == 1 && self.on.contains("_id")
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn forward(&self, stage: &mut Document) -> Result<Document> {
+        if !self.explicit_on {
+            stage
+                .get_document_mut("$merge")
+                .expect("merge stage")
+                .remove("on");
+        }
+        self.context.output_constants()
+    }
+
     pub(super) fn explain(&self, db: &str, name: &str) -> Result<Document> {
         let on = if self.on.len() == 1 {
             Bson::String(self.on.first().unwrap().clone())

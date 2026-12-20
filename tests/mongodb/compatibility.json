@@ -205,7 +205,8 @@
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -1071,7 +1072,11 @@
         "crates/mako-mongodb/src/replica/read.rs",
         "crates/sto-rocksdb/tests/behavior.rs",
         "crates/mako-mongodb/src/document_local.rs",
-        "tests/mongodb/router_consistency.py"
+        "tests/mongodb/router_consistency.py",
+        "tests/mongodb/replica_output.py",
+        "tests/mongodb/replica_security.py",
+        "crates/mako-mongodb/src/document_relay.rs",
+        "crates/mako-mongodb/src/relay_transport.rs"
       ]
     },
     "analyzeShardKey": {
@@ -1339,7 +1344,7 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
@@ -2277,7 +2282,7 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ],
       "evidence": [
@@ -2589,7 +2594,7 @@
         "Partial time-series TTL indexes use the metadata filter and the complete bucket window. Monitor behavior during concurrent schema changes needs additional testing.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2750,7 +2755,7 @@
         "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "One member validates numeric and named commit quorums before installing an index. Distributed builds, votes and mid-build changes remain open.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "The config shard protects compatible prefix indexes and checks uniqueness when sharding. A rejected change leaves Mako placement unchanged. MongoDB can update chunk versions during a failed collMod. Concurrent builds, conversions and distributed DDL still need comparison."
       ],
       "evidence": [
@@ -3315,7 +3320,7 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3570,7 +3575,7 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -3830,7 +3835,7 @@
         "change streams",
         "replicated catalog operations",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
       ],
       "evidence": [
@@ -4685,7 +4690,7 @@
         "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. A fixed group can count and project the oplog after restoring maximum-size inserts. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "The embedded router validates shardVersion and databaseVersion. Duplicate metadata, version checks at remote recipients and stale routing behavior remain open."
       ],
       "evidence": [
@@ -6178,7 +6183,7 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
@@ -6637,7 +6642,7 @@
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
         "Clustered metadata, collection expiry, validation and options have standalone coverage. Concurrent DDL, replication and all interactions between options remain open.",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -7158,12 +7163,19 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/router.py",
         "tests/mongodb/replica_group.py",
-        "crates/mako-mongodb/src/replica/election.rs"
+        "crates/mako-mongodb/src/replica/election.rs",
+        "tests/mongodb/replica_output.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_relay.rs",
+        "crates/mako-mongodb/src/relay_transport.rs",
+        "crates/mako-mongodb/src/replica/concern.rs"
       ],
       "gaps": [
         "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Uncommon BSON and JavaScript types, system.js, mixed-locale catalog changes, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open.",
         "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
-        "Both mapReduce spellings support read-only explain with scripted stages, authorization and selected output options. Remaining cases include views, sharding, script failures, spills, finalizer interactions and exact stage metrics."
+        "Both mapReduce spellings support read-only explain with scripted stages, authorization and selected output options. Remaining cases include views, sharding, script failures, spills, finalizer interactions and exact stage metrics.",
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
       ]
     },
     "mergeAllChunksOnShard": {
@@ -7686,7 +7698,7 @@
         "change streams",
         "distributed catalog operations",
         "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
       ],
       "evidence": [
@@ -8768,7 +8780,7 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
         "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
@@ -9456,7 +9468,8 @@
         "Single-member change streams support post-batch resume tokens and cancellable waits. Slow consumers during rollover, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Chained OP_MSG replies cover ordinary and tailable cursors, compressed and checksummed frames, disconnects and explicit kills. More slow-reader, concurrent session, TLS and change-stream workloads need comparison.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -9655,7 +9668,12 @@
         "crates/mako-mongodb/src/replica/read.rs",
         "crates/sto-rocksdb/tests/behavior.rs",
         "crates/mako-mongodb/src/document_local.rs",
-        "tests/mongodb/router_consistency.py"
+        "tests/mongodb/router_consistency.py",
+        "tests/mongodb/replica_output.py",
+        "tests/mongodb/replica_security.py",
+        "crates/mako-mongodb/src/document_relay.rs",
+        "crates/mako-mongodb/src/relay_transport.rs",
+        "crates/mako-mongodb/src/replica/concern.rs"
       ]
     }
   },
@@ -15367,14 +15385,21 @@
         "crates/mako-mongodb/tests/fixtures/timeseries_output.hex",
         "tests/mongodb/timeseries_output_cases.py",
         "tests/mongodb/timeseries_driver.mjs",
-        "tests/mongodb/out_cases.py"
+        "tests/mongodb/out_cases.py",
+        "tests/mongodb/replica_output.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_relay.rs",
+        "crates/mako-mongodb/src/relay_transport.rs",
+        "crates/mako-mongodb/src/replica/concern.rs"
       ],
       "gaps": [
         "An anonymous file holds the complete source before writes begin. Batch sizes, failures during the source read, partial progress, self-merges and large-job resource limits can differ.",
         "Explicit on fields require a matching unique index under the aggregation collation. Multikey and mixed-type indexes, special BSON types, update expressions and all error payloads still need coverage.",
         "Authorization, replicated and sharded execution, concurrent writes and catalog changes, interruption and crash recovery remain incomplete.",
         "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
-        "Time-series targets return the reference view error for nonempty sources. More on fields, merge strategies and malformed metadata still need comparison."
+        "Time-series targets return the reference view error for nonempty sources. More on fields, merge strategies and malformed metadata still need comparison.",
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
       ]
     },
     "$out": {
@@ -15408,14 +15433,21 @@
         "crates/mako-mongodb/src/timeseries/create.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_output.hex",
         "tests/mongodb/timeseries_output_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "tests/mongodb/replica_output.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/document_relay.rs",
+        "crates/mako-mongodb/src/relay_transport.rs",
+        "crates/mako-mongodb/src/replica/concern.rs"
       ],
       "gaps": [
         "An anonymous BSON snapshot holds the input. Replacing the target uses one native write transaction, with corresponding disk, memory and write contention limits.",
         "Capped targets are rejected. Additional source restrictions, privileges and distributed execution need verification.",
         "Physical order, concurrent catalog changes and writes, index options, malformed requests, failure messages, interruption and crash boundaries require further coverage.",
         "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
-        "Time-series output covers creation and replacement, view and bucket catalogs, inherited indexes, deferred writes, rollback and database changes. More high-cardinality series, atypical fields, TTL races, collation, interruption and large transactions need testing. One error 72 reference anomaly is recorded separately."
+        "Time-series output covers creation and replacement, view and bucket catalogs, inherited indexes, deferred writes, rollback and database changes. More high-cardinality series, atypical fields, TTL races, collation, interruption and large transactions need testing. One error 72 reference anomaly is recorded separately.",
+        "Linux loopback voters forward secondary $out, $merge and map-reduce output to the elected primary. Tests cover deferred publication, authorization changes, stale metadata, backup locks and failure during a write. Remote hosts, non-Linux voters, interrupted multi-batch progress, concurrent DDL during failover and exact error timing need more coverage."
       ]
     },
     "$planCacheStats": {
