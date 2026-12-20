@@ -740,6 +740,7 @@ impl Engine {
             let mut expiring = false;
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
+                self.store.checkpoint_replica()?;
                 if let Err(error) = periodic.tick(node, &self.store, &mut worker, Instant::now()) {
                     eprintln!("MongoDB periodic no-op failed: {error}");
                 }

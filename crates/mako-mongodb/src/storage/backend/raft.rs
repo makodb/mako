@@ -22,6 +22,8 @@ const SEED: RequestId = RequestId {
 pub(crate) const LOST: &str = "replica group is not the confirmed primary";
 pub(crate) const UNKNOWN: &str = "cannot confirm the outcome of the replicated write";
 const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(10);
+const SNAPSHOT_ENTRIES: u64 = 8192;
+const SNAPSHOT_BYTES: u64 = 64 << 20;
 
 struct Machine {
     db: Arc<sto_rocksdb::Database>,
@@ -186,7 +188,34 @@ impl Group {
     }
 
     pub(crate) fn status(&self) -> Status {
-        self.host.status()
+        let mut status = self.host.status();
+        if self.machine.db.is_fenced() {
+            status.is_leader = false;
+            status
+                .failure
+                .get_or_insert_with(|| "replica storage is fenced pending recovery".to_owned());
+        }
+        status
+    }
+
+    fn checkpoint_due(&self, entries: u64, bytes: u64) -> bool {
+        let state = self.status();
+        state.failure.is_none()
+            && (state.applied.index.saturating_sub(state.checkpoint.index) >= entries
+                || state.applied_bytes_since_checkpoint >= bytes)
+    }
+
+    pub(in crate::storage) fn needs_checkpoint(&self) -> bool {
+        self.checkpoint_due(SNAPSHOT_ENTRIES, SNAPSHOT_BYTES)
+    }
+
+    pub(in crate::storage) fn checkpoint(&self) -> Result<()> {
+        match self.host.checkpoint() {
+            Ok(_) => Ok(()),
+            // An incoming snapshot can race with the local maintenance tick.
+            Err(raft_host::HostError::Unavailable(_)) if self.status().failure.is_none() => Ok(()),
+            Err(e) => Err(Error::Storage(format!("replica checkpoint failed: {e}"))),
+        }
     }
 
     pub(crate) fn read_barrier(
@@ -206,7 +235,9 @@ impl Group {
     // Only a leader that has applied a current-term commit can certify new
     // operations. The host checks the same term again at durable admission.
     pub(crate) fn confirm(&self, term: u64, timeout: Duration) -> bool {
-        let ok = term != 0 && self.host.read_barrier(term, timeout).is_ok();
+        let ok = term != 0
+            && !self.machine.db.is_fenced()
+            && self.host.read_barrier(term, timeout).is_ok();
         if ok {
             self.confirmed.fetch_max(term, Ordering::AcqRel);
         } else {

@@ -4569,6 +4569,27 @@ It passed 395,036 comparisons in 355 live suites against MongoDB
 checks and 31 TLS comparisons.
 The binary also passed 1,020 single-member and 134 three-member comparisons.
 
+## Automatic Raft checkpoints and voter recovery
+
+A voter checkpoints its applied state after 8,192 entries or 64 MiB
+of applied payload. Counts survive restart. Checkpoint creation holds
+the application at the selected index while the host can still confirm
+read authority. Installing a replacement generation invalidates old
+history and resumes application at the first entry after the cut.
+
+Build `ca98eeac` passed 136 three-voter and 1,020 single-member checks.
+The group wrote a second full-sized document with the former leader
+offline, compacted the surviving logs and wrote an additional row.
+The returning voter installed the checkpoint, read both large documents
+and applied the later change. The native test also reopens every data
+directory. The 25 Raft host tests, storage failover test, 21 focused
+replica tests and strict Clippy passed. Recovery of a new member and
+rollback of divergent histories are separate open items.
+
+The earlier oplog release with digest prefix `739581c0b28f15d6`
+finished at 10:17 UTC on 2026-12-20. It passed 2,295,764 Python
+comparisons and 110 Node scenarios across 107 scripts.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

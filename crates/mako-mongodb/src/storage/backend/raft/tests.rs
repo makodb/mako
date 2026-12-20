@@ -117,8 +117,31 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     assert!(promoted.group().unwrap().term() > term);
     insert(promoted, 2).unwrap();
     verify(&nodes, 2);
+    // Compact every surviving voter's log, so the returning peer must
+    // install a real document-store checkpoint before applying the suffix.
+    for survivor in nodes.iter().flatten() {
+        let group = survivor.group().unwrap();
+        assert!(group.checkpoint_due(u64::MAX, 1));
+        group.checkpoint().unwrap();
+        assert!(!group.checkpoint_due(1, 1));
+    }
+    let cut = promoted.group().unwrap().status().checkpoint;
+    assert!(cut.index > 0);
+    insert(promoted, 4).unwrap();
+    verify(&nodes, 4);
     nodes[leader] = Some(open(root, configs[leader].clone()));
     verify(&nodes, 2);
+    verify(&nodes, 4);
+    assert_eq!(
+        nodes[leader]
+            .as_ref()
+            .unwrap()
+            .group()
+            .unwrap()
+            .status()
+            .checkpoint,
+        cut
+    );
     drop(nodes);
     let restored: Vec<_> = configs
         .into_iter()
@@ -126,6 +149,7 @@ fn quorum_replicates_documents_across_failover_and_restart() {
         .collect();
     verify(&restored, 1);
     verify(&restored, 2);
+    verify(&restored, 4);
     let next = primary(&restored);
     insert(restored[next].as_ref().unwrap(), 3).unwrap();
     verify(&restored, 3);

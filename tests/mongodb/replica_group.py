@@ -442,9 +442,29 @@ def run(group, script):
         checks += transactions.recover(conn, primary, True)
         checks += replica_changes.recovery(conn, token)
 
+        # Send another complete 16 MiB change while the old leader is down.
+        # On Mako the two change sets with their own oplog records exceed
+        # the automatic log checkpoint threshold. Wait for both survivors
+        # to compact, then write a suffix the restored voter must also apply.
+        payload = b"y" * (16 * 1024 * 1024 - len(BSON.encode({"_id": 3, "payload": b""})))
+        assert conn.group.max_document.insert_one({"_id": 3, "payload": payload}).inserted_id == 3
+        if group.binary:
+            for peer in group.children:
+                images = group.root / str(peer) / "raft" / "images"
+                poll(lambda: any(images.glob("*.img")))
+        conn.group.restored.insert_one({"_id": "after cut"})
         group.start(leader)
         group.ready(leader)
         current = group.primary()
+        group.visible("restored", [{"_id": "after cut"}])
+        with client(group.hosts[leader]) as rejoined:
+            table = rejoined.group.get_collection("max_document", read_preference=ReadPreference.SECONDARY_PREFERRED)
+            restored_row = table.find_one({"_id": 3})
+            assert restored_row["payload"] == payload
+            checks.append(len(BSON.encode(restored_row)))
+        if group.binary:
+            assert "install-" in (group.root / str(leader) / "CURRENT").read_text()
+        checks.append(conn.group.max_document.count_documents({}))
         more, restored = topology(group, current)
         assert restored == identity
         checks += more

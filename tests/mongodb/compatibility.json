@@ -7173,7 +7173,7 @@
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
         "Standalone errors, single-member secondary reads, recovery and re-election have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
-        "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. A fixed Raft group replicates the log and documents together. Rollback semantics, physical resync, exact timestamps and complete member health reporting remain open.",
+        "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. A fixed Raft group replicates the log and documents together. A lagging member can install an automatic Raft checkpoint. Rollback semantics, initial sync of new members, exact timestamps and complete member health reporting remain open.",
         "The Mako Raft development profile requires an explicit initial storage bootstrap and logical initiation on the elected leader. Static data-bearing voters share one STO state machine. Member-local collections, delayed members and mixed MongoDB/Mako replication are not supported.",
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open."
       ]
@@ -7312,7 +7312,9 @@
         "crates/mako-mongodb/src/replica/group.rs",
         "crates/raft-host/src/runtime.rs",
         "crates/raft-host/tests/protocol.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs"
       ],
       "gaps": [
         "A single voter can time out, step down by force, freeze and re-elect itself. Tests cover stale writes, nested maintenance, transaction abort, cursor continuity, topology changes and driver read preference. A fixed group can hand leadership to a caught-up peer and elect a prior leader after unfreezing it. Forced reconfiguration, sync source selection, global-lock contention and more role races need coverage.",
@@ -7571,7 +7573,11 @@
         "crates/mako-mongodb/src/storage/journal/scan.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/exhaust_cases.py"
+        "tests/mongodb/exhaust_cases.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/tests/protocol.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",

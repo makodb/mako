@@ -98,6 +98,10 @@ pub struct Status {
     pub is_leader: bool,
     pub committed: Position,
     pub applied: Position,
+    /// Most recent durable application snapshot on this host.
+    pub checkpoint: Position,
+    /// Sum of applied command payload sizes after the checkpoint.
+    pub applied_bytes_since_checkpoint: u64,
     pub durable_sequence: u64,
     pub failure: Option<String>,
 }

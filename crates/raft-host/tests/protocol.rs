@@ -37,6 +37,7 @@ struct Machine {
     state: Mutex<(Position, Vec<u8>)>,
     fail: AtomicBool,
     block_apply: AtomicBool,
+    pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 impl Machine {
     fn open(path: PathBuf) -> Arc<Self> {
@@ -51,6 +52,7 @@ impl Machine {
             state: Mutex::new(state),
             fail: AtomicBool::new(false),
             block_apply: AtomicBool::new(false),
+            pause_checkpoint: Mutex::new(None),
         })
     }
     fn bytes(&self) -> Vec<u8> {
@@ -108,6 +110,12 @@ impl StateMachine for Machine {
         Ok(())
     }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String> {
+        let pause = self.pause_checkpoint.lock().take();
+        if let Some(receiver) = pause {
+            receiver
+                .recv_timeout(Duration::from_secs(20))
+                .map_err(err)?;
+        }
         let state = self.state.lock();
         if state.0 != position {
             return Err("inexact checkpoint cut".into());
@@ -541,6 +549,48 @@ fn concurrent_fresh_reads_do_not_wait_for_periodic_heartbeat() {
     for host in hosts.into_iter().flatten() {
         host.shutdown();
     }
+}
+
+#[test]
+fn checkpoint_keeps_read_authority_and_defers_later_application() {
+    let root = Directory::new();
+    let members = peers(1);
+    let machine = Machine::open(root.0.join("app"));
+    let host = Host::start(config(&root.0, 86, 1, &members, true), machine.clone()).unwrap();
+    until(|| host.status().is_leader && host.status().applied.index > 0);
+    let term = host.status().term;
+    let timeout = Duration::from_secs(8);
+    let first = host.propose(term, b"first".to_vec()).unwrap();
+    assert_eq!(first.wait(timeout), ProposalStatus::Applied);
+    let at = host.status().applied;
+    assert_eq!(host.status().applied_bytes_since_checkpoint, 5);
+    std::thread::scope(|scope| {
+        let (resume, wait) = std::sync::mpsc::channel();
+        *machine.pause_checkpoint.lock() = Some(wait);
+        let cut = scope.spawn(|| host.checkpoint().unwrap());
+        until(|| machine.pause_checkpoint.lock().is_none());
+        assert!(host.status().is_leader);
+        assert_eq!(host.read_barrier(term, timeout).unwrap(), at);
+        let next = host.propose(term, b"second".to_vec()).unwrap();
+        until(|| next.is_committed());
+        assert_eq!(host.status().applied, at);
+        assert!(matches!(
+            host.read_barrier(term, Duration::from_millis(80)),
+            Err(raft_host::HostError::Timeout)
+        ));
+        resume.send(()).unwrap();
+        assert_eq!(cut.join().unwrap(), at);
+        assert_eq!(next.wait(timeout), ProposalStatus::Applied);
+        assert_eq!(host.status().checkpoint, at);
+        assert_eq!(host.status().applied_bytes_since_checkpoint, 6);
+    });
+    host.shutdown();
+    let reopened = Host::start(config(&root.0, 86, 1, &members, false), machine.clone()).unwrap();
+    until(|| reopened.status().is_leader);
+    assert_eq!(reopened.status().checkpoint, at);
+    assert_eq!(reopened.status().applied_bytes_since_checkpoint, 6);
+    assert_eq!(machine.bytes(), b"firstsecond");
+    reopened.shutdown();
 }
 
 #[test]

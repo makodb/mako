@@ -137,6 +137,18 @@ impl Store {
         self.database.group()
     }
 
+    pub(crate) fn checkpoint_replica(&self) -> Result<()> {
+        if let Some(group) = self.group().filter(|g| g.needs_checkpoint()) {
+            // Keep local proposals out of the application queue until the
+            // host can apply again. The host itself still serves heartbeats.
+            let _gate = self.lock_gate()?;
+            if group.needs_checkpoint() {
+                group.checkpoint()?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn remote_apply(&self) {
         // Only the originating server receives the fine-grained changes.
         // Drop local query and bucket hints and wake awaitData readers.

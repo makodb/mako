@@ -146,6 +146,10 @@ struct Group {
     reads: Vec<ReadWaiter>,
     applied: Position,
     applying: bool,
+    applied_bytes: u64,
+    // Creating an immutable image pauses application at a precise prefix.
+    // Only installing a different generation suspends primary authority.
+    creating: bool,
     maintenance: bool,
     checkpoint_waiter: Option<CheckpointReply>,
     snapshot_sending: BTreeSet<u16>,
@@ -248,6 +252,13 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 snapshot_peers.insert(peer.id, sender);
                 peer_threads.push(thread);
             }
+            let applied_bytes = disk
+                .state
+                .entries
+                .iter()
+                .take((applied.index - disk.state.snap_index) as usize)
+                .map(|(_, cmd)| cmd.0.as_ref().map_or(0, |b| b.len() as u64))
+                .fold(0u64, u64::saturating_add);
             let mut group = Group {
                 cfg,
                 core,
@@ -261,6 +272,8 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 proposals: BTreeMap::new(),
                 applied,
                 applying: false,
+                applied_bytes,
+                creating: false,
                 maintenance: false,
                 reads: Vec::new(),
                 checkpoint_waiter: None,
@@ -679,6 +692,11 @@ impl Group {
             is_leader: self.core.is_leader_ && self.failure.is_none() && !self.maintenance,
             committed: self.position(self.core.commit_index_),
             applied: self.applied,
+            checkpoint: self
+                .image
+                .as_ref()
+                .map_or(Position::default(), |i| i.reference.position),
+            applied_bytes_since_checkpoint: self.applied_bytes,
             durable_sequence: self.disk.sequence,
             failure: self.failure.clone(),
         };
@@ -792,6 +810,13 @@ impl Group {
                 {
                     return Err("application completion outside durable committed prefix".into());
                 }
+                let bytes = self
+                    .core
+                    .raft_log_
+                    .get(position.index)
+                    .ok_or("applied command missing from committed prefix")?
+                    .payload_bytes();
+                self.applied_bytes = self.applied_bytes.saturating_add(bytes);
                 self.step(
                     Event::Applied {
                         index: position.index,
@@ -805,7 +830,11 @@ impl Group {
                 self.resolve();
             }
             Message::Checkpoint(reply) => {
-                if self.failure.is_some() || self.maintenance || self.checkpoint_waiter.is_some() {
+                if self.failure.is_some()
+                    || self.maintenance
+                    || self.creating
+                    || self.checkpoint_waiter.is_some()
+                {
                     let _ =
                         reply.send(Err(HostError::Unavailable("checkpoint unavailable".into())));
                 } else {
@@ -836,7 +865,9 @@ impl Group {
                     if let Some(old) = self.image.replace(image) {
                         self.retired_images.push(old);
                     }
-                    self.maintenance = false;
+                    self.creating = false;
+                    self.applied_bytes = 0;
+                    self.publish_status();
                     Ok(position)
                 })();
                 let _ = reply.send(outcome.clone().map_err(HostError::Storage));
@@ -905,6 +936,7 @@ impl Group {
                     None,
                 )?;
                 self.applied = p;
+                self.applied_bytes = 0;
                 self.maintenance = false;
                 self.disk.checkpoint_base()?;
                 if let Some(old) = self.image.replace(image) {
@@ -922,7 +954,7 @@ impl Group {
         Ok(())
     }
     fn schedule_apply(&mut self) -> Result<(), String> {
-        if self.applying || self.maintenance {
+        if self.applying || self.maintenance || self.creating {
             return Ok(());
         }
         if let Some(reply) = self.checkpoint_waiter.take() {
@@ -937,7 +969,7 @@ impl Group {
             {
                 let _ = reply.send(Ok(self.applied));
             } else {
-                self.maintenance = true;
+                self.creating = true;
                 self.application
                     .send(Application::Create(self.applied, reply))
                     .map_err(|_| "application worker stopped")?;
@@ -1112,7 +1144,7 @@ impl Group {
                     });
                     return Ok(());
                 }
-                if self.maintenance {
+                if self.maintenance || self.creating {
                     token.send(Response::Snapshot {
                         term: reply_term,
                         accepted: false,
