@@ -12,6 +12,8 @@ LIFETIME = "transactionLifetimeLimitSeconds"
 DRIFT = "maxAcceptableLogicalClockDriftSecs"
 INTERVAL = "periodicNoopIntervalSecs"
 NOOPS = "writePeriodicNoops"
+RESHARD = {"reshardingDelayBeforeRemainingOperationTimeQueryMillis": 30_000,
+           "reshardingMinimumOperationDurationMillis": 300_000}
 TTL_COUNTS = {"ttlIndexDeleteTargetDocs": 50_000, "ttlIndexDeleteTargetTimeMS": 1000,
               "ttlMonitorSleepSecs": 60, "ttlMonitorSubPassTargetSecs": 60}
 TTL_FLAGS = ["ttlMonitorBatchDeletes", "ttlMonitorEnabled"]
@@ -20,10 +22,10 @@ NAMES = [DISK, "authenticationMechanisms", "disableLogicalSessionCacheRefresh",
          "enableLocalhostAuthBypass", "enableTestCommands",
          "featureCompatibilityVersion",
          "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", DRIFT, "maxSessions",
-         HISTORY, INTERVAL, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
+         HISTORY, INTERVAL, *RESHARD, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
          *TTL_NAMES, NOOPS]
 COMMANDS = ("getParameter", "setParameter")
-RUNTIME = [DISK, HISTORY, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
+RUNTIME = [DISK, HISTORY, *RESHARD, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
            *TTL_NAMES, NOOPS]
 
 
@@ -65,7 +67,7 @@ def cases():
                       Decimal128("1E100"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
-    for field, default in [(HISTORY, 300), (LIFETIME, 60), *TTL_COUNTS.items()]:
+    for field, default in [(HISTORY, 300), (LIFETIME, 60), *RESHARD.items(), *TTL_COUNTS.items()]:
         for value in [*VALUES, 0, 1, 2, -1, 4.5, True, False, "3", Int64(4), Int64(2**33),
                       float("inf"), float("nan"), Decimal128("3.8"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})

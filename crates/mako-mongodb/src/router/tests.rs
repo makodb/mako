@@ -719,3 +719,171 @@ fn same_owner_moves_validate_bounds_and_never_rewrite_chunks() {
         1
     );
 }
+
+fn tick_replacement(store: &Arc<Store>) {
+    let store = store.clone();
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .replica
+            .get()
+            .unwrap()
+            .replacements
+            .tick(&store, &mut worker)
+            .unwrap()
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn pending_unshard_survives_restart_and_preserves_writes_indexes_and_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let ns = "shop.orders";
+    let before = {
+        let store = Store::open_config_server(dir.path(), "cfg").unwrap();
+        let mut router = context(store.clone(), true);
+        ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+        ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+        ok(
+            &mut router,
+            doc! {"insert":"orders","documents":[{"_id":1,"x":1}],"$db":"shop"},
+        );
+        let original = first_batch(&mut router, "config", "collections", doc! {"_id":ns})
+            .pop()
+            .unwrap();
+        let pending = std::thread::spawn(move || {
+            let mut worker = store.attach_worker().unwrap();
+            let record = store
+                .transaction(&mut worker, |tx| {
+                    let row = tx.routing_entry("shop", "orders")?.unwrap();
+                    let replacement::Admission::Pending(request) =
+                        tx.begin_unshard(row, Document::new(), 0)?
+                    else {
+                        panic!("missing request")
+                    };
+                    Ok(request)
+                })
+                .unwrap();
+            // Inject a transaction abort after replacing the physical UUID,
+            // catalog row and all chunks. The persisted request must remain.
+            let failure: Result<()> = store.transaction(&mut worker, |tx| {
+                tx.finish_replacement(&record)?;
+                Err(Error::bad_value(
+                    "rollback after installing unsharded placement",
+                ))
+            });
+            assert_eq!(failure.unwrap_err().code, 2);
+            record
+        })
+        .join()
+        .unwrap();
+        let row = first_batch(&mut router, "config", "collections", doc! {"_id":ns})
+            .pop()
+            .unwrap();
+        assert_eq!(original["uuid"], row["uuid"]);
+        assert_eq!(row["reshardingFields"]["uuid"], pending["_id"]);
+        ok(&mut router, doc! {"split":ns,"middle":{"x":1}});
+        code(
+            &mut router,
+            doc! {"createIndexes":"orders","indexes":[{"name":"z_1","key":{"z":1}}],"$db":"shop"},
+            338,
+        );
+        code(&mut router, doc! {"drop":"orders","$db":"shop"}, 117);
+        let denied = ok(
+            &mut router,
+            doc! {"delete":"reshardingOperations","deletes":[{"q":{},"limit":0}],"$db":"config"},
+        );
+        assert_eq!(denied.get_i32("n"), Ok(0));
+        assert_eq!(
+            denied.get_array("writeErrors").unwrap()[0]
+                .as_document()
+                .unwrap()
+                .get_i32("code"),
+            Ok(20)
+        );
+        assert_eq!(
+            first_batch(&mut router, "config", "reshardingOperations", doc! {}),
+            vec![Bson::Document(pending.clone())]
+        );
+        ok(
+            &mut router,
+            doc! {"insert":"orders","documents":[{"_id":2,"x":2}],"$db":"shop"},
+        );
+        pending
+    };
+    let store = Store::open_config_server(dir.path(), "cfg").unwrap();
+    let mut router = context(store.clone(), false);
+    tick_replacement(&store);
+    tick_replacement(&store);
+    let now = first_batch(&mut router, "config", "collections", doc! {"_id":ns})
+        .pop()
+        .unwrap();
+    assert_eq!(now["uuid"], before["_id"]);
+    assert_eq!(now["unsplittable"], Bson::Boolean(true));
+    assert!(now.as_document().unwrap().get("reshardingFields").is_none());
+    assert!(first_batch(&mut router, "config", "reshardingOperations", doc! {}).is_empty());
+    assert!(first_batch(
+        &mut router,
+        "config",
+        "chunks",
+        doc! {"uuid":&before["sourceUUID"]}
+    )
+    .is_empty());
+    assert_eq!(first_batch(&mut router, "shop", "orders", doc! {}).len(), 2);
+    let list = ok(&mut router, doc! {"listIndexes":"orders","$db":"shop"});
+    assert_eq!(list["cursor"]["firstBatch"].as_array().unwrap().len(), 2);
+    let stats = ok(&mut router, doc! {"collStats":"orders","$db":"shop"});
+    assert_eq!(stats.get_bool("sharded"), Ok(false));
+    code(&mut router, doc! {"split":ns,"middle":{"_id":1}}, 118);
+    ok(&mut router, doc! {"unshardCollection":ns});
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    let again = first_batch(&mut router, "config", "collections", doc! {"_id":ns})
+        .pop()
+        .unwrap();
+    assert_eq!(again["uuid"], now["uuid"]);
+    assert!(again.as_document().unwrap().get("unsplittable").is_none());
+    assert_eq!(
+        version(&mut router, ns)
+            .get_timestamp("version")
+            .unwrap()
+            .increment,
+        0
+    );
+}
+
+#[test]
+fn placement_controls_require_the_correct_active_request() {
+    let mut router = config_shard();
+    let ns = "shop.events";
+    code(&mut router, doc! {"unshardCollection":ns}, 26);
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    for name in [
+        "commitReshardCollection",
+        "abortReshardCollection",
+        "abortMoveCollection",
+        "abortUnshardCollection",
+    ] {
+        let mut cmd = Document::new();
+        cmd.insert(name, ns);
+        code(&mut router, cmd, 339);
+    }
+    ok(&mut router, doc! {"cleanupReshardCollection":ns});
+    code(
+        &mut router,
+        doc! {"unshardCollection":ns,"toShard":"no"},
+        70,
+    );
+    ok(&mut router, doc! {"addShardToZone":"config","zone":"west"});
+    ok(
+        &mut router,
+        doc! {"updateZoneKeyRange":ns,"min":{"x":1},"max":{"x":2},"zone":"west"},
+    );
+    let before = version(&mut router, ns);
+    code(&mut router, doc! {"unshardCollection":ns}, 16634);
+    let after = version(&mut router, ns);
+    assert_eq!(before["chunks"], after["chunks"]);
+    assert_eq!(before["versionEpoch"], after["versionEpoch"]);
+    assert_eq!(after.get_timestamp("version").unwrap().increment, 2);
+    assert!(first_batch(&mut router, "config", "reshardingOperations", doc! {}).is_empty());
+}

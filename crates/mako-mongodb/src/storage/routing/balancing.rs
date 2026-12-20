@@ -20,6 +20,9 @@ impl DocumentTransaction<'_> {
                 let row = self
                     .routing_entry(db, name)?
                     .ok_or_else(|| unsharded("Collection unsharded or undefined"))?;
+                if row.get_bool("unsplittable") == Ok(true) {
+                    return Err(unsharded(format!("Expected collection {ns} to be sharded")));
+                }
                 let mut result = doc! {"chunkSize":max_bytes(&row) as f64/(1024.*1024.),"balancerCompliant":true,"ok":1.0};
                 if row.get_bool("defragmentCollection") == Ok(true) {
                     result.insert("balancerCompliant", false);
@@ -51,6 +54,7 @@ impl DocumentTransaction<'_> {
                 let mut row = self.routing_entry(db, name)?.ok_or_else(|| {
                     unsharded("Collection must be sharded so migrations can be blocked")
                 })?;
+                replacement::idle(&row)?;
                 if allow {
                     row.remove("permitMigrations");
                 } else {
@@ -81,6 +85,9 @@ impl DocumentTransaction<'_> {
                         "Expected to match one doc for query {{ _id: \"{ns}\" }} but matched 0"
                     )));
                 };
+                if row.get_bool("unsplittable") == Ok(true) {
+                    return Err(unsharded(format!("Expected collection {ns} to be sharded")));
+                }
                 if let Some(bytes) = size {
                     if bytes == 0 {
                         row.remove("maxChunkSizeBytes");

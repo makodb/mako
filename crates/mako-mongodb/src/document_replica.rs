@@ -25,6 +25,11 @@ impl Context {
             }
         }
         let _member = crate::replica::Scope::enter(node);
+        let forwarded = crate::router::metadata::forward(name, command, raw);
+        let (command, raw) = match &forwarded {
+            Ok(Some(body)) => (&body.command, body.raw.as_deref()),
+            _ => (command, raw),
+        };
         let write = matches!(
             name,
             "insert" | "update" | "delete" | "bulkWrite" | "findAndModify" | "findandmodify"
@@ -53,8 +58,10 @@ impl Context {
             }
         }
         let mut target = None;
-        let mut reply = if let Err(error) = node
-            .observe_time(command, engine.authentication().enabled)
+        let mut reply = if let Err(error) = forwarded
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|_| node.observe_time(command, engine.authentication().enabled))
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| super::local::rename_boundary(name, command))

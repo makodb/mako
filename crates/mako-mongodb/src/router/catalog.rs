@@ -213,11 +213,20 @@ pub(super) fn handles(name: &str) -> bool {
             | "moveRange"
             | "moveCollection"
             | "removeShard"
+            | "unshardCollection"
+            | "abortUnshardCollection"
+            | "abortMoveCollection"
+            | "abortReshardCollection"
+            | "cleanupReshardCollection"
+            | "commitReshardCollection"
     )
 }
 
 pub(super) fn help(name: &str) -> Option<&'static str> {
     Some(match name {
+        "abortMoveCollection" => "Abort an in-progress move collection operation for this collection.",
+        "abortReshardCollection" => "Abort any in-progress resharding operations for this collection.",
+        "abortUnshardCollection" => "Abort an in-progress unshard collection operation for this collection.",
         "addShardToZone" => "adds a shard to zone",
         "aggregate" => "Runs the sharded aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.",
         "appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
@@ -225,8 +234,10 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "balancerCollectionStatus" | "configureCollectionBalancing" => "command to check whether the chunks of a given collection are in a quiesced state or there are any which need to be moved because of (1) draining shards, (2) zone violation or (3) imbalance between shards",
         "balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
         "changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
+        "cleanupReshardCollection" => "Abort and cleanup any in-progress resharding operations for this collection.",
         "clearJumboFlag" => "clears the jumbo flag of the chunk that contains the key\n   { clearJumboFlag : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n",
         "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
+        "commitReshardCollection" => "Allow a resharding operation in progress to commit as soon as possible. This may mean a longer critical interval during which writes are blocked.",
         "configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
         "enableSharding" => "Create a database with the provided options.",
         "fsync" => "invoke fsync on all shards belonging to the cluster",
@@ -257,6 +268,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "split" => " example: - split the shard that contains give key\n   { split : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n example: - split the shard that contains the key with this as the middle\n   { split : 'alleyinsider.blog.posts' , middle : { ts : 1 } }\n NOTE: this does not move the chunks, it just creates a logical separation.",
         "transitionFromDedicatedConfigServer" => "transition from dedicated config server to config shard",
         "transitionToDedicatedConfigServer" => "transition to dedicated config server",
+        "unshardCollection" => "Unshard a sharded collection.",
         "updateZoneKeyRange" => "assigns/remove a range of a sharded collection to a zone",
         _ => return None,
     })
@@ -296,6 +308,12 @@ pub(crate) fn listing() -> Document {
                 ("moveRange", false, true),
                 ("moveCollection", false, true),
                 ("removeShard", false, true),
+                ("unshardCollection", false, true),
+                ("abortUnshardCollection", false, true),
+                ("abortMoveCollection", false, true),
+                ("abortReshardCollection", false, true),
+                ("cleanupReshardCollection", false, true),
+                ("commitReshardCollection", false, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

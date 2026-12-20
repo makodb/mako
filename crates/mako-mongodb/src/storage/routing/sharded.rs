@@ -71,6 +71,15 @@ impl DocumentTransaction<'_> {
         )
     }
 
+    /// An unsharded collection can retain a placement and a single _id
+    /// chunk. Only genuinely sharded collections restrict user indexes,
+    /// validate shard-key writes or use sharded result envelopes.
+    pub(crate) fn sharded_entry(&mut self, db: &str, coll: &str) -> Result<Option<Document>> {
+        Ok(self
+            .routing_entry(db, coll)?
+            .filter(|r| r.get_bool("unsplittable") != Ok(true)))
+    }
+
     pub(crate) fn update_routing_row(&mut self, table: &str, row: &Document) -> Result<()> {
         let id = row.get("_id").ok_or_else(invalid)?;
         self.internal_write(|tx| {
@@ -206,7 +215,14 @@ impl DocumentTransaction<'_> {
         } else {
             (coll, request.key)
         };
-        if let Some(existing) = self.routing_entry(db, coll)? {
+        let previous = self.routing_entry(db, coll)?;
+        if let Some(existing) = &previous {
+            replacement::idle(existing)?;
+        }
+        if let Some(existing) = previous
+            .as_ref()
+            .filter(|r| r.get_bool("unsplittable") != Ok(true))
+        {
             let previous = existing.get_document("key").map_err(|_| invalid())?;
             if previous.len() != key.len() || !prefix(previous, key, true)? {
                 return Err(Error::new(23,"AlreadyInitialized",format!("Collection '{ns}' already exists with a differnt shard key. Requested {} but found {}",format_key(request.key)?,format_key(previous)?)));
@@ -235,13 +251,30 @@ impl DocumentTransaction<'_> {
         if let Some(collation) = meta.collation() {
             row.insert("defaultCollation", collation);
         }
+        if let Some(old) = previous {
+            self.remove_placement(&old, false)?;
+        }
+        self.install_placement(&row, &points, 0)
+    }
+
+    pub(super) fn install_placement(
+        &mut self,
+        row: &Document,
+        points: &[Document],
+        final_increment: u32,
+    ) -> Result<()> {
+        let at = row.get_timestamp("timestamp").map_err(|_| invalid())?;
+        let uuid = row.get("uuid").ok_or_else(invalid)?;
         self.internal_write(|tx| {
-            tx.insert("config", "collections", &row)?;
-            for (i,pair) in points.windows(2).enumerate(){
-                let increment=u32::try_from(i).map_err(|_|invalid())?;
-                let chunk = doc! {"_id":ObjectId::new(),"uuid":meta.uuid,"min":&pair[0],"max":&pair[1],
-                    "shard":"config","lastmod":Timestamp{time:1,increment},"onCurrentShardSince":at,
-                    "history":[{"validAfter":at,"shard":"config"}]};
+            tx.insert("config", "collections", row)?;
+            for (i, pair) in points.windows(2).enumerate() {
+                let mut increment = u32::try_from(i).map_err(|_| invalid())?;
+                if i + 2 == points.len() {
+                    increment = increment.checked_add(final_increment).ok_or_else(invalid)?;
+                }
+                let chunk = doc! {"_id":ObjectId::new(),"uuid":uuid,"min":&pair[0],"max":&pair[1],
+                "shard":"config","lastmod":Timestamp{time:1,increment},"onCurrentShardSince":at,
+                "history":[{"validAfter":at,"shard":"config"}]};
                 tx.insert("config", "chunks", &chunk)?;
             }
             Ok(())
@@ -302,9 +335,18 @@ impl DocumentTransaction<'_> {
         let Some(row) = self.routing_entry(db, coll)? else {
             return Ok(());
         };
+        replacement::idle(&row)?;
+        self.remove_placement(&row, true)
+    }
+
+    pub(super) fn remove_placement(&mut self, row: &Document, remove_tags: bool) -> Result<()> {
         let id = row.get("_id").ok_or_else(invalid)?;
-        let chunks = self.routing_chunks(&row)?;
-        let tags = self.routing_rows("tags", |t| t.get("ns") == Some(id))?;
+        let chunks = self.routing_chunks(row)?;
+        let tags = if remove_tags {
+            self.routing_rows("tags", |t| t.get("ns") == Some(id))?
+        } else {
+            Vec::new()
+        };
         self.internal_write(|tx| {
             for (table, rows) in [("chunks", chunks), ("tags", tags)] {
                 for row in rows {
@@ -325,6 +367,9 @@ impl DocumentTransaction<'_> {
             return Ok(());
         }
         let row = self.routing_entry(source.0, source.1)?;
+        if let Some(existing) = &row {
+            replacement::idle(existing)?;
+        }
         if row.is_some() && source.0 != target.0 {
             return Err(Error::new(125,"CommandFailed",format!("Source and destination collections must be on the same database because {}.{} is sharded.",source.0,source.1)));
         }
@@ -355,7 +400,7 @@ impl DocumentTransaction<'_> {
         old: Option<&Document>,
         new: &Document,
     ) -> Result<()> {
-        let Some(row) = self.routing_entry(db, coll)? else {
+        let Some(row) = self.sharded_entry(db, coll)? else {
             return Ok(());
         };
         let key = row.get_document("key").map_err(|_| invalid())?;
@@ -396,7 +441,7 @@ impl DocumentTransaction<'_> {
         if spec.get_bool("unique") != Ok(true) && spec.get_bool("prepareUnique") != Ok(true) {
             return Ok(());
         }
-        if let Some(row) = self.routing_entry(db, coll)? {
+        if let Some(row) = self.sharded_entry(db, coll)? {
             let key = row.get_document("key").map_err(|_| invalid())?;
             if !preserves_uniqueness(spec, key)? {
                 return Err(Error::new(
@@ -421,7 +466,7 @@ impl DocumentTransaction<'_> {
         removed: &mut Vec<[u8; 12]>,
         wildcard: bool,
     ) -> Result<bool> {
-        let Some(row) = self.routing_entry(db, coll)? else {
+        let Some(row) = self.sharded_entry(db, coll)? else {
             return Ok(false);
         };
         let key = row.get_document("key").map_err(|_| invalid())?;

@@ -5,6 +5,7 @@ use bson::{Timestamp, Uuid};
 mod balancing;
 mod chunks;
 mod refine;
+pub(crate) mod replacement;
 mod round;
 mod sharded;
 mod zone;

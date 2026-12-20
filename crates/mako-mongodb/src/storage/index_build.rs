@@ -609,6 +609,17 @@ impl DocumentTransaction<'_> {
                 });
             }
         }
+        if existing.len() > before
+            && self
+                .routing_entry(database, collection)?
+                .is_some_and(|row| row.contains_key("reshardingFields"))
+        {
+            return Err(Error::new(
+                338,
+                "ReshardCollectionInProgress",
+                format!("reshardCollection is in progress for namespace {database}.{collection}"),
+            ));
+        }
         if existing.len() - clustered > 64 {
             let mut message =
                 format!("add index fails, too many indexes for {database}.{collection} key:")

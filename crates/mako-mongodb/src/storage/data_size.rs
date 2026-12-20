@@ -16,7 +16,7 @@ impl Store {
                 if let Some(error) = request.bounds_error {
                     return Err(Error::bad_value(error));
                 }
-                if let Some(row) = tx.routing_entry(&request.database, &request.collection)? {
+                if let Some(row) = tx.sharded_entry(&request.database, &request.collection)? {
                     let key = row.get_document("key").map_err(|_| routing::invalid())?;
                     request.check_shard_key(key)?;
                 }

@@ -21,7 +21,11 @@ impl DocumentTransaction<'_> {
     // MongoDB suspends and resumes migrations around DDL. Each transition
     // advances the current owner's highest version, including when the
     // subsequent index eligibility check rejects the operation.
-    fn advance_ddl_version(&mut self, chunks: &mut [Document]) -> Result<usize> {
+    pub(super) fn advance_ddl_version(
+        &mut self,
+        chunks: &mut [Document],
+        by: u32,
+    ) -> Result<usize> {
         let (i, latest) = chunks
             .iter_mut()
             .enumerate()
@@ -34,7 +38,7 @@ impl DocumentTransaction<'_> {
         let mut version = latest.get_timestamp("lastmod").map_err(|_| invalid())?;
         version.increment = version
             .increment
-            .checked_add(2)
+            .checked_add(by)
             .ok_or_else(|| Error::new(15, "Overflow", "chunk version overflow"))?;
         latest.insert("lastmod", version);
         Ok(i)
@@ -48,9 +52,10 @@ impl DocumentTransaction<'_> {
         } else {
             coll
         };
-        if let Some(row) = self.routing_entry(db, name)? {
+        if let Some(row) = self.sharded_entry(db, name)? {
+            replacement::idle(&row)?;
             let mut chunks = self.routing_chunks(&row)?;
-            let i = self.advance_ddl_version(&mut chunks)?;
+            let i = self.advance_ddl_version(&mut chunks, 2)?;
             self.update_routing_row("chunks", &chunks[i])?;
         }
         Ok(())
@@ -155,13 +160,14 @@ impl DocumentTransaction<'_> {
                 format!("RefineCollectionShardKey: collection {ns} does not exists"),
             )
         })?;
-        let mut row = self.routing_entry(db, name)?.ok_or_else(|| {
+        let mut row = self.sharded_entry(db, name)?.ok_or_else(|| {
             Error::new(
                 118,
                 "NamespaceNotSharded",
                 format!("Can't execute refineCollectionShardKey on unsharded collection {ns}"),
             )
         })?;
+        replacement::idle(&row)?;
         let old = row.get_document("key").map_err(|_| invalid())?;
         let key = request.key;
         validate_key(key)?;
@@ -174,7 +180,7 @@ impl DocumentTransaction<'_> {
         }
         let unique = row.get_bool("unique").map_err(|_| invalid())?;
         let mut chunks = self.routing_chunks(&row)?;
-        let latest = self.advance_ddl_version(&mut chunks)?;
+        let latest = self.advance_ddl_version(&mut chunks, 2)?;
         if let Err(error) = self.check_refinement(&meta, request, unique) {
             if error.code != 72 {
                 return Err(error);

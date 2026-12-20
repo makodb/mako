@@ -6,21 +6,37 @@
   "command_reference": "https://www.mongodb.com/docs/v8.0/reference/command/",
   "commands": {
     "abortMoveCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortmovecollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config shard checks for a tracked namespace and matching operation type. Operations involving remote shards, cancellation during transfer and distributed recovery remain open."
       ]
     },
     "abortReshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortreshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The config shard checks for a tracked namespace and matching operation type. Operations involving remote shards, cancellation during transfer and distributed recovery remain open."
       ]
     },
     "abortTransaction": {
@@ -68,12 +84,20 @@
       ]
     },
     "abortUnshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortunshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Cancellation and expedited completion use durable decisions and a local worker. More phase-specific decisions, retries, distributed cleanup and timing checks remain open."
       ]
     },
     "addShard": {
@@ -1541,12 +1565,20 @@
       ]
     },
     "cleanupReshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanupreshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Cancellation and expedited completion use durable decisions and a local worker. More phase-specific decisions, retries, distributed cleanup and timing checks remain open."
       ]
     },
     "clearJumboFlag": {
@@ -1918,12 +1950,20 @@
       ]
     },
     "commitReshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/commitreshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "Cancellation and expedited completion use durable decisions and a local worker. More phase-specific decisions, retries, distributed cleanup and timing checks remain open."
       ]
     },
     "commitTransaction": {
@@ -4603,7 +4643,8 @@
         "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
         "A single member supports ordinary and tailable reads of local.oplog.rs. A fixed group can count and project the oplog after restoring maximum-size inserts. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "The embedded router validates shardVersion and databaseVersion. Duplicate metadata, version checks at remote recipients and stale routing behavior remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5320,7 +5361,9 @@
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/replica/read.rs",
         "crates/sto-rocksdb/tests/behavior.rs",
-        "crates/mako-mongodb/src/document_local.rs"
+        "crates/mako-mongodb/src/document_local.rs",
+        "crates/mako-mongodb/src/router/metadata.rs",
+        "tests/mongodb/router_replacement.py"
       ]
     },
     "findAndModify": {
@@ -5824,15 +5867,18 @@
         "crates/mako-mongodb/src/server_admin/status.rs",
         "tests/mongodb/replica_group.py",
         "tests/mongodb/ttl_index_cases.py",
-        "tests/mongodb/index_hashed_ttl_cases.py"
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/router_replacement.py",
+        "crates/mako-mongodb/src/router/replacement.rs"
       ],
       "gaps": [
-        "Fifteen settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
+        "The implemented settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open.",
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
-        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests."
+        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
+        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open."
       ]
     },
     "getShardMap": {
@@ -7164,13 +7210,16 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/ping/",
       "gaps": [
-        "generic command options audit"
+        "generic command options audit",
+        "The embedded router validates shardVersion and databaseVersion. Duplicate metadata, version checks at remote recipients and stale routing behavior remain open."
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "crates/mako-mongodb/src/router/metadata.rs",
+        "tests/mongodb/router_replacement.py"
       ]
     },
     "planCacheClear": {
@@ -8311,7 +8360,9 @@
         "crates/mako-mongodb/src/server_admin/status.rs",
         "tests/mongodb/replica_group.py",
         "tests/mongodb/ttl_index_cases.py",
-        "tests/mongodb/index_hashed_ttl_cases.py"
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/router_replacement.py",
+        "crates/mako-mongodb/src/router/replacement.rs"
       ],
       "gaps": [
         "Runtime changes include allowDiskUseByDefault, SCRAM iteration counts and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
@@ -8319,7 +8370,8 @@
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open.",
         "Transaction lifetime and snapshot history settings work at startup and runtime. History has a fixed position limit and long active statements still need finer deadline checks.",
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
-        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests."
+        "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
+        "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open."
       ]
     },
     "setQuerySettings": {
@@ -8555,12 +8607,22 @@
       ]
     },
     "unshardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unshardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/replacement.rs",
+        "crates/mako-mongodb/src/storage/routing/replacement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_replacement.py",
+        "tests/mongodb/router_security.py",
+        "crates/mako-mongodb/src/router/metadata.rs"
+      ],
+      "gaps": [
+        "The config shard changes the physical identity and placement atomically while retaining writes and local indexes. External shards, recipient transfer, exact phase transitions, concurrent DDL ordering, migration deadlines and recovery across elections remain open.",
+        "The embedded router validates shardVersion and databaseVersion. Duplicate metadata, version checks at remote recipients and stale routing behavior remain open."
       ]
     },
     "update": {

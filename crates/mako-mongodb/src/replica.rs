@@ -81,6 +81,7 @@ pub(crate) struct Node {
     name: String,
     config_server: bool,
     pub(crate) balancer: crate::router::Balancer,
+    pub(crate) replacements: crate::router::replacement::Coordinator,
     address: SocketAddr,
     peers: Option<peers::Peers>,
     process: ObjectId,
@@ -198,6 +199,7 @@ impl Node {
             name,
             config_server: store.config_server(),
             balancer: Default::default(),
+            replacements: Default::default(),
             address,
             peers,
             process: ObjectId::new(),
@@ -249,6 +251,7 @@ impl Node {
             if node.config_server {
                 tx.verify_router(&format!("{}/{}", node.name, primary.host))?;
                 tx.publish_shard_config(primary.version)?;
+                node.replacements.restore(tx)?;
             }
             tx.start_oplog(at, i64::from(primary.term), false, &node.oplog)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;

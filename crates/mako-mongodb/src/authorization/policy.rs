@@ -193,9 +193,18 @@ impl Access {
             "setAllowMigrations" | "moveChunk" | "movechunk" | "moveRange" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "moveChunk")),
-            "moveCollection" => coll
+            "moveCollection" | "abortMoveCollection" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "moveCollection")),
+            "unshardCollection" | "abortUnshardCollection" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, "unshardCollection")),
+            "reshardCollection"
+            | "abortReshardCollection"
+            | "cleanupReshardCollection"
+            | "commitReshardCollection" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, "reshardCollection")),
             "removeShard" | "removeshard" => self.cluster("removeShard"),
             "balancerStart" | "balancerStop" => self.ns("config", "settings", "update"),
             "movePrimary" | "moveprimary" | "changePrimary" => self.database(coll, "moveChunk"),

@@ -756,6 +756,11 @@ impl Engine {
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
                 self.store.checkpoint_replica()?;
+                if self.store.config_server() && node.writable_primary() {
+                    if let Err(err) = node.replacements.tick(&self.store, &mut worker) {
+                        eprintln!("MongoDB placement worker failed: {err}");
+                    }
+                }
                 if self.store.config_server()
                     && node.writable_primary()
                     && Instant::now() >= next_round

@@ -33,6 +33,9 @@ def run(anonymous, address):
         {"updateZoneKeyRange": ns, "min": {"x": 1}, "max": {"x": 2}, "zone": None},
         {"flushRouterConfig": ns}, {"balancerStop": 1}, {"enableSharding": "shop"},
         {"movePrimary": "shop", "to": "config"}, {"changePrimary": "shop", "to": "config"},
+        {"unshardCollection": ns, "toShard": "absent"}, {"abortUnshardCollection": ns},
+        {"abortMoveCollection": ns}, {"abortReshardCollection": ns}, {"commitReshardCollection": ns},
+        {"cleanupReshardCollection": ns},
     ]
 
     def exercise(user, conn):
@@ -78,7 +81,7 @@ def run(anonymous, address):
             check_role(name)
 
         for action in ("enableSharding", "moveChunk", "moveCollection", "splitChunk",
-                       "clearJumboFlag", "refineCollectionShardKey", "getShardVersion"):
+                       "clearJumboFlag", "refineCollectionShardKey", "getShardVersion", "unshardCollection", "reshardCollection"):
             custom("ns_" + action, (ns, action))
         custom("otherCollection", ("shop.other", "moveChunk splitChunk enableSharding"))
         custom("database", ("shop.", "enableSharding moveChunk getDatabaseVersion"))

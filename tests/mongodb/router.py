@@ -16,6 +16,7 @@ import router_chunks
 import router_zones
 import router_moves
 import router_security
+import router_replacement
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -155,7 +156,9 @@ def discovery(endpoints, direct, conn):
                  "mergeAllChunksOnShard", "clearJumboFlag", "refineCollectionShardKey",
                  "addShardToZone", "removeShardFromZone", "updateZoneKeyRange", "configureCollectionBalancing",
                  "setAllowMigrations", "balancerCollectionStatus", "moveRange", "moveChunk",
-                 "moveCollection", "removeShard", "aggregate", "listDatabases", "commitTransaction", "find"):
+                 "moveCollection", "removeShard", "unshardCollection", "abortUnshardCollection",
+                 "abortMoveCollection", "abortReshardCollection", "cleanupReshardCollection",
+                 "commitReshardCollection", "aggregate", "listDatabases", "commitTransaction", "find"):
         checks.append((name, commands[name]))
     return checks
 
@@ -233,6 +236,7 @@ def run(paths, root, binary, log, script, digests):
                 checks += router_chunks.run(conn, direct, address)
                 checks += router_zones.run(conn, address)
                 checks += router_moves.run(conn, address, f"{SET}/{member}")
+                checks += router_replacement.run(conn, direct, address)
                 shard, = admin.command("listShards")["shards"]
                 assert shard == config.shards.find_one()
             else:
@@ -244,6 +248,7 @@ def run(paths, root, binary, log, script, digests):
             checks += router_collections.verify(conn)
             checks += router_chunks.verify(conn)
             checks += router_zones.verify(conn)
+            checks += router_replacement.verify(conn)
             for name in ["shards", "databases", "tags", "chunks", "collections", "version"]:
                 checks.append((name, list(config[name].list_indexes())))
             checks.append(list(conn.shop.items.find().sort("_id").batch_size(2)))

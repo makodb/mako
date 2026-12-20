@@ -57,7 +57,11 @@ impl DocumentTransaction<'_> {
 
     fn round_plans(&mut self, limits: &Limits) -> Result<Vec<Plan>> {
         let auto = self.automatic_merging()?;
-        let rows = self.routing_rows("collections", |row| row.get_bool("noBalance") != Ok(true))?;
+        let rows = self.routing_rows("collections", |row| {
+            row.get_bool("noBalance") != Ok(true)
+                && row.get_bool("unsplittable") != Ok(true)
+                && !row.contains_key("reshardingFields")
+        })?;
         if rows.is_empty() {
             return Ok(Vec::new());
         }

@@ -194,7 +194,7 @@ impl DocumentTransaction<'_> {
         validate_point(a)?;
         validate_point(b)?;
         let (db, coll) = ns.split_once('.').ok_or_else(invalid)?;
-        let (key, min, max) = if let Some(row) = self.routing_entry(db, coll)? {
+        let (key, min, max) = if let Some(row) = self.sharded_entry(db, coll)? {
             let key = row.get_document("key").map_err(|_| invalid())?;
             let min = prefix(ns, key, "min", a)?;
             let max = prefix(ns, key, "max", b)?;

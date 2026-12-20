@@ -229,11 +229,18 @@ impl<'a> Placement<'a> {
                     ));
                 }
                 let (db, coll) = ns.split_once('.').unwrap_or((ns, ""));
-                if tx.routing_entry(db, coll)?.is_none() {
+                let Some(row) = tx.routing_entry(db, coll)? else {
                     return Err(Error::new(
                         26,
                         "NamespaceNotFound",
                         format!("collection {ns} not found"),
+                    ));
+                };
+                if row.get_bool("unsplittable") == Ok(true) {
+                    return Err(Error::new(
+                        118,
+                        "NamespaceNotSharded",
+                        format!("Can't execute moveRange on unsharded collection {ns}"),
                     ));
                 }
                 if to != "config" {

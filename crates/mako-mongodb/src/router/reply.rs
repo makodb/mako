@@ -46,7 +46,7 @@ pub(crate) fn target(
             } else {
                 coll
             };
-            if let Some(row) = tx.routing_entry(db, collection)? {
+            if let Some(row) = tx.sharded_entry(db, collection)? {
                 chunks = Some(if name == "collStats" {
                     tx.routing_chunks(&row)?.len()
                 } else {

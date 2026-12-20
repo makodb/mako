@@ -4884,6 +4884,48 @@ The embedded router release with digest prefix `826f581f2460b979` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 14:01 UTC on 2026-12-20.
 
+## Durable unsharding and coordinator controls
+
+[unshardCollection](https://www.mongodb.com/docs/v8.0/reference/command/unshardCollection/)
+on the config shard persists the request and donor metadata in a single
+Mako transaction. The primary's worker can resume it on restart. The
+owner stays local, so it can keep the physical records and index trees.
+Completion replaces the UUID, catalog generation, epoch and chunks
+atomically and invalidates old cursor identities and plans. Identical
+retries share a completion result. A client timeout leaves the worker
+running. A new request for the same namespace gets its own result.
+
+The router handles cancellation, [expedited commit](https://www.mongodb.com/docs/v8.0/reference/command/commitReshardCollection/)
+and cleanup. The operation type must match for cancellation. The member
+accepts the two resharding timing parameters at startup and runtime.
+The defaults are 300,000 ms minimum duration and 30,000 ms before the
+first remaining-time query. The tests temporarily reduce both and
+restore them afterward. Remote transfer, retries after a term change,
+phase-specific races, exact intermediate catalog contents, error text
+with generated identifiers and final version increments after an abort
+remain open.
+
+The build with digest prefix `4688d81d` passed strict Clippy, 17 focused
+native tests and 2,014 comparisons including 864 authorization checks.
+Tests inject rollback after staging a new UUID, reopen the store, run
+the worker twice, check writes after timeout, and compare overlapping
+DDL requests. The embedded router consumes version fields while keeping
+the remaining raw BSON elements in order. Separate probes covered 209
+metadata cases across reads, writes and administrative commands.
+
+Tree `664f59110482c82075aa3671d2b3d9c99bcd9669` passed formatting, strict
+Clippy and 1019 native tests. The same snapshot produced binary SHA-256
+`4aa15218df9d7a5404ff4a914b421e44db81f685173442da391789862e3e6844`.
+It passed 407,081 comparisons in 366 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The binary also passed 1,020 single-member, 279 three-member and 2,014
+config-shard router comparisons. The initial router run stopped at
+idle merge eligibility on the reference. A repeat of that phase using
+the same binary passed. A second run using the same binary and an
+explicit primary clock advance also passed.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

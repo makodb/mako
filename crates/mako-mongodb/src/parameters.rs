@@ -17,6 +17,8 @@ const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
 const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
 const INTERVAL: &str = "periodicNoopIntervalSecs";
 const NOOPS: &str = "writePeriodicNoops";
+const RESHARD_MIN: &str = "reshardingMinimumOperationDurationMillis";
+const RESHARD_DELAY: &str = "reshardingDelayBeforeRemainingOperationTimeQueryMillis";
 const TTL_DOCS: &str = "ttlIndexDeleteTargetDocs";
 const TTL_TIME: &str = "ttlIndexDeleteTargetTimeMS";
 const TTL_BATCH: &str = "ttlMonitorBatchDeletes";
@@ -38,6 +40,8 @@ pub(crate) struct Limits {
     drift: AtomicI64,
     interval: AtomicI32,
     noops: AtomicBool,
+    reshard_min: AtomicI32,
+    reshard_delay: AtomicI32,
     ttl_documents: AtomicI32,
     ttl_time: AtomicI32,
     ttl_batch: AtomicBool,
@@ -54,6 +58,8 @@ impl Default for Limits {
             drift: AtomicI64::new(31_536_000),
             interval: AtomicI32::new(10),
             noops: AtomicBool::new(true),
+            reshard_min: AtomicI32::new(300_000),
+            reshard_delay: AtomicI32::new(30_000),
             ttl_documents: AtomicI32::new(50_000),
             ttl_time: AtomicI32::new(1000),
             ttl_batch: AtomicBool::new(true),
@@ -93,11 +99,22 @@ impl Limits {
     pub(crate) fn window(&self) -> Duration {
         Duration::from_secs(self.history.load(Ordering::Relaxed) as u64)
     }
+    pub(crate) fn reshard_millis(&self) -> i64 {
+        // The only recipient in this topology is already caught up. The
+        // first check and the minimum duration both have to elapse.
+        i64::from(
+            self.reshard_min
+                .load(Ordering::Relaxed)
+                .max(self.reshard_delay.load(Ordering::Relaxed)),
+        )
+    }
     fn field(&self, name: &str) -> (&AtomicI32, i32) {
         match name {
             LIFETIME => (&self.lifetime, 1),
             HISTORY => (&self.history, 0),
             INTERVAL => (&self.interval, 1),
+            RESHARD_MIN => (&self.reshard_min, 0),
+            RESHARD_DELAY => (&self.reshard_delay, 0),
             TTL_DOCS => (&self.ttl_documents, 0),
             TTL_TIME => (&self.ttl_time, 0),
             TTL_SUBPASS => (&self.ttl_subpass, 0),
@@ -149,7 +166,15 @@ impl Limits {
         }
         if !matches!(
             name,
-            LIFETIME | HISTORY | INTERVAL | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
+            LIFETIME
+                | HISTORY
+                | INTERVAL
+                | RESHARD_MIN
+                | RESHARD_DELAY
+                | TTL_DOCS
+                | TTL_TIME
+                | TTL_SLEEP
+                | TTL_SUBPASS
         ) {
             return Ok(false);
         }
@@ -183,7 +208,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 24] = [
+const NAMES: [&str; 26] = [
     DISK,
     "authenticationMechanisms",
     "disableLogicalSessionCacheRefresh",
@@ -196,6 +221,8 @@ const NAMES: [&str; 24] = [
     "maxSessions",
     HISTORY,
     INTERVAL,
+    RESHARD_DELAY,
+    RESHARD_MIN,
     "scramIterationCount",
     "scramSHA256IterationCount",
     "sslMode",
@@ -210,11 +237,17 @@ const NAMES: [&str; 24] = [
     NOOPS,
 ];
 
+fn visible(name: &str) -> bool {
+    !crate::router::active() || !matches!(name, RESHARD_DELAY | RESHARD_MIN)
+}
+
 fn runtime(name: &str) -> bool {
     matches!(
         name,
         DISK | HISTORY
             | LIFETIME
+            | RESHARD_MIN
+            | RESHARD_DELAY
             | TTL_DOCS
             | TTL_TIME
             | TTL_BATCH
@@ -240,7 +273,7 @@ pub(crate) fn help(name: &str) -> String {
         "set administrative option(s)\n{ setParameter:1, <param>:<value> }\nsupported:\n".to_owned()
     };
     for parameter in NAMES {
-        if name == "getParameter" || runtime(parameter) {
+        if visible(parameter) && (name == "getParameter" || runtime(parameter)) {
             text.push_str(&format!("  {parameter}\n"));
         }
     }
@@ -326,7 +359,8 @@ impl Parameters {
         }
         let mut reply = Document::new();
         for name in NAMES {
-            if (!all && !command.contains_key(name))
+            if !visible(name)
+                || (!all && !command.contains_key(name))
                 || (set_at == Some("runtime") && !runtime(name))
                 || (set_at == Some("startup") && !startup(name))
             {
@@ -338,7 +372,8 @@ impl Parameters {
                 NOOPS | TTL_BATCH | TTL_ENABLED => {
                     Bson::Boolean(self.limits.switch(name).unwrap().load(Ordering::Relaxed))
                 }
-                HISTORY | LIFETIME | INTERVAL | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
+                HISTORY | LIFETIME | INTERVAL | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS
+                | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -384,8 +419,11 @@ impl Parameters {
             {
                 continue;
             }
-            let Some(key) = name.as_str().filter(|key| runtime(key)) else {
-                if name.as_str().is_some_and(|name| NAMES.contains(&name)) {
+            let Some(key) = name.as_str().filter(|key| visible(key) && runtime(key)) else {
+                if name
+                    .as_str()
+                    .is_some_and(|name| visible(name) && NAMES.contains(&name))
+                {
                     return Err(Error::new(
                         20,
                         "IllegalOperation",
@@ -411,7 +449,8 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
-                HISTORY | LIFETIME | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
+                HISTORY | LIFETIME | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME
+                | TTL_SLEEP | TTL_SUBPASS => {
                     let count = integer(key, value)?;
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}

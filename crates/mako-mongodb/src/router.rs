@@ -15,7 +15,9 @@ pub(crate) mod balancing;
 pub(crate) mod catalog;
 pub(crate) mod chunk;
 pub(crate) mod collection;
+pub(crate) mod metadata;
 mod placement;
+pub(crate) mod replacement;
 pub(crate) mod reply;
 #[cfg(test)]
 mod tests;
@@ -44,7 +46,14 @@ pub(crate) fn protected(db: &str, name: &str) -> bool {
         (db, name),
         (
             "config",
-            "version" | "shards" | "collections" | "chunks" | "tags" | "databases" | "settings"
+            "version"
+                | "shards"
+                | "collections"
+                | "chunks"
+                | "tags"
+                | "databases"
+                | "settings"
+                | "reshardingOperations"
         ) | ("admin", "system.version")
     )
 }
@@ -126,6 +135,9 @@ pub(crate) fn admit(
     {
         return Err(no_shard(db, false));
     }
+    if let Some(node) = store.replica.get() {
+        node.replacements.wait_ddl(canonical(name), command, db)?;
+    }
     Ok(())
 }
 pub(crate) fn local_error() -> Error {
@@ -206,7 +218,16 @@ pub(crate) fn execute(
     let mut balance = None;
     let mut refinement = None;
     let mut placement = None;
+    let mut replacement = None;
     match name {
+        "unshardCollection"
+        | "abortUnshardCollection"
+        | "abortMoveCollection"
+        | "abortReshardCollection"
+        | "cleanupReshardCollection"
+        | "commitReshardCollection" => {
+            replacement = Some(replacement::Command::parse(cmd, name)?);
+        }
         "moveChunk" | "moveRange" | "moveCollection" | "removeShard" => {
             placement = Some(placement::Placement::parse(cmd, name, key)?);
         }
@@ -254,6 +275,9 @@ pub(crate) fn execute(
     }
     if let Some(change) = placement {
         return change.execute(node, store, worker, cmd);
+    }
+    if let Some(change) = replacement {
+        return change.execute(node, store, worker);
     }
     let (address, host) = node.config_address()?;
     if name == "shardCollection" {

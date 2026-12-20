@@ -202,6 +202,14 @@ impl ChunkMap {
                 )
             }
         })?;
+        if row.get_bool("unsplittable") == Ok(true) {
+            let reason = if merge_all {
+                format!("Can't execute mergeChunks on unsharded collection {ns}")
+            } else {
+                format!("Expected collection {ns} to be sharded")
+            };
+            return Err(Error::new(118, "NamespaceNotSharded", reason));
+        }
         let chunks = tx.routing_chunks(&row)?;
         Self::from_sorted(row, chunks)
     }
