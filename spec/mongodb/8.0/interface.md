@@ -98,11 +98,13 @@ discards all changes. Outside reads use committed state. An overlapping
 read-only transaction retains its earlier snapshot, as exercised by the
 [C driver isolation examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/legacy/isolation.json#L122-L213).
 Ending an older read-only transaction cannot undo a newer commit.
-Restrict ordinary statements to existing collections, drained cursors
-and one writer at a time.
+Restrict ordinary statements to existing collections and drained cursors.
+Track a separate version per collection. Two concurrent writers in
+disjoint collections can use the same integer id and commit in either
+order. Each commit publishes only the collections written by its owner.
 
-Two [conflict cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/legacy/errors.json#L108-L165)
-exercise a competing insert and an [update on a stale snapshot](https://www.mongodb.com/docs/v8.0/core/transactions-production-consideration/#in-progress-transactions-and-write-conflicts).
+The negative histories exercise a [competing insert](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/legacy/errors.json#L108-L165)
+and an [update on a stale snapshot](https://www.mongodb.com/docs/v8.0/core/transactions-production-consideration/#in-progress-transactions-and-write-conflicts).
 The losing statement fails with WriteConflict (112) and its transaction
 can no longer publish writes. Attempted commit fails with NoSuchTransaction
 (251). Require the transient transaction label on both failures and

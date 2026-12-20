@@ -19,8 +19,9 @@ class Pending:
     number: Long
     level: str | None
     snapshot: dict | None = None
-    version: int = 0
+    versions: dict = field(default_factory=dict)
     written: set = field(default_factory=set)
+    disjoint: bool = False
 
     def fields(self, session):
         return {"lsid": {"id": session}, "txnNumber": self.number, "autocommit": False}
@@ -34,7 +35,7 @@ class Transactions:
         self.name = "transactions-" + name
         self.steps = self.sessions.model.steps
         self.committed = {}
-        self.version = 0
+        self.versions = {}
         self.numbers = {}
         self.pending = {}
         self.failed = {}
@@ -67,11 +68,11 @@ class Transactions:
                 require(cmd != "getMore" and not any(s.live for s in source.values()),
                         "do not import an outside cursor into a transaction")
             require(name in source, "use an existing collection")
-            require(not write or tx.snapshot is None or tx.version == self.version,
+            require(not write or tx.snapshot is None or tx.versions[name] == self.versions[name],
                     "write on stale snapshot needs conflict semantics")
         if write:
-            require(all(not t.written for t in self.pending.values() if t is not tx),
-                    "one writer at a time in this domain")
+            require(all(name not in t.written for t in self.pending.values() if t is not tx),
+                    "overlapping writes require an explicit conflict rule")
         model = Model(self.name, name)
         if name in source:
             model.state = deepcopy(source[name])
@@ -86,7 +87,7 @@ class Transactions:
             params = tx.fields(session)
             if tx.snapshot is None:
                 tx.snapshot = deepcopy(self.committed)
-                tx.version = self.version
+                tx.versions = dict(self.versions)
                 params["startTransaction"] = True
                 rules.append("txn.start")
                 if tx.level:
@@ -95,6 +96,11 @@ class Transactions:
             else:
                 rules.append("txn.continue")
             if write:
+                for other in self.pending.values():
+                    if other is not tx and other.written:
+                        other.disjoint = tx.disjoint = True
+                if tx.disjoint:
+                    rules.append("txn.disjoint")
                 tx.written.add(name)
             else:
                 rules.append("txn.private")
@@ -103,7 +109,7 @@ class Transactions:
         else:
             self.committed[name] = model.state
             if write:
-                self.version += 1
+                self.versions[name] = self.versions.get(name, 0) + 1
             else:
                 rules.append("txn.outside")
         self.steps.append(replace(step, rules=tuple(rules)))
@@ -149,13 +155,17 @@ class Transactions:
         if commit:
             command, rule = "commitTransaction", "txn.commit"
             if tx.written:
-                require(tx.version == self.version, "stale writer")
+                require(all(tx.versions[name] == self.versions[name] for name in tx.written), "stale writer")
                 self.committed.update({name: tx.snapshot[name] for name in tx.written})
-                self.version += 1
+                for name in tx.written:
+                    self.versions[name] += 1
         else:
             command, rule = "abortTransaction", "txn.abort"
         request = {command: 1, **tx.fields(session), "writeConcern": {"w": "majority"}, "$db": "admin"}
-        self.steps.append(Step(("wire.frame", "wire.body", rule, "txn.write_level"), request, ok()))
+        rules = ("wire.frame", "wire.body", rule, "txn.write_level")
+        if commit and tx.disjoint:
+            rules += ("txn.disjoint",)
+        self.steps.append(Step(rules, request, ok()))
         del self.pending[session]
 
     def finish(self):
@@ -254,4 +264,29 @@ def histories():
     m.conflict(a, c, 1)
     m.end(a, True)
     m.issue(read(c))
+    yield m.finish()
+
+    m = Transactions("disjoint")
+    left, right = m.name + "_a", m.name + "_b"
+    m.issue({"insert": left, "documents": [{"_id": 0}]})
+    m.issue({"insert": right, "documents": [{"_id": 0}]})
+    a, b = m.session(), m.session()
+    for i, order in enumerate(((b, a), (a, b)), 1):
+        m.begin(a)
+        m.begin(b)
+        m.issue({"insert": left, "documents": [{"_id": i}]}, a)
+        m.issue({"insert": right, "documents": [{"_id": i}]}, b)
+        m.issue(read(left), b)
+        m.issue(read(right), a)
+        for session in order:
+            m.end(session, True)
+            m.issue(read(left))
+            m.issue(read(right))
+    m.begin(a)
+    m.issue(read(left), a)
+    m.issue({"insert": right, "documents": [{"_id": 9}]})
+    m.issue({"insert": left, "documents": [{"_id": 9}]}, a)
+    m.end(a, True)
+    m.issue(read(left))
+    m.issue(read(right))
     yield m.finish()

@@ -87,6 +87,8 @@ def exchange(connection, number, step, env):
             break
         except Violation as error:
             if not step.pending:
+                if value.get("ok") == 0 and "code" in value:
+                    raise Violation(f"{error} (command error {value['code']!r})") from error
                 raise
             try:
                 check(step.pending, value, {})

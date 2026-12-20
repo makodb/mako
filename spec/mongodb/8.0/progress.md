@@ -148,6 +148,12 @@ At introduction, `txn.conflict` failed on both Mako profiles. The
 second insert into an uncommitted key unexpectedly succeeded. One
 memory run also failed the ordinary abort history on its sixth step.
 
+The disjoint writer history interleaves two writers in different existing
+collections, checks both commit orders and inserts after a concurrent
+outside write. All 90 offline checks passed. Source validation passed
+the setup and 31 history steps. At introduction, `txn.disjoint` failed
+at step 12 on memory. That commit encountered a spurious conflict.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.

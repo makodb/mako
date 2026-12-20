@@ -118,3 +118,16 @@ class TransactionTests(unittest.TestCase):
         m.end(self.b, True)
         self.assertEqual(m.committed["c"].data[2], {"_id": 2})
         self.assertEqual(m.steps[-1].expect.fields["codeName"], "NoSuchTransaction")
+
+    def test_independent_commits_preserve_both_namespaces(self):
+        m = self.m
+        m.issue({"insert": "d", "documents": [{"_id": 1}]})
+        for sid, name in ((self.a, "c"), (self.b, "d")):
+            m.begin(sid)
+            m.issue({"insert": name, "documents": [{"_id": 2, "name": name}]}, sid)
+        self.assertIn("txn.disjoint", m.steps[-1].rules)
+        m.end(self.b, True)
+        self.assertNotIn(2, m.committed["c"].data)
+        m.end(self.a, True)
+        for name in ("c", "d"):
+            self.assertEqual(m.committed[name].data[2]["name"], name)
