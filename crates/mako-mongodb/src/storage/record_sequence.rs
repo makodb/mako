@@ -4,7 +4,7 @@
 use super::*;
 
 // Global singleton, deliberately outside the per-namespace cleanup prefixes.
-const KEY: [u8; 1] = [12];
+pub(super) const KEY: [u8; 1] = [12];
 
 fn decode(bytes: &[u8]) -> Result<[u8; 12]> {
     bytes

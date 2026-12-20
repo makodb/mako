@@ -1009,7 +1009,13 @@
         "crates/mako-mongodb/src/storage/journal/scan.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
         "tests/mongodb/replica_changes.py",
-        "crates/mako-mongodb/src/change_stream/split.rs"
+        "crates/mako-mongodb/src/change_stream/split.rs",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "analyzeShardKey": {
@@ -1770,7 +1776,8 @@
       "gaps": [
         "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open."
+        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open.",
+        "A new leader remembers committed decisions. Repeated commits and abandonment of an uncommitted participant have three-voter coverage. Indeterminate outcomes, large transactions and distributed coordinators need more testing."
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -1804,7 +1811,13 @@
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/replica/config.rs",
         "crates/mako-mongodb/src/write_concern.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "compact": {
@@ -4992,7 +5005,13 @@
         "tests/mongodb/transactions.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/storage/journal.rs",
-        "tests/mongodb/replica_oplog.py"
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "findAndModify": {
@@ -5237,7 +5256,13 @@
         "tests/mongodb/transactions.py",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/replica/config.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "flushRouterConfig": {
@@ -5521,7 +5546,8 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hello/",
       "gaps": [
         "further speculative authentication and mechanism negotiation edge cases",
-        "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Awaitable and streaming monitors work on standalone and single-member servers. Multiple members, split horizons, signed clocks and fuller error coverage are pending."
+        "Single-member topology discovery includes awaitable hello, identity, durable time and stepdown through re-election. Awaitable and streaming monitors work on standalone and single-member servers. Three Mako Raft voters have discovery and primary failover checks. Split horizons, signed clocks and fuller error coverage are pending.",
+        "The Mako Raft development profile requires an explicit initial storage bootstrap and logical initiation on the elected leader. Static data-bearing voters share one STO state machine. Member-local collections, delayed members, manual handoff and mixed MongoDB/Mako replication are not supported."
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
@@ -5571,7 +5597,13 @@
         "tests/mongodb/replica_election.py",
         "crates/mako-mongodb/src/wire.rs",
         "crates/mako-mongodb/src/operation.rs",
-        "tests/mongodb/exhaust_cases.py"
+        "tests/mongodb/exhaust_cases.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "hostInfo": {
@@ -5842,7 +5874,13 @@
         "tests/mongodb/transactions.py",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/replica/config.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     },
     "invalidateUserCache": {
@@ -7045,11 +7083,17 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/replica/election.rs",
-        "tests/mongodb/replica_election.py"
+        "tests/mongodb/replica_election.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open."
       ]
     },
     "replSetGetStatus": {
@@ -7075,12 +7119,19 @@
         "crates/mako-mongodb/src/storage/journal/scan.rs",
         "crates/mako-mongodb/src/document_change_tests.rs",
         "crates/mako-mongodb/src/replica/election.rs",
-        "tests/mongodb/replica_election.py"
+        "tests/mongodb/replica_election.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
-        "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. Replication, rollback, initial sync and majority commit points on multiple members remain open."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
+        "User operations and the capped local log commit atomically on a single voter. A member can set its initial size and resize the persistent limit at runtime. A fixed Raft group replicates the log and documents together. Rollback semantics, physical resync, exact timestamps and complete member health reporting remain open.",
+        "The Mako Raft development profile requires an explicit initial storage bootstrap and logical initiation on the elected leader. Static data-bearing voters share one STO state machine. Member-local collections, delayed members, manual handoff and mixed MongoDB/Mako replication are not supported."
       ]
     },
     "replSetInitiate": {
@@ -7100,12 +7151,19 @@
         "tests/mongodb/replica.mjs",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/write_concern.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
-        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open."
+        "Standalone errors and single-voter primary behavior have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
+        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open.",
+        "The Mako Raft development profile requires an explicit initial storage bootstrap and logical initiation on the elected leader. Static data-bearing voters share one STO state machine. Member-local collections, delayed members, manual handoff and mixed MongoDB/Mako replication are not supported."
       ]
     },
     "replSetMaintenance": {
@@ -7150,12 +7208,19 @@
         "crates/mako-mongodb/src/write_concern.rs",
         "tests/mongodb/replica_concern.py",
         "crates/mako-mongodb/src/replica/election.rs",
-        "tests/mongodb/replica_election.py"
+        "tests/mongodb/replica_election.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
-        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open."
+        "Standalone errors, single-member secondary reads, recovery and re-election have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
+        "A single member checks numeric, tag and named write concerns and reports unsatisfied acknowledgments after application. Multi-member delay, stepdown and more error precedence combinations remain open.",
+        "The Mako Raft development profile requires an explicit initial storage bootstrap and logical initiation on the elected leader. Static data-bearing voters share one STO state machine. Member-local collections, delayed members, manual handoff and mixed MongoDB/Mako replication are not supported."
       ]
     },
     "replSetResizeOplog": {
@@ -8643,7 +8708,13 @@
         "crates/mako-mongodb/src/server.rs",
         "crates/mako-mongodb/src/wire.rs",
         "crates/mako-mongodb/src/operation.rs",
-        "tests/mongodb/exhaust_cases.py"
+        "tests/mongodb/exhaust_cases.py",
+        "crates/mako-mongodb/src/replica/group.rs",
+        "crates/mako-mongodb/src/replica/peers.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/raft-host/src/runtime.rs",
+        "tests/mongodb/replica_group.py"
       ]
     }
   },
@@ -13165,7 +13236,7 @@
   "deployment": {
     "single_voting_member": "partial",
     "local_durable_storage": "partial",
-    "raft_replication": "pending",
+    "raft_replication": "partial",
     "distributed_transactions": "pending"
   },
   "aggregation_stages": {

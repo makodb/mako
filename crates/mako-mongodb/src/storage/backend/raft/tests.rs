@@ -1,0 +1,132 @@
+use super::*;
+use crate::storage::Store;
+use bson::{doc, Bson};
+use raft_host::Peer;
+use std::net::TcpListener;
+
+fn configs(root: &Path) -> Vec<Config> {
+    let sockets: Vec<_> = (0..3)
+        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let peers: Vec<_> = sockets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| Peer {
+            id: i as u16,
+            address: s.local_addr().unwrap().to_string(),
+        })
+        .collect();
+    peers
+        .iter()
+        .map(|p| Config {
+            group: 47,
+            node: p.id,
+            peers: peers.clone(),
+            listen: p.address.clone(),
+            directory: root.join(format!("raft-{}", p.id)),
+            create: true,
+            election_timeout: Duration::from_millis(550),
+            heartbeat_interval: Duration::from_millis(40),
+            rpc_timeout: Duration::from_millis(250),
+            max_command_bytes: raft_host::MAX_COMMAND_BYTES,
+            ..Config::default()
+        })
+        .collect()
+}
+
+fn open(root: &Path, config: Config) -> Arc<Store> {
+    Store::open_group(&root.join(format!("db-{}", config.node)), config).unwrap()
+}
+
+fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(value) = check() {
+            return value;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(25),
+            "timed out waiting for replica group"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn primary(nodes: &[Option<Arc<Store>>]) -> usize {
+    until(|| {
+        nodes.iter().position(|node| {
+            node.as_ref().is_some_and(|store| {
+                let group = store.group().unwrap();
+                let status = group.status();
+                assert!(status.failure.is_none(), "{status:?}");
+                status.is_leader && group.confirm(status.term, Duration::from_secs(2))
+            })
+        })
+    })
+}
+
+fn insert(store: &Store, id: i32) -> crate::error::Result<Bson> {
+    let mut worker = store.attach_worker()?;
+    store.transaction(&mut worker, |tx| {
+        tx.insert("orders", "open", &doc! {"_id":id,"price":id})
+    })
+}
+
+fn verify(nodes: &[Option<Arc<Store>>], id: i32) {
+    for node in nodes.iter().flatten() {
+        let mut worker = node.attach_worker().unwrap();
+        let row = until(|| {
+            let status = node.group().unwrap().status();
+            assert!(status.failure.is_none(), "{status:?}");
+            node.read_transaction(&mut worker, |tx| tx.get("orders", "open", &Bson::Int32(id)))
+                .unwrap()
+        });
+        assert_eq!(row, doc! {"_id":id,"price":id});
+    }
+}
+
+#[test]
+fn quorum_replicates_documents_across_failover_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut configs = configs(root);
+    let mut nodes: Vec<Option<Arc<Store>>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = configs
+            .iter()
+            .cloned()
+            .map(|cfg| scope.spawn(move || open(root, cfg)))
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| Some(w.join().unwrap()))
+            .collect()
+    });
+    for config in &mut configs {
+        config.create = false;
+    }
+    let leader = primary(&nodes);
+    let original = nodes[leader].as_ref().unwrap();
+    let term = original.group().unwrap().term();
+    insert(original, 1).unwrap();
+    verify(&nodes, 1);
+    let follower = nodes[(leader + 1) % nodes.len()].as_ref().unwrap();
+    assert_eq!(insert(follower, 2).unwrap_err().code, 189);
+    drop(nodes[leader].take());
+    let next = primary(&nodes);
+    let promoted = nodes[next].as_ref().unwrap();
+    assert!(promoted.group().unwrap().term() > term);
+    insert(promoted, 2).unwrap();
+    verify(&nodes, 2);
+    nodes[leader] = Some(open(root, configs[leader].clone()));
+    verify(&nodes, 2);
+    drop(nodes);
+    let restored: Vec<_> = configs
+        .into_iter()
+        .map(|cfg| Some(open(root, cfg)))
+        .collect();
+    verify(&restored, 1);
+    verify(&restored, 2);
+    let next = primary(&restored);
+    insert(restored[next].as_ref().unwrap(), 3).unwrap();
+    verify(&restored, 3);
+}

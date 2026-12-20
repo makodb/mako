@@ -112,8 +112,37 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
+        if path
+            .as_ref()
+            .join("MAKO_REPLICA")
+            .try_exists()
+            .map_err(sto_rocksdb::Error::from)?
+        {
+            return Err(Error::new(
+                2,
+                "BadValue",
+                "replicated data requires the configured Mako Raft group",
+            ));
+        }
         let (database, table) = Database::open(path)?;
         Self::from_backend(database, table)
+    }
+
+    pub(crate) fn open_group(path: &Path, config: raft_host::Config) -> Result<Arc<Self>> {
+        let (database, table) = Database::replicated(path, config)?;
+        Self::from_backend(database, table)
+    }
+
+    pub(crate) fn group(&self) -> Option<&backend::raft::Group> {
+        self.database.group()
+    }
+
+    pub(crate) fn remote_apply(&self) {
+        // Only the originating server receives the fine-grained changes.
+        // Drop local query and bucket hints and wake awaitData readers.
+        *self.plan_cache.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        *self.open_buckets.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        self.capped_events.committed(&BTreeSet::new(), true);
     }
 
     /// In-memory storage for command tests. This has no crash durability,
@@ -125,11 +154,14 @@ impl Store {
     }
 
     fn from_backend(database: Database, table: u64) -> Result<Arc<Self>> {
+        let replicated = database.group().is_some();
         let store = Arc::new(Self {
             database,
             replica: std::sync::OnceLock::new(),
-            has_collations: AtomicBool::new(false),
-            has_clustered: AtomicBool::new(false),
+            // Replicated catalog changes can arrive directly on the apply
+            // thread. Always consult the catalog for these two hints.
+            has_collations: AtomicBool::new(replicated),
+            has_clustered: AtomicBool::new(replicated),
             open_buckets: Mutex::default(),
             table,
             gate: Mutex::new(BTreeSet::new()),
@@ -140,10 +172,13 @@ impl Store {
             backup: backup::Backup::default(),
             capped_events: capped_notify::Registry::default(),
         });
-        store.prepare_record_sequence()?;
-        store.upgrade_ordered_keys()?;
-        store.prepare_identifier_indexes()?;
-        store.prepare_secondary_indexes()?;
+        // Only local stores accept pre-replication layouts and upgrades.
+        if !replicated {
+            store.prepare_record_sequence()?;
+            store.upgrade_ordered_keys()?;
+            store.prepare_identifier_indexes()?;
+            store.prepare_secondary_indexes()?;
+        }
         Ok(store)
     }
 
@@ -548,6 +583,39 @@ impl DocumentTransaction<'_> {
     // The commit timestamp and the records it covers share a single STO
     // decision. Never advertise a reserved time until apply succeeds.
     const REPLICA_TIME: &'static [u8] = b"\x10opTime";
+    const ELECTION: &'static [u8] = b"\x10election";
+
+    pub(crate) fn record_election(
+        &mut self,
+        at: bson::Timestamp,
+        previous: bson::Timestamp,
+    ) -> Result<()> {
+        self.inner.put(
+            self.table,
+            Self::ELECTION,
+            &crate::codec::encode(&doc! {"at":at,"previous":previous})?,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn replica_election(&mut self) -> Result<(bson::Timestamp, bson::Timestamp)> {
+        let invalid = || {
+            Error::new(
+                93,
+                "InvalidReplicaSetConfig",
+                "missing or invalid durable election",
+            )
+        };
+        let row = self
+            .inner
+            .get(self.table, Self::ELECTION)?
+            .ok_or_else(invalid)?;
+        let record = decode_document(row)?;
+        Ok((
+            record.get_timestamp("at").map_err(|_| invalid())?,
+            record.get_timestamp("previous").map_err(|_| invalid())?,
+        ))
+    }
 
     pub(crate) fn advance_replica_time(&mut self) -> Result<bson::Timestamp> {
         if let Some(at) = self.reserved_time {

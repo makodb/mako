@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 type AdmissionReply = mpsc::SyncSender<Result<Proposal, AdmissionError>>;
 type CheckpointReply = mpsc::SyncSender<Result<Position, HostError>>;
 pub(crate) enum Message {
+    Inspect(mpsc::Sender<crate::PeerStatus>),
     Propose {
         term: u64,
         command: Command,
@@ -755,6 +756,15 @@ impl Group {
                     self.last_tick = Instant::now() - self.cfg.heartbeat_interval;
                 }
             }
+            Message::Inspect(reply) => {
+                // Probes share the snapshot lanes and never delay elections,
+                // AppendEntries, or the group event loop on a full queue.
+                if self.failure.is_none() && !self.isolation.active() {
+                    for lane in self.snapshot_peers.values() {
+                        let _ = lane.try_send(Job::Inspect(reply.clone()));
+                    }
+                }
+            }
             Message::Inbound(envelope, token) => self.inbound(envelope, token)?,
             Message::Network(tag, response) => {
                 if self.failure.is_none() {
@@ -959,6 +969,17 @@ impl Group {
         }
         let sender = envelope.sender;
         match envelope.request {
+            Request::Inspect => {
+                token.send(Response::Status(crate::PeerStatus {
+                    node: self.cfg.node,
+                    term: self.core.current_term_,
+                    leader: (self.core.current_leader_id_ != u16::MAX)
+                        .then_some(self.core.current_leader_id_),
+                    is_leader: self.core.is_leader_ && !self.maintenance,
+                    committed: self.position(self.core.commit_index_),
+                    applied: self.applied,
+                }));
+            }
             Request::Vote { term, last } => {
                 if term >= RAFT_INDEX_LIMIT
                     || last.term >= RAFT_INDEX_LIMIT
@@ -1157,6 +1178,7 @@ impl Group {
                 let (mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) = error;
                 let tag = match job {
                     Job::Rpc { tag, .. } | Job::Snapshot { tag, .. } => tag,
+                    Job::Inspect(_) => return,
                 };
                 // Called by the group itself: never block its bounded inbox.
                 let _ = self.network(tag, Err("peer transport queue busy".into()));

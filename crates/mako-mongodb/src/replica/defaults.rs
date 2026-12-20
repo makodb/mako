@@ -193,8 +193,10 @@ impl Node {
         })?;
         defaults.row = row;
         defaults.refreshed = DateTime::now();
-        if let Err(error) = primary.check_write(&concern["w"]) {
-            let info = doc! {"writeConcern":concern};
+        let result = defaults.describe(true, false);
+        drop(defaults);
+        if let Err(error) = self.confirm_write(store, &primary, &concern) {
+            let info = super::concern::concern_error(&error, concern);
             let mut detail = error.response();
             detail.remove("ok");
             detail.insert("errInfo", info.clone());
@@ -204,7 +206,7 @@ impl Node {
             return Err(Error::from_bytes(error.code, error.name, message)
                 .with_details(doc! {"writeConcernError":detail}));
         }
-        Ok(defaults.describe(true, false))
+        Ok(result)
     }
 
     pub(super) fn transaction_read(

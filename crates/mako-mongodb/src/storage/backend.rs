@@ -7,6 +7,7 @@ use sto_rocksdb::{BlockLayout, Command, Error, Position, RequestId, Result};
 #[cfg(any(test, feature = "test-memory"))]
 mod memory;
 mod overlay;
+pub(crate) mod raft;
 pub(super) use overlay::View;
 #[cfg(test)]
 mod tests;
@@ -15,16 +16,28 @@ const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 
 pub(crate) enum Database {
-    Rocks(Arc<sto_rocksdb::Database>),
+    Rocks(Arc<Rocks>),
     #[cfg(any(test, feature = "test-memory"))]
     Memory(Arc<memory::Memory>),
+}
+
+pub(crate) struct Rocks {
+    db: Arc<sto_rocksdb::Database>,
+    group: Option<raft::Group>,
+}
+
+impl std::ops::Deref for Rocks {
+    type Target = Arc<sto_rocksdb::Database>;
+    fn deref(&self) -> &Self::Target {
+        &self.db
+    }
 }
 
 pub struct Worker(WorkerKind, pub(super) Option<Box<super::batch::Pending>>);
 
 enum WorkerKind {
     Rocks {
-        database: Arc<sto_rocksdb::Database>,
+        database: Arc<Rocks>,
         worker: sto_rocksdb::Worker,
     },
     #[cfg(any(test, feature = "test-memory"))]
@@ -40,7 +53,8 @@ pub(crate) struct Transaction<'worker> {
 
 enum TransactionKind<'worker> {
     Rocks {
-        database: &'worker Arc<sto_rocksdb::Database>,
+        database: &'worker Rocks,
+        term: u64,
         transaction: sto_rocksdb::Transaction<'worker>,
     },
     #[cfg(any(test, feature = "test-memory"))]
@@ -88,7 +102,21 @@ impl Database {
             .lookup_table(TABLE)?
             .ok_or(Error::InvalidState("missing document storage table"))?
             .id;
-        Ok((Self::Rocks(database), table))
+        Ok((
+            Self::Rocks(Arc::new(Rocks {
+                db: database,
+                group: None,
+            })),
+            table,
+        ))
+    }
+
+    pub(crate) fn group(&self) -> Option<&raft::Group> {
+        match self {
+            Self::Rocks(rocks) => rocks.group.as_ref(),
+            #[cfg(any(test, feature = "test-memory"))]
+            Self::Memory(_) => None,
+        }
     }
 
     #[cfg(any(test, feature = "test-memory"))]
@@ -232,6 +260,7 @@ impl Worker {
         let read_only = read_only || overlay.is_some();
         let inner = match &mut self.0 {
             WorkerKind::Rocks { database, worker } => TransactionKind::Rocks {
+                term: database.group.as_ref().map_or(0, raft::Group::term),
                 database,
                 transaction: if read_only {
                     worker.begin_snapshot_read()?
@@ -456,6 +485,7 @@ impl Transaction<'_> {
         match self.inner {
             TransactionKind::Rocks {
                 database,
+                term,
                 transaction,
             } => {
                 let index = if read_only {
@@ -467,6 +497,8 @@ impl Transaction<'_> {
                 prepared.certify()?;
                 if read_only || prepared.is_read_only() {
                     prepared.complete_read_only()?;
+                } else if let Some(group) = &database.group {
+                    group.commit(term, &mut prepared)?;
                 } else {
                     let bytes = prepared.take_bytes()?;
                     prepared.mark_submitted()?;

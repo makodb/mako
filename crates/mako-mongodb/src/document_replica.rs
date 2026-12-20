@@ -126,7 +126,7 @@ impl Context {
         };
         if node.initialized() {
             if !local {
-                node.acknowledge(name, command, &mut reply);
+                node.acknowledge(store, name, command, &mut reply);
             } else if matches!(name, "insert" | "delete" | "update")
                 && reply.get_f64("ok") == Ok(1.0)
             {

@@ -600,6 +600,7 @@ impl Engine {
                 address,
                 Arc::clone(&startup.limits),
                 startup.oplog,
+                startup.peers.take(),
             )?;
             store
                 .replica
@@ -735,7 +736,6 @@ impl Engine {
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
                 .expire();
-            let reclaimed = self.store.reclaim_batch(&mut worker)?;
             let mut expiring = false;
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
@@ -743,6 +743,8 @@ impl Engine {
             } else {
                 true
             };
+            let reclaimed = (writable || self.store.group().is_none())
+                && self.store.reclaim_batch(&mut worker)?;
             if writable && Instant::now() >= next_expiration {
                 let pass = expiration.get_or_insert_with(crate::storage::ttl::Pass::new);
                 match self

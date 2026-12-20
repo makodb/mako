@@ -8,6 +8,7 @@ pub struct Startup {
     pub bind: String,
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
+    pub(crate) peers: Option<crate::replica::peers::Peers>,
     pub(crate) oplog: crate::replica::oplog::Options,
     pub(crate) limits: std::sync::Arc<crate::parameters::Limits>,
     pub max_connections: Option<NonZeroUsize>,
@@ -20,12 +21,23 @@ pub struct Startup {
 }
 
 impl Startup {
+    pub fn open_store(
+        &self,
+    ) -> Result<std::sync::Arc<crate::storage::Store>, Box<dyn std::error::Error>> {
+        match (&self.peers, &self.replica_set) {
+            (Some(peers), Some(name)) => peers.open(std::path::Path::new(&self.dbpath), name),
+            _ => Ok(crate::storage::Store::open(&self.dbpath)?),
+        }
+    }
+
     /// Return None when --help was requested. The embedded server never
     /// reads or exposes its host application's process arguments.
     pub fn parse(argv: Vec<String>) -> Result<Option<Self>, String> {
         let mut bind = None;
         let mut dbpath = None;
         let mut replica_set = None;
+        let mut endpoints = None;
+        let mut bootstrap = None;
         let mut oplog = crate::replica::oplog::Options::default();
         let limits = std::sync::Arc::new(crate::parameters::Limits::default());
         let mut max_connections = None;
@@ -59,6 +71,24 @@ impl Startup {
                         .ok_or("--oplogMinRetentionHours requires a finite nonnegative number")?;
                     if oplog.hours.replace(hours).is_some() {
                         return Err("duplicate --oplogMinRetentionHours".into());
+                    }
+                }
+                "--makoRaftPeers" => {
+                    let value = args
+                        .next()
+                        .ok_or("--makoRaftPeers requires a list of addresses")?;
+                    if endpoints.replace(value).is_some() {
+                        return Err("duplicate --makoRaftPeers".into());
+                    }
+                }
+                "--makoRaftBootstrap" => {
+                    let id = args
+                        .next()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or("--makoRaftBootstrap requires a positive group number")?;
+                    if bootstrap.replace(id).is_some() {
+                        return Err("duplicate --makoRaftBootstrap".into());
                     }
                 }
                 "--replSet" => {
@@ -118,6 +148,20 @@ impl Startup {
             }
         }
         let dbpath = dbpath.ok_or("--dbpath is required")?;
+        let peers = match endpoints {
+            Some(_) if replica_set.is_none() => {
+                return Err("--makoRaftPeers requires --replSet".into())
+            }
+            Some(value) => Some(crate::replica::peers::Peers::parse(
+                value,
+                bind.as_deref().ok_or("--makoRaftPeers requires --bind")?,
+                bootstrap,
+            )?),
+            None if bootstrap.is_some() => {
+                return Err("--makoRaftBootstrap requires --makoRaftPeers".into())
+            }
+            None => None,
+        };
         let mut parsed = Document::new();
         let mut net = Document::new();
         let mut port = None;
@@ -190,6 +234,7 @@ impl Startup {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
             replica_set,
+            peers,
             oplog,
             limits,
             max_connections,

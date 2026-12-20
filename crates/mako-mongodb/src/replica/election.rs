@@ -184,6 +184,9 @@ impl Node {
     }
 
     pub(crate) fn elect_if_due(&self, store: &Store, worker: &mut Worker) -> Result<()> {
+        if self.peers.is_some() {
+            return self.sync_group(store, worker);
+        }
         if self.signed_term() >= 0 {
             return Ok(());
         }
@@ -210,7 +213,7 @@ impl Node {
             tx.internal_write(|tx| {
                 let before = self.last();
                 let at = tx.advance_replica_time()?;
-                let mut elected = Member::new(config, at, before)?;
+                let mut elected = Member::new(self, config, at, before)?;
                 elected.election_reason = "singleNodePromptElection";
                 tx.start_oplog(at, i64::from(term), false, &self.oplog)?;
                 tx.delete("local", COLLECTION, &Bson::String(self.name.clone()))?;
@@ -233,6 +236,11 @@ impl Node {
         name: &str,
         cmd: &Document,
     ) -> Result<Document> {
+        if self.peers.is_some() {
+            return Err(Error::unsupported(
+                "manual election controls require support from the Mako Raft group",
+            ));
+        }
         if name == "replSetStepDown" {
             return self.step_down(store, StepDown::parse(cmd)?);
         }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {MongoClient} from 'mongodb';
 
-const [address, setName, cycle] = process.argv.slice(2);
+const [address, setName, cycle, members] = process.argv.slice(2);
 const client = new MongoClient(`mongodb://${address}/?replicaSet=${setName}`, {
     monitorCommands: true, serverSelectionTimeoutMS: 15000,
 });
@@ -15,10 +15,20 @@ try {
     await client.connect();
     const admin = client.db('admin');
     const hello = await admin.command({hello: 1});
-    assert.equal(hello.primary, address);
+    assert.equal(hello.primary, hello.me);
     assert.equal(hello.setName, setName);
     assert.equal(hello.isWritablePrimary, true);
-    assert.deepEqual(hello.hosts, [address]);
+    assert.deepEqual([...hello.hosts].sort(), (members ?? address).split(',').sort());
+    if (members) {
+        const secondary = await admin.command({hello: 1}, {readPreference: 'secondary'});
+        assert.equal(secondary.secondary, true);
+        assert.notEqual(secondary.me, hello.me);
+        assert.equal(secondary.primary, hello.me);
+        assert.deepEqual(await client.db('group').collection('rows').findOne(
+            {_id: 1}, {readPreference: 'secondary'}), {_id: 1, n: cycle === 'start' ? 0 : 1});
+    } else {
+        assert.equal(hello.primary, address);
+    }
     const db = client.db('discovery');
     const rows = db.collection('node');
     if (cycle === 'start') {

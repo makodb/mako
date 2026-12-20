@@ -1,0 +1,260 @@
+//! The Raft application thread only accesses the durable STO database. It
+//! never acquires a document catalog, cursor, session or certification lock.
+use super::{Database, Rocks, TABLE};
+use raft_host::{AdmissionError, Config, Host, Position, ProposalStatus, StateMachine, Status};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use sto_rocksdb::{
+    BlockLayout, Command, CommandBody, Error, Mutation, Prepared, RequestId, Result,
+};
+
+const BOOTSTRAP: RequestId = RequestId {
+    client: 1,
+    sequence: 1,
+};
+const SEED: RequestId = RequestId {
+    client: 1,
+    sequence: 2,
+};
+pub(crate) const LOST: &str = "replica group is not the confirmed primary";
+pub(crate) const UNKNOWN: &str = "cannot confirm the outcome of the replicated write";
+const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Machine(Arc<sto_rocksdb::Database>);
+
+fn storage_position(p: Position) -> sto_rocksdb::Position {
+    sto_rocksdb::Position {
+        index: p.index,
+        term: p.term,
+    }
+}
+
+impl StateMachine for Machine {
+    fn applied_position(&self) -> Result<Position, String> {
+        self.0
+            .applied()
+            .map(|p| Position {
+                index: p.index,
+                term: p.term,
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    fn apply(&self, p: Position, bytes: Option<&[u8]>) -> Result<(), String> {
+        let at = storage_position(p);
+        match bytes {
+            Some(bytes) => self.0.apply(at, bytes),
+            None => self.0.advance_applied(at),
+        }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    fn create_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
+        self.0
+            .create_checkpoint(path, storage_position(at))
+            .map_err(|e| e.to_string())
+    }
+
+    fn validate_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
+        self.0
+            .validate_checkpoint(path, storage_position(at))
+            .map_err(|e| e.to_string())
+    }
+
+    fn publish_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
+        self.0
+            .publish_checkpoint(path, storage_position(at))
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) struct Group {
+    host: Host,
+    confirmed: AtomicU64,
+}
+
+impl Database {
+    pub(crate) fn replicated(path: &Path, config: Config) -> Result<(Self, u64)> {
+        if !config.sync_writes {
+            return Err(Error::InvalidState(
+                "replication requires durable Raft writes",
+            ));
+        }
+        if !config.create && !path.join("CURRENT").try_exists()? {
+            return Err(Error::InvalidState("missing replica application database"));
+        }
+        let db = sto_rocksdb::Database::open_with_layout(
+            path,
+            config.group,
+            true,
+            BlockLayout::LargeValues,
+        )?;
+        let host = Host::start(config, Arc::new(Machine(Arc::clone(&db))))
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let group = Group {
+            host,
+            confirmed: AtomicU64::new(0),
+        };
+        let table = group.bootstrap(&db)?;
+        Ok((
+            Self::Rocks(Arc::new(Rocks {
+                db,
+                group: Some(group),
+            })),
+            table,
+        ))
+    }
+}
+
+impl Group {
+    pub(crate) fn status(&self) -> Status {
+        self.host.status()
+    }
+
+    pub(crate) fn peers(&self, timeout: Duration) -> Result<Vec<raft_host::PeerStatus>> {
+        self.host
+            .peer_status(timeout)
+            .map_err(|e| Error::Storage(e.to_string()))
+    }
+
+    // Only a leader that has applied a current-term commit can certify new
+    // operations. The host checks the same term again at durable admission.
+    pub(crate) fn confirm(&self, term: u64, timeout: Duration) -> bool {
+        let ok = term != 0 && self.host.read_barrier(term, timeout).is_ok();
+        if ok {
+            self.confirmed.fetch_max(term, Ordering::AcqRel);
+        } else {
+            self.revoke(term);
+        }
+        ok
+    }
+
+    pub(crate) fn revoke(&self, term: u64) {
+        let _ = self
+            .confirmed
+            .compare_exchange(term, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    pub(crate) fn term(&self) -> u64 {
+        let confirmed = self.confirmed.load(Ordering::Acquire);
+        let state = self.status();
+        if state.is_leader && state.term == confirmed && state.failure.is_none() {
+            confirmed
+        } else {
+            0
+        }
+    }
+
+    // There are no earlier document schema versions in a new replica group.
+    // Bootstrap the table and allocation sequence exactly once through Raft.
+    // A new leader can resume after either step, including a lost reply.
+    fn bootstrap(&self, db: &sto_rocksdb::Database) -> Result<u64> {
+        let start = Instant::now();
+        loop {
+            let status = self.status();
+            if let Some(e) = status.failure {
+                return Err(Error::Storage(e));
+            }
+            if db.outcome(SEED)?.is_some() {
+                return db
+                    .lookup_table(TABLE)?
+                    .map(|t| t.id)
+                    .ok_or(Error::InvalidState("missing replicated document table"));
+            }
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err(Error::InvalidState(
+                    "timed out waiting for replica bootstrap quorum",
+                ));
+            }
+            if !status.is_leader || !self.confirm(status.term, Duration::from_secs(2)) {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let command = match db.lookup_table(TABLE)? {
+                None => Command::create_table(db.group(), BOOTSTRAP, TABLE.to_owned())?,
+                Some(table) => {
+                    if db.outcome(SEED)?.is_some() {
+                        continue;
+                    }
+                    Command {
+                        group: db.group(),
+                        request: SEED,
+                        body: CommandBody::Transaction {
+                            mutations: vec![Mutation {
+                                table: table.id,
+                                key: super::super::record_sequence::KEY.to_vec(),
+                                value: Some(vec![0; 12]),
+                                generation: 1,
+                                was_present: false,
+                            }],
+                            count_deltas: [(table.id, 1)].into(),
+                        },
+                    }
+                }
+            };
+            match self.host.propose(status.term, command.encode()?) {
+                Ok(proposal) => match proposal.wait(PROPOSAL_TIMEOUT) {
+                    ProposalStatus::Applied | ProposalStatus::Discarded => {}
+                    ProposalStatus::StorageFailed(e) => return Err(Error::Storage(e)),
+                    _ => return Err(Error::InvalidState(UNKNOWN)),
+                },
+                Err(AdmissionError::NotLeader { .. }) => continue,
+                Err(e) => return Err(Error::Storage(format!("bootstrap admission: {e:?}"))),
+            }
+        }
+    }
+
+    pub(super) fn commit(&self, term: u64, prepared: &mut Prepared<'_>) -> Result<()> {
+        if term == 0 || self.term() != term {
+            return Err(Error::InvalidState(LOST));
+        }
+        let bytes = prepared.take_bytes()?;
+        prepared.mark_submitted()?;
+        let proposal = match self.host.propose(term, bytes) {
+            Ok(proposal) => proposal,
+            Err(AdmissionError::Unknown) => {
+                prepared.mark_unknown()?;
+                self.revoke(term);
+                return Err(Error::InvalidState(UNKNOWN));
+            }
+            Err(error) => {
+                prepared.reject()?;
+                return Err(match error {
+                    AdmissionError::TooLarge => Error::TooLarge,
+                    AdmissionError::Unavailable(e) => Error::Storage(e),
+                    _ => Error::InvalidState(LOST),
+                });
+            }
+        };
+        match proposal.wait(PROPOSAL_TIMEOUT) {
+            ProposalStatus::Applied => {
+                prepared.mark_committed()?;
+                let position = prepared.complete_applied()?;
+                crate::replica::acknowledgment_position(position.index);
+                Ok(())
+            }
+            ProposalStatus::Discarded => {
+                prepared.reject()?;
+                Err(Error::InvalidState(LOST))
+            }
+            _ => {
+                // A timeout is never an authoritative rejection. Dropping an
+                // unresolved submitted guard fences this database until reopen.
+                self.revoke(term);
+                if proposal.is_committed() {
+                    prepared.mark_committed()?;
+                    prepared.mark_apply_failed()?;
+                } else {
+                    prepared.mark_unknown()?;
+                }
+                Err(Error::InvalidState(UNKNOWN))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

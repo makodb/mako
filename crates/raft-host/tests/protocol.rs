@@ -255,6 +255,15 @@ fn quorum_commit_noops_read_barrier_failover_and_recovery() {
             .all(|m| m.bytes() == (0..12u8).collect::<Vec<_>>())
     });
     let before = hosts[original].as_ref().unwrap().status().applied.index;
+    until(|| {
+        let reports = host.peer_status(Duration::from_millis(500)).unwrap();
+        reports.len() == 2
+            && reports.iter().all(|r| {
+                r.applied.index >= before
+                    && r.committed.index >= r.applied.index
+                    && r.node as usize != original + 1
+            })
+    });
     let current = leader(&hosts);
     let host = hosts[current].as_ref().unwrap();
     let current_term = host.status().term;

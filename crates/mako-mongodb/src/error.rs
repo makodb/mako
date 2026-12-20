@@ -304,6 +304,16 @@ impl std::error::Error for Error {}
 impl From<sto_rocksdb::Error> for Error {
     fn from(error: sto_rocksdb::Error) -> Self {
         match error {
+            sto_rocksdb::Error::InvalidState(crate::storage::backend::raft::LOST) => Self::new(
+                189,
+                "PrimarySteppedDown",
+                "primary stepped down during operation",
+            ),
+            sto_rocksdb::Error::InvalidState(crate::storage::backend::raft::UNKNOWN) => Self::new(
+                11602,
+                "InterruptedDueToReplStateChange",
+                "replication interrupted while confirming write outcome",
+            ),
             sto_rocksdb::Error::Conflict => Self::new(112, "WriteConflict", "transaction conflict"),
             sto_rocksdb::Error::AlreadyExists => Self::new(11000, "DuplicateKey", "duplicate key"),
             sto_rocksdb::Error::TooLarge => Self::new(

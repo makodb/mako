@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | replica | checkpoint SUITE... | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | replica | replica-group | checkpoint SUITE... | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
@@ -24,6 +24,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
                   concerns, index quorums, the oplog, change streams and restarts on one
                   MongoDB 8.0 member.
                   Requires drivers already provisioned by the full suite.
+  replica-group   Compare three voters, secondary reads, write acknowledgments,
+                  primary loss and recovery with PyMongo and Node.js.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.
   checkpoint      Run native, selected live suites, driver smoke tests and security
@@ -56,7 +58,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  native|smoke|security|replica|full)
+  native|smoke|security|replica|replica-group|full)
     if [ "$#" -gt 1 ]; then
       usage >&2
       exit 2
@@ -148,8 +150,16 @@ replica_tests() {
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/replica.py
 }
 
-if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "$mode" = replica ]; then
+replica_group_tests() {
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/replica_group.py
+}
+
+if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "$mode" = replica ] || [ "$mode" = replica-group ]; then
   cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
+  if [ "$mode" = replica-group ]; then
+    replica_group_tests
+    exit 0
+  fi
   if [ "$mode" = replica ]; then
     replica_tests
     exit 0
@@ -165,10 +175,11 @@ if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "
   exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/smoke.py
 fi
 
-cargo fmt --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-collation -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks -- --check
+cargo fmt --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-collation -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks -p raft-host -- --check
 cargo test --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-collation -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks --locked
 cargo test --manifest-path crates/Cargo.toml -p pcre2 --lib --locked
-cargo clippy --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-collation -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks --all-targets --locked --no-deps -- -D warnings
+cargo test --manifest-path crates/Cargo.toml -p raft-host --features test-hooks --locked -- --test-threads=2
+cargo clippy --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-collation -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks -p raft-host --all-targets --locked --no-deps -- -D warnings
 cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
 if [ "$mode" = native ]; then
   exit 0
@@ -179,10 +190,12 @@ if [ "$mode" = checkpoint ]; then
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/smoke.py
   security_tests
   replica_tests
+  replica_group_tests
   exec python3 tests/mongodb/report.py
 fi
 python3 tests/mongodb/provision.py
 security_tests
 replica_tests
+replica_group_tests
 "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/integration.py
 python3 tests/mongodb/report.py

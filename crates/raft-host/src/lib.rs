@@ -101,6 +101,18 @@ pub struct Status {
     pub durable_sequence: u64,
     pub failure: Option<String>,
 }
+
+/// A remote host's observation at the time of a diagnostic RPC. This is
+/// neither evidence of a local election nor a substitute for a read barrier.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PeerStatus {
+    pub node: u16,
+    pub term: u64,
+    pub leader: Option<u16>,
+    pub is_leader: bool,
+    pub committed: Position,
+    pub applied: Position,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdmissionError {
     NotLeader {
@@ -226,6 +238,24 @@ impl Host {
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()
+    }
+
+    /// Request current positions from the other voters. Returns the replies
+    /// available by the deadline. Missing, stopped or busy peers are omitted.
+    /// No replies are counted as votes or used to advance the commit index.
+    pub fn peer_status(&self, timeout: Duration) -> Result<Vec<PeerStatus>, HostError> {
+        let start = Instant::now();
+        let (sender, receiver) = mpsc::channel();
+        self.shared
+            .tx
+            .try_send(runtime::Message::Inspect(sender))
+            .map_err(|_| HostError::Unavailable("peer status queue unavailable".into()))?;
+        let mut reports = Vec::new();
+        while let Ok(report) = receiver.recv_timeout(timeout.saturating_sub(start.elapsed())) {
+            reports.push(report);
+        }
+        reports.sort_unstable_by_key(|r| r.node);
+        Ok(reports)
     }
     /// Test-only network partition: reject inbound and outbound Raft traffic
     /// while the host, application and client-facing threads remain alive.

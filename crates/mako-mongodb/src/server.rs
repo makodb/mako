@@ -205,7 +205,9 @@ fn connection(
                 .and_then(bson::FieldName::as_str)
                 .unwrap_or("");
             let handshake = matches!(name, "hello" | "isMaster" | "ismaster");
-            let monitor = exhaust || (handshake && request.command.contains_key("maxAwaitTimeMS"));
+            let monitor = exhaust
+                || (handshake && request.command.contains_key("maxAwaitTimeMS"))
+                || request.command.contains_key("writeConcern");
             let _operation = operations
                 .begin_wire(
                     &request.command,

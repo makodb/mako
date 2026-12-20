@@ -1,15 +1,15 @@
+use mako_mongodb::document::Engine;
 use mako_mongodb::server::{self, Config};
-use mako_mongodb::{document::Engine, storage::Store};
 use std::net::TcpListener;
 use std::sync::{atomic::AtomicBool, Arc};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(startup) = mako_mongodb::startup::Startup::parse(std::env::args().collect())? else {
-        println!("mako-mongodb --dbpath DIRECTORY [--bind 127.0.0.1:27017] [--maxConns COUNT] [--replSet NAME]\n  [--oplogSize MB] [--oplogMinRetentionHours HOURS] [--auth | --noauth] [--noscripting] [--setParameter name=value]\n  [--tlsMode disabled|allowTLS|preferTLS|requireTLS --tlsCertificateKeyFile PEM --tlsCAFile PEM\n   [--tlsCRLFile PEM] [--tlsDisabledProtocols LIST] [--tlsAllowConnectionsWithoutCertificates]]\nMongoDB 8.0 compatibility development server. See tests/mongodb/compatibility.json for gaps.");
+        println!("mako-mongodb --dbpath DIRECTORY [--bind 127.0.0.1:27017] [--maxConns COUNT] [--replSet NAME]\n  [--makoRaftPeers CLIENT@RAFT,CLIENT@RAFT,... [--makoRaftBootstrap GROUP_ID]]\n  [--oplogSize MB] [--oplogMinRetentionHours HOURS] [--auth | --noauth] [--noscripting] [--setParameter name=value]\n  [--tlsMode disabled|allowTLS|preferTLS|requireTLS --tlsCertificateKeyFile PEM --tlsCAFile PEM\n   [--tlsCRLFile PEM] [--tlsDisabledProtocols LIST] [--tlsAllowConnectionsWithoutCertificates]]\nMongoDB 8.0 compatibility development server. See tests/mongodb/compatibility.json for gaps.");
         return Ok(());
     };
-    let store = Store::open(&startup.dbpath)?;
     let listener = TcpListener::bind(&startup.bind)?;
+    let store = startup.open_store()?;
     let mut config = Config::default();
     if let Some(limit) = startup.max_connections {
         config.max_connections = limit.get();

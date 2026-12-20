@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Run a real three-process replica group with independent data directories."""
+from contextlib import ExitStack, contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+from bson import Binary
+from pymongo import MongoClient, ReadPreference
+from pymongo.errors import AutoReconnect, OperationFailure
+
+from integration import client, process, wait_ready
+from retry_writes import send
+import replica_changes
+import retry_writes
+import transactions
+
+SET = "mako-group"
+
+
+def addresses(count):
+    with ExitStack() as stack:
+        held = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for sock in held:
+            sock.bind(("127.0.0.1", 0))
+        return [f"127.0.0.1:{s.getsockname()[1]}" for s in held]
+
+
+def poll(f, timeout=40):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            result = f()
+            if result:
+                return result
+        except AutoReconnect as exc:
+            last = exc
+        time.sleep(0.05)
+    raise AssertionError(f"timed out waiting for {f}, last exception {last}")
+
+
+class Cluster:
+    def __init__(self, paths, binary, root, stack, log):
+        self.paths = paths
+        self.binary = binary
+        self.root = root
+        self.log = log
+        self.stack = stack
+        self.children = {}
+        self.digests = set()
+        ports = addresses(6)
+        self.hosts = ports[:3]
+        self.mapping = ",".join(f"{h}@{p}" for h, p in zip(self.hosts, ports[3:]))
+
+    def start(self, i, fresh=False):
+        path = self.root / str(i)
+        path.mkdir(parents=True, exist_ok=True)
+        if self.binary:
+            args = [str(self.binary), "--bind", self.hosts[i], "--makoRaftPeers", self.mapping]
+            if fresh:
+                args.extend(["--makoRaftBootstrap", "713"])
+        else:
+            args = [self.paths["mongod"], "--bind_ip", "127.0.0.1",
+                    "--port", self.hosts[i].split(":")[1], "--nounixsocket",
+                    "--wiredTigerCacheSizeGB", "0.25"]
+        args.extend(["--replSet", SET, "--oplogSize", "64", "--dbpath", str(path)])
+        self.children[i] = self.stack.enter_context(process(args, stdout=self.log, stderr=self.log))
+
+    def ready(self, i):
+        child = self.children[i]
+        wait_ready(self.hosts[i], child)
+        with open(f"/proc/{child.pid}/exe", "rb") as executable:
+            self.digests.add(hashlib.file_digest(executable, "sha256").hexdigest())
+        if not self.binary:
+            with client(self.hosts[i]) as connection:
+                assert connection.server_info()["version"] == "8.0.38"
+
+    def kill(self, i):
+        child = self.children.pop(i)
+        child.kill()
+        child.wait(timeout=15)
+
+    def connect(self):
+        return MongoClient(",".join(self.hosts), replicaSet=SET, retryWrites=True,
+                           heartbeatFrequencyMS=500, serverSelectionTimeoutMS=35000,
+                           socketTimeoutMS=30000)
+
+    def initiate(self):
+        config = {"_id": SET, "members": [{"_id": i, "host": host} for i, host in enumerate(self.hosts)]}
+        command = {"replSetInitiate": config, "$db": "admin"}
+        # The Mako group elects a storage leader before initializing the MongoDB catalog.
+        for host in self.hosts:
+            reply = send(host, command)
+            if reply.get("ok"):
+                return
+            assert self.binary and reply.get("code") == 10107, reply
+        raise AssertionError("no primary accepted the configuration")
+
+    def discovery(self):
+        reports = [send(self.hosts[i], {"hello": 1, "$db": "admin"}) for i in self.children]
+        if not all(set(h.get("hosts", [])) == set(self.hosts) and h.get("setName") == SET for h in reports):
+            return None
+        leaders = [h for h in reports if h["isWritablePrimary"]]
+        if len(leaders) != 1 or sum(h["secondary"] for h in reports) != len(reports) - 1:
+            return None
+        host = leaders[0]["me"]
+        if any(h.get("primary") != host for h in reports):
+            return None
+        return host
+
+    def primary(self):
+        return self.hosts.index(poll(self.discovery))
+
+    def visible(self, collection, expected):
+        for i in self.children:
+            with client(self.hosts[i]) as direct:
+                rows = direct.group.get_collection(collection, read_preference=ReadPreference.SECONDARY_PREFERRED)
+                poll(lambda: list(rows.find().sort("_id")) == expected)
+
+
+@contextmanager
+def cluster(paths, binary, root, log):
+    with ExitStack() as stack:
+        group = Cluster(paths, binary, root, stack, log)
+        for i in range(3):
+            group.start(i, fresh=True)
+        for i in range(3):
+            group.ready(i)
+        group.initiate()
+        try:
+            yield group
+            assert len(group.digests) == 1
+        finally:
+            for child in group.children.values():
+                child.terminate()
+
+
+def topology(group, leader):
+    def read(i):
+        report = send(group.hosts[i], {"replSetGetStatus": 1, "$db": "admin"})
+        assert report.get("ok"), report
+        assert report["set"] == SET
+        counts = tuple(report[k] for k in ("majorityVoteCount", "writeMajorityCount",
+                                            "votingMembersCount", "writableVotingMembersCount"))
+        assert counts == (2, 2, 3, 3)
+        rows = report["members"]
+        assert [(r["_id"], r["name"]) for r in rows] == list(enumerate(group.hosts))
+        assert [r["_id"] for r in rows if r.get("self")] == [i]
+        states = sorted((r["state"], r["stateStr"], r["health"]) for r in rows)
+        if states != [(1, "PRIMARY", 1.0), (2, "SECONDARY", 1.0), (2, "SECONDARY", 1.0)]:
+            return None
+        if rows[leader]["state"] != 1 or report["myState"] != rows[i]["state"]:
+            return None
+        return counts, states
+
+    results = []
+    rejected = []
+    identities = set()
+    for i, address in enumerate(group.hosts):
+        results.append(poll(lambda: read(i)))
+        config = send(address, {"replSetGetConfig": 1, "$db": "admin"})["config"]
+        identities.add(config["settings"]["replicaSetId"])
+        assert [m["host"] for m in config["members"]] == group.hosts
+        results.append([{k: v for k, v in m.items() if k != "host"} for m in config["members"]])
+        if i != leader:
+            failed = send(address, {"insert": "rows", "documents": [{"_id": 88}], "$db": "group"})
+            assert failed["code"] == 10107, failed
+            rejected.append((failed["code"], failed["codeName"]))
+    assert len(identities) == 1
+    return results + rejected, identities.pop()
+
+
+def node(group, script, leader, cycle):
+    seed = group.hosts[(leader + 1) % 3]
+    result = subprocess.run([group.paths["node"], str(script), seed, SET, cycle, ",".join(group.hosts)],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, (result.stderr, result.stdout)
+    return json.loads(result.stdout)
+
+
+def concern(group, leader, w, code=None):
+    wc = {"w": w, "wtimeout": 250 if code == 64 else 15000}
+    reply = send(group.hosts[leader], {"insert": "ack", "documents": [{"n": str(w)}],
+                                      "writeConcern": wc, "$db": "group"})
+    assert reply.get("n") == 1, reply
+    error = reply.get("writeConcernError", {})
+    assert error.get("code") == code, reply
+    return w, reply["n"], error
+
+
+def minority(group):
+    leader = group.primary()
+    address = group.hosts[leader]
+    offline = [i for i in group.children if i != leader]
+    for i in offline:
+        group.kill(i)
+    poll(lambda: not send(address, {"hello": 1, "$db": "admin"})["isWritablePrimary"])
+    denied = send(address, {"insert": "rows", "documents": [{"_id": 2}], "$db": "group"})
+    assert denied["code"] == 10107, denied
+    for i in offline:
+        group.start(i)
+    for i in offline:
+        group.ready(i)
+    elected = group.primary()
+    # A rejected write must not become visible when the group is healthy.
+    ack = concern(group, elected, 3)
+    group.visible("rows", [{"_id": 1, "n": 1}])
+    return [denied["code"], ack]
+
+
+def run(group, script):
+    sid = Binary(bytes.fromhex("16ff32ecf8554e4d98d4968323f50ee6"), 4)
+    leader = group.primary()
+    checks, identity = topology(group, leader)
+    primary = group.hosts[leader]
+    with group.connect() as conn:
+        hello = conn.admin.command("hello")
+        assert hello["me"] == primary
+        assert conn.group.rows.insert_one({"_id": 1, "n": 0}).acknowledged
+        group.visible("rows", [{"_id": 1, "n": 0}])
+        checks += [concern(group, leader, 3), concern(group, leader, 4, 100),
+                   concern(group, leader, "missing", 79)]
+        checks.append(node(group, script, leader, "start"))
+        checks += retry_writes.recovery(conn, primary, sid, False)
+        checks += transactions.recover(conn, primary, False)
+        events, token = replica_changes.recovery(conn)
+        checks += events
+
+        group.kill(leader)
+        promoted = group.primary()
+        assert promoted != leader
+        primary = group.hosts[promoted]
+        after = conn.admin.command("hello")
+        assert after["me"] == primary and after["electionId"] > hello["electionId"]
+        assert after["lastWrite"]["opTime"]["t"] > hello["lastWrite"]["opTime"]["t"]
+        result = conn.group.rows.update_one({"_id": 1}, {"$inc": {"n": 1}})
+        assert result.modified_count == 1
+        checks.append(result.modified_count)
+        checks += [concern(group, promoted, 2), concern(group, promoted, "majority"),
+                   concern(group, promoted, 3, 64)]
+        assert conn.group.ack.count_documents({}) == 6
+        checks += retry_writes.recovery(conn, primary, sid, True)
+        checks += transactions.recover(conn, primary, True)
+        checks += replica_changes.recovery(conn, token)
+
+        group.start(leader)
+        group.ready(leader)
+        current = group.primary()
+        more, restored = topology(group, current)
+        assert restored == identity
+        checks += more
+        group.visible("rows", [{"_id": 1, "n": 1}])
+        checks.append(node(group, script, current, "restart"))
+        checks.append(concern(group, current, 3))
+        checks.append(list(conn.group.rows.find()))
+    checks += minority(group)
+    return checks
+
+
+def main():
+    if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
+        raise RuntimeError("replica set tests require a container")
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+    paths = json.loads((target / "mongo-tools/paths.json").read_text())
+    results = target / "mongodb-replica-group"
+    results.mkdir(exist_ok=True)
+    record = results / "result.json"
+    record.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="replica-group-") as folder:
+        root = Path(folder)
+        (root / "node_modules").symlink_to(Path(paths["node_project"]) / "node_modules")
+        script = root / "replica.mjs"
+        script.write_bytes(Path(__file__).with_name("replica.mjs").read_bytes())
+        outcomes = []
+        for name, binary in [("reference", None), ("mako", target / "debug/mako-mongodb")]:
+            with (results / (name + ".log")).open("w") as log:
+                with cluster(paths, binary, root / name, log) as group:
+                    outcomes.append(run(group, script))
+                    digest, = group.digests
+        expected, actual = outcomes
+        assert len(expected) == len(actual)
+        for i, (a, e) in enumerate(zip(actual, expected)):
+            assert a == e, (i, a, e)
+        summary = {"group_comparisons": len(actual), "binary_sha256": digest, "members": 3,
+                   "node_cycles": 2, "failover": True, "rejoined": True}
+        record.write_text(json.dumps(summary) + "\n")
+        print(json.dumps(summary))
+
+
+if __name__ == "__main__":
+    main()

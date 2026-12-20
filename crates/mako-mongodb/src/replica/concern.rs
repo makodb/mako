@@ -48,7 +48,17 @@ impl Member {
 
     pub(super) fn check_write(&self, w: &Bson) -> Result<()> {
         let mode = match w {
-            Bson::Int32(n) if *n > 1 => return Err(insufficient("Not enough data-bearing nodes")),
+            Bson::Int32(n) if *n > 1 => {
+                let voters = self
+                    .config
+                    .get_array("members")
+                    .map_err(|_| invalid_state())?
+                    .len();
+                if *n as usize > voters {
+                    return Err(insufficient("Not enough data-bearing nodes"));
+                }
+                return Ok(());
+            }
             Bson::Int32(_) => return Ok(()),
             Bson::Document(pattern) => {
                 if self.satisfies(pattern)? {
@@ -102,7 +112,7 @@ impl Node {
             return Ok(Some("votingMembers".into()));
         };
         match value {
-            Bson::Int32(0 | 1) => (),
+            Bson::Int32(n) if *n >= 0 && *n as usize <= self.voters() => (),
             Bson::Int32(_) => {
                 return Err(quorum_error(
                     "Not enough data-bearing nodes to satisfy commit quorum",
@@ -124,7 +134,64 @@ impl Node {
         self.defaults().write(cmd)
     }
 
-    pub(crate) fn acknowledge(&self, name: &str, command: &Document, reply: &mut Document) {
+    pub(super) fn confirm_write(
+        &self,
+        store: &Store,
+        member: &Member,
+        concern: &Document,
+    ) -> Result<()> {
+        member.check_write(&concern["w"])?;
+        let Some(group) = store.group() else {
+            return Ok(());
+        };
+        let Ok(required) = concern.get_i32("w") else {
+            return Ok(());
+        };
+        if required <= (self.voters() / 2 + 1) as i32 {
+            return Ok(());
+        }
+        // A numeric w above majority must wait for additional durable peers.
+        // Keep the request's own position across unrelated concurrent writes.
+        let target = POSITION
+            .get()
+            .unwrap_or_else(|| group.status().applied.index);
+        let timeout = concern.get_i32("wtimeout").unwrap_or_default();
+        let start = Instant::now();
+        let deadline = (timeout > 0).then(|| Duration::from_millis(timeout as u64));
+        loop {
+            crate::operation::check_wait()?;
+            if group.term() != member.term as u64 {
+                return Err(Error::new(
+                    189,
+                    "PrimarySteppedDown",
+                    "primary stepped down while waiting for replication",
+                ));
+            }
+            let remaining = deadline
+                .map(|limit| limit.saturating_sub(start.elapsed()))
+                .unwrap_or(Duration::from_millis(200));
+            if remaining.is_zero() {
+                return Err(Error::new(
+                    64,
+                    "WriteConcernFailed",
+                    "waiting for replication timed out",
+                ));
+            }
+            let peers = group.peers(remaining.min(Duration::from_millis(200)))?;
+            if peers.iter().filter(|p| p.applied.index >= target).count() + 1 >= required as usize {
+                return Ok(());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        }
+    }
+
+    pub(crate) fn acknowledge(
+        &self,
+        store: &Store,
+        name: &str,
+        command: &Document,
+        reply: &mut Document,
+    ) {
         if command.get_bool("autocommit") == Ok(false)
             && !matches!(name, "commitTransaction" | "abortTransaction")
         {
@@ -139,14 +206,23 @@ impl Node {
         };
         let check = self
             .concern_config()
-            .and_then(|primary| primary.check_write(&concern["w"]));
+            .and_then(|primary| self.confirm_write(store, &primary, &concern));
         if let Err(error) = check {
             let mut detail = error.response();
             detail.remove("ok");
-            detail.insert("errInfo", doc! {"writeConcern":concern});
+            detail.insert("errInfo", concern_error(&error, concern));
             reply.insert("writeConcernError", detail);
         }
     }
+}
+
+pub(super) fn concern_error(error: &Error, concern: Document) -> Document {
+    let mut info = Document::new();
+    if error.code == 64 {
+        info.insert("wtimeout", true);
+    }
+    info.insert("writeConcern", concern);
+    info
 }
 
 fn waits_for_write(name: &str, command: &Document, reply: &Document) -> bool {

@@ -1,6 +1,5 @@
-//! Opt-in, single voting member. The configuration and term live in the
-//! local catalog. The write gate publishes a majority of one after native
-//! certification, durable apply and replication timestamp persistence.
+//! Opt-in replica set. A local voter and a fixed Mako Raft group share
+//! command validation, operation logging and session state.
 use crate::{
     error::{Error, Result},
     storage::{Store, Worker},
@@ -21,14 +20,17 @@ mod discovery;
 pub(crate) use discovery::standalone as standalone_hello;
 mod election;
 use election::Role;
+mod group;
 pub(crate) mod metrics;
 pub(crate) mod oplog;
 pub(crate) mod participant;
+pub(crate) mod peers;
 #[cfg(test)]
 mod tests;
 
 thread_local! {
     static MEMBER: std::cell::Cell<Option<i64>> = const {std::cell::Cell::new(None)};
+    static POSITION: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)};
 }
 
 // The generic field validators are also used by the protocol-only endpoint.
@@ -36,15 +38,22 @@ thread_local! {
 pub(crate) fn active() -> bool {
     MEMBER.get().is_some()
 }
-pub(crate) struct Scope(Option<i64>);
+pub(crate) fn acknowledgment_position(index: u64) {
+    if active() {
+        POSITION.set(Some(index));
+    }
+}
+
+pub(crate) struct Scope(Option<i64>, Option<u64>);
 impl Scope {
     pub(crate) fn enter(node: &Node) -> Self {
-        Self(MEMBER.replace(Some(node.signed_term())))
+        Self(MEMBER.replace(Some(node.signed_term())), POSITION.take())
     }
 }
 impl Drop for Scope {
     fn drop(&mut self) {
         MEMBER.set(self.0);
+        POSITION.set(self.1);
     }
 }
 
@@ -68,6 +77,7 @@ pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
 pub(crate) struct Node {
     name: String,
     address: SocketAddr,
+    peers: Option<peers::Peers>,
     process: ObjectId,
     started: Instant,
     topology: Mutex<Topology>,
@@ -84,6 +94,7 @@ pub(crate) struct Node {
 
 #[derive(Default)]
 struct Topology {
+    group: group::Progress,
     counter: i64,
     member: Option<Arc<Member>>,
     role: Role,
@@ -118,12 +129,17 @@ fn uninitialized() -> Error {
 }
 
 impl Member {
-    fn new(config: Document, election: Timestamp, previous: Timestamp) -> Result<Self> {
+    fn new(
+        node: &Node,
+        config: Document,
+        election: Timestamp,
+        previous: Timestamp,
+    ) -> Result<Self> {
         let member = config
             .get_array("members")
             .ok()
-            .filter(|m| m.len() == 1)
-            .and_then(|a| a[0].as_document())
+            .filter(|m| m.len() == node.voters())
+            .and_then(|a| a[node.local_index()].as_document())
             .ok_or_else(invalid_state)?;
         let settings = config
             .get_document("settings")
@@ -162,10 +178,19 @@ impl Node {
         address: SocketAddr,
         limits: Arc<crate::parameters::Limits>,
         oplog: oplog::Options,
+        peers: Option<peers::Peers>,
     ) -> Result<Self> {
+        if peers.is_some() != store.group().is_some()
+            || peers
+                .as_ref()
+                .is_some_and(|p| p.hosts[p.local as usize] != address.to_string())
+        {
+            return Err(invalid_state());
+        }
         let node = Self {
             name,
             address,
+            peers,
             process: ObjectId::new(),
             started: Instant::now(),
             topology: Mutex::default(),
@@ -180,6 +205,10 @@ impl Node {
             limits,
         };
         let mut worker = store.attach_worker()?;
+        if node.peers.is_some() {
+            node.sync_group(store, &mut worker)?;
+            return Ok(node);
+        }
         let saved = store.transaction(&mut worker, |tx| {
             let mut configs = tx.scan("local", COLLECTION, None, 2)?;
             let previous = tx.restore_replica_time()?;
@@ -201,7 +230,7 @@ impl Node {
                 .ok_or_else(invalid_state)?;
             config.insert("term", term);
             let at = tx.advance_replica_time()?;
-            let primary = Member::new(config, at, previous)?;
+            let primary = Member::new(&node, config, at, previous)?;
             node.check_host(&primary.host, primary.version, primary.term)?;
             tx.start_oplog(at, i64::from(primary.term), false, &node.oplog)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;
@@ -311,7 +340,18 @@ impl Node {
                 "forced replica set reconfiguration is not implemented",
             ));
         }
-        let config = self.parse_config(spec, previous)?;
+        let mut config = self.parse_config(spec, previous)?;
+        if let Some(group) = store.group() {
+            let term = group.term();
+            if term == 0 {
+                return Err(Error::new(
+                    10107,
+                    "NotWritablePrimary",
+                    "initialize the set on its elected Mako Raft leader",
+                ));
+            }
+            config.insert("term", i32::try_from(term).map_err(|_| invalid_state())?);
+        }
         if let Some(old) = previous {
             let version = config.get_i32("version").map_err(|_| invalid_state())?;
             if version <= old.version {
@@ -331,12 +371,15 @@ impl Node {
                     let at = tx.advance_replica_time()?;
                     (at, at)
                 };
-                let mut primary = Member::new(config, election, prior)?;
+                let mut primary = Member::new(self, config, election, prior)?;
                 if let Some(old) = previous {
                     primary.election_reason = old.election_reason;
                 }
                 if initiate {
                     tx.start_oplog(election, i64::from(primary.term), true, &self.oplog)?;
+                    if self.peers.is_some() {
+                        tx.record_election(election, prior)?;
+                    }
                 }
                 tx.insert("local", COLLECTION, &primary.config)?;
                 Ok(primary)
@@ -346,6 +389,7 @@ impl Node {
             .store(i64::from(primary.term), Ordering::Release);
         self.committed(primary.election);
         state.member = Some(Arc::new(primary));
+        state.role = Role::Primary;
         state.counter += 1;
         self.changed.notify_all();
         Ok(reply)
@@ -426,7 +470,7 @@ impl Node {
         };
         match name {
             "appendOplogNote" => self.note(store, worker, cmd),
-            "replSetGetStatus" => Ok(self.status(&primary, role)),
+            "replSetGetStatus" => self.status(store, &primary, role),
             "replSetGetConfig" => {
                 let mut result = doc! {"config":&primary.config};
                 let commitment=match cmd.get("commitmentStatus"){

@@ -756,6 +756,7 @@ dependencies = [
  "num-bigint",
  "pcre2",
  "pkg-config",
+ "raft-host",
  "rand",
  "ring",
  "rquickjs",

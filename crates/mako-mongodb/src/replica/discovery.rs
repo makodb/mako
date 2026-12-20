@@ -160,7 +160,10 @@ impl Node {
             "ismaster"
         };
         reply.insert(field, state.member.is_some() && state.role.writable());
-        reply.insert("secondary", state.role.secondary());
+        reply.insert(
+            "secondary",
+            state.member.is_some() && state.role.secondary(),
+        );
         let Some(primary) = state.member.as_ref() else {
             reply.insert("info", "Does not have a valid replica set config");
             reply.insert("isreplicaset", true);
@@ -176,15 +179,26 @@ impl Node {
             "me":&primary.host,
             "lastWrite":{"opTime":&op,"lastWriteDate":date(stamp),"majorityOpTime":&op,"majorityWriteDate":date(stamp)}
         });
+        if let Some(peers) = &self.peers {
+            reply.insert("hosts", peers.hosts.clone());
+            if let Some(host) = state
+                .group
+                .leader
+                .and_then(|id| peers.hosts.get(id as usize))
+            {
+                reply.insert("primary", host);
+            }
+        }
         if state.role.writable() {
             reply.insert("primary", &primary.host);
             reply.insert("electionId", ObjectId::from_bytes(bytes));
         }
-        let tags = primary
-            .config
-            .get_array("members")
-            .ok()
-            .and_then(|v| v.first()?.as_document()?.get_document("tags").ok());
+        let tags = primary.config.get_array("members").ok().and_then(|v| {
+            v.get(self.local_index())?
+                .as_document()?
+                .get_document("tags")
+                .ok()
+        });
         if let Some(tags) = tags.filter(|t| !t.is_empty()) {
             reply.insert("tags", tags);
         }
@@ -242,7 +256,9 @@ impl Node {
         error
     }
 
-    pub(super) fn status(&self, p: &Member, role: Role) -> Document {
+    pub(super) fn status(&self, store: &Store, p: &Member, role: Role) -> Result<Document> {
+        let voters = self.voters() as i32;
+        let majority = voters / 2 + 1;
         let stamp = self.last();
         let op = p.op_time(stamp);
         let wall = date(stamp);
@@ -256,7 +272,7 @@ impl Node {
         "writtenOpTime":&op,"lastAppliedWallTime":wall,"lastDurableWallTime":wall,"lastWrittenWallTime":wall};
         let election = doc! {"lastElectionReason":p.election_reason,"lastElectionDate":elected,
         "electionTerm":i64::from(p.term),"lastCommittedOpTimeAtElection":&previous,"lastSeenWrittenOpTimeAtElection":&previous,
-        "lastSeenOpTimeAtElection":previous,"numVotesNeeded":1,"priorityAtElection":p.priority,
+        "lastSeenOpTimeAtElection":previous,"numVotesNeeded":majority,"priorityAtElection":p.priority,
         "electionTimeoutMillis":timeout,"newTermStartDate":elected};
         let mut member = doc! {"_id":p.member,"name":&p.host,"health":1.0,"state":role.state(),"stateStr":role.name(),
         "uptime":self.started.elapsed().as_secs().min(i32::MAX as u64) as i32,
@@ -268,7 +284,9 @@ impl Node {
         if role.state() != 1 {
             member.remove("electionTime");
             member.remove("electionDate");
-            member.insert("infoMessage", "Could not find member to sync from");
+            if self.peers.is_none() {
+                member.insert("infoMessage", "Could not find member to sync from");
+            }
         }
         if let Role::Secondary {
             maintenance: count @ 1..,
@@ -277,14 +295,50 @@ impl Node {
         {
             member.insert("maintenanceMode", crate::capped::number(i64::from(count)));
         }
+        let mut members = vec![member];
+        if let (Some(peers), Some(group)) = (&self.peers, store.group()) {
+            let reports = group.peers(Duration::from_millis(700))?;
+            let local = group.status().applied;
+            for (id, host) in peers.hosts.iter().enumerate() {
+                if id == self.local_index() {
+                    continue;
+                }
+                let peer = reports.iter().find(|r| usize::from(r.node) == id);
+                let (health, state, name, message) = match peer {
+                    None => (
+                        0.0,
+                        8,
+                        "(not reachable/healthy)",
+                        format!("Error connecting to {host}"),
+                    ),
+                    Some(r) if r.is_leader => (1.0, 1, "PRIMARY", String::new()),
+                    Some(r) if r.applied.index == 0 => (1.0, 5, "STARTUP2", String::new()),
+                    Some(_) => (1.0, 2, "SECONDARY", String::new()),
+                };
+                let mut remote = doc! {"_id":id as i32,"name":host,"health":health,"state":state,
+                "stateStr":name,"lastHeartbeat":DateTime::now(),"lastHeartbeatMessage":message,
+                "infoMessage":"","syncSourceHost":"","syncSourceId":-1};
+                // Only equal applied prefixes establish the remote MongoDB
+                // timestamp. Do not substitute the local opTime for a lagging peer.
+                if peer.is_some_and(|r| r.applied == local) {
+                    let at = p.op_time(stamp);
+                    remote.extend(doc!{"optime":&at,"optimeDate":wall,"optimeDurable":&at,
+                        "optimeDurableDate":wall,"optimeWritten":at,"optimeWrittenDate":wall,
+                        "lastAppliedWallTime":wall,"lastDurableWallTime":wall,"lastWrittenWallTime":wall,
+                        "configVersion":p.version,"configTerm":p.term});
+                }
+                members.push(remote);
+            }
+            members.sort_by_key(|m| m.get_i32("_id").unwrap_or_default());
+        }
         let mut status = doc! {"set":&self.name,"date":DateTime::now(),"myState":role.state(),"term":i64::from(p.term),
         "syncSourceHost":"","syncSourceId":-1,"heartbeatIntervalMillis":heartbeat,
-        "majorityVoteCount":1,"writeMajorityCount":1,"votingMembersCount":1,"writableVotingMembersCount":1,
+        "majorityVoteCount":majority,"writeMajorityCount":majority,"votingMembersCount":voters,"writableVotingMembersCount":voters,
         "optimes":times,"lastStableRecoveryTimestamp":stamp,"electionCandidateMetrics":election,
-        "members":[member],"ok":1.0};
+        "members":members,"ok":1.0};
         if role.state() != 1 {
             status.remove("electionCandidateMetrics");
         }
-        status
+        Ok(status)
     }
 }

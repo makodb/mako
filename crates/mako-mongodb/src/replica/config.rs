@@ -214,7 +214,16 @@ fn settings(input: &Document, id: ObjectId, tags: &Document) -> Result<Document>
 
 impl Node {
     pub(super) fn default_config(&self) -> Document {
-        doc! {"_id":&self.name,"members":[{"_id":0,"host":self.address.to_string()}]}
+        let members = match &self.peers {
+            None => vec![doc! {"_id":0,"host":self.address.to_string()}],
+            Some(peers) => peers
+                .hosts
+                .iter()
+                .enumerate()
+                .map(|(id, host)| doc! {"_id":id as i32,"host":host})
+                .collect(),
+        };
+        doc! {"_id":&self.name,"members":members}
     }
 
     pub(super) fn parse_config(
@@ -263,29 +272,45 @@ impl Node {
         if members.is_empty() || members.len() > 50 {
             return Err(invalid(format!("Replica set configuration contains {} members, but must have at least 1 and no more than  50",members.len())));
         }
-        if members.len() != 1 {
-            return Err(Error::unsupported(
-                "This backend supports a single voting replica set member",
-            ));
+        if members.len() != self.voters() {
+            return Err(Error::unsupported(if self.peers.is_some() {
+                "The number of voters is fixed by --makoRaftPeers"
+            } else {
+                "This backend supports a single voting replica set member"
+            }));
         }
-        let spec = members[0]
-            .as_document()
-            .ok_or_else(|| mismatch("ReplSetConfig.members.0", &members[0], "object"))?;
-        let member = member(spec).map_err(|err| {
-            if err.code != 93 {
-                return err;
+        let mut voters = Vec::with_capacity(members.len());
+        for (index, value) in members.iter().enumerate() {
+            let spec = value.as_document().ok_or_else(|| {
+                mismatch(&format!("ReplSetConfig.members.{index}"), value, "object")
+            })?;
+            let member = member(spec).map_err(|err| {
+                if err.code != 93 {
+                    return err;
+                }
+                let mut text = b"member: ".to_vec();
+                if let Err(e) = crate::bson_diagnostic::document(&mut text, spec) {
+                    return e;
+                }
+                text.extend_from_slice(b" :: caused by :: ");
+                text.extend_from_slice(&err.message);
+                Error::from_bytes(93, "InvalidReplicaSetConfig", text)
+            })?;
+
+            if member.get_bool("arbiterOnly") == Ok(true) || member.get_f64("priority") == Ok(0.0) {
+                return Err(invalid("Replica set configuration must contain at least one non-arbiter member with priority > 0"));
             }
-            let mut text = b"member: ".to_vec();
-            if let Err(e) = crate::bson_diagnostic::document(&mut text, spec) {
-                return e;
+            if let Some(peers) = &self.peers {
+                if member.get_i32("_id") != Ok(index as i32)
+                    || member.get_str("host") != Ok(peers.hosts[index].as_str())
+                    || member.get_f64("priority") != Ok(1.0)
+                {
+                    return Err(invalid("Mako Raft requires the configured voter order, addresses and equal priority"));
+                }
             }
-            text.extend_from_slice(b" :: caused by :: ");
-            text.extend_from_slice(&err.message);
-            Error::from_bytes(93, "InvalidReplicaSetConfig", text)
-        })?;
-        if member.get_bool("arbiterOnly") == Ok(true) || member.get_f64("priority") == Ok(0.0) {
-            return Err(invalid("Replica set configuration must contain at least one non-arbiter member with priority > 0"));
+            voters.push(member);
         }
+        let member = &voters[self.local_index()];
         self.check_host(
             member.get_str("host").unwrap(),
             version,
@@ -318,7 +343,7 @@ impl Node {
             true,
         )?;
         Ok(
-            doc! {"_id":name,"version":version,"term":previous.map_or(1,|p|p.term),"members":[member],
+            doc! {"_id":name,"version":version,"term":previous.map_or(1,|p|p.term),"members":voters,
             "protocolVersion":1_i64,"writeConcernMajorityJournalDefault":journal,"settings":settings},
         )
     }

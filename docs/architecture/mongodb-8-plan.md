@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retries, multi-command transactions, snapshot reads, concern defaults and local commit quorums. Distributed and prepared transactions, more conflict and timeout cases, secondary reads and multi-node acknowledgments remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | A single voter records changes and images, supports resumable streams and elects itself again after stepdown. Multiple voters, replication, failover, rollback, more operational commands and distributed semantics remain open. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Single voters and fixed Mako Raft groups support resumable streams, retryable sessions, elections and failover. Dynamic membership, cross-host security, rollback, cross-shard decisions and operational parity remain open. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -4402,6 +4402,60 @@ It passed 393,572 comparisons in 352 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 The same binary passed 1,007 single-member comparisons.
+
+## Fixed Mako Raft replica groups
+
+A document server can join a fixed group of two to seven equal-priority
+data-bearing voters. Each process runs its own Raft host and STO database.
+The elected host must confirm a fresh quorum and commit its application
+election before admitting primary writes. The application thread applies
+the same certified physical changes on every voter. This includes
+documents, index entries, catalog rows, session decisions, pre-images
+and the operation log. A write waits for majority commitment even with
+`w: 1`. Higher numeric concerns check the peers' applied positions. An
+unresolved durable submission fences the database until it is reopened.
+
+### Running the development group
+
+Use trusted processes on one machine. The Raft transport is plaintext
+SRPC and both lists are restricted to IPv4 loopback. Pick unused ports,
+three separate empty directories and a fresh positive group number.
+Start all three processes concurrently. An example for member zero is
+
+```sh
+peers=127.0.0.1:27101@127.0.0.1:28101,127.0.0.1:27102@127.0.0.1:28102,127.0.0.1:27103@127.0.0.1:28103
+mako-mongodb --bind 127.0.0.1:27101 --dbpath /tmp/mako-demo-0 \
+  --replSet demo --makoRaftPeers "$peers" --makoRaftBootstrap 713
+```
+
+Use client ports 27102 and 27103 and directories ending in 1 and 2
+for the other voters. Keep the group number, set name and ordered
+endpoint list identical. When the listeners are ready, use direct
+connections and send `{replSetInitiate: 1}` on the admin database.
+Try the next member on code 10107 while locating the elected leader.
+Applications can then connect with the three client addresses and
+`replicaSet=demo`. Restart each process with its original configuration
+and directory, omitting `--makoRaftBootstrap`. The `MAKO_REPLICA`
+manifest rejects a changed identity or accidental standalone open.
+
+### Verification and limits
+
+The container test `bash scripts/test_mongodb.sh replica-group`
+runs the same scenario against three MongoDB 8.0.38 processes and
+three Mako processes. It uses PyMongo and the Node driver to verify
+discovery, secondary reads, crash failover, pinned retries, transaction
+decisions, stream resumption, rejoin, timeouts and loss of quorum.
+Build `8f54e648` passed 49 group and 1,007 single-member comparisons,
+the focused storage and replica tests, and strict Clippy.
+
+Membership changes, peer authentication, cross-host deployment,
+delayed members, mixed MongoDB and Mako voters, member-local storage,
+rollback and complete election and health diagnostics remain open.
+All voters currently share the same physical oplog limits.
+
+The earlier collection statistics release with digest prefix `cb11e867b92fd149`
+completed at 09:48 UTC on 2026-12-20. It passed 2,295,764 Python
+comparisons and 110 Node scenarios across 107 scripts.
 
 ## References
 
