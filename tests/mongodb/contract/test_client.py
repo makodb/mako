@@ -1,0 +1,43 @@
+import unittest
+
+import contract
+from mongo80.terms import ObjectId, Violation, check
+
+
+class ClientTests(unittest.TestCase):
+    def test_id_witness(self):
+        [step, follow] = self.steps("identity")
+        oid = ObjectId(b"0123456789ab")
+        row = {"_id": oid, "tag": "generated"}
+        env = {}
+        event = {"database": "contract", "name": "insert",
+                 "command": {"insert": "c_identity", "documents": [row]}}
+        reply = {"success": True, "events": [event], "reply": {"insertedCount": 1, "insertedId": oid}}
+        wrong = {**reply, "reply": {"insertedCount": 1, "insertedId": ObjectId(bytes(12))}}
+        with self.assertRaises(Violation):
+            check(step.expect, wrong, env)
+        self.assertEqual(env, {})
+        check(step.expect, reply, env)
+        event = {"database": "contract", "name": "find",
+                 "command": {"find": "c_identity", "filter": {"tag": "generated"}}}
+        check(follow.expect, {"success": True, "events": [event], "rows": [row]}, env)
+
+    def test_invalid_update_cannot_hit_server(self):
+        step = self.steps("invalid")[1]
+        error = {"domain": "command", "invalidArgument": True, "message": "bad argument"}
+        check(step.expect, {"events": [], "success": False, "error": error}, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {"events": [{"name": "update"}], "success": False, "error": error}, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {"events": [], "success": True}, {})
+
+    def test_count_compiles_to_aggregate(self):
+        call = next(s for s in self.steps("batch") if s.request["api"].endswith("_count_documents"))
+        [event] = call.expect.fields["events"]
+        self.assertEqual(event["name"], "aggregate")
+        stages = event["command"].fields["pipeline"]
+        self.assertEqual([list(s)[0] for s in stages], ["$match", "$skip", "$limit", "$group"])
+
+    @staticmethod
+    def steps(name):
+        return next(p.steps for p in contract.compile_plans("client") if p.name == "driver-" + name)

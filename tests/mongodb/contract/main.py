@@ -29,6 +29,7 @@ def main():
     driver.add_argument("--offline", action="store_true")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
+    run.add_argument("--suite", choices=["wire", "client", "all"], default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")
     args = parser.parse_args()

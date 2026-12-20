@@ -9,7 +9,8 @@ import time
 import uuid
 
 import contract
-from mongo80.terms import Violation
+import driver
+from mongo80.terms import Violation, check
 from sources import CACHE
 import targets
 import wire
@@ -24,7 +25,7 @@ def record(report):
     print(f"Report {path}", flush=True)
 
 
-def execute(target, plans, port, report):
+def execute(target, plans, port, report, adapter):
     passed = Counter()
     failures = report["failures"]
     for plan in plans:
@@ -32,11 +33,18 @@ def execute(target, plans, port, report):
         step = plan.steps[0]
         index = 0
         try:
-            with wire.connect(port) as connection:
-                for index, step in enumerate(plan.steps, 1):
-                    wire.exchange(connection, index, step, env)
+            if "api" in step.request:
+                observations = driver.observe(adapter, port, plan.steps)
+                for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
+                    check(step.expect, actual, env, "libmongoc")
                     passed.update(step.rules)
                     report["passedSteps"] += 1
+            else:
+                with wire.connect(port) as connection:
+                    for index, step in enumerate(plan.steps, 1):
+                        wire.exchange(connection, index, step, env)
+                        passed.update(step.rules)
+                        report["passedSteps"] += 1
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError) as error:
             failure = {"history": plan.name, "step": index, "command": step.command,
@@ -48,7 +56,7 @@ def execute(target, plans, port, report):
 
 
 def run(args):
-    plans = contract.compile_plans()
+    plans = contract.compile_plans(args.suite)
     version = contract.contract_id()
     if args.case:
         plans = [h for h in plans if h.name == args.case]
@@ -56,15 +64,20 @@ def run(args):
         raise ValueError(f"no such history {args.case}")
     binary = targets.binary_for(args.target, args.offline)
     report = {
-        "target": args.target, "binarySHA256": targets.binary_id(binary),
+        "target": args.target, "suite": args.suite, "binarySHA256": targets.binary_id(binary),
         "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [],
     }
-    start = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
+            tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
+        adapter = None
+        if any("api" in h.steps[0].request for h in plans):
+            adapter = driver.compile_adapter(tools, args.offline)
+            report["driverSHA256"] = targets.binary_id(adapter)
+        start = time.monotonic()
         with targets.server(args.target, binary, Path(tmp)) as port:
-            execute(args.target, plans, port, report)
+            execute(args.target, plans, port, report, adapter)
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")

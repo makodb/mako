@@ -14,6 +14,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories
+from mongo80.client import histories as client_histories
 from mongo80.terms import Bind, Ref
 
 
@@ -27,18 +28,18 @@ def contract_id():
     return sha.hexdigest()
 
 
-def collect(pattern, kind):
-    if type(pattern) is kind:
-        yield pattern.name
+def handles(pattern):
+    if isinstance(pattern, (Ref, Bind)):
+        yield pattern
     elif type(pattern) is dict:
         for child in pattern.values():
-            yield from collect(child, kind)
+            yield from handles(child)
     elif isinstance(pattern, (list, tuple)):
         for child in pattern:
-            yield from collect(child, kind)
+            yield from handles(child)
     elif is_dataclass(pattern):
         for field in fields(pattern):
-            yield from collect(getattr(pattern, field.name), kind)
+            yield from handles(getattr(pattern, field.name))
 
 
 def check_evidence(citation, files, docs=None, driver=None):
@@ -88,12 +89,15 @@ def rulebook(docs=None, driver=None):
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
+    exports = {name for h in sources.rows("client") for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         bound = set()
         for step in plan.steps:
+            if layer == "client" and step.request["api"] not in exports:
+                raise ValueError(f"unknown C entry point {step.request['api']}")
             if not step.rules:
                 raise ValueError(f"step lacks evidence in {plan.name}")
             for key in step.rules:
@@ -103,14 +107,14 @@ def validate(plans, rules, layer="wire"):
                 if (rule["layer"] == "client") != (layer == "client"):
                     raise ValueError(f"wrong layer {key}")
                 used[key] += 1
-            for term in (step.request, step.expect):
-                missing = set(collect(term, Ref)) - bound
-                if missing:
-                    raise ValueError(f"{plan.name} uses unbound handles {missing}")
-                for binding in collect(term, Bind):
-                    if binding in bound:
-                        raise ValueError(f"{plan.name} rebinds {binding}")
-                    bound.add(binding)
+            for term in handles((step.request, step.expect)):
+                if type(term) is Ref:
+                    if term.name not in bound:
+                        raise ValueError(f"{plan.name} uses unbound handles {term.name}")
+                elif term.name in bound:
+                    raise ValueError(f"{plan.name} rebinds {term.name}")
+                else:
+                    bound.add(term.name)
     expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}
     if expected - used.keys():
         raise ValueError(f"rules without histories {sorted(expected - used.keys())}")
@@ -133,24 +137,28 @@ def isolated():
                 raise ValueError(f"external input or dynamic code in {path.name}")
 
 
-def compile_plans():
+def compile_plans(suite="wire"):
     sources.verify_inventory()
     isolated()
     rules = rulebook()
     plans = histories()
     validate(plans, rules)
-    return plans
+    clients = list(client_histories())
+    validate(clients, rules, "client")
+    return {"wire": plans, "client": clients, "all": plans + clients}[suite]
 
 
 def coverage(details=False):
-    plans = compile_plans()
+    plans = compile_plans("all")
     steps = [step for plan in plans for step in plan.steps]
-    usage = Counter(step.command for step in steps)
+    usage = Counter(step.command for step in steps if "api" not in step.request)
+    apis = sorted({step.request["api"] for step in steps if "api" in step.request})
     ids = Counter(key for step in steps for key in step.rules)
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(),
               "generated": {"histories": len(plans), "steps": len(steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
+                            "partialClientCalls": apis,
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
         result["witnessesByRule"] = dict(sorted(ids.items()))

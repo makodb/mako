@@ -29,7 +29,7 @@ class FramingTests(unittest.TestCase):
     def test_typed_encoding_for_all_ground_steps(self):
         for history in contract.compile_plans():
             for step in history.steps:
-                if not list(contract.collect(step.request, contract.Ref)):
+                if not list(contract.handles(step.request)):
                     check(step.request, bsoncodec.decode(bsoncodec.encode(step.request)), {})
 
     def test_corruption(self):

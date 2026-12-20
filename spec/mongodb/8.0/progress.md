@@ -1,0 +1,47 @@
+# Contract milestones
+
+This log records coverage of the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md).
+Use `coverage --details` for the current inventory. Keep the verdicts of
+each deployment separate. Counts below identify historical checkpoints.
+
+## 1. Source inventory
+
+The source-only extractor reproduced the inventory from a new download and
+a verified cache. It covers 161 command pages, including three removed
+entries, and 271 operator pages. The C inventory lists 677 exported function
+declarations and 435 unified suites. There are 641 candidate field-table rows.
+Nine row labels are placeholders or compound examples that need review.
+See [inventory limits](README.md#inventory-format) before using these counts.
+
+## 2. Standalone core
+
+Spec `b4242bb3ad2f0d13` has 51 rules with witnesses. It models parts of
+11 server commands and nine C entry points. All 22 offline tests passed.
+The plan contains 425 raw wire operations and 21 C API calls.
+
+- The memory target passed the standalone core gate using the shared
+  listener and in-memory store.
+- The production binary passed its standalone core gate in a new directory.
+  This checkpoint exercised a single process lifetime.
+- MongoDB 8.0.38 passed the independent source validation gate.
+
+This closes the selected core slice. Neither endpoint supplies expected
+values. The remaining 147 non-removed command pages lack raw witnesses at
+this checkpoint. No whole command is certified.
+
+## 3. Document semantics
+
+Open work includes an option ledger, durable reopen, nested and array
+semantics, broader query and update operators, collection and index lifecycle,
+bulk and aggregation cases. Preserve rejected or unspecified domains.
+
+## 4. Sessions and deployments
+
+Open work includes read and write concerns, client retry and session rules,
+transaction and change-stream state, security and replica or router profiles.
+
+## 5. Release audit
+
+Open. Every declaration, option, operator and operational capability needs
+evidence and a disposition. Retired comparisons and internal test commands
+cannot fill these gaps.

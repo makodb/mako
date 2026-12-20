@@ -1,0 +1,202 @@
+/* A thin libmongoc adapter. No assertions about the target live in this file.
+ * One local BSON request in, one BSON observation out. All ordinary protocol
+ * work (including cursor iteration and command monitoring) uses libmongoc. */
+#include <mongoc/mongoc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct {
+    bson_t *events;
+    uint32_t count;
+} monitor_t;
+
+static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
+    char buffer[16];
+    const char *key;
+    bson_uint32_to_string(index, &key, buffer, sizeof buffer);
+    BSON_APPEND_DOCUMENT(array, key, doc);
+}
+
+static void started(const mongoc_apm_command_started_t *event) {
+    monitor_t *monitor = mongoc_apm_command_started_get_context(event);
+    if (monitor->events) {
+        bson_t row = BSON_INITIALIZER;
+        BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
+        BSON_APPEND_UTF8(&row, "database", mongoc_apm_command_started_get_database_name(event));
+        BSON_APPEND_DOCUMENT(&row, "command", mongoc_apm_command_started_get_command(event));
+        append_doc(monitor->events, monitor->count++, &row);
+        bson_destroy(&row);
+    }
+}
+
+static const char *text(const bson_t *req, const char *name) {
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, name) || !BSON_ITER_HOLDS_UTF8(&it)) {
+        fprintf(stderr, "Missing adapter argument %s\n", name);
+        exit(2);
+    }
+    return bson_iter_utf8(&it, NULL);
+}
+
+static void subdoc(const bson_t *req, const char *name, bson_t *out) {
+    bson_iter_t it;
+    uint32_t length;
+    const uint8_t *data;
+    if (!bson_iter_init_find(&it, req, name)) {
+        bson_init(out);
+        return;
+    }
+    if (BSON_ITER_HOLDS_ARRAY(&it)) {
+        bson_iter_array(&it, &length, &data);
+    } else if (BSON_ITER_HOLDS_DOCUMENT(&it)) {
+        bson_iter_document(&it, &length, &data);
+    } else {
+        exit(2);
+    }
+    if (!bson_init_static(out, data, length)) {
+        exit(2);
+    }
+}
+
+static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson_t *opts,
+                        bson_t *reply, bson_error_t *error) {
+    bson_t docs;
+    subdoc(req, "documents", &docs);
+    size_t n = bson_count_keys(&docs);
+    const bson_t **items = bson_malloc0(n * sizeof *items);
+    bson_t *views = bson_aligned_alloc0(BSON_ALIGNOF(bson_t), n * sizeof *views);
+    bson_iter_t it;
+    bson_iter_init(&it, &docs);
+    size_t i = 0;
+    while (bson_iter_next(&it)) {
+        uint32_t length;
+        const uint8_t *data;
+        if (!BSON_ITER_HOLDS_DOCUMENT(&it)) {
+            exit(2);
+        }
+        bson_iter_document(&it, &length, &data);
+        if (!bson_init_static(&views[i], data, length)) {
+            exit(2);
+        }
+        items[i] = &views[i];
+        ++i;
+    }
+    bool ok = mongoc_collection_insert_many(coll, items, n, opts, reply, error);
+    for (i = 0; i < n; ++i) {
+        bson_destroy(&views[i]);
+    }
+    bson_free(views);
+    bson_free(items);
+    bson_destroy(&docs);
+    return ok;
+}
+
+static bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
+    bson_t array = BSON_INITIALIZER;
+    const bson_t *row;
+    uint32_t count = 0;
+    while (mongoc_cursor_next(cursor, &row)) {
+        append_doc(&array, count++, row);
+    }
+    BSON_APPEND_ARRAY(output, "rows", &array);
+    bson_destroy(&array);
+    bool ok = !mongoc_cursor_error(cursor, error);
+    mongoc_cursor_destroy(cursor);
+    return ok;
+}
+
+static void invoke(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+    bson_t filter, opts, doc, update;
+    subdoc(req, "filter", &filter);
+    subdoc(req, "opts", &opts);
+    subdoc(req, "document", &doc);
+    subdoc(req, "update", &update);
+    bson_error_t error = {0};
+    bool ok;
+    if (!strcmp(api, "mongoc_collection_find_with_opts")) {
+        ok = drain(mongoc_collection_find_with_opts(coll, &filter, &opts, NULL), output, &error);
+    } else if (!strcmp(api, "mongoc_collection_count_documents")) {
+        int64_t count = mongoc_collection_count_documents(coll, &filter, &opts, NULL, NULL, &error);
+        BSON_APPEND_INT64(output, "count", count);
+        ok = count >= 0;
+    } else {
+        bson_t reply;
+        if (!strcmp(api, "mongoc_collection_insert_one")) {
+            ok = mongoc_collection_insert_one(coll, &doc, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_insert_many")) {
+            ok = insert_many(coll, req, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_update_one")) {
+            ok = mongoc_collection_update_one(coll, &filter, &update, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_update_many")) {
+            ok = mongoc_collection_update_many(coll, &filter, &update, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_replace_one")) {
+            ok = mongoc_collection_replace_one(coll, &filter, &update, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_delete_one")) {
+            ok = mongoc_collection_delete_one(coll, &filter, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_delete_many")) {
+            ok = mongoc_collection_delete_many(coll, &filter, &opts, &reply, &error);
+        } else {
+            fprintf(stderr, "Unsupported adapter entry point %s\n", api);
+            exit(2);
+        }
+        BSON_APPEND_DOCUMENT(output, "reply", &reply);
+        bson_destroy(&reply);
+    }
+    BSON_APPEND_BOOL(output, "success", ok);
+    if (!ok) {
+        bson_t issue = BSON_INITIALIZER;
+        const char *domain = error.domain == MONGOC_ERROR_SERVER ? "server" :
+                             error.domain == MONGOC_ERROR_COMMAND ? "command" : "other";
+        BSON_APPEND_UTF8(&issue, "domain", domain);
+        BSON_APPEND_INT32(&issue, "code", (int32_t) error.code);
+        BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        BSON_APPEND_DOCUMENT(output, "error", &issue);
+        bson_destroy(&issue);
+    }
+    bson_destroy(&update);
+    bson_destroy(&doc);
+    bson_destroy(&opts);
+    bson_destroy(&filter);
+    mongoc_collection_destroy(coll);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        return 2;
+    }
+    mongoc_init();
+    mongoc_client_t *client = mongoc_client_new(argv[1]);
+    monitor_t monitor = {0};
+    mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
+    mongoc_apm_set_command_started_cb(callbacks, started);
+    if (!client || !mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2) ||
+        !mongoc_client_set_apm_callbacks(client, callbacks, &monitor)) {
+        return 2;
+    }
+    mongoc_apm_callbacks_destroy(callbacks);
+    bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
+    bool eof;
+    const bson_t *req;
+    while ((req = bson_reader_read(reader, &eof))) {
+        bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
+        monitor.events = &events;
+        monitor.count = 0;
+        invoke(client, req, &result);
+        monitor.events = NULL;
+        BSON_APPEND_ARRAY(&result, "events", &events);
+        if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len || fflush(stdout)) {
+            return 2;
+        }
+        bson_destroy(&events);
+        bson_destroy(&result);
+    }
+    bson_reader_destroy(reader);
+    mongoc_client_destroy(client);
+    mongoc_cleanup();
+    return eof ? 0 : 2;
+}

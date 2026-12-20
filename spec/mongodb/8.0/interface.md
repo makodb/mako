@@ -99,6 +99,24 @@ killed cursor requires error 43. No live cursor can remain at the end
 of a history. Cases exactly filling the final batch without explicit
 closure are intentionally left open because a further fetch can be needed.
 
+## C application boundary
+
+For a public call a, the [client transition](mongo80/client.py) emits a
+predicate on the ordered list of command-started events and a predicate on
+the API result. A single call can produce zero, one or several commands.
+The C adapter uses error API version 2, a direct connection and disabled
+automatic retries for this profile. Application results use libmongoc
+field names and widths. The driver may return false for a per-item error
+even when the server accepted the command.
+
+The client model reuses the abstract document transitions, with a separate
+mapping for counts and event payloads. An upsert that creates one row has
+server n equal to one and driver matchedCount equal to zero. A generated
+ObjectId is bound from the monitored command and must equal the insertedId
+and the value read back. Ordering among fields in the observation predicate
+establishes binding scope. All calls in a C history are prepared in advance.
+No value from an endpoint is used to author an expectation.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

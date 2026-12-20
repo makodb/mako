@@ -90,6 +90,8 @@ The controller tears down the process and data directory when the run ends.
 # The fast path uses the production listener and command engine.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case cursor-lifetime
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
@@ -105,3 +107,13 @@ artifacts. A run writes one fresh JSON verdict under
 counts and failing obligations, with no response corpus. An adapter failure
 requires diagnosis before attributing a violation to a server. Passing the
 in-memory lane says nothing about persistence.
+
+The default target suite runs both raw OP_MSG and the pinned C driver.
+`--suite wire` skips the driver build. `--suite client` exercises
+[public API histories](mongo80/client.py) through a small
+[libmongoc adapter](../../../tests/mongodb/contract/driver.c). The C
+adapter emits typed observations to the checker and has no expectations.
+Each history uses its own client and collection. Failed local validation
+must produce an empty list of command-started events.
+
+For the current milestone record see [progress](progress.md).
