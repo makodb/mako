@@ -25,7 +25,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
                   MongoDB 8.0 member.
                   Requires drivers already provisioned by the full suite.
   replica-group   Compare three voters, secondary reads, write acknowledgments,
-                  primary loss and recovery with PyMongo and Node.js.
+                  primary loss, recovery, authentication and role changes with
+                  PyMongo and Node.js. Use --auth-only for the authenticated group.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.
   checkpoint      Run native, selected live suites, driver smoke tests and security
@@ -58,7 +59,13 @@ case "$mode" in
       exit 2
     fi
     ;;
-  native|smoke|security|replica|replica-group|full)
+  replica-group)
+    if [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != --auth-only ]; }; then
+      usage >&2
+      exit 2
+    fi
+    ;;
+  native|smoke|security|replica|full)
     if [ "$#" -gt 1 ]; then
       usage >&2
       exit 2
@@ -151,13 +158,14 @@ replica_tests() {
 }
 
 replica_group_tests() {
-  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/replica_group.py
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/replica_group.py "$@"
 }
 
 if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ] || [ "$mode" = replica ] || [ "$mode" = replica-group ]; then
   cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
   if [ "$mode" = replica-group ]; then
-    replica_group_tests
+    shift
+    replica_group_tests "$@"
     exit 0
   fi
   if [ "$mode" = replica ]; then

@@ -4664,6 +4664,30 @@ PyMongo clients completed 33 reads during recovery after four 16 MiB
 writes with a voter offline. Restoring a full physical backup, cleanup
 after long-lived snapshots and more failure injection remain open.
 
+## Authentication across replica failover
+
+The three-voter test now bootstraps a user through the localhost
+exception, then authenticates clients using SCRAM-SHA-256. PyMongo and
+Node.js read replicated rows after credentials propagate. The test
+checks denied writes, grant and revoke on active connections, failover
+and rejoin. It passes generated credentials to Node over standard input.
+Run `bash scripts/test_mongodb.sh replica-group --auth-only` to isolate
+this part of the group check.
+
+All 37 authentication checks passed on `4fa805e5`. The combined driver
+run completed 279 comparisons in 2 minutes 56 seconds, including three
+Node.js cycles. Mako's internal Raft transport still requires trusted
+loopback peers. Client authentication does not secure replication traffic.
+
+Tree `10741e62d158702a3a71fdfac0788dcddb5da8fc` passed formatting, strict
+Clippy and 1001 native tests. The same snapshot produced binary SHA-256
+`4acb4a7355d41fff7f9fb8e907d93388384fc31e55fc037b4b11e2cb095dca55`.
+It passed 396,024 comparisons in 357 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+The binary also passed 1,020 single-member and 279 three-member comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

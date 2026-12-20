@@ -1119,7 +1119,10 @@
         "tests/mongodb/tls_driver.mjs",
         "crates/mako-mongodb/src/authorization/settings.rs",
         "tests/mongodb/authentication_settings_cases.py",
-        "crates/mako-mongodb/src/authorization/metrics.rs"
+        "crates/mako-mongodb/src/authorization/metrics.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Verified MONGODB-X509 client subjects can authenticate against $external, including speculative authentication. Distinguished-name formatting, cluster membership rules, additional mechanisms and policy or timing edge cases remain open."
@@ -1946,12 +1949,16 @@
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "additional privilege checks, multiple identities and ordering of role and privilege sets",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
-        "TLS details, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
+        "TLS details, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities",
+        "Three loopback voters support client SCRAM, replicated roles, revocation and authenticated recovery. Encryption and mutual authentication of the Raft peer transport, key rotation and cross-host deployment remain open."
       ]
     },
     "connPoolStats": {
@@ -2790,7 +2797,11 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
@@ -2835,10 +2846,15 @@
         "crates/mako-mongodb/src/authorization/management.rs",
         "crates/mako-mongodb/src/authorization/access_tests.rs",
         "crates/mako-mongodb/src/authorization/settings.rs",
-        "tests/mongodb/authentication_settings_cases.py"
+        "tests/mongodb/authentication_settings_cases.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
-        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage.",
+        "Three loopback voters support client SCRAM, replicated roles, revocation and authenticated recovery. Encryption and mutual authentication of the Raft peer transport, key rotation and cross-host deployment remain open."
       ]
     },
     "currentOp": {
@@ -3864,7 +3880,11 @@
         "tests/mongodb/smoke.py",
         "tests/mongodb/builtin_roles.py",
         "crates/mako-mongodb/src/authorization/actions.txt",
-        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
@@ -3901,7 +3921,11 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -5653,7 +5677,11 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -5730,7 +5758,9 @@
         "tests/mongodb/replica_clock.py",
         "tests/mongodb/parameter_cases.py",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs"
       ]
     },
     "hostInfo": {
@@ -7285,7 +7315,10 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "crates/mako-mongodb/src/replica/concern.rs"
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -7322,13 +7355,17 @@
         "crates/mako-mongodb/src/replica/election.rs",
         "crates/raft-host/tests/protocol.rs",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
         "Standalone errors and single-voter primary behavior have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "The Mako Raft development profile requires storage bootstrap and logical initiation on the elected leader. Static voters share a replicated STO store. Ordinary local collections use each voter's private STO store. Delayed members, migration from earlier development layouts and mixed MongoDB/Mako replication are unsupported."
+        "The Mako Raft development profile requires storage bootstrap and logical initiation on the elected leader. Static voters share a replicated STO store. Ordinary local collections use each voter's private STO store. Delayed members, migration from earlier development layouts and mixed MongoDB/Mako replication are unsupported.",
+        "Three loopback voters support client SCRAM, replicated roles, revocation and authenticated recovery. Encryption and mutual authentication of the Raft peer transport, key rotation and cross-host deployment remain open."
       ]
     },
     "replSetMaintenance": {
@@ -7538,7 +7575,11 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/authorization/sasl.rs"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -7615,11 +7656,15 @@
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/authorization/settings.rs",
         "tests/mongodb/authentication_settings_cases.py",
-        "crates/mako-mongodb/src/authorization/metrics.rs"
+        "crates/mako-mongodb/src/authorization/metrics.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
-        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
+        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default.",
+        "Three loopback voters support client SCRAM, replicated roles, revocation and authenticated recovery. Encryption and mutual authentication of the Raft peer transport, key rotation and cross-host deployment remain open."
       ]
     },
     "saslStart": {
@@ -7645,11 +7690,15 @@
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/authorization/settings.rs",
         "tests/mongodb/authentication_settings_cases.py",
-        "crates/mako-mongodb/src/authorization/metrics.rs"
+        "crates/mako-mongodb/src/authorization/metrics.rs",
+        "tests/mongodb/replica_security.py",
+        "tests/mongodb/replica_security.mjs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
-        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
+        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default.",
+        "Three loopback voters support client SCRAM, replicated roles, revocation and authenticated recovery. Encryption and mutual authentication of the Raft peer transport, key rotation and cross-host deployment remain open."
       ]
     },
     "serverStatus": {

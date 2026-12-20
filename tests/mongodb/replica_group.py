@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run a real three-process replica group with independent data directories."""
+import argparse
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -18,6 +20,7 @@ from pymongo.read_preferences import Secondary
 from integration import client, process, wait_ready
 from retry_writes import send
 import replica_changes
+import replica_security
 import retry_writes
 import transactions
 
@@ -47,7 +50,7 @@ def poll(f, timeout=40):
 
 
 class Cluster:
-    def __init__(self, paths, binary, root, stack, log):
+    def __init__(self, paths, binary, root, stack, log, secure=False):
         self.paths = paths
         self.binary = binary
         self.root = root
@@ -55,6 +58,15 @@ class Cluster:
         self.stack = stack
         self.children = {}
         self.digests = set()
+        self.security = ["--auth"] if secure else []
+        if secure and not binary:
+            # The disposable mongod voters require an internal key. Mako's
+            # loopback-only Raft transport is separate from client SCRAM.
+            root.mkdir(parents=True, exist_ok=True)
+            key = root / "cluster.key"
+            with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
+                out.write(secrets.token_hex(54))
+            self.security.extend(["--keyFile", str(key)])
         ports = addresses(6)
         self.hosts = ports[:3]
         self.mapping = ",".join(f"{h}@{p}" for h, p in zip(self.hosts, ports[3:]))
@@ -71,6 +83,7 @@ class Cluster:
                     "--port", self.hosts[i].split(":")[1], "--nounixsocket",
                     "--wiredTigerCacheSizeGB", "0.25"]
         args.extend(["--replSet", SET, "--oplogSize", "64", "--dbpath", str(path)])
+        args.extend(self.security)
         self.children[i] = self.stack.enter_context(process(args, stdout=self.log, stderr=self.log))
 
     def ready(self, i):
@@ -126,14 +139,14 @@ class Cluster:
 
 
 @contextmanager
-def cluster(paths, binary, root, log):
+def cluster(paths, binary, root, log, secure=False):
     with ExitStack() as stack:
-        group = Cluster(paths, binary, root, stack, log)
+        group = Cluster(paths, binary, root, stack, log, secure)
         for i in range(3):
             group.start(i, fresh=True)
         for i in range(3):
             group.ready(i)
-        if binary:
+        if binary and not secure:
             # The reference is unsafe before initial sync completes. Check
             # that each Mako process can build a private index before initiation.
             for host in group.hosts:
@@ -777,29 +790,41 @@ def run(group, script):
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("replica set tests require a container")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--auth-only", action="store_true", help="run just the authenticated voter tests")
+    args = parser.parse_args()
     target = Path(os.environ["CARGO_TARGET_DIR"])
     paths = json.loads((target / "mongo-tools/paths.json").read_text())
     results = target / "mongodb-replica-group"
     results.mkdir(exist_ok=True)
-    record = results / "result.json"
+    record = results / ("auth-result.json" if args.auth_only else "result.json")
     record.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="replica-group-") as folder:
         root = Path(folder)
         (root / "node_modules").symlink_to(Path(paths["node_project"]) / "node_modules")
-        script = root / "replica.mjs"
-        script.write_bytes(Path(__file__).with_name("replica.mjs").read_bytes())
-        outcomes = []
-        for name, binary in [("reference", None), ("mako", target / "debug/mako-mongodb")]:
-            with (results / (name + ".log")).open("w") as log:
-                with cluster(paths, binary, root / name, log) as group:
-                    outcomes.append(run(group, script))
-                    digest, = group.digests
-        expected, actual = outcomes
-        assert len(expected) == len(actual)
-        for i, (a, e) in enumerate(zip(actual, expected)):
-            assert a == e, (i, a, e)
-        summary = {"group_comparisons": len(actual), "binary_sha256": digest, "members": 3,
-                   "node_cycles": 2, "failover": True, "rejoined": True}
+        digests = set()
+        counts = []
+        for secure in ([True] if args.auth_only else [False, True]):
+            script = root / ("replica_security.mjs" if secure else "replica.mjs")
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            outcomes = []
+            for name, binary in [("reference", None), ("mako", target / "debug/mako-mongodb")]:
+                profile = name + ("-auth" if secure else "")
+                with (results / (profile + ".log")).open("w") as log:
+                    with cluster(paths, binary, root / profile, log, secure) as group:
+                        checks = replica_security.run(group, SET, script) if secure else run(group, script)
+                        outcomes.append(checks)
+                        if binary:
+                            digests.update(group.digests)
+            expected, actual = outcomes
+            assert len(expected) == len(actual)
+            for i, (a, e) in enumerate(zip(actual, expected)):
+                assert a == e, (script.name, i, a, e)
+            counts.append(len(actual))
+        digest, = digests
+        summary = {"group_comparisons": sum(counts), "binary_sha256": digest, "members": 3,
+                   "auth_comparisons": counts[-1], "node_cycles": 1 if args.auth_only else 3,
+                   "failover": True, "rejoined": True}
         record.write_text(json.dumps(summary) + "\n")
         print(json.dumps(summary))
 
