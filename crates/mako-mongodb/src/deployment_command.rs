@@ -69,6 +69,20 @@ impl Command {
         raw: Option<&[u8]>,
         sequences: bool,
     ) -> Result<Document> {
+        self.execute_member(command, raw, sequences, None)
+    }
+
+    pub(crate) fn execute_member(
+        &self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        sequences: bool,
+        member: Option<(
+            &crate::replica::Node,
+            &crate::storage::Store,
+            &mut crate::storage::Worker,
+        )>,
+    ) -> Result<Document> {
         let name = self.name;
         let basic = !matches!(
             name,
@@ -109,6 +123,9 @@ impl Command {
             "appendOplogNote" | "setDefaultRWConcern" | "cleanupOrphaned"
         );
         crate::operation::set_deadline(request.check_options(self.admin, writes)?);
+        if let Some((node, store, worker)) = member {
+            return node.execute(store, worker, name, command);
+        }
         match name {
             "shardingState" => Ok(doc! {"enabled":false,"ok":1.0}),
             "cleanupOrphaned" => cleanup(&request),

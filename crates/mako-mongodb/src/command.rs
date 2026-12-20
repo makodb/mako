@@ -275,6 +275,9 @@ pub(crate) fn validate_field_name(key: impl AsRef<[u8]>, allowed: &[&str]) -> Re
         "comment",
     ];
     let key = key.as_ref();
+    if key == b"$clusterTime" && crate::replica::active() {
+        return Ok(());
+    }
     if !allowed
         .iter()
         .chain(GENERIC)

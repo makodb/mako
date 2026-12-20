@@ -7,7 +7,33 @@ or with X.509 client certificates over TLS.
 Use `--auth` to enable access checks. The default permits anonymous access.
 Use `--noscripting` to disable server-side JavaScript. Keep this development
 server on a trusted network, especially when scripting is enabled.
-Replication remains unsupported.
+The default deployment is standalone. For driver development with a single
+voting member, start with a stable address and a dedicated data directory.
+
+```sh
+mako-mongodb --dbpath /tmp/mako-rs --bind 127.0.0.1:27018 --replSet rs
+```
+
+Connect directly to initialize the set once. The member must refer to this
+listener. Restart with the same set name, data directory and port.
+
+```python
+from pymongo import MongoClient
+
+with MongoClient("mongodb://127.0.0.1:27018/?directConnection=true") as client:
+    client.admin.command({"replSetInitiate": {"_id": "rs", "members": [
+        {"_id": 0, "host": "127.0.0.1:27018"}
+    ]}})
+with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs&retryWrites=false") as client:
+    print(client.admin.command("hello")["primary"])
+```
+
+The configuration, election term and applied time survive a restart. The
+single-member profile cannot replicate to peers or provide failover.
+Multi-member configurations and forced reconfiguration are rejected.
+Retryable writes and transactions remain under development.
+Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
+configuration, writes and restart checks against MongoDB 8.0.38.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
@@ -648,7 +674,7 @@ and exact syntax and stack diagnostics remain open.
   restart in `config.clusterParameters`. Reads normalize values to their
   declared BSON types. Effects on authenticated read timeouts, sampling,
   sharding, change streams and encrypted collections remain incomplete.
-- The local server reports sharding disabled and validates standalone requests
+- The default standalone reports sharding disabled and validates requests
   for replica-set configuration, oplog management, cluster defaults and shard
   operations. It returns MongoDB's standalone errors where these require a
   configured deployment. No replica-set or shard state is changed. The

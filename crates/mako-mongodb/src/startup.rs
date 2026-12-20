@@ -1,4 +1,4 @@
-//! Command-line options accepted by the standalone compatibility server.
+//! Command-line options accepted by the compatibility server.
 //! Only flags validated here can be reported by getCmdLineOpts.
 use crate::session_options;
 use bson::{doc, Bson, Document};
@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 pub struct Startup {
     pub bind: String,
     pub dbpath: String,
+    pub(crate) replica_set: Option<String>,
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
@@ -22,6 +23,7 @@ impl Startup {
     pub fn parse(argv: Vec<String>) -> Result<Option<Self>, String> {
         let mut bind = None;
         let mut dbpath = None;
+        let mut replica_set = None;
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
         let mut allow_disk = true;
@@ -35,6 +37,19 @@ impl Startup {
             match argument.as_str() {
                 flag if tls.argument(flag, &mut args)? => (),
                 "--noscripting" => scripting = false,
+                "--replSet" => {
+                    let name = args.next().ok_or("--replSet requires a set name")?;
+                    if name.is_empty()
+                        || name
+                            .bytes()
+                            .any(|b| b.is_ascii_whitespace() || b"/,\0".contains(&b))
+                    {
+                        return Err("--replSet requires a single nonempty set name".into());
+                    }
+                    if replica_set.replace(name.clone()).is_some() {
+                        return Err("duplicate --replSet".into());
+                    }
+                }
                 "--auth" | "--noauth" => {
                     let enabled = argument == "--auth";
                     if authorization
@@ -109,6 +124,9 @@ impl Startup {
         if !net.is_empty() {
             parsed.insert("net", net);
         }
+        if let Some(name) = &replica_set {
+            parsed.insert("replication", doc! {"replSet":name});
+        }
         let mut security = Document::new();
         if let Some(enabled) = authorization {
             security.insert(
@@ -134,6 +152,7 @@ impl Startup {
         Ok(Some(Self {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
+            replica_set,
             max_connections,
             sessions,
             allow_disk,

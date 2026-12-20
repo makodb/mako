@@ -31,6 +31,7 @@ enum WorkerKind {
 
 pub(crate) struct Transaction<'worker> {
     inner: TransactionKind<'worker>,
+    pub(super) logical_write: bool,
     failed: bool,
 }
 
@@ -232,6 +233,7 @@ impl Worker {
         };
         Ok(Transaction {
             inner,
+            logical_write: false,
             failed: false,
         })
     }
@@ -264,13 +266,24 @@ impl Transaction<'_> {
     pub(crate) fn get_read_only(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         dispatch!(self, get_read_only, table, key)
     }
+    // Catalog and document records, database epochs and the private
+    // authorization catalogs represent logical changes. A failed insert
+    // may still durably reserve a record address. Its counter, index
+    // maintenance and cleanup state must not advance replica time.
+    fn note_write(&mut self, key: &[u8]) {
+        self.logical_write |= matches!(key.first(), Some(0 | 1 | 3 | 14 | 15));
+    }
+
     pub(crate) fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.note_write(key);
         dispatch!(self, put, table, key, value)
     }
     pub(crate) fn insert(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.note_write(key);
         dispatch!(self, insert, table, key, value)
     }
     pub(crate) fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.note_write(key);
         dispatch!(self, delete, table, key)
     }
     pub(crate) fn scan(

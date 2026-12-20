@@ -87,6 +87,7 @@ pub(crate) struct UpdateStep {
 
 pub struct Store {
     database: Database,
+    pub(crate) replica: std::sync::OnceLock<crate::replica::Node>,
     // A monotonic hint prevents an extra catalog snapshot on servers
     // that have never created a nonbinary namespace. Rollback or drop
     // may leave the hint true. Only the catalog supplies an ordering.
@@ -122,6 +123,7 @@ impl Store {
     fn from_backend(database: Database, table: u64) -> Result<Arc<Self>> {
         let store = Arc::new(Self {
             database,
+            replica: std::sync::OnceLock::new(),
             has_collations: AtomicBool::new(false),
             has_clustered: AtomicBool::new(false),
             open_buckets: Mutex::default(),
@@ -285,6 +287,15 @@ impl Store {
                 transaction.inner.rollback();
                 return Err(error);
             }
+            let progress = if transaction.inner.logical_write {
+                self.replica
+                    .get()
+                    .filter(|node| node.initialized())
+                    .map(|node| transaction.advance_replica_time().map(|at| (node, at)))
+                    .transpose()?
+            } else {
+                None
+            };
             let DocumentTransaction {
                 inner,
                 cache_invalidations,
@@ -294,6 +305,9 @@ impl Store {
                 ..
             } = transaction;
             inner.commit()?;
+            if let Some((node, at)) = progress {
+                node.committed(at);
+            }
             self.capped_events
                 .committed(&capped_changes, !cache_invalidations.is_empty());
             self.index_usage.publish(index_changes);
@@ -457,6 +471,31 @@ pub struct DocumentTransaction<'worker> {
 }
 
 impl DocumentTransaction<'_> {
+    // The commit timestamp and the records it covers share a single STO
+    // decision. Never advertise a reserved time until apply succeeds.
+    const REPLICA_TIME: &'static [u8] = b"\x10opTime";
+
+    pub(crate) fn advance_replica_time(&mut self) -> Result<bson::Timestamp> {
+        let at = self.clock.timestamp()?;
+        self.inner.put(
+            self.table,
+            Self::REPLICA_TIME,
+            &crate::codec::encode(&doc! {"ts":at})?,
+        )?;
+        Ok(at)
+    }
+
+    pub(crate) fn restore_replica_time(&mut self) -> Result<Option<bson::Timestamp>> {
+        let Some(value) = self.inner.get(self.table, Self::REPLICA_TIME)? else {
+            return Ok(None);
+        };
+        let at = decode_document(value)?
+            .get_timestamp("ts")
+            .map_err(|_| Error::new(1, "InternalError", "invalid replica set operation time"))?;
+        self.clock.observe(at);
+        Ok(Some(at))
+    }
+
     pub(crate) fn capture_read_snapshot(&mut self) -> Result<backend::ReadSnapshot> {
         self.inner.capture_read_snapshot().map_err(Into::into)
     }

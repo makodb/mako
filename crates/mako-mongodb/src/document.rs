@@ -28,6 +28,8 @@ pub(crate) mod map_reduce;
 mod merge;
 #[path = "document_out.rs"]
 mod out;
+#[path = "document_replica.rs"]
+mod replica;
 #[path = "document_tailable.rs"]
 mod tailable;
 #[path = "document_views.rs"]
@@ -573,7 +575,33 @@ impl Engine {
         )
     }
 
+    pub fn for_listener(
+        store: Arc<Store>,
+        mut startup: crate::startup::Startup,
+        address: std::net::SocketAddr,
+    ) -> Result<Arc<Self>> {
+        if let Some(name) = startup.replica_set.take() {
+            if store.replica.get().is_some() {
+                return Err(Error::new(
+                    23,
+                    "AlreadyInitialized",
+                    "replica set already running",
+                ));
+            }
+            let node = crate::replica::Node::open(&store, name, address)?;
+            store
+                .replica
+                .set(node)
+                .map_err(|_| Error::new(23, "AlreadyInitialized", "replica set already running"))?;
+        }
+        Ok(Self::with_startup(store, startup))
+    }
+
     pub fn with_startup(store: Arc<Store>, startup: crate::startup::Startup) -> Arc<Self> {
+        assert!(
+            startup.replica_set.is_none(),
+            "replica set startup needs the bound listener address"
+        );
         let mut parameters = crate::parameters::Parameters::new(
             startup.sessions,
             Some(startup.response),
@@ -805,7 +833,11 @@ impl Context {
             crate::operation::set_owner(crate::authorization::access::owner());
         }
         let sample = self.engine.profiler.command(command);
-        let reply = self.run_command(command, raw, has_document_sequences, connection_id);
+        let reply = if self.engine.store.replica.get().is_some() {
+            self.run_member_command(command, raw, has_document_sequences, connection_id)
+        } else {
+            self.run_command(command, raw, has_document_sequences, connection_id)
+        };
         if self.engine.authentication().enabled
             && command::command_name(command)
                 .is_ok_and(|name| crate::authorization::AUTH_COMMANDS.contains(&name))

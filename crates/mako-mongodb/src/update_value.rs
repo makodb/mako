@@ -145,7 +145,12 @@ impl Clock {
         DateTime::now()
     }
 
-    fn timestamp(&self) -> Result<Timestamp> {
+    pub(crate) fn observe(&self, timestamp: Timestamp) {
+        let stamp = (u64::from(timestamp.time) << 32) | u64::from(timestamp.increment);
+        self.last.fetch_max(stamp, Ordering::AcqRel);
+    }
+
+    pub(crate) fn timestamp(&self) -> Result<Timestamp> {
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()

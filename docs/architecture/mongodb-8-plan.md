@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voting member supports configuration, discovery and restart with stored terms. Local metrics, profiling, checksums, maintenance and standalone applyOps have differential coverage. Replication, failover, router execution and resumable change streams remain open. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -3984,6 +3984,36 @@ The pinned release binary with SHA-256
 `4391830066e77ed72019d4d9c32482a196c74db980e077538ae5fd1f2b7f5570`
 passed 2,292,727 Python comparisons, 107 shared Node.js scripts and 110
 Node.js scenarios in 105 minutes and 47 seconds.
+
+## Single-member replica set bootstrap and discovery
+
+The opt-in `--replSet` endpoint starts without a configuration. A valid
+single voting member can initialize the set and update its configuration.
+A native transaction stores the member in `local.system.replset`. Reopening
+a configured store checks the set and address before advancing the term.
+The server records committed operation times alongside the writes and
+publishes topology changes to waiting clients. Driver discovery includes
+uninitialized and writable states, configuration and status reads and
+the default read and write concerns.
+
+Run `bash scripts/test_mongodb.sh replica` in the build container for the
+disposable MongoDB 8.0.38 and Mako comparison. It passed 75 checks,
+including PyMongo and Node.js discovery, a restart and a rejected
+configuration. The reference exited on a non-default deprecated
+`settings.getLastErrorDefaults` configuration in an isolated probe.
+Only Mako runs that regression and must reject the configuration before
+persistence. The native tests passed 24 consecutive runs with three test
+threads, including competing initializers on both stores and a failed
+restart that preserves the term. The same binary with SHA-256
+`a9d05eccf3aba640ac5aed5577a4769c8a955afe387c1ce43b6d95d4c9b9af73`
+passed 15,579 standalone comparisons across 25 suites.
+
+The single-member endpoint is a first step. Retry history, multi-command
+transactions, change streams, replicated elections and failover, member
+authentication, more replica configuration options and exhaust monitoring
+still need work at this checkpoint. See the MongoDB 8.0 documentation on
+[replica set configuration](https://www.mongodb.com/docs/v8.0/reference/replica-configuration/)
+and [hello](https://www.mongodb.com/docs/v8.0/reference/command/hello/).
 
 ## References
 
