@@ -9,13 +9,16 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn validate_document(
-        &self,
+        &mut self,
         database: &str,
         collection: &str,
         metadata: &Collection,
         old: Option<&Document>,
         new: &Document,
     ) -> Result<()> {
+        if matches!(self.placement, Placement::ConfigServer) {
+            self.validate_shard_write(database, collection, old, new)?;
+        }
         // Inserts run the parameter check after rejecting duplicate IDs.
         if old.is_some() {
             crate::cluster_parameters::validate_record(database, collection, new)?;

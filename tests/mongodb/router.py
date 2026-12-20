@@ -11,6 +11,7 @@ import tempfile
 from bson import Binary, ObjectId, Timestamp
 from pymongo import MongoClient
 
+import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
 from retry_writes import send
@@ -206,6 +207,7 @@ def run(paths, root, binary, log, script, digests):
                     with session.start_transaction():
                         conn.shop.items.update_one({"_id": 1}, {"$inc": {"price": 1}}, session=session)
                         assert conn.shop.items.find_one({"_id": 1}, session=session)["price"] == 2
+                checks += router_collections.run(conn, f"{SET}/{member}", address)
                 admin.command("balancerStop")
             else:
                 assert config.version.find_one() == cluster
@@ -213,6 +215,7 @@ def run(paths, root, binary, log, script, digests):
                 restarted, = admin.command("listShards")["shards"]
                 assert restarted == {**shard, "replSetConfigVersion": 1}, (shard, restarted)
                 assert conn.auto.inventory.find_one() == {"_id": 10}
+            checks += router_collections.verify(conn)
             for name in ["shards", "databases", "tags", "chunks", "collections", "version"]:
                 checks.append((name, list(config[name].list_indexes())))
             checks.append(list(conn.shop.items.find().sort("_id").batch_size(2)))

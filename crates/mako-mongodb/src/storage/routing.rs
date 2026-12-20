@@ -2,8 +2,9 @@
 //! database updates both catalogs in a single storage transaction.
 use super::*;
 use bson::{Timestamp, Uuid};
+mod sharded;
 
-fn invalid() -> Error {
+pub(super) fn invalid() -> Error {
     Error::new(
         93,
         "InvalidReplicaSetConfig",
@@ -199,6 +200,13 @@ impl DocumentTransaction<'_> {
                 "IllegalOperation",
                 format!("Cannot drop the {db} database"),
             ));
+        }
+        let prefix = format!("{db}.");
+        for row in self.routing_rows("collections", |r| {
+            r.get_str("_id").is_ok_and(|n| n.starts_with(&prefix))
+        })? {
+            let coll = &row.get_str("_id").map_err(|_| invalid())?[prefix.len()..];
+            self.drop_routing_collection(db, coll)?;
         }
         if self.internal_write(|tx| tx.delete("config", "databases", &Bson::String(db.into())))? {
             self.inner.delete(self.table, &case_key(db))?;

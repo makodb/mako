@@ -430,6 +430,7 @@ impl Store {
                 open_databases,
                 database_changes: BTreeMap::new(),
                 bypass_validation: false,
+                multi_update: false,
             };
             let result = match operation(&mut transaction) {
                 Ok(result) => result,
@@ -602,6 +603,7 @@ impl Store {
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
                 bypass_validation: false,
+                multi_update: false,
             };
             let result = match operation(&mut transaction) {
                 Ok(result) => result,
@@ -686,6 +688,7 @@ pub struct DocumentTransaction<'worker> {
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
     bypass_validation: bool,
+    pub(crate) multi_update: bool,
 }
 
 impl DocumentTransaction<'_> {
@@ -1360,6 +1363,7 @@ impl DocumentTransaction<'_> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
+        self.drop_routing_collection(database, collection)?;
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.queue_collection_cleanup(&metadata)?;
@@ -1463,6 +1467,7 @@ impl DocumentTransaction<'_> {
             self.queue_collection_cleanup(&Collection::decode(&value)?)?;
         }
         self.route_database(target.0)?;
+        self.rename_routing_collection(source, target)?;
         metadata.database_epoch = self.database_epoch(target.0)?;
         metadata.options.remove("temp");
         use crate::catalog::CatalogOrder;

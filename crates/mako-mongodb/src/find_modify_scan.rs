@@ -196,6 +196,7 @@ impl Prepared<'_> {
                 let retry_record = selected.as_ref().map(|(record, _)| record.clone());
                 let result = store.transaction(worker, |tx| {
                     tx.bypass_document_validation(self.request.bypass_validation);
+                    tx.multi_update = true;
                     self.check_deadline()?;
                     cursor.validate(tx, self.request.database, self.request.collection)?;
                     if !tx.matches_write_guard(

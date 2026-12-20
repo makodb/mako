@@ -139,6 +139,10 @@ impl DocumentTransaction<'_> {
 
     /// Index catalogs follow the physical bucket even when the implicit
     /// view has not yet been created during a restore.
+    pub(crate) fn physical_bucket_exists(&mut self, db: &str, name: &str) -> Result<bool> {
+        Ok(self.index_bucket(db, name)?.is_some())
+    }
+
     pub(super) fn index_bucket(&mut self, db: &str, name: &str) -> Result<Option<Bucket>> {
         if is_bucket(name) {
             return Ok(None);

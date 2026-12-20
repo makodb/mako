@@ -184,7 +184,9 @@ impl DocumentTransaction<'_> {
             }
         });
         let aborted = !groups.is_empty();
-        let response = ready_indexes(&metadata, &names, aborted, wildcard).map(|ready| {
+        let response = ready_indexes(&metadata, &names, aborted, wildcard).and_then(|mut ready| {
+            let sharded =
+                self.retain_shard_index(database, collection, &metadata, &mut ready, wildcard)?;
             if self.journal.enabled(database, collection) {
                 for index in &metadata.indexes {
                     if ready.contains(&index.id) {
@@ -203,10 +205,17 @@ impl DocumentTransaction<'_> {
             removed.extend(ready);
             let mut reply = doc! {"nIndexesWas":count as i32};
             if all_builds && (!aborted || wildcard) {
-                reply.insert("msg", "non-_id indexes dropped for collection");
+                reply.insert(
+                    "msg",
+                    if sharded {
+                        "non-_id indexes and non-shard key indexes dropped for collection"
+                    } else {
+                        "non-_id indexes dropped for collection"
+                    },
+                );
             }
             reply.insert("ok", 1.0);
-            reply
+            Ok(reply)
         });
         if !removed.is_empty() {
             for id in removed {

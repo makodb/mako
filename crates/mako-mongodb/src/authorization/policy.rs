@@ -154,6 +154,9 @@ impl Access {
                 self.cluster("enableSharding") || self.database(coll, "enableSharding")
             }
             "getDatabaseVersion" => self.database(coll, name),
+            "shardCollection" | "shardcollection" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, "enableSharding")),
             "getShardVersion" => coll.split_once('.').map_or_else(
                 || self.database(coll, name),
                 |(db, c)| self.requirement(db, c, name),

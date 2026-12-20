@@ -52,12 +52,17 @@ impl Context {
                 }
             }
         }
+        let mut target = None;
         let mut reply = if let Err(error) = node
             .observe_time(command, engine.authentication().enabled)
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| super::local::rename_boundary(name, command))
-        {
+            .and_then(|_| {
+                target =
+                    crate::router::reply::target(node, store, &mut self.worker, command, name)?;
+                Ok(())
+            }) {
             error.response()
         } else if crate::router::handles(store, name) {
             let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
@@ -137,6 +142,9 @@ impl Context {
             }
             reply
         };
+        if let Some(target) = target {
+            reply = target.reply(reply);
+        }
         if node.initialized() {
             if !local && !private {
                 node.acknowledge(store, name, command, &mut reply);

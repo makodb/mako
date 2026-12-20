@@ -7,6 +7,25 @@ use std::time::{Duration, Instant};
 impl Store {
     pub(crate) fn data_size(&self, worker: &mut Worker, request: &Request) -> Result<Document> {
         let started = Instant::now();
+        if crate::router::active() {
+            // Resolve the routing key and measure the index at one storage position.
+            return self.read_transaction(worker, |tx| {
+                request.check_deadline()?;
+                tx.database_version(&request.database)?;
+                // mongos resolves the database before validating paired bounds.
+                if let Some(error) = request.bounds_error {
+                    return Err(Error::bad_value(error));
+                }
+                if let Some(row) = tx.routing_entry(&request.database, &request.collection)? {
+                    let key = row.get_document("key").map_err(|_| routing::invalid())?;
+                    request.check_shard_key(key)?;
+                }
+                let mut result = self.read_data_size(&mut tx.inner, request, started)?;
+                result.remove("estimate");
+                result.remove("maxReached");
+                Ok(result)
+            });
+        }
         let guard = loop {
             request.check_deadline()?;
             match self.gate.try_lock() {

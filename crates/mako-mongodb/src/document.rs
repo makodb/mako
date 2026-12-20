@@ -1588,31 +1588,39 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let context = aggregation_context.for_query();
-        let (count, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
-            if let crate::index_catalog::Target::Name(name) = &target {
-                if let Some(view) = tx.view_definition(database, name)? {
-                    let _default = view.ordering()?.enter();
-                    let request = crate::count::Request::parse_view(command, &context)?;
-                    return request
-                        .execute_view(tx, database, name, command, &aggregation_context)
-                        .map(|count| (count, true));
+        let (count, is_view, skip) =
+            self.engine.store.read_transaction(&mut self.worker, |tx| {
+                if let crate::index_catalog::Target::Name(name) = &target {
+                    if let Some(view) = tx.view_definition(database, name)? {
+                        let _default = view.ordering()?.enter();
+                        let mut request = crate::count::Request::parse_view(command, &context)?;
+                        let skip = request.route();
+                        return request
+                            .execute_view(tx, database, name, command, &aggregation_context)
+                            .map(|count| (count, true, skip));
+                    }
                 }
-            }
-            let collection = tx.resolve_collection_name(database, &target)?;
-            let _default = collection
-                .as_deref()
-                .map(|name| tx.namespace_ordering(database, name))
-                .transpose()?
-                .unwrap_or_default()
-                .enter();
-            let context = aggregation_context.for_count_query();
-            let request = crate::count::Request::parse(command, &context)?;
-            request
-                .execute(tx, database, collection.as_deref())
-                .map(|count| (count, false))
-        })?;
+                let collection = tx.resolve_collection_name(database, &target)?;
+                let _default = collection
+                    .as_deref()
+                    .map(|name| tx.namespace_ordering(database, name))
+                    .transpose()?
+                    .unwrap_or_default()
+                    .enter();
+                let context = aggregation_context.for_count_query();
+                let mut request = crate::count::Request::parse(command, &context)?;
+                let skip = request.route();
+                request
+                    .execute(tx, database, collection.as_deref())
+                    .map(|count| (count, false, skip))
+            })?;
         let count = i64::try_from(count)
             .map_err(|_| Error::new(15, "Overflow", "count exceeds signed 64-bit range"))?;
+        if self.routed {
+            return Ok(
+                doc! {"shards":{"config":crate::capped::number(count)},"n":crate::capped::number(count.saturating_sub(skip as i64).max(0)),"ok":1.0},
+            );
+        }
         let count = i32::try_from(count)
             .map(Bson::Int32)
             .unwrap_or(Bson::Int64(count));

@@ -64,6 +64,18 @@ fn object<'a>(
 }
 
 impl<'a> Request<'a> {
+    /// A shard counts up to skip + limit. Only the router consumes skip.
+    pub(crate) fn route(&mut self) -> u64 {
+        if !crate::router::active() {
+            return 0;
+        }
+        let skip = std::mem::take(&mut self.skip);
+        self.limit = self
+            .limit
+            .map(|n| n.saturating_add(skip).min(i64::MAX as u64));
+        skip
+    }
+
     pub fn parse(command: &'a Document, context: &crate::expression::Context) -> Result<Self> {
         let default = crate::collation::current();
         let mut ordering = default.resolve(None)?;

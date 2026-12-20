@@ -4731,6 +4731,36 @@ The stepdown release with digest prefix `81c1a9a8a4bb5a93` passed
 2,295,764 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 11:03 UTC on 2026-12-20.
 
+## Sharding a collection on the config shard
+
+The router registers a physical collection, qualifying index, placement
+entry and initial chunk in one Mako transaction. It validates compound
+prefixes, unique keys, hashed components, the collection collation and
+existing indexes. Time-series requests use the bucket namespace and
+convert logical keys to `meta` and `control.min` paths. Direct reads of
+`config.collections` and `config.chunks` show the same UUID, epoch and
+bounds used for routing. Drop and rename update the catalog in the same
+transaction. The router handles sharded index and statistics envelopes
+and uses the routing key for range size queries in one snapshot.
+
+Writes check shard key components even with validation bypass. The
+checks cover inserts, updates, replacement and transaction paths. A
+numbered single-document write can change a scalar key on this shard.
+Unnumbered, multi-update and array cases include distinct error codes.
+Supporting index removal and modification are checked against the
+current key. See [shardCollection](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/)
+and [shard key indexes](https://www.mongodb.com/docs/v8.0/core/sharding-shard-key-indexes/).
+
+The build with digest prefix `5dcbae08` passed seven focused native
+tests, strict Clippy, 403 router comparisons, 1,020 single-voter checks,
+279 group checks and 73,878 comparisons in 105 focused live suites.
+The single-shard profile still needs broader DDL concurrency, retry
+and index selection coverage. There is no transfer to a second store.
+
+The streaming OP_MSG release with digest prefix `0f24af298e23de7e` passed
+2,295,810 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 11:39 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

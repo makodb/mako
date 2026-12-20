@@ -12,6 +12,8 @@ use bson::{doc, Bson, Document};
 use std::sync::Mutex;
 
 pub(crate) mod catalog;
+pub(crate) mod collection;
+pub(crate) mod reply;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +48,7 @@ pub(crate) fn protected(db: &str, name: &str) -> bool {
 fn canonical(name: &str) -> &str {
     match name {
         "enablesharding" => "enableSharding",
+        "shardcollection" => "shardCollection",
         "listshards" => "listShards",
         "moveprimary" => "movePrimary",
         "ismaster" => "isMaster",
@@ -192,12 +195,16 @@ pub(crate) fn execute(
     let accepts_write = matches!(
         name,
         "enableSharding"
+            | "shardCollection"
             | "transitionFromDedicatedConfigServer"
             | "transitionToDedicatedConfigServer"
             | "movePrimary"
             | "changePrimary"
     );
     match name {
+        "shardCollection" => {
+            collection::namespace(target)?;
+        }
         "transitionFromDedicatedConfigServer" | "transitionToDedicatedConfigServer" => {
             crate::ddl_request::fields(
                 cmd,
@@ -228,6 +235,11 @@ pub(crate) fn execute(
         );
     }
     let (address, host) = node.config_address()?;
+    if name == "shardCollection" {
+        let request = collection::ShardCollection::parse(cmd, key)?;
+        store.transaction(worker, |tx| tx.shard_collection(&request))?;
+        return Ok(doc! {"collectionsharded":request.ns,"ok":1.0});
+    }
     match name {
         "shardingState" => {
             let cluster = store.read_transaction(worker, |tx| tx.verify_router(&address))?;
@@ -310,14 +322,12 @@ pub(crate) fn execute(
             } else {
                 (ns, "")
             };
-            let version = store.read_transaction(worker, |tx| tx.database_version(db))?;
             if !coll.is_empty() {
-                return Err(Error::new(
-                    26,
-                    "NamespaceNotFound",
-                    format!("Collection {ns} does not have a routing table."),
-                ));
+                return store.read_transaction(worker, |tx| {
+                    tx.shard_version(db, coll, cmd.get_bool("fullMetadata") == Ok(true))
+                });
             }
+            let version = store.read_transaction(worker, |tx| tx.database_version(db))?;
             let field = if name == "getDatabaseVersion" {
                 "dbVersion"
             } else {

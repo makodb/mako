@@ -196,3 +196,178 @@ fn startup_rejects_incompatible_router_profiles() {
         assert!(Startup::parse(args.split_whitespace().map(String::from).collect()).is_err());
     }
 }
+
+fn config_shard() -> Context {
+    let mut router = context(Store::in_memory_config().unwrap(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    router
+}
+
+fn first_batch(ctx: &mut Context, db: &str, coll: &str, filter: Document) -> Vec<Bson> {
+    ok(ctx, doc! {"find":coll,"filter":filter,"$db":db})
+        .get_document("cursor")
+        .unwrap()
+        .get_array("firstBatch")
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn sharding_preserves_previous_state_on_index_failure() {
+    let mut router = config_shard();
+    let key = doc! {"account":1};
+    let request = doc! {"shardCollection":"shop.events","key":&key};
+    ok(
+        &mut router,
+        doc! {"insert":"events","documents":[{"_id":1,"account":5}],"$db":"shop"},
+    );
+    code(&mut router, request.clone(), 72);
+    code(&mut router, doc! {"getShardVersion":"shop.events"}, 26);
+    assert!(first_batch(
+        &mut router,
+        "config",
+        "collections",
+        doc! {"_id":"shop.events"}
+    )
+    .is_empty());
+    assert!(first_batch(&mut router, "config", "chunks", doc! {}).is_empty());
+    ok(
+        &mut router,
+        doc! {"createIndexes":"events","indexes":[{"key":{"account":1,"n":1},"name":"acct"}],"$db":"shop"},
+    );
+    ok(&mut router, request.clone());
+    let rows = first_batch(
+        &mut router,
+        "config",
+        "collections",
+        doc! {"_id":"shop.events"},
+    );
+    let row = rows[0].as_document().unwrap();
+    assert_eq!(row.get_document("key"), Ok(&key));
+    let filter = doc! {"uuid":&row["uuid"]};
+    let chunks = first_batch(&mut router, "config", "chunks", filter.clone());
+    assert_eq!(chunks.len(), 1);
+    ok(&mut router, request);
+    code(
+        &mut router,
+        doc! {"shardCollection":"shop.events","key":{"else":1}},
+        23,
+    );
+    code(
+        &mut router,
+        doc! {"dropIndexes":"events","index":"acct","$db":"shop"},
+        370,
+    );
+    code(
+        &mut router,
+        doc! {"collMod":"events","index":{"name":"acct","hidden":true},"$db":"shop"},
+        72,
+    );
+    assert_eq!(
+        first_batch(&mut router, "config", "chunks", filter.clone()),
+        chunks
+    );
+    assert_eq!(
+        first_batch(
+            &mut router,
+            "config",
+            "collections",
+            doc! {"_id":"shop.events"}
+        ),
+        rows
+    );
+    ok(
+        &mut router,
+        doc! {"renameCollection":"shop.events","to":"shop.logs"},
+    );
+    code(&mut router, doc! {"getShardVersion":"shop.events"}, 26);
+    ok(&mut router, doc! {"getShardVersion":"shop.logs"});
+    ok(&mut router, doc! {"dropDatabase":1,"$db":"shop"});
+    assert!(first_batch(
+        &mut router,
+        "config",
+        "collections",
+        doc! {"_id":"shop.logs"}
+    )
+    .is_empty());
+    assert!(first_batch(&mut router, "config", "chunks", filter).is_empty());
+}
+
+#[test]
+fn shard_key_constraints_survive_bypass_and_direct_writes() {
+    let mut router = config_shard();
+    ok(
+        &mut router,
+        doc! {"shardCollection":"shop.nested","key":{"user.name":1,"region":1}},
+    );
+    for routed in [true, false] {
+        router.routed = routed;
+        let reply = ok(
+            &mut router,
+            doc! {"insert":"nested","bypassDocumentValidation":true,"ordered":false,
+            "documents":[{"user":[{}]},{"user":{"name":[1]}},{"region":[]},{"_id":routed,"region":null}],"$db":"shop"},
+        );
+        let errors = reply.get_array("writeErrors").unwrap();
+        assert_eq!(errors.len(), 3);
+        assert!(errors
+            .iter()
+            .all(|e| e.as_document().unwrap().get_i32("code") == Ok(61)));
+        let update = ok(
+            &mut router,
+            doc! {"update":"nested","updates":[{"q":{"_id":routed},"u":{"$set":{"region":1}}}],
+            "bypassDocumentValidation":true,"$db":"shop"},
+        );
+        assert_eq!(
+            update.get_array("writeErrors").unwrap()[0]["code"],
+            Bson::Int32(20)
+        );
+    }
+    router.routed = true;
+    let rows = first_batch(&mut router, "shop", "nested", doc! {});
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r["region"] == Bson::Null));
+}
+
+#[test]
+fn ranged_size_and_count_use_the_router_view() {
+    let mut router = config_shard();
+    ok(
+        &mut router,
+        doc! {"shardCollection":"shop.log","key":{"x":1,"y":1}},
+    );
+    let rows = (0..8)
+        .map(|i| doc! {"_id":i,"x":i,"y":i})
+        .collect::<Vec<_>>();
+    ok(
+        &mut router,
+        doc! {"insert":"log","documents":rows,"$db":"shop"},
+    );
+    let counted = ok(
+        &mut router,
+        doc! {"count":"log","limit":-3,"skip":2,"$db":"shop"},
+    );
+    assert_eq!(counted["n"], Bson::Int32(3));
+    assert_eq!(counted["shards"]["config"], Bson::Int32(5));
+    code(
+        &mut router,
+        doc! {"dataSize":"shop.log","keyPattern":{"_id":1},"$db":"shop"},
+        2,
+    );
+    code(
+        &mut router,
+        doc! {"dataSize":"shop.log","min":{"x":2},"max":{"x":5},"$db":"shop"},
+        2,
+    );
+    let size = ok(
+        &mut router,
+        doc! {"dataSize":"shop.log","min":{"x":1,"y":1},"max":{"x":5,"y":5},"maxObjects":2,"$db":"shop"},
+    );
+    assert_eq!(size.get_i64("numObjects"), Ok(3));
+    assert!(!size.contains_key("maxReached") && !size.contains_key("estimate"));
+    router.routed = false;
+    let size = ok(
+        &mut router,
+        doc! {"dataSize":"shop.log","maxObjects":2,"$db":"shop"},
+    );
+    assert_eq!(size.get_bool("maxReached"), Ok(true));
+}

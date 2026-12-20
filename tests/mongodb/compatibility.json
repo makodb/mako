@@ -1253,7 +1253,8 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -1442,7 +1443,13 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/raft-host/src/runtime.rs",
-        "crates/raft-host/tests/protocol.rs"
+        "crates/raft-host/tests/protocol.rs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "changePrimary": {
@@ -1562,7 +1569,8 @@
         "Time-series changes to expiry and interval settings have standalone coverage. Index modifications during writes and concurrent catalog changes still need comparison.",
         "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
         "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests.",
-        "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open."
+        "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open.",
+        "The config shard protects compatible prefix indexes and checks uniqueness when sharding. A rejected change leaves Mako placement unchanged. MongoDB can update chunk versions during a failed collMod. Concurrent builds, conversions and distributed DDL still need comparison."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1763,7 +1771,13 @@
         "crates/mako-mongodb/src/server_admin/status.rs",
         "tests/mongodb/parameter_cases.py",
         "tests/mongodb/replica_group.py",
-        "tests/mongodb/ttl_index_cases.py"
+        "tests/mongodb/ttl_index_cases.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "collStats": {
@@ -1779,7 +1793,8 @@
         "immutable SSTs reserve no reusable space per namespace; freeStorageSize is zero",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
-        "Logical and physical time-series statistics cover bucket counts and bytes, committed activity, scaled storage, index names, rollovers and archived intervals. More cache pressure, mixed batches, recovery, malformed buckets and server-wide counters need comparison."
+        "Logical and physical time-series statistics cover bucket counts and bytes, committed activity, scaled storage, index names, rollovers and archived intervals. More cache pressure, mixed batches, recovery, malformed buckets and server-wide counters need comparison.",
+        "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/collection_stats.rs",
@@ -1828,7 +1843,13 @@
         "crates/mako-mongodb/src/timeseries/bucket.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_stats.hex",
         "tests/mongodb/timeseries_stats_cases.py",
-        "tests/mongodb/timeseries_driver.mjs"
+        "tests/mongodb/timeseries_driver.mjs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "commitReshardCollection": {
@@ -2097,7 +2118,8 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Time-series counts and limits include metadata-only pushdown, older bucket counts, residual measurement filters and hinted errors. Additional grouping expressions, hints, locale overrides and plan details remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -2382,7 +2404,13 @@
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage/backend/raft/tests.rs"
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "create": {
@@ -2563,7 +2591,8 @@
         "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "One member validates numeric and named commit quorums before installing an index. Distributed builds, votes and mid-build changes remain open.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "The config shard protects compatible prefix indexes and checks uniqueness when sharding. A rejected change leaves Mako placement unchanged. MongoDB can update chunk versions during a failed collMod. Concurrent builds, conversions and distributed DDL still need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -2815,7 +2844,13 @@
         "crates/mako-mongodb/src/storage/ttl/monitor.rs",
         "crates/mako-mongodb/src/parameters.rs",
         "crates/mako-mongodb/src/server_admin/status.rs",
-        "tests/mongodb/parameter_cases.py"
+        "tests/mongodb/parameter_cases.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "createRole": {
@@ -2941,7 +2976,8 @@
         "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan",
         "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
         "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage.",
-        "Time-series lock errors and unbounded physical bucket size reports have reference cases. Additional range shapes and estimates remain open."
+        "Time-series lock errors and unbounded physical bucket size reports have reference cases. Additional range shapes and estimates remain open.",
+        "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/data_size.rs",
@@ -2992,7 +3028,13 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "dbHash": {
@@ -3040,7 +3082,8 @@
         "complete concurrency, interruption, large-catalog and resource audit",
         "storageSize/indexSize are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables are excluded",
         "SST files have no reusable allocation reserved to individual collections/indexes, so freeStorage fields are zero; compaction returns obsolete space to the shared filesystem",
-        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing.",
+        "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ],
       "evidence": [
         "crates/mako-mongodb/src/database_stats.rs",
@@ -3082,7 +3125,13 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "delete": {
@@ -3622,7 +3671,8 @@
         "change streams",
         "replicated catalog operations",
         "The logical time-series namespace, bucket validator, default index, expiry options and durable paired view have standalone catalog coverage. Additional storage engine options, orphan handling, UUID restores, concurrent catalog changes and authorization still need verification.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -3667,7 +3717,13 @@
         "tests/mongodb/timeseries_driver.mjs",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -3739,7 +3795,8 @@
         "index-build coordination",
         "change streams",
         "replicated and sharded database drops",
-        "replicated write concerns and remaining generic command options"
+        "replicated write concerns and remaining generic command options",
+        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -3760,7 +3817,13 @@
         "tests/mongodb/backup_commands_cases.py",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "dropIndexes": {
@@ -3775,7 +3838,8 @@
         "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests.",
-        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing."
+        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
+        "The config shard protects compatible prefix indexes and checks uniqueness when sharding. A rejected change leaves Mako placement unchanged. MongoDB can update chunk versions during a failed collMod. Concurrent builds, conversions and distributed DDL still need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -3902,7 +3966,13 @@
         "crates/mako-mongodb/src/geo/keys.rs",
         "crates/mako-mongodb/src/geo/index.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
-        "tests/mongodb/timeseries_geo_indexes_cases.py"
+        "tests/mongodb/timeseries_geo_indexes_cases.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "dropRole": {
@@ -5196,7 +5266,8 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing."
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -5422,7 +5493,13 @@
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "flushRouterConfig": {
@@ -5704,10 +5781,14 @@
         "crates/mako-mongodb/src/storage/routing.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "tests/mongodb/router_collections.py"
       ],
       "gaps": [
-        "Database versions and missing collection routing tables are checked. Chunk versions, split history, secondary visibility and full metadata require broader support."
+        "The embedded router reads the initial chunk version, epoch, creation time and complete bounds. Remote cache refresh, independent shard versions and topology changes remain open."
       ]
     },
     "grantPrivilegesToRole": {
@@ -5903,7 +5984,8 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -6140,7 +6222,13 @@
         "crates/raft-host/src/runtime.rs",
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/raft-host/tests/protocol.rs"
+        "crates/raft-host/tests/protocol.rs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "invalidateUserCache": {
@@ -7298,7 +7386,8 @@
         "change streams",
         "distributed catalog operations",
         "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "Config shard placement and chunk cleanup accompany collection and database DDL. Distributed locks, cross-shard rename and crash recovery during migrations remain open."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -7340,7 +7429,13 @@
         "tests/mongodb/timeseries_driver.mjs",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "replSetAbortPrimaryCatchUp": {
@@ -8080,12 +8175,21 @@
       ]
     },
     "shardCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardcollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
+      ],
+      "gaps": [
+        "The embedded config shard persists range, compound, hashed and time-series placement. Zone-based presplitting, additional shard members, online index changes and migrations, retries across routers and validation precedence need work."
       ]
     },
     "shardConnPoolStats": {
@@ -8287,7 +8391,8 @@
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
-        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
+        "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage.",
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -8719,7 +8824,13 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/mako-mongodb/src/storage/backend/raft.rs",
         "crates/raft-host/src/runtime.rs",
-        "crates/raft-host/tests/protocol.rs"
+        "crates/raft-host/tests/protocol.rs",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ]
     },
     "updateRole": {
@@ -8882,7 +8993,13 @@
         "crates/mako-mongodb/src/storage/timeseries_insert.rs",
         "crates/mako-mongodb/tests/fixtures/timeseries_geo_indexes.hex",
         "tests/mongodb/timeseries_geo_indexes_cases.py",
-        "tests/mongodb/timeseries_index_builds_cases.py"
+        "tests/mongodb/timeseries_index_builds_cases.py",
+        "crates/mako-mongodb/src/router/collection.rs",
+        "crates/mako-mongodb/src/storage/routing/sharded.rs",
+        "crates/mako-mongodb/src/router/reply.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_collections.py",
+        "tests/mongodb/router.mjs"
       ],
       "gaps": [
         "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",
@@ -8890,7 +9007,8 @@
         "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Time-series namespace handling includes a Node driver check. Corrupted buckets, active writes, physical sizing and engine-specific behavior require additional coverage.",
-        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing."
+        "Time-series measurement indexes cover physical S2 keys, failed builds, grouped insert errors and validation. More sparse and compound keys, nested arrays, index rebuilds and mixed-version buckets need testing.",
+        "Router replies include the result of the serving shard. Multiple shards, cached routing versions, engine-specific statistics, read timestamps and additional validation ordering need coverage."
       ]
     },
     "validateDBMetadata": {

@@ -197,39 +197,41 @@ pub(super) fn handles(name: &str) -> bool {
             | "balancerStatus"
             | "balancerStart"
             | "balancerStop"
+            | "shardCollection"
     )
 }
 
 pub(super) fn help(name: &str) -> Option<&'static str> {
     Some(match name {
         "aggregate" => "Runs the sharded aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.",
-"appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
-"autoSplitVector" => "Returns the split points for a chunk, given a range and the maximum chunk size.",
-"balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
-"changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
-"collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
-"configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
-"enableSharding" => "Create a database with the provided options.",
-"fsync" => "invoke fsync on all shards belonging to the cluster",
-"fsyncUnlock" => "invoke fsync unlock on all shards belonging to the cluster",
-"getClusterParameter" => "Refresh and get cached cluster server parameter value from mongos.",
-"getDatabaseVersion" => " example: { getDatabaseVersion : 'foo' } ",
-"getDefaultRWConcern" => "Gets the default read or write concern for a cluster",
-"getMore" => "retrieve more documents for a cursor id",
-"getShardVersion" => " example: { getShardVersion : 'alleyinsider.foo'  } ",
-"hello" | "isMaster" => "Status information for clients negotiating a connection with this server",
-"listShards" => "list all shards of the system",
-"mergeChunks" => "Merge Chunks command\nusage: { mergeChunks : <ns>, bounds : [ <min key>, <max key> ] }",
-"planCacheClear" => "Drops one or all plan cache entries for a collection.",
-"planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
-"replSetGetStatus" => "Not supported through mongos",
-"setClusterParameter" => "Set a cluster wide parameter on every node",
-"setDefaultRWConcern" => "Sets the default read or write concern for a cluster",
-"setIndexCommitQuorum" => "Resets the commitQuorum for the given index builds in a collection. Usage:\n{\n    setIndexCommitQuorum: <string> collection name,\n    indexNames: array<string> list of index names,\n    commitQuorum: <string|number|object> option to define the required quorum for\n                  the index builds to commit\n}",
-"shutdown" => "Shuts down the mongos. Must be run against the admin database and either (1) run from localhost or (2) run while authenticated with the shutdown privilege. Spends 'timeoutSecs' in quiesce mode, where the mongos continues to allow operations to run, but directs clients to route new operations to other mongos nodes.",
-"transitionFromDedicatedConfigServer" => "transition from dedicated config server to config shard",
-"transitionToDedicatedConfigServer" => "transition to dedicated config server",
-        _=>return None,
+        "appendOplogNote" => "Performs a no-op entry on the oplog on each shard",
+        "autoSplitVector" => "Returns the split points for a chunk, given a range and the maximum chunk size.",
+        "balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
+        "changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
+        "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
+        "configureQueryAnalyzer" => "Starts or stops collecting metrics about read and write queries against collection.",
+        "enableSharding" => "Create a database with the provided options.",
+        "fsync" => "invoke fsync on all shards belonging to the cluster",
+        "fsyncUnlock" => "invoke fsync unlock on all shards belonging to the cluster",
+        "getClusterParameter" => "Refresh and get cached cluster server parameter value from mongos.",
+        "getDatabaseVersion" => " example: { getDatabaseVersion : 'foo' } ",
+        "getDefaultRWConcern" => "Gets the default read or write concern for a cluster",
+        "getMore" => "retrieve more documents for a cursor id",
+        "getShardVersion" => " example: { getShardVersion : 'alleyinsider.foo'  } ",
+        "hello" | "isMaster" => "Status information for clients negotiating a connection with this server",
+        "listShards" => "list all shards of the system",
+        "mergeChunks" => "Merge Chunks command\nusage: { mergeChunks : <ns>, bounds : [ <min key>, <max key> ] }",
+        "planCacheClear" => "Drops one or all plan cache entries for a collection.",
+        "planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
+        "replSetGetStatus" => "Not supported through mongos",
+        "setClusterParameter" => "Set a cluster wide parameter on every node",
+        "setDefaultRWConcern" => "Sets the default read or write concern for a cluster",
+        "setIndexCommitQuorum" => "Resets the commitQuorum for the given index builds in a collection. Usage:\n{\n    setIndexCommitQuorum: <string> collection name,\n    indexNames: array<string> list of index names,\n    commitQuorum: <string|number|object> option to define the required quorum for\n                  the index builds to commit\n}",
+        "shardCollection" => "Shard a collection. Requires key. Optional unique.",
+        "shutdown" => "Shuts down the mongos. Must be run against the admin database and either (1) run from localhost or (2) run while authenticated with the shutdown privilege. Spends 'timeoutSecs' in quiesce mode, where the mongos continues to allow operations to run, but directs clients to route new operations to other mongos nodes.",
+        "transitionFromDedicatedConfigServer" => "transition from dedicated config server to config shard",
+        "transitionToDedicatedConfigServer" => "transition to dedicated config server",
+        _ => return None,
     })
 }
 
@@ -252,6 +254,7 @@ pub(crate) fn listing() -> Document {
                 ("balancerStatus", false, true),
                 ("balancerStart", false, true),
                 ("balancerStop", false, true),
+                ("shardCollection", true, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

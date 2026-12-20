@@ -230,6 +230,15 @@ impl DocumentTransaction<'_> {
                 }
                 return Ok(doc! {"ok":1.0});
             }
+            if change.hidden == Some(true) {
+                let mut dropping = vec![metadata.indexes[position - 1].id];
+                self.retain_shard_index(database,collection,&metadata,&mut dropping,false).map_err(|e| if e.code==370 {invalid("Can't hide the only compatible index for this collection's shard key")} else {e})?;
+            }
+            if change.unique == Some(true) || change.prepared == Some(true) {
+                let mut proposed = metadata.indexes[position - 1].spec.clone();
+                proposed.insert("unique", true);
+                self.check_unique_prefix(database, collection, &proposed)?;
+            }
             let index = &mut metadata.indexes[position - 1];
             let before = index.spec.clone();
             let mut information = index.information();

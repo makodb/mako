@@ -137,6 +137,13 @@ impl Conversion<'_> {
         let db = self.db;
         let src = self.source;
         tx.writable(db, src)?;
+        if self.destination.is_none() && tx.routing_entry(db, src)?.is_some() {
+            return Err(Error::new(
+                28769,
+                "NamespaceCannotBeSharded",
+                "Can't convert a sharded collection to a capped collection",
+            ));
+        }
         if let Some(dest) = self.destination {
             tx.writable(db, dest)?;
         }
@@ -236,6 +243,13 @@ impl Conversion<'_> {
 
     fn publish(&self, tx: &mut DocumentTransaction<'_>, copy: &CopyState) -> Result<()> {
         let dest = self.destination.unwrap_or(self.source);
+        if tx.routing_entry(self.db, dest)?.is_some() {
+            return Err(Error::new(
+                28769,
+                "NamespaceCannotBeSharded",
+                "Can't convert a sharded collection to a capped collection",
+            ));
+        }
         let current = tx.lookup_collection(self.db, self.source)?;
         if current.as_ref().map(|c| c.id) != Some(copy.source) {
             return Err(absent(format!(

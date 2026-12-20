@@ -27,7 +27,13 @@ try {
     if (cycle === 'first') {
         await admin.command({enableSharding: 'shop', primaryShard: 'config'});
         await rows.insertOne({_id: 1, visits: 0});
+        await rows.createIndex({visits: 1});
+        await admin.command({shardCollection: 'shop.node', key: {visits: 1}});
     }
+    const version = await admin.command({getShardVersion: 'shop.node', fullMetadata: true});
+    assert.equal(version.chunks.length, 1);
+    assert.equal(version.version.getHighBits(), 1);
+    assert.equal(version.version.getLowBits(), 0);
     await rows.updateOne({_id: 1}, {$inc: {visits: 1}});
     const actual = await rows.find({}).sort({_id: 1}).toArray();
     assert.deepEqual(actual, [{_id: 1, visits: cycle === 'first' ? 1 : 2}]);

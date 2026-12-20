@@ -18,6 +18,7 @@ pub(crate) struct Request {
     pub max_size: i64,
     pub max_objects: i64,
     pub help: bool,
+    pub bounds_error: Option<&'static str>,
     deadline: Option<Instant>,
 }
 
@@ -119,6 +120,11 @@ impl Request {
         }
         crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
+        let bounds_error = match (min.is_some(), max.is_some()) {
+            (true, false) => Some("Max must be set if min is set."),
+            (false, true) => Some("Max must not be set if min is not set."),
+            _ => None,
+        };
         let deadline = if help {
             None
         } else {
@@ -131,12 +137,8 @@ impl Request {
                     "Command does not support writeConcern",
                 ));
             }
-            if min.is_some() != max.is_some() {
-                return Err(Error::bad_value(if min.is_some() {
-                    "Max must be set if min is set."
-                } else {
-                    "Max must not be set if min is not set."
-                }));
+            if let Some(error) = bounds_error.filter(|_| !crate::router::active()) {
+                return Err(Error::bad_value(error));
             }
             if database.is_empty() {
                 return Err(Error::new(
@@ -169,12 +171,38 @@ impl Request {
             max_size,
             max_objects,
             help,
+            bounds_error,
             deadline,
         })
     }
 
     pub fn check_deadline(&self) -> Result<()> {
         read_metadata::check_deadline(self.deadline)
+    }
+
+    pub(crate) fn check_shard_key(&self, key: &Document) -> Result<()> {
+        if !self.key_pattern.is_empty()
+            && !crate::compare::compare(
+                &Bson::Document(self.key_pattern.clone()),
+                &Bson::Document(key.clone()),
+            )?
+            .is_eq()
+        {
+            return Err(Error::bad_value(
+                "keyPattern must be empty or must be an object that equals the shard key",
+            ));
+        }
+        if !self.min.is_empty() || !self.max.is_empty() {
+            for (field, value) in [("min", &self.min), ("max", &self.max)] {
+                if value.len() != key.len() || !key.keys().all(|k| value.contains_key(k)) {
+                    return Err(Error::bad_value(format!(
+                        "{field} value {} does not have shard key",
+                        crate::router::collection::format_key(value)?
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn pattern(&self) -> Document {

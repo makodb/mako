@@ -355,6 +355,9 @@ impl DocumentTransaction<'_> {
             ));
         }
         let destination = self.metadata(database, target, false)?;
+        if self.routing_entry(database, target)?.is_some() {
+            return Err(Error::new(28769,"NamespaceCannotBeSharded",format!("{database}.{target} cannot be sharded: $out to a sharded collection is not allowed")));
+        }
         if destination.as_ref().is_some_and(Collection::capped) {
             return Err(Error::new(
                 17152,
@@ -511,6 +514,7 @@ impl DocumentTransaction<'_> {
             )
         };
         for (ordinal, spec) in specs.iter().enumerate() {
+            self.check_unique_prefix(database, collection, spec)?;
             let name = spec.get_str("name").expect("normalized index");
             if clustered != 0 && name == "_id_" {
                 reused += 1;
