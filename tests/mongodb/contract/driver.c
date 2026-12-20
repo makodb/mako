@@ -231,6 +231,22 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         configure_api(client, req, output);
         return;
     }
+    if (!strcmp(api, "mongoc_client_set_write_concern")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "w") || !BSON_ITER_HOLDS_INT32(&it)) {
+            exit(2);
+        }
+        mongoc_write_concern_t *wc = mongoc_write_concern_new();
+        mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
+        mongoc_client_set_write_concern(client, wc);
+        mongoc_write_concern_destroy(wc);
+        return;
+    }
+    if (!strcmp(api, "mongoc_client_get_write_concern")) {
+        const mongoc_write_concern_t *wc = mongoc_client_get_write_concern(client);
+        BSON_APPEND_INT32(output, "w", mongoc_write_concern_get_w(wc));
+        return;
+    }
     if (!strcmp(api, "mongoc_bulkwrite_execute")) {
         invoke_bulk(client, *session, req, output);
         return;

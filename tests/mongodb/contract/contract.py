@@ -24,7 +24,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import collation_cases
+from mongo80 import bulk as bulk_model, bulk_client, collation_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -278,6 +278,8 @@ def _suites():
     capped_reopen = capped.recovery()
     catalog.extend(capped_wire)
     bulk = list(bulk_histories())
+    bulk_options = list(bulk_model.option_histories())
+    bulk.extend(bulk_options)
     aggregate = list(aggregate_histories())
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
@@ -334,6 +336,8 @@ def _suites():
     clients.extend(find_clients)
     collated_clients = list(stable_client.ordinary(collation_cases.clients()))
     clients.extend(collated_clients)
+    bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
+    clients.extend(bulk_option_calls)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
@@ -351,6 +355,7 @@ def _suites():
             "reads": find_wire + find_clients,
             "cursors": windows + tail_clients,
             "collation": collated + collated_clients + [collation_reopen],
+            "bulk-options": bulk_options + bulk_option_calls,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

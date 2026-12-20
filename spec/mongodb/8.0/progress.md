@@ -141,6 +141,17 @@ Durable Mako passed ten histories and 76 steps including a restart.
 The independent MongoDB 8.0.38 check passed ten histories and 76 steps.
 This is a finite comparison domain with original strings in results.
 
+Spec `c9b8e289ee590bb5` adds bulk operation, command and client options.
+The `bulk-options` suite passed seven histories and 35 steps on memory,
+seven and 35 on durable Mako and seven and 35 on the independent 8.0.38
+check. All 197 offline tests passed. The source audit checks selected
+assertions from 131 examples, including 35 limited to versioned API
+fields. Of 157 selected examples, 25 target other versions and one
+aggregate output case remains open. Of the extracted bulk option paths,
+only `nsInfo[].encryptionInformation` lacks a raw input witness. This
+does not establish size-based splitting, arbitrary hints, combined
+constant scopes or complete error precedence.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

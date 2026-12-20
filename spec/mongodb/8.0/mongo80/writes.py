@@ -206,7 +206,8 @@ def update(data, request, rules, reject=None, default=None):
     for index, op in enumerate(operations):
         fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters", "c", "collation"])
         mode = collation.operation(op, default, rules)
-        require(not mode or type(op["u"]) is dict and set(op["u"]) == {"$set"} and "arrayFilters" not in op,
+        require(not mode or mode["locale"] == "simple"
+                or type(op["u"]) is dict and set(op["u"]) == {"$set"} and "arrayFilters" not in op,
                 "collated assignment only")
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
@@ -260,20 +261,20 @@ def update(data, request, rules, reject=None, default=None):
 
 
 def delete(data, request, rules, default=None):
-    fields(request, ["delete", "deletes"])
+    fields(request, ["delete", "deletes"], ["let"])
+    scope = variables(request, rules)
     operations = request["deletes"]
     require(type(operations) is list and operations, "expected nonempty deletes")
     n = 0
     for op in operations:
         fields(op, ["q", "limit"], ["collation"])
-        match = collation.matcher(op["q"], rules, collation.operation(op, default, rules))
+        mode = collation.operation(op, default, rules)
         limit = op["limit"]
         require(type(limit) is int and limit in (0, 1), "delete limit must be zero or one")
         rules.add("delete.one" if limit else "delete.many")
-        selected = [key for key, row in data.items() if match(row)]
-        require(not limit or len(selected) <= 1, "single delete requires unique selection")
-        for key in selected:
-            del data[key]
+        selected = choose(data, op["q"], None, not limit, rules, scope, mode)
+        for row in selected:
+            del data[row["_id"]]
         n += len(selected)
     return ok(n=Number(n, True))
 

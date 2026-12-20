@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from .atomic_client import AtomicClient
 from .bulk import transition
 from .client import Call, Client, ClientHistory
 from .query import fields
@@ -17,20 +18,26 @@ def translate(model, namespaces):
     if name == "insertOne":
         fields(args, ["namespace", "document"])
         return {"insert": index, "document": args["document"]}
+    options = ["hint", "collation"]
     if name in ("deleteOne", "deleteMany"):
-        fields(args, ["namespace", "filter"])
-        return {"delete": index, "filter": args["filter"], "multi": name == "deleteMany"}
+        fields(args, ["namespace", "filter"], options)
+        return {"delete": index, "filter": args["filter"], "multi": name == "deleteMany",
+                **{k: args[k] for k in options if k in args}}
     require(name in ("updateOne", "updateMany", "replaceOne"), "unknown bulk method")
     change = "replacement" if name == "replaceOne" else "update"
-    fields(args, ["namespace", "filter", change], ["upsert"])
+    options.append("upsert")
+    if name != "replaceOne":
+        options.append("arrayFilters")
+    if name != "updateMany":
+        options.append("sort")
+    fields(args, ["namespace", "filter", change], options)
     is_pipeline = type(args[change]) is list and name != "replaceOne"
     require(is_pipeline or type(args[change]) is dict and
             (name == "replaceOne") == (not any(k.startswith("$") for k in args[change])),
             "invalid update or replacement")
     op = {"update": index, "filter": args["filter"], "updateMods": args[change],
           "multi": name == "updateMany"}
-    if "upsert" in args:
-        op["upsert"] = args["upsert"]
+    op.update({k: args[k] for k in options if k in args})
     return op
 
 
@@ -46,21 +53,38 @@ def verbose_item(result, index, op, item):
         result["updateResults"][index] = entry
 
 
-def execute(state, args):
+def execute(state, args, default_concern=None, catalogs=None):
     """Return one call obligation and the post-state keyed by full namespace."""
-    fields(args, ["models"], ["verboseResults", "ordered"])
+    optional = ("comment", "let", "bypassDocumentValidation")
+    fields(args, ["models"], ["verboseResults", "ordered", "writeConcern", *optional])
+    opts = {k: args[k] for k in optional if k in args}
+    require(default_concern is None or default_concern == {"w": 1} and type(default_concern["w"]) is int,
+            "modeled client concern")
+    if "writeConcern" in args:
+        require(args["writeConcern"] == {"w": "majority"}, "explicit majority only")
     ordered = args.get("ordered", True)
     verbose = args.get("verboseResults", False)
     require(type(ordered) is bool and type(verbose) is bool, "boolean bulk options")
     namespaces = {}
     ops = [translate(model, namespaces) for model in args["models"]]
     before = {i: state.get(ns, {}) for ns, i in namespaces.items()}
-    after, counts, outcomes = transition(before, len(namespaces), ops, ordered, set())
+    validators = {i: catalogs[ns] for ns, i in namespaces.items() if catalogs and ns in catalogs}
+    after, counts, outcomes = transition(before, len(namespaces), ops, ordered, set(), opts, validators)
     command = {"bulkWrite": 1, "ordered": ordered, "errorsOnly": not verbose,
-               "ops": ops, "nsInfo": [{"ns": ns} for ns in namespaces]}
-    event = {"name": "bulkWrite", "database": "admin", "command": Contains(command)}
+               "ops": ops, "nsInfo": [{"ns": ns} for ns in namespaces], **opts}
+    concern = args.get("writeConcern", default_concern)
+    if concern:
+        command["writeConcern"] = concern
+    omitted = tuple(k for k in optional if k not in opts)
+    event = {"name": "bulkWrite", "database": "admin", "command": Contains(command, omitted)}
     expected = {"events": [event], "success": not counts["nErrors"]}
     rules = ["client.monitor", "client.bulk_models", "client.bulk_options", "client.bulk_counts"]
+    if any(set(op).intersection(("arrayFilters", "collation", "sort", "hint")) for op in ops):
+        rules.append("client.bulk_per_item")
+    if opts:
+        rules.append("client.bulk_command")
+    if concern:
+        rules.append("client.bulk_concern")
     if any(type(op.get("updateMods")) is list for op in ops):
         rules.append("client.bulk_pipeline")
     absent = []
@@ -134,3 +158,68 @@ def readback(state):
         reader.collection, reader.data = collection, data
         reader.find({}, sort={"_id": 1})
         yield from reader.calls
+
+
+def option_histories():
+    c = AtomicClient("bulk_check")
+    c.insert([{"_id": 1, "name": "one"}])
+    c.setup({"collMod": c.collection, "validator": {"name": {"$type": "string"}}})
+    ns = "contract." + c.collection
+    state = {ns: c.data}
+    for key, options in ((2, {"bypassDocumentValidation": False}),
+                         (2, {"bypassDocumentValidation": True}), (3, {})):
+        args = {"models": [{"insertOne": {"namespace": ns, "document": {"_id": key, "name": key}}}],
+                "verboseResults": True, **options}
+        call, state = execute(state, args, catalogs={ns: c.catalog})
+        c.calls.append(call)
+    yield ClientHistory("driver-bulk-validation", (*c.calls, *readback(state)))
+
+    c = Client("bulk_options")
+    ns = "contract." + c.collection
+    c.insert([{"_id": i, "values": [1, 2, i], "name": word}
+              for i, word in enumerate(("café", "cafe", "tea", "TEA", "other"), 1)], many=True)
+    single = {"namespace": ns, "hint": "_id_"}
+    many = {"namespace": ns, "hint": {"_id": 1}}
+    mode = {"locale": "fr", "strength": 1}
+    models = [
+        {"updateOne": {**single, "filter": {}, "sort": {"_id": 1}, "arrayFilters": [{"a": {"$gte": 2}}],
+                       "update": {"$set": {"values.$[a]": 9}}}},
+        {"updateMany": {**many, "filter": {"_id": {"$gt": 1}}, "arrayFilters": [{"n": {"$lte": 1}}],
+                        "update": {"$set": {"values.$[n]": 5}}}},
+        {"updateOne": {**single, "filter": {"name": "Café"}, "sort": {"_id": -1},
+                       "collation": mode, "update": {"$set": {"picked": True}}}},
+        {"updateMany": {**many, "filter": {"name": "CAFE"}, "collation": mode,
+                        "update": {"$set": {"seen": True}}}},
+        {"replaceOne": {**single, "filter": {}, "sort": {"_id": -1}, "collation": {"locale": "simple"},
+                        "replacement": {"name": "end"}}},
+        {"deleteOne": {**single, "filter": {"name": "END"}, "collation": mode}},
+        {"deleteMany": {**many, "filter": {"name": "Tea"}, "collation": mode}},
+    ]
+    call, state = execute({ns: c.data}, {"models": models, "verboseResults": True,
+                                         "comment": {"source": "options"}, "bypassDocumentValidation": False})
+    yield ClientHistory("driver-bulk-choices", (*c.calls, call, *readback(state)))
+
+    c = Client("bulk_let")
+    ns = "contract." + c.collection
+    c.insert([{"_id": i, "x": i} for i in (3, 2, 1)], many=True)
+    call, state = execute({ns: c.data}, {
+        "models": [{"updateOne": {"namespace": ns, "filter": {"$expr": {"$eq": ["$_id", "$$u"]}},
+                                  "update": {"$inc": {"x": 8}}}},
+                   {"deleteOne": {"namespace": ns, "filter": {"$expr": {"$eq": ["$_id", "$$d"]}}}}],
+        "let": {"u": 1, "d": 2}, "verboseResults": True, "bypassDocumentValidation": True})
+    yield ClientHistory("driver-bulk-variables", (*c.calls, call, *readback(state)))
+
+    ns = "contract.bulk_concern"
+    setup = Call(("client.concern_default",), None, {"api": "mongoc_client_set_write_concern", "w": 1},
+                 Contains({"events": []}, ("error",)))
+    getter = Call(("client.concern_default",), None, {"api": "mongoc_client_get_write_concern"},
+                  Contains({"events": [], "w": 1}, ("error",)))
+    calls = [setup, getter]
+    state = {}
+    for key in (1, 2, 3):
+        args = {"models": [{"insertOne": {"namespace": ns, "document": {"_id": key}}}]}
+        if key == 2:
+            args["writeConcern"] = {"w": "majority"}
+        call, state = execute(state, args, {"w": 1})
+        calls.extend([call, getter])
+    yield ClientHistory("driver-bulk-concern", (*calls, *readback(state)))

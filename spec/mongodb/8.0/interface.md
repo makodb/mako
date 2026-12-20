@@ -745,6 +745,30 @@ Write errors populate an independent exception map. A partial success
 produces both a result and an exception. The [C adapter](../../../tests/mongodb/contract/driver_bulk.c)
 observes the return structure using public getters.
 
+#### Bulk options
+
+Apply each item's array filters, collation and primary index hint to
+that operation alone. The [8.0 command table](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
+labels hint as a document. The [method reference](https://www.mongodb.com/docs/v8.0/reference/method/Mongo.bulkWrite/)
+also allows a string. The command's comment description and
+[driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L304-L310)
+allow BSON values despite the string label. Keep both extracted labels
+and their source-backed type refinements. The table omits per-item
+`sort`. Apply the [update sort rule](https://www.mongodb.com/docs/v8.0/reference/command/update/)
+to single updates and replacements based on the [driver model](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L93-L100)
+and published 8.0 examples. Audit their started fields, selected
+success-reply counts and final documents separately.
+
+Command `let` scopes integer variables for filter expressions and update
+pipelines. Test per-update `constants` on adjacent pipelines without a
+command binding. The validation bypass applies only to the current bulk
+request. An invalid insert or update with validation active contributes
+one indexed error and leaves that document unchanged. For ordered writes
+keep the successful prefix and skip the remaining operations. The C
+client inherits its configured concern except where an explicit override
+applies to one bulk call. Explicit false on validation bypass is observable
+in the command-started event.
+
 ## Read-only diagnostics
 
 The [diagnostic model](mongo80/diagnostics.py) uses fresh standalone

@@ -33,6 +33,8 @@ REFINEMENTS = {
     ("aggregate", 86, "aggregate", "string"): ("string or integer one", "aggregate.source"),
     ("collStats", 91, "scale", "int"): ("number", "stats.collection_scale"),
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
+    ("bulkWrite", 181, "ops[].hint", "document"): ("document or string", "bulk.hint"),
+    ("bulkWrite", 243, "comment", "string"): ("any", "bulk.comment"),
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
 }
 

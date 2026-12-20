@@ -12,15 +12,53 @@ COUNTS = ("nErrors", "nInserted", "nMatched", "nModified", "nUpserted", "nDelete
 ENVELOPE = ("wire.frame", "wire.body")
 
 
-def item(data, op, index, counts, rules):
+def options(opts, rules):
+    fields(opts, [], ["let", "bypassDocumentValidation", "comment", "maxTimeMS"])
+    if "let" in opts:
+        spec = opts["let"]
+        require(type(spec) is dict and spec and all(type(v) is int for v in spec.values()),
+                "integer bulk constants")
+        writes.variables(opts, set())
+        rules.add("bulk.let")
+    if "bypassDocumentValidation" in opts:
+        require(type(opts["bypassDocumentValidation"]) is bool, "boolean validation choice")
+        rules.add("bulk.bypass")
+    if "comment" in opts:
+        require(type(opts["comment"]) in (dict, str), "document or string comment")
+        writes.validate(opts["comment"])
+        rules.add("bulk.comment")
+    if "maxTimeMS" in opts:
+        require(nat(opts["maxTimeMS"]) == 0, "unbounded bulk execution")
+        rules.add("bulk.unbounded")
+    return {"let": opts["let"]} if "let" in opts else {}
+
+
+def validation_failure(reply, index, counts, rules):
+    [error] = reply["writeErrors"]
+    require(error.fields["code"].value == 121, "only a rejected validator")
+    counts["nErrors"] += 1
+    rules.add("bulk.validation")
+    return Contains({"ok": Number(0), "idx": index, "n": 0, "code": 121, "errmsg": Kind.NONEMPTY})
+
+
+def item(data, op, index, counts, rules, scope, reject):
     kind = next(iter(op))
     result = {"ok": Number(1), "idx": index}
     absent = ["code", "errmsg", "nModified", "upserted"]
+    if "hint" in op:
+        hint = op["hint"]
+        require(hint == "_id_" or (hint == {"_id": 1} and type(hint["_id"]) is int),
+                "existing primary index hint")
+        rules.add("bulk.hint")
+    if "collation" in op:
+        rules.add("bulk.collation")
     if kind == "insert":
         fields(op, ["insert", "document"])
         doc = op["document"]
-        reply = writes.insert(data, {"insert": "c", "documents": [doc]}, set()).fields
+        reply = writes.insert(data, {"insert": "c", "documents": [doc]}, set(), reject).fields
         if "writeErrors" in reply:
+            if reply["writeErrors"][0].fields["code"].value != 11000:
+                return validation_failure(reply, index, counts, rules)
             counts["nErrors"] += 1
             rules.add("bulk.duplicate")
             return Contains({"ok": Number(0), "idx": index, "n": 0, "code": 11000,
@@ -29,15 +67,27 @@ def item(data, op, index, counts, rules):
         result["n"] = 1
         counts["nInserted"] += 1
     elif kind == "update":
-        fields(op, ["update", "filter", "updateMods"], ["multi", "upsert"])
+        fields(op, ["update", "filter", "updateMods"],
+               ["multi", "upsert", "sort", "arrayFilters", "hint", "constants", "collation"])
         change = {"q": op["filter"], "u": op["updateMods"], "multi": op.get("multi", False),
                   "upsert": op.get("upsert", False)}
         require(not (change["upsert"] and change["multi"]), "only single upserts")
+        for key in ("collation", "sort", "arrayFilters", "constants"):
+            if key in op:
+                change["c" if key == "constants" else key] = op[key]
+        if "arrayFilters" in op:
+            rules.add("bulk.arrays")
+        if "sort" in op:
+            rules.add("bulk.sort")
+        if "constants" in op:
+            rules.add("bulk.constants")
         if type(op["updateMods"]) is list:
             rules.add("bulk.pipeline")
         elif not any(k.startswith("$") for k in op["updateMods"]):
             rules.add("bulk.replace")
-        reply = writes.update(data, {"update": "c", "updates": [change]}, set()).fields
+        reply = writes.update(data, {"update": "c", "updates": [change], **scope}, set(), reject).fields
+        if "writeErrors" in reply:
+            return validation_failure(reply, index, counts, rules)
         modified = reply["nModified"].value
         counts["nModified"] += modified
         result["nModified"] = modified
@@ -54,20 +104,23 @@ def item(data, op, index, counts, rules):
             result["n"] = reply["n"].value
             counts["nMatched"] += result["n"]
     else:
-        fields(op, ["delete", "filter"], ["multi"])
+        fields(op, ["delete", "filter"], ["multi", "hint", "collation"])
         multi = op.get("multi", False)
         require(type(multi) is bool, "expected boolean multi")
         change = {"q": op["filter"], "limit": int(not multi)}
-        reply = writes.delete(data, {"delete": "c", "deletes": [change]}, set()).fields
+        if "collation" in op:
+            change["collation"] = op["collation"]
+        reply = writes.delete(data, {"delete": "c", "deletes": [change], **scope}, set()).fields
         result["n"] = reply["n"].value
         counts["nDeleted"] += result["n"]
     return Contains(result, tuple(absent))
 
 
-def transition(states, namespace_count, operations, ordered, rules):
+def transition(states, namespace_count, operations, ordered, rules, opts=None, catalogs=None):
     """Compute a fresh state and unfiltered indexed outcomes before pagination."""
     require(operations and all(type(op) is dict and op for op in operations), "nonempty operations")
     require(ordered is None or type(ordered) is bool, "ordered must be boolean")
+    scope = options({} if opts is None else opts, rules)
     used = set()
     independent = set()
     for op in operations:
@@ -86,8 +139,16 @@ def transition(states, namespace_count, operations, ordered, rules):
     counts = dict.fromkeys(COUNTS, 0)
     results = []
     for i, op in enumerate(operations):
-        source = data.setdefault(op[next(iter(op))], {})
-        outcome = item(source, op, i, counts, rules)
+        ns = op[next(iter(op))]
+        source = data.setdefault(ns, {})
+        reject = None
+        if catalogs and ns in catalogs:
+            catalog = catalogs[ns]
+            require(set(catalog.indexes) == {"_id_"} and catalog.validator is not None,
+                    "only validator and primary index")
+            reject = catalog.constraint(source, set(), (opts or {}).get("bypassDocumentValidation", False))
+            rules.add("bulk.validation")
+        outcome = item(source, op, i, counts, rules, scope, reject)
         failed = "code" in outcome.fields
         results.append(outcome)
         if failed and ordered is not False:
@@ -101,8 +162,16 @@ class Bulk:
     names: tuple = ("alpha", "beta")
     states: dict = field(default_factory=dict)
     steps: list = field(default_factory=list)
+    catalogs: dict = field(default_factory=dict)
 
-    def issue(self, operations, *, ordered=None, errors_only=None, batch_size=None, sequences=True):
+    def validate_collection(self, index, validator):
+        require(not self.states and index not in self.catalogs, "create validated collection before writes")
+        model = Model("setup", self.names[index], self.database)
+        model.issue({"create": model.collection, "validator": validator})
+        self.catalogs[index] = model.state.catalog
+        self.steps.extend(model.finish().steps)
+
+    def issue(self, operations, *, ordered=None, errors_only=None, batch_size=None, sequences=True, **opts):
         require(errors_only is None or type(errors_only) is bool, "errorsOnly must be boolean")
         info = [{"ns": self.database + "." + name} for name in self.names]
         body = {"bulkWrite": 1, "ops": deepcopy(operations), "nsInfo": info}
@@ -115,7 +184,8 @@ class Bulk:
         if errors_only is not None:
             body["errorsOnly"] = errors_only
             rules.add("bulk.errors")
-        data, counts, results = transition(self.states, len(self.names), operations, ordered, rules)
+        data, counts, results = transition(self.states, len(self.names), operations, ordered, rules, opts, self.catalogs)
+        body.update(deepcopy(opts))
         if errors_only:
             results = [outcome for outcome in results if "code" in outcome.fields]
 
@@ -175,3 +245,43 @@ def histories():
                      {"insert": 1, "document": {"_id": 3}}],
                     ordered=ordered, errors_only=errors_only)
             yield m.finish()
+
+
+def option_histories():
+    m = Bulk("catalog_bulk_checks", ("items",))
+    m.validate_collection(0, {"name": {"$type": "string"}})
+    good = {"insert": 0, "document": {"_id": 1, "name": "one"}}
+    bad = {"insert": 0, "document": {"_id": 2, "name": 2}}
+    skipped = {"insert": 0, "document": {"_id": 3, "name": "three"}}
+    change = {"update": 0, "filter": {"_id": 1}, "updateMods": {"$set": {"name": 9}}}
+    m.issue([good, bad, skipped], bypassDocumentValidation=False)
+    m.issue([bad], bypassDocumentValidation=True)
+    m.issue([change, skipped], errors_only=True)
+    yield m.finish()
+
+    m = Bulk("bulk_choices", ("items",))
+    m.issue([{"insert": 0, "document": {"_id": i, "array": [i, 4, 1], "word": word}}
+             for i, word in enumerate(("café", "cafe", "tea", "TEA"), 1)],
+            bypassDocumentValidation=False, comment={"step": "seed"}, maxTimeMS=0)
+    m.issue([
+        {"update": 0, "filter": {}, "multi": True, "updateMods": {"$set": {"array.$[part]": 9}},
+         "arrayFilters": [{"part": {"$gte": 3}}], "hint": {"_id": 1}},
+        {"update": 0, "filter": {"word": "CAFE"}, "collation": {"locale": "fr", "strength": 1},
+         "multi": True, "updateMods": {"$set": {"selected": True}}},
+        {"update": 0, "filter": {"selected": True}, "sort": {"_id": -1}, "hint": "_id_",
+         "updateMods": {"$inc": {"score": 2}}},
+        {"delete": 0, "filter": {"word": "Tea"}, "multi": True, "hint": {"_id": 1},
+         "collation": {"locale": "fr", "strength": 2}},
+    ], batch_size=2, bypassDocumentValidation=True, comment="apply")
+    yield m.finish()
+
+    m = Bulk("bulk_constants", ("items",))
+    m.issue([{"insert": 0, "document": {"_id": i, "x": i}} for i in range(1, 5)])
+    m.issue([{"update": 0, "filter": {"$expr": {"$eq": ["$_id", "$$u"]}},
+              "updateMods": [{"$set": {"x": "$$amount"}}]},
+             {"delete": 0, "filter": {"$expr": {"$eq": ["$_id", "$$d"]}}}],
+            let={"u": 1, "d": 2, "amount": 8})
+    m.issue([{"update": 0, "filter": {"_id": i}, "constants": {"amount": i + 20},
+              "updateMods": [{"$set": {"x": "$$amount"}}]} for i in (1, 3)])
+    m.issue([{"update": 0, "filter": {}, "sort": {"_id": -1}, "updateMods": {"winner": True}}])
+    yield m.finish()

@@ -17,6 +17,12 @@ static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
     subdoc(&args, !strcmp(method, "insertOne") ? "document" :
                   !strcmp(method, "replaceOne") ? "replacement" : "update", &change);
     bool upsert = bson_iter_init_find(&it, &args, "upsert");
+    bson_t collation, arrays, sort;
+    subdoc(&args, "collation", &collation);
+    subdoc(&args, "arrayFilters", &arrays);
+    subdoc(&args, "sort", &sort);
+    bson_iter_t index;
+    const bson_value_t *hint = bson_iter_init_find(&index, &args, "hint") ? bson_iter_value(&index) : NULL;
     bson_error_t error = {0};
     bool ok;
     if (!strcmp(method, "insertOne")) {
@@ -26,6 +32,10 @@ static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
         if (upsert) {
             mongoc_bulkwrite_updateoneopts_set_upsert(opts, bson_iter_bool(&it));
         }
+        if (!bson_empty(&collation)) mongoc_bulkwrite_updateoneopts_set_collation(opts, &collation);
+        if (hint) mongoc_bulkwrite_updateoneopts_set_hint(opts, hint);
+        if (!bson_empty(&arrays)) mongoc_bulkwrite_updateoneopts_set_arrayfilters(opts, &arrays);
+        if (!bson_empty(&sort)) mongoc_bulkwrite_updateoneopts_set_sort(opts, &sort);
         ok = mongoc_bulkwrite_append_updateone(bulk, ns, &filter, &change, opts, &error);
         mongoc_bulkwrite_updateoneopts_destroy(opts);
     } else if (!strcmp(method, "updateMany")) {
@@ -33,6 +43,9 @@ static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
         if (upsert) {
             mongoc_bulkwrite_updatemanyopts_set_upsert(opts, bson_iter_bool(&it));
         }
+        if (!bson_empty(&collation)) mongoc_bulkwrite_updatemanyopts_set_collation(opts, &collation);
+        if (hint) mongoc_bulkwrite_updatemanyopts_set_hint(opts, hint);
+        if (!bson_empty(&arrays)) mongoc_bulkwrite_updatemanyopts_set_arrayfilters(opts, &arrays);
         ok = mongoc_bulkwrite_append_updatemany(bulk, ns, &filter, &change, opts, &error);
         mongoc_bulkwrite_updatemanyopts_destroy(opts);
     } else if (!strcmp(method, "replaceOne")) {
@@ -40,12 +53,23 @@ static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
         if (upsert) {
             mongoc_bulkwrite_replaceoneopts_set_upsert(opts, bson_iter_bool(&it));
         }
+        if (!bson_empty(&collation)) mongoc_bulkwrite_replaceoneopts_set_collation(opts, &collation);
+        if (hint) mongoc_bulkwrite_replaceoneopts_set_hint(opts, hint);
+        if (!bson_empty(&sort)) mongoc_bulkwrite_replaceoneopts_set_sort(opts, &sort);
         ok = mongoc_bulkwrite_append_replaceone(bulk, ns, &filter, &change, opts, &error);
         mongoc_bulkwrite_replaceoneopts_destroy(opts);
     } else if (!strcmp(method, "deleteOne")) {
-        ok = mongoc_bulkwrite_append_deleteone(bulk, ns, &filter, NULL, &error);
+        mongoc_bulkwrite_deleteoneopts_t *opts = mongoc_bulkwrite_deleteoneopts_new();
+        if (!bson_empty(&collation)) mongoc_bulkwrite_deleteoneopts_set_collation(opts, &collation);
+        if (hint) mongoc_bulkwrite_deleteoneopts_set_hint(opts, hint);
+        ok = mongoc_bulkwrite_append_deleteone(bulk, ns, &filter, opts, &error);
+        mongoc_bulkwrite_deleteoneopts_destroy(opts);
     } else if (!strcmp(method, "deleteMany")) {
-        ok = mongoc_bulkwrite_append_deletemany(bulk, ns, &filter, NULL, &error);
+        mongoc_bulkwrite_deletemanyopts_t *opts = mongoc_bulkwrite_deletemanyopts_new();
+        if (!bson_empty(&collation)) mongoc_bulkwrite_deletemanyopts_set_collation(opts, &collation);
+        if (hint) mongoc_bulkwrite_deletemanyopts_set_hint(opts, hint);
+        ok = mongoc_bulkwrite_append_deletemany(bulk, ns, &filter, opts, &error);
+        mongoc_bulkwrite_deletemanyopts_destroy(opts);
     } else {
         exit(2);
     }
@@ -54,6 +78,9 @@ static void append_model(mongoc_bulkwrite_t *bulk, const bson_t *model) {
         exit(2);
     }
     bson_destroy(&change);
+    bson_destroy(&sort);
+    bson_destroy(&arrays);
+    bson_destroy(&collation);
     bson_destroy(&filter);
     bson_destroy(&args);
 }
@@ -85,10 +112,10 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
         }
         mongoc_bulkwrite_set_session(bulk, session);
     }
-    if (bson_has_field(req, "opts")) {
+    if (bson_has_field(req, "writeConcern") || bson_has_field(req, "opts")) {
         bson_t args, wc;
         subdoc(req, "opts", &args);
-        subdoc(&args, "writeConcern", &wc);
+        subdoc(bson_has_field(req, "writeConcern") ? req : &args, "writeConcern", &wc);
         if (strcmp(text(&wc, "w"), "majority") || bson_count_keys(&wc) != 1) {
             exit(2);
         }
@@ -100,6 +127,18 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
         bson_destroy(&args);
     }
     bson_iter_t it;
+    if (bson_iter_init_find(&it, req, "comment")) {
+        mongoc_bulkwriteopts_set_comment(opts, bson_iter_value(&it));
+    }
+    if (bson_iter_init_find(&it, req, "bypassDocumentValidation")) {
+        mongoc_bulkwriteopts_set_bypassdocumentvalidation(opts, bson_iter_bool(&it));
+    }
+    if (bson_has_field(req, "let")) {
+        bson_t variables;
+        subdoc(req, "let", &variables);
+        mongoc_bulkwriteopts_set_let(opts, &variables);
+        bson_destroy(&variables);
+    }
     if (bson_iter_init_find(&it, req, "ordered")) {
         mongoc_bulkwriteopts_set_ordered(opts, bson_iter_bool(&it));
     }

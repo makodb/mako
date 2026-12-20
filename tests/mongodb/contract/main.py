@@ -32,7 +32,7 @@ def main():
     driver.add_argument("--offline", action="store_true")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
-    run.add_argument("--suite", choices=["wire", "catalog", "bulk", "aggregate", "client", "diagnostics", "explain",
+    run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
                                           "concern", "replica", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],

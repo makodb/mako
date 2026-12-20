@@ -18,7 +18,8 @@ COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
 SUITES = ("find", "find-let", "find-allowdiskuse", "updateOne-sort", "replaceOne-sort",
           "aggregate", "aggregate-allowdiskuse", "aggregate-let",
           "updateOne-let", "updateMany-let", *(name + "-comment" for name in COMMENT))
-BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline")
+BULK = ("ordered", "mixed-namespaces", "results", "partialResults", "update-options", "update-pipeline",
+        "delete-options", "replaceOne-sort", "updateOne-sort", "options")
 ATOMIC = tuple(f"findOneAnd{method}-{option}" for method in ("Update", "Replace", "Delete")
                for option in ("let", "comment", "hint")) + ("findOneAndUpdate-errorResponse",)
 
@@ -172,7 +173,9 @@ def audit_bulk(data, test, name):
         raise ValueError(f"unreviewed operation or guard in {name}")
     initial = {namespace(entry): {row["_id"]: row for row in entry["documents"]}
                for entry in data["initialData"]}
-    call, after = execute_bulk(initial, operation["arguments"])
+    [client] = [e["client"] for e in data["createEntities"]
+                if e.get("client", {}).get("id") == operation["object"]]
+    call, after = execute_bulk(initial, operation["arguments"], client.get("uriOptions"))
     expected = call.expect.fields
     checks = []
     if "expectError" in operation:
@@ -188,16 +191,29 @@ def audit_bulk(data, test, name):
     else:
         if not expected["success"]:
             raise ValueError(f"{name} unexpected bulk exception")
-        implies(operation["expectResult"], expected["result"], name + ".result")
-        checks.append("resultFields")
+        if "expectResult" in operation:
+            implies(operation["expectResult"], expected["result"], name + ".result")
+            checks.append("resultFields")
+        elif "outcome" not in test or "expectEvents" not in test:
+            raise ValueError(f"{name} requires an explicit observation")
     if "expectEvents" in test:
         [group] = test["expectEvents"]
-        [started] = group["events"]
+        started, *tail = group["events"]
         [event] = expected["events"]
         implies(started["commandStartedEvent"],
                 {"commandName": event["name"], "databaseName": event["database"],
                  "command": event["command"]}, name + ".started")
         checks.append("startedFields")
+        if tail:
+            [success] = tail
+            if not expected["success"]:
+                raise ValueError(f"{name} unreviewed error reply")
+            result = expected["result"]
+            summary = {"ok": 1, "nErrors": 0, "nMatched": result["matchedCount"],
+                       "nModified": result["modifiedCount"]}
+            implies(success["commandSucceededEvent"], {"commandName": event["name"], "reply": summary},
+                    name + ".succeeded")
+            checks.append("replyFields")
     if "outcome" in test:
         for entry in test["outcome"]:
             collection = after[namespace(entry)]
@@ -330,9 +346,6 @@ def extract(root):
             raise ValueError(f"outside the 8.0 profile in {suite}")
         for index, test in enumerate(data["tests"]):
             record = {"suite": suite, "testIndex": index}
-            if suffix == "update-options" and index != 3:
-                yield {**record, "status": "open"}
-                continue
             checks = audit_bulk(data, test, f"{suite}[{index}]")
             yield {**record, "status": "checked", "assertions": checks}
     yield from api_examples(folder.parents[1])
