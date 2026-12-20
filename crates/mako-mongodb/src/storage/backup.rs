@@ -26,6 +26,7 @@ struct State {
     count: i64,
     owner: i32,
     files: Vec<sto_rocksdb::FileRetention>,
+    application: Option<raft_host::ApplicationPause>,
     stopping: bool,
 }
 
@@ -163,6 +164,18 @@ impl Store {
         let mut state = self.backup.state.lock().map_err(|_| poisoned())?;
         state.serving()?;
         let retain = lock && state.count == 0;
+        // The catalog gates stop local writers. The Raft host has its own
+        // application thread for remote writes and checkpoint installation.
+        // Acquire its lease before flushing either directory. An error at
+        // any later step drops the lease without publishing a backup lock.
+        let application = if let Some(group) = self.group().filter(|_| retain) {
+            let timeout = operation::remaining_time().unwrap_or(Duration::from_secs(30));
+            let result = group.pause_application(timeout);
+            state.serving()?;
+            Some(result?)
+        } else {
+            None
+        };
         let mut retained = Vec::new();
         retained.extend(self.database.flush(retain)?);
         if let Some(local) = local {
@@ -175,6 +188,7 @@ impl Store {
         if state.count == 0 {
             state.owner = operation::current_id().unwrap_or(0);
             state.files = retained;
+            state.application = application;
         }
         state.count = state
             .count
@@ -201,6 +215,7 @@ impl Store {
                 files.release().map_err(sto_rocksdb::Error::from)?;
                 state.files.pop();
             }
+            state.application = None;
             self.backup.wake.notify_all();
         }
         state.count -= 1;

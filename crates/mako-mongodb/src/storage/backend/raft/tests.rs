@@ -150,8 +150,10 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     insert(promoted, 4).unwrap();
     verify(&nodes, 4);
     nodes[leader] = Some(open(root, configs[leader].clone()));
-    // A read spanning checkpoint installation correctly fails certification
-    // against the new store generation. Wait for the published cut first.
+    // Poll from the moment the voter reopens, including while its old
+    // generation is replaced. No read should return a certification error.
+    verify(&nodes, 2);
+    verify(&nodes, 4);
     let group = nodes[leader].as_ref().unwrap().group().unwrap();
     until(|| {
         let status = group.status();
@@ -159,8 +161,6 @@ fn quorum_replicates_documents_across_failover_and_restart() {
         (status.checkpoint.index >= cut.index).then_some(())
     });
     assert_eq!(group.status().checkpoint, cut);
-    verify(&nodes, 2);
-    verify(&nodes, 4);
     private_rows(&nodes, false);
     drop(nodes);
     let reopen = configs[leader].clone();

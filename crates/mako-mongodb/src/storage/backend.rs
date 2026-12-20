@@ -47,6 +47,9 @@ enum WorkerKind {
 pub(crate) struct Transaction<'worker> {
     inner: TransactionKind<'worker>,
     overlay: Option<Box<overlay::Overlay<'worker>>>,
+    // A transaction keeps the current generation through read certification.
+    // Retained snapshots and idle cursors do not hold up installation.
+    _generation: Option<std::sync::RwLockReadGuard<'worker, ()>>,
     pub(super) logical_write: bool,
     failed: bool,
 }
@@ -258,11 +261,17 @@ impl Worker {
             .as_mut()
             .map(|pending| Box::new(overlay::Overlay::new(&mut pending.view, read_only)));
         let read_only = read_only || overlay.is_some();
+        let mut generation = None;
         let inner = match &mut self.0 {
             WorkerKind::Rocks { database, worker } => TransactionKind::Rocks {
                 term: database.group.as_ref().map_or(0, raft::Group::term),
                 database,
                 transaction: if read_only {
+                    generation = database
+                        .group
+                        .as_ref()
+                        .map(raft::Group::read_generation)
+                        .transpose()?;
                     worker.begin_snapshot_read()?
                 } else {
                     worker.begin()?
@@ -274,6 +283,7 @@ impl Worker {
         let mut tx = Transaction {
             inner,
             overlay,
+            _generation: generation,
             logical_write: false,
             failed: false,
         };

@@ -21,6 +21,7 @@ pub(crate) enum ElectionControl {
     Campaign,
 }
 pub(crate) enum Message {
+    Pause(Weak<()>, CheckpointReply),
     Election(ElectionControl, mpsc::SyncSender<Result<(), HostError>>),
     Inspect(mpsc::Sender<crate::PeerStatus>),
     Propose {
@@ -151,6 +152,8 @@ struct Group {
     // Only installing a different generation suspends primary authority.
     creating: bool,
     maintenance: bool,
+    pause: Weak<()>,
+    pause_waiter: Option<CheckpointReply>,
     checkpoint_waiter: Option<CheckpointReply>,
     snapshot_sending: BTreeSet<u16>,
     image: Option<Image>,
@@ -275,6 +278,8 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 applied_bytes,
                 creating: false,
                 maintenance: false,
+                pause: Weak::new(),
+                pause_waiter: None,
                 reads: Vec::new(),
                 checkpoint_waiter: None,
                 snapshot_sending: BTreeSet::new(),
@@ -680,6 +685,9 @@ impl Group {
         for proposal in self.proposals.values() {
             proposal.set(ProposalStatus::StorageFailed(why.clone()));
         }
+        if let Some(waiter) = self.pause_waiter.take() {
+            let _ = waiter.send(Err(HostError::Storage(why.clone())));
+        }
         if let Some(waiter) = self.checkpoint_waiter.take() {
             let _ = waiter.send(Err(HostError::Storage(why)));
         }
@@ -703,6 +711,21 @@ impl Group {
     }
     fn handle(&mut self, message: Message) -> Result<(), String> {
         match message {
+            Message::Pause(lease, reply) => {
+                if let Some(error) = &self.failure {
+                    let _ = reply.send(Err(HostError::Storage(error.clone())));
+                } else if self.paused()
+                    || self.creating
+                    || self.maintenance
+                    || self.checkpoint_waiter.is_some()
+                    || self.campaign.is_some()
+                {
+                    let _ = reply.send(Err(HostError::Unavailable("application busy".into())));
+                } else {
+                    self.pause = lease;
+                    self.pause_waiter = Some(reply);
+                }
+            }
             Message::Election(control, reply) => {
                 let result = self.control_election(control)?;
                 let _ = reply.send(result);
@@ -831,6 +854,7 @@ impl Group {
             }
             Message::Checkpoint(reply) => {
                 if self.failure.is_some()
+                    || self.paused()
                     || self.maintenance
                     || self.creating
                     || self.checkpoint_waiter.is_some()
@@ -953,8 +977,18 @@ impl Group {
         }
         Ok(())
     }
+    fn paused(&self) -> bool {
+        self.pause.strong_count() != 0
+    }
+
     fn schedule_apply(&mut self) -> Result<(), String> {
         if self.applying || self.maintenance || self.creating {
+            return Ok(());
+        }
+        if let Some(waiter) = self.pause_waiter.take() {
+            let _ = waiter.send(Ok(self.applied));
+        }
+        if self.paused() {
             return Ok(());
         }
         if let Some(reply) = self.checkpoint_waiter.take() {
@@ -1144,7 +1178,7 @@ impl Group {
                     });
                     return Ok(());
                 }
-                if self.maintenance || self.creating {
+                if self.maintenance || self.creating || self.paused() {
                     token.send(Response::Snapshot {
                         term: reply_term,
                         accepted: false,
@@ -1234,7 +1268,10 @@ impl Group {
         }
     }
     fn electable(&self) -> bool {
-        !self.recovering && !self.maintenance && Instant::now() >= self.elect_after
+        !self.recovering
+            && !self.maintenance
+            && !self.paused()
+            && Instant::now() >= self.elect_after
     }
 
     fn control_election(

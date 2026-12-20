@@ -157,15 +157,20 @@ impl Node {
         let Some(group) = store.group() else {
             return Ok(());
         };
-        let required = concern.get_i32("w").unwrap_or_default();
+        let required = if concern.get_str("w") == Ok("majority") {
+            (self.voters() / 2 + 1) as i32
+        } else {
+            concern.get_i32("w").unwrap_or_default()
+        };
         if let Some(pattern) = pattern {
             if member.satisfies(pattern, |i| i == self.local_index())? {
                 return Ok(());
             }
-        } else if required <= (self.voters() / 2 + 1) as i32 {
+        } else if required <= 1 {
             return Ok(());
         }
-        // Named or numeric concerns may require additional durable peers.
+        // A voter with fsyncLock can durably replicate Raft log entries
+        // while its document store remains paused at an earlier position.
         // Keep the request's own position across unrelated concurrent writes.
         let target = POSITION
             .get()
@@ -175,7 +180,17 @@ impl Node {
         let deadline = (timeout > 0).then(|| Duration::from_millis(timeout as u64));
         loop {
             crate::operation::check_wait()?;
-            if group.term() != member.term as u64 {
+            // Admission has already certified this write. Check both the
+            // Raft role and the published MongoDB role. A loss of quorum
+            // can demote the latter before Raft learns a newer term.
+            let status = group.status();
+            if !status.is_leader
+                || status.term != member.term as u64
+                || self.signed_term() != i64::from(member.term)
+                || MEMBER
+                    .get()
+                    .is_some_and(|started| started != i64::from(member.term))
+            {
                 return Err(Error::new(
                     189,
                     "PrimarySteppedDown",
@@ -192,18 +207,25 @@ impl Node {
                     "waiting for replication timed out",
                 ));
             }
-            let peers = group.peers(remaining.min(Duration::from_millis(200)))?;
-            let applied = peers.iter().filter(|p| p.applied.index >= target);
+            let wait = remaining.min(Duration::from_millis(100));
+            let wait = crate::operation::remaining_time().map_or(wait, |time| wait.min(time));
             let ready = match pattern {
-                Some(pattern) => member.satisfies(pattern, |i| {
-                    i == self.local_index() || applied.clone().any(|p| usize::from(p.node) == i)
-                })?,
-                None => applied.count() + 1 >= required as usize,
+                Some(pattern) => {
+                    let peers = group.peers(wait)?;
+                    member.satisfies(pattern, |i| {
+                        i == self.local_index()
+                            || peers
+                                .iter()
+                                .any(|p| usize::from(p.node) == i && p.applied.index >= target)
+                    })?
+                }
+                None => group.peers_applied(target, required as usize - 1, wait)?,
             };
+            crate::operation::check_wait()?;
             if ready {
                 return Ok(());
             }
-            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            std::thread::sleep(wait.min(Duration::from_millis(3)));
         }
     }
 
@@ -219,16 +241,31 @@ impl Node {
         {
             return;
         }
-        if reply.contains_key("help") || !waits_for_write(name, command, reply) {
+        let timed_out = reply.get_i32("code") == Ok(50)
+            && matches!(
+                name,
+                "insert" | "delete" | "update" | "bulkWrite" | "findAndModify" | "findandmodify"
+            );
+        if reply.contains_key("help") || !(timed_out || waits_for_write(name, command, reply)) {
             return;
         }
         // A malformed write concern already failed the command's own parser.
         let Ok(concern) = self.effective_write(command) else {
             return;
         };
-        let check = self
-            .concern_config()
-            .and_then(|primary| self.confirm_write(store, &primary, &concern));
+        let check = if timed_out {
+            if matches!(concern.get_i32("w"), Ok(0 | 1)) {
+                return;
+            }
+            Err(Error::new(
+                50,
+                "MaxTimeMSExpired",
+                "operation exceeded time limit",
+            ))
+        } else {
+            self.concern_config()
+                .and_then(|primary| self.confirm_write(store, &primary, &concern))
+        };
         if let Err(error) = check {
             let mut detail = error.response();
             detail.remove("ok");

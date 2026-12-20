@@ -594,6 +594,34 @@ fn checkpoint_keeps_read_authority_and_defers_later_application() {
 }
 
 #[test]
+fn paused_application_keeps_authority_and_resumes_at_the_next_entry() {
+    let root = Directory::new();
+    let members = peers(1);
+    let machine = Machine::open(root.0.join("app"));
+    let host = Host::start(config(&root.0, 87, 1, &members, true), machine.clone()).unwrap();
+    until(|| host.status().is_leader && host.status().applied.index > 0);
+    let term = host.status().term;
+    let timeout = Duration::from_secs(5);
+    let first = host.propose(term, b"before".to_vec()).unwrap();
+    assert_eq!(first.wait(timeout), ProposalStatus::Applied);
+    let locked = host.pause_application(timeout).unwrap();
+    assert_eq!(locked.position, host.status().applied);
+    assert_eq!(host.read_barrier(term, timeout).unwrap(), locked.position);
+    assert!(host.pause_application(timeout).is_err());
+    assert!(host.checkpoint().is_err());
+    let second = host.propose(term, b"after".to_vec()).unwrap();
+    until(|| second.is_committed());
+    assert_eq!(host.status().applied, locked.position);
+    assert_eq!(machine.bytes(), b"before");
+    drop(locked);
+    assert_eq!(second.wait(timeout), ProposalStatus::Applied);
+    assert_eq!(machine.bytes(), b"beforeafter");
+    let locked = host.pause_application(timeout).unwrap();
+    host.shutdown();
+    drop(locked);
+}
+
+#[test]
 fn single_member_fresh_quorum_waits_for_initial_current_term_application() {
     let root = Directory::new();
     let members = peers(1);
@@ -613,6 +641,10 @@ fn single_member_fresh_quorum_waits_for_initial_current_term_application() {
     let committed = host.status().committed;
     assert!(committed.term > 0);
     assert_eq!(machine.applied_position().unwrap(), Position::default());
+    assert!(matches!(
+        host.pause_application(Duration::from_millis(100)),
+        Err(raft_host::HostError::Timeout)
+    ));
     assert!(matches!(
         host.read_barrier(committed.term, Duration::from_millis(100)),
         Err(raft_host::HostError::Timeout)

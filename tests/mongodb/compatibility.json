@@ -29,7 +29,7 @@
       "gaps": [
         "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing."
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing."
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -153,7 +153,7 @@
         "Time-series expansion tracks extended bucket starts and uses clustered time bounds where safe. Additional sort, group, projection, subpipeline and alternate index combinations are open.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Each fixed voter can retain up to 1,024 applied native views for five minutes by default. Driver tests cover historical reads across handoff and getMore on secondaries. Durable history after restart, old view retention under pressure, parallel DDL and more read concern combinations need coverage.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Single-member change streams support post-batch resume tokens and cancellable waits. Retention boundaries, more concurrency tests, nested pipelines and cross-member behavior remain open.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage.",
         "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
@@ -1222,7 +1222,7 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
       ],
       "evidence": [
@@ -1409,7 +1409,10 @@
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
-        "crates/mako-mongodb/src/storage/backend/raft/tests.rs"
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs"
       ]
     },
     "checkMetadataConsistency": {
@@ -1798,7 +1801,7 @@
       "gaps": [
         "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "A new leader remembers committed decisions. Repeated commits and abandonment of an uncommitted participant have three-voter coverage. Indeterminate outcomes, large transactions and distributed coordinators need more testing.",
         "Fixed groups require a fresh primary quorum for linearizable reads. Causal reads can wait for a timestamp or election term and honor deadlines, including before a transaction snapshot. Replication lag, cursor continuations, command-specific restrictions, metadata validation and signed cluster time still need coverage."
       ],
@@ -3045,7 +3048,7 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
       ],
       "evidence": [
@@ -3271,7 +3274,10 @@
         "tests/mongodb/replica_concern.py",
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage/backend/raft/tests.rs"
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs"
       ]
     },
     "distinct": {
@@ -5115,7 +5121,7 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing."
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -5377,12 +5383,16 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs"
       ],
       "gaps": [
         "Local write exclusion and file retention require an atomic storage snapshot. Restore tooling, multi-volume snapshots, storage errors and large concurrent backups need coverage.",
-        "Remaining legacy options and error precedence, authorization, replica sets and coordinated sharded backups.",
-        "The group flushes both storage directories. A complete recoverable multi-directory backup including Raft metadata and remote apply still needs validation."
+        "Remaining legacy options, error precedence, authorization and coordinated sharded backups.",
+        "The replica group drains in-flight application, retains files from both stores and pauses remote apply and checkpoint installation until the final unlock. Restoring a coordinated filesystem snapshot with Raft metadata, storage failures and sharded backups need testing."
       ]
     },
     "fsyncUnlock": {
@@ -5404,11 +5414,15 @@
         "crates/mako-mongodb/src/document_local.rs",
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
-        "tests/mongodb/replica_group.py"
+        "tests/mongodb/replica_group.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs"
       ],
       "gaps": [
         "Concurrent competing unlock requests, native release failures, recovery, authorization, replica sets and sharded lock coordination need auditing.",
-        "The group flushes both storage directories. A complete recoverable multi-directory backup including Raft metadata and remote apply still needs validation."
+        "The replica group drains in-flight application, retains files from both stores and pauses remote apply and checkpoint installation until the final unlock. Restoring a coordinated filesystem snapshot with Raft metadata, storage failures and sharded backups need testing."
       ]
     },
     "getAuditConfig": {
@@ -5493,7 +5507,12 @@
         "crates/mako-mongodb/src/replica/defaults.rs",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/storage/retry.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -5753,7 +5772,7 @@
         "Time-series inserts include bounded archive hints, indexed reopening, schema and count rollovers, and long constant column runs. More mixed rollover orders, concurrent DDL and cache pressure need comparison.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
       ],
       "evidence": [
@@ -5990,7 +6009,8 @@
         "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
         "crates/raft-host/src/runtime.rs",
         "tests/mongodb/replica_group.py",
-        "crates/mako-mongodb/src/document_local.rs"
+        "crates/mako-mongodb/src/document_local.rs",
+        "crates/raft-host/tests/protocol.rs"
       ]
     },
     "invalidateUserCache": {
@@ -6583,7 +6603,12 @@
         "tests/mongodb/maintenance_driver.mjs",
         "crates/mako-mongodb/tests/server.rs",
         "crates/sto-rocksdb/src/database.rs",
-        "crates/mrx-rocks/src/lib.rs"
+        "crates/mrx-rocks/src/lib.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/replica/concern.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Only the local fsync owner and waiting client writes have lock records. Background workers, catalog and data locks, transactions, authorization and the complete lock manager diagnostic format remain open."
@@ -7258,7 +7283,9 @@
         "tests/mongodb/replica_clock.py",
         "tests/mongodb/parameter_cases.py",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/mako-mongodb/src/replica/concern.rs"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -7300,7 +7327,7 @@
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
         "Standalone errors and single-voter primary behavior have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "The Mako Raft development profile requires storage bootstrap and logical initiation on the elected leader. Static voters share a replicated STO store. Ordinary local collections use each voter's private STO store. Delayed members, migration from earlier development layouts and mixed MongoDB/Mako replication are unsupported."
       ]
     },
@@ -7364,7 +7391,7 @@
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
         "Standalone errors, single-member secondary reads, recovery and re-election have coverage. Peer membership is fixed at startup on IPv4 loopback. Dynamic reconfiguration, authentication between peers, wider election timing and setup on a follower remain open.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "The Mako Raft development profile requires storage bootstrap and logical initiation on the elected leader. Static voters share a replicated STO store. Ordinary local collections use each voter's private STO store. Delayed members, migration from earlier development layouts and mixed MongoDB/Mako replication are unsupported."
       ]
     },
@@ -7742,7 +7769,12 @@
         "crates/mako-mongodb/src/replica/defaults.rs",
         "crates/mako-mongodb/src/replica/concern.rs",
         "crates/mako-mongodb/src/storage/retry.rs",
-        "tests/mongodb/replica_concern.py"
+        "tests/mongodb/replica_concern.py",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs",
+        "tests/mongodb/replica_group.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
@@ -8040,7 +8072,7 @@
         "Time-series multi updates check the metadata path and count the measurements affected by each bucket modifier. More complex array filters, concurrent index builds and mixed failure cases need testing.",
         "Single-member retryable writes cover durable statement replay, session ordering, concurrent copies and restart. History expiry, cross-command retries, complete IDL diagnostics, large reply images, write concern errors and failover need more coverage.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Fixed groups track distinct tag values on members that applied the write. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
+        "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Mixed bulk writes and primary output to a replicated collection are tested. Cross-store joins, profiling, retryable writes to local namespaces and secondary output routing need coverage."
       ],
       "evidence": [
@@ -8470,7 +8502,10 @@
         "tests/mongodb/replica_concern.py",
         "tests/mongodb/replica_group.py",
         "crates/mako-mongodb/src/document_local.rs",
-        "crates/mako-mongodb/src/storage/backend/raft/tests.rs"
+        "crates/mako-mongodb/src/storage/backend/raft/tests.rs",
+        "crates/mako-mongodb/src/storage/backend/raft.rs",
+        "crates/raft-host/src/runtime.rs",
+        "crates/raft-host/tests/protocol.rs"
       ]
     },
     "updateRole": {

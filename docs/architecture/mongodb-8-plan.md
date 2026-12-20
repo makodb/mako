@@ -4646,6 +4646,24 @@ using the default interval took 60.77 and 92.43 seconds respectively.
 Both tests now restore the prior parameters when they exit. The raw
 parameter comparison still checks the defaults and error boundaries.
 
+## Backup locks on three voters
+
+The first fsync lock waits for in-flight Raft application and holds a
+lease through the last nested unlock. The locked node can still receive
+and persist log entries. It defers application, checkpoint installation,
+elections and publication of new data. Acknowledgments use applied
+positions. A primary write that exhausts its time limit under the lock
+returns code 50. Waiting for a locked secondary can produce a write
+concern timeout with code 64. A reader retains the same store through
+transaction certification during a checkpoint swap.
+
+Build `4fa805e5` passed 242 group checks, 1,020 single-member checks,
+11,058 comparisons in 27 live suites, 26 Raft host tests, 21 focused
+replica tests, strict Clippy and five consecutive restart tests. Four
+PyMongo clients completed 33 reads during recovery after four 16 MiB
+writes with a voter offline. Restoring a full physical backup, cleanup
+after long-lived snapshots and more failure injection remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

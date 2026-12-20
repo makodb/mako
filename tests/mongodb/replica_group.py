@@ -373,6 +373,76 @@ def voter_expiration(group):
     return checks
 
 
+def backup_locks(group):
+    primary = group.primary()
+    first, other = [i for i in range(3) if i != primary]
+    checks = []
+    rows = []
+
+    def issue(i, command, db="admin", error=None):
+        reply = send(group.hosts[i], {**command, "$db": db})
+        assert reply.get("code") == error, reply
+        return reply
+
+    @contextmanager
+    def hold(i, depth):
+        lock = issue(i, {"fsync": 1, "lock": True})
+        try:
+            assert lock["lockCount"] == depth, lock
+            checks.append(lock["lockCount"])
+            yield
+        finally:
+            unlock = issue(i, {"fsyncUnlock": 1})
+            assert unlock["lockCount"] == depth - 1, unlock
+            checks.append(unlock["lockCount"])
+
+    def insert(w, timed_out):
+        rows.append({"_id": len(rows)})
+        command = {"insert": "backup", "documents": rows[-1:],
+                   "writeConcern": {"w": w, "wtimeout": 250 if timed_out else 15000}}
+        reply = issue(primary, command, "group")
+        concern = reply.get("writeConcernError", {})
+        assert reply.get("n") == 1 and concern.get("code") == (64 if timed_out else None), reply
+        checks.append((reply["n"], concern))
+
+    def count(i, expected):
+        reply = issue(i, {"count": "backup", "$readPreference": {"mode": "secondaryPreferred"},
+                          "maxTimeMS": 2000}, "group")
+        assert reply["n"] == expected, reply
+        checks.append(reply["n"])
+
+    def blocked(i, db, w):
+        command = {"insert": "backup", "documents": [{"_id": "blocked"}], "maxTimeMS": 150}
+        if w:
+            command["writeConcern"] = {"w": w, "wtimeout": 500}
+        reply = issue(i, command, db, 50)
+        checks.append((reply["code"], reply["errmsg"], reply.get("writeConcernError")))
+
+    insert(3, False)
+    group.visible("backup", rows)
+    with hold(first, 1):
+        with hold(first, 2):
+            insert(3, True)
+            count(first, 1)
+            count(other, 2)
+            blocked(first, "local", None)
+        count(first, 1)
+        with hold(other, 1):
+            for w in (1, 2, "majority", 3):
+                insert(w, w != 1)
+            count(first, 1)
+            count(other, 2)
+            count(primary, len(rows))
+    group.visible("backup", rows)
+    with hold(primary, 1):
+        for w in (None, 1, 2, "majority", 3):
+            blocked(primary, "group", w)
+        count(primary, len(rows))
+    insert(3, False)
+    group.visible("backup", rows)
+    return checks
+
+
 def mixed_writes(group):
     primary = group.primary()
     address = group.hosts[primary]
@@ -640,6 +710,7 @@ def run(group, script):
         checks += member_local(group)
         checks += local_metadata(group)
         checks += voter_expiration(group)
+        checks += backup_locks(group)
         checks += mixed_writes(group)
         checks += boundary(group, conn)
         checks += retry_writes.recovery(conn, primary, sid, False)

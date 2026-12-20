@@ -5,7 +5,7 @@ use crate::storage::history::{History, Replicated};
 use raft_host::{AdmissionError, Config, Host, Position, ProposalStatus, StateMachine, Status};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 use sto_rocksdb::{
     BlockLayout, Command, CommandBody, Error, Mutation, Prepared, RequestId, Result,
@@ -27,6 +27,7 @@ const SNAPSHOT_BYTES: u64 = 64 << 20;
 
 struct Machine {
     db: Arc<sto_rocksdb::Database>,
+    generation: RwLock<()>,
     snapshots: Mutex<Option<Replicated>>,
 }
 
@@ -91,6 +92,13 @@ impl StateMachine for Machine {
     }
 
     fn publish_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
+        // STO invalidates a read transaction that spans a generation swap.
+        // Drain active reads here, after staging and before selecting the
+        // checkpoint. Ordinary Raft application never needs this lock.
+        let _exclusive = self
+            .generation
+            .write()
+            .map_err(|_| "replica generation lock poisoned")?;
         self.db
             .publish_checkpoint(path, storage_position(at))
             .map_err(|e| e.to_string())?;
@@ -147,6 +155,7 @@ impl Database {
         let max_entry = config.max_command_bytes;
         let machine = Arc::new(Machine {
             db: Arc::clone(&db),
+            generation: RwLock::new(()),
             snapshots: Mutex::default(),
         });
         let host =
@@ -169,6 +178,13 @@ impl Database {
 }
 
 impl Group {
+    pub(super) fn read_generation(&self) -> Result<RwLockReadGuard<'_, ()>> {
+        self.machine
+            .generation
+            .read()
+            .map_err(|_| Error::InvalidState("replica generation lock poisoned"))
+    }
+
     pub(crate) fn defer_election(&self, until: Instant, recovering: bool) -> Result<()> {
         self.host
             .defer_election(until, recovering)
@@ -209,6 +225,15 @@ impl Group {
         self.checkpoint_due(SNAPSHOT_ENTRIES, SNAPSHOT_BYTES)
     }
 
+    pub(in crate::storage) fn pause_application(
+        &self,
+        timeout: Duration,
+    ) -> Result<raft_host::ApplicationPause> {
+        self.host
+            .pause_application(timeout)
+            .map_err(|e| Error::Storage(format!("failed to pause replica application: {e}")))
+    }
+
     pub(in crate::storage) fn checkpoint(&self) -> Result<()> {
         match self.host.checkpoint() {
             Ok(_) => Ok(()),
@@ -229,6 +254,17 @@ impl Group {
     pub(crate) fn peers(&self, timeout: Duration) -> Result<Vec<raft_host::PeerStatus>> {
         self.host
             .peer_status(timeout)
+            .map_err(|e| Error::Storage(e.to_string()))
+    }
+
+    pub(crate) fn peers_applied(
+        &self,
+        index: u64,
+        required: usize,
+        timeout: Duration,
+    ) -> Result<bool> {
+        self.host
+            .peers_applied(index, required, timeout)
             .map_err(|e| Error::Storage(e.to_string()))
     }
 

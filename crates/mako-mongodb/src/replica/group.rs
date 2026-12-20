@@ -80,7 +80,12 @@ impl Node {
                     .checked
                     .is_none_or(|last| last.elapsed() >= Duration::from_millis(200)))
         {
-            group.confirm(status.term, Duration::from_millis(700));
+            // A read barrier waits for application as well as quorum. Start
+            // its timer between local commits, so a large pending write cannot
+            // revoke its own confirmed term during the final application.
+            store.fence_primary(|| {
+                group.confirm(status.term, Duration::from_millis(700));
+            })?;
             state.group.checked = Some(Instant::now());
             status = group.status();
         }
