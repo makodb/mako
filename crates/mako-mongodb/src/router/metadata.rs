@@ -20,14 +20,21 @@ pub(crate) fn validate_fields(request: &super::Request<'_>, name: &str, typed: b
             field.check_duplicate(&mut seen, name)?;
         }
         if super::active() && (key == Some(name) || (!typed && !seen.insert(&field.name))) {
-            return Err(Error::new(
-                9,
-                "FailedToParse",
-                format!(
-                    "Parsed command object contains duplicate top level key: {}",
-                    field.name
-                ),
-            ));
+            return Err(duplicate(&field.name));
+        }
+    }
+    Ok(())
+}
+
+fn duplicate(name: &bson::FieldName) -> Error {
+    Error::new(9,"FailedToParse",format!("Parsed command object contains duplicate top level key: {name}"))
+}
+
+pub(crate) fn check_top_level(fields: &crate::request_fields::Fields<'_>) -> Result<()> {
+    let mut keys = std::collections::HashSet::new();
+    for field in &fields.0 {
+        if !keys.insert(&field.name) {
+            return Err(duplicate(&field.name));
         }
     }
     Ok(())

@@ -133,6 +133,7 @@ impl Access {
                 | "buildinfo"
                 | "connectionStatus"
                 | "listCommands"
+                | "waitForFailPoint"
                 | "saslStart"
                 | "saslContinue"
                 | "authenticate"

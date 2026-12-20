@@ -147,7 +147,10 @@ pub(crate) fn admit(
     // These handlers validate the body and answer help before the database check.
     if db == "local"
         && !self::command(name)
-        && !matches!(name, "collMod" | "analyze" | "setProfilingFilterGlobally")
+        && !matches!(
+            name,
+            "collMod" | "analyze" | "setProfilingFilterGlobally" | "waitForFailPoint"
+        )
     {
         return Err(local_error());
     }

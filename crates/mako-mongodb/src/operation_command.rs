@@ -55,6 +55,9 @@ pub(crate) fn execute(
             )
         })?;
         registry.interrupt(id as u32)?;
+        if crate::router::active() {
+            return Ok(doc! {"ok":1.0});
+        }
         return Ok(doc! {"info":"attempting to kill op", "ok":1.0});
     }
     let all = fields

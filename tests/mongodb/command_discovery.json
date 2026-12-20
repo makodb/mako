@@ -145,6 +145,7 @@
       "usersInfo",
       "validate",
       "validateDBMetadata",
+      "waitForFailPoint",
       "whatsmyuri"
     ],
     "missing": [
@@ -289,8 +290,7 @@
       "stopRecordingTraffic",
       "transitionToShardedCluster",
       "voteAbortIndexBuild",
-      "voteCommitIndexBuild",
-      "waitForFailPoint"
+      "voteCommitIndexBuild"
     ]
   },
   "router": {
@@ -450,6 +450,7 @@
       "usersInfo",
       "validate",
       "validateDBMetadata",
+      "waitForFailPoint",
       "whatsmyuri"
     ],
     "missing": [
@@ -464,8 +465,7 @@
       "getQueryableEncryptionCountInfo",
       "rotateFTDC",
       "startRecordingTraffic",
-      "stopRecordingTraffic",
-      "waitForFailPoint"
+      "stopRecordingTraffic"
     ]
   }
 }

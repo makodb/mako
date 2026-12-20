@@ -11,6 +11,7 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
+mod fail_point;
 mod gated;
 
 pub(crate) struct Command {
@@ -22,7 +23,7 @@ pub(crate) struct Command {
 
 impl Command {
     pub fn descriptor(&self) -> Document {
-        let mut entry = doc! {"help": self.help, "requiresAuth":true, "secondaryOk": self.secondary,
+        let mut entry = doc! {"help": self.help, "requiresAuth":self.name != "waitForFailPoint", "secondaryOk": self.secondary,
         "adminOnly": self.admin};
         if self.name == "listDatabasesForAllTenants" {
             entry.insert("secondaryOverrideOk", true);
@@ -75,6 +76,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     Command { name: "setProfilingFilterGlobally", admin: false, secondary: true, help: "updates a global filter that determines which operations are eligible for logging/profiling" },
     Command { name: "setUserWriteBlockMode", admin: false, secondary: false, help: "Set whether user write blocking is enabled" },
     Command { name: "shardingState", admin: true, secondary: true, help: "no help defined" },
+    Command { name: "waitForFailPoint", admin: true, secondary: true, help: "wait for a fail point to be entered a certain number of times" },
 ];
 
 impl Command {
@@ -99,6 +101,9 @@ impl Command {
         )>,
     ) -> Result<Document> {
         let name = self.name;
+        if name == "waitForFailPoint" {
+            return fail_point::execute(self, command, raw);
+        }
         if matches!(name, "getDatabaseVersion" | "getShardVersion") {
             return crate::router::version::execute(name, command, raw, sequences, member);
         }
