@@ -105,6 +105,13 @@ class Contains:
 
 
 @dataclass(frozen=True)
+class Labels:
+    """An open set of string labels with mandatory and forbidden members."""
+    required: tuple[str, ...]
+    forbidden: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
@@ -164,6 +171,11 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path}.{key} missing")
             _match(expected, value[key], env, f"{path}.{key}")
         return
+    elif type(pattern) is Labels:
+        if (type(value) is list and all(type(v) is str for v in value)
+                and set(pattern.required) <= set(value)
+                and not set(pattern.forbidden).intersection(value)):
+            return
     elif type(pattern) is list and type(value) is list:
         if len(value) != len(pattern):
             raise Violation(f"{path} expected {len(pattern)} elements, got {len(value)}")

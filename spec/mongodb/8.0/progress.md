@@ -141,6 +141,13 @@ Four transaction histories cover commit and rollback across two collections,
 interleaved snapshots, sequential transactions and cursor batches. Each
 target passed 64 steps including setup. All 87 offline tests passed.
 
+The conflict slice adds two histories and checks error identity, labels
+and post-failure visibility. All 89 offline checks passed. Independent
+source validation on MongoDB 8.0.38 passed all 86 transaction steps.
+At introduction, `txn.conflict` failed on both Mako profiles. The
+second insert into an uncommitted key unexpectedly succeeded. One
+memory run also failed the ordinary abort history on its sixth step.
+
 Open work includes replicated concerns, client retries, causal and snapshot
 reads, session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.

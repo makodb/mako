@@ -2,7 +2,7 @@ import unittest
 
 import contract
 from mongo80.terms import Long, Unsupported, Violation, check
-from mongo80.transactions import Transactions, read
+from mongo80.transactions import Transactions, read, transient
 import run
 
 
@@ -90,3 +90,31 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual("readConcern" in cmd, first)
             self.assertEqual("writeConcern" in cmd, terminal)
         self.assertEqual(number, 2)
+
+    def test_failure_identity_and_labels_are_mandatory(self):
+        expected = transient(112, "WriteConflict")
+        reply = {"ok": 0, "code": 112, "codeName": "WriteConflict", "errmsg": "retry"}
+        label = "TransientTransactionError"
+        check(expected, {**reply, "errorLabels": ["extra", label]}, {})
+        for labels in ([], [label, "UnknownTransactionCommitResult"], [label, None], label):
+            with self.assertRaises(Violation):
+                check(expected, {**reply, "errorLabels": labels}, {})
+        for fields in ({"ok": 1}, {"code": 251}, {"codeName": "NoSuchTransaction"}):
+            with self.assertRaises(Violation):
+                check(expected, {**reply, "errorLabels": [label], **fields}, {})
+
+    def test_conflicts_require_shared_key_and_cannot_commit(self):
+        m = self.m
+        m.begin(self.a)
+        m.issue({"insert": "c", "documents": [{"_id": 2}]}, self.a)
+        m.begin(self.b)
+        with self.assertRaises(Unsupported):
+            m.conflict(self.b, "c", 3)
+        m.conflict(self.b, "c", 2)
+        self.assertNotIn(self.b, m.pending)
+        with self.assertRaises(Unsupported):
+            m.issue(read("c"), self.b)
+        m.end(self.a, True)
+        m.end(self.b, True)
+        self.assertEqual(m.committed["c"].data[2], {"_id": 2})
+        self.assertEqual(m.steps[-1].expect.fields["codeName"], "NoSuchTransaction")

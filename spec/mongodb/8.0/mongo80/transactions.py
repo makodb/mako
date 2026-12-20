@@ -6,7 +6,12 @@ from dataclasses import dataclass, field, replace
 from .histories import seed
 from .model import Model
 from .sessions import Sessions
-from .terms import Long, Number, Step, ok, require
+from .terms import Contains, Labels, Long, Number, Step, fail, ok, require
+
+
+def transient(code, name):
+    labels = Labels(("TransientTransactionError",), ("UnknownTransactionCommitResult",))
+    return Contains({**fail(code).fields, "codeName": name, "errorLabels": labels})
 
 
 @dataclass
@@ -32,13 +37,15 @@ class Transactions:
         self.version = 0
         self.numbers = {}
         self.pending = {}
+        self.failed = {}
         self.handles = 0
 
     def session(self):
         return self.sessions.start()
 
     def begin(self, session, level=None):
-        require(session in self.sessions.active and session not in self.pending, "session already busy")
+        require(session in self.sessions.active and session not in self.pending
+                and session not in self.failed, "session already busy")
         require(level in (None, "local", "majority", "snapshot"), "unsupported transaction read level")
         self.numbers[session] = self.numbers.get(session, 0) + 1
         self.pending[session] = Pending(Long(self.numbers[session]), level)
@@ -102,7 +109,40 @@ class Transactions:
         self.steps.append(replace(step, rules=tuple(rules)))
         return handle
 
+    def conflict(self, session, name, key):
+        """A competing insert or an update to a row changed since the first read."""
+        tx = self.pending.get(session)
+        require(tx and type(key) is int and name in self.committed, "transaction and row required")
+        current = self.committed[name].data
+        params = tx.fields(session)
+        if tx.snapshot is None:
+            require(not tx.level and key not in current and any(
+                    name in t.written and key in t.snapshot[name].data for t in self.pending.values()),
+                    "another transaction must own this uncommitted key")
+            params["startTransaction"] = True
+            cmd = {"insert": name, "documents": [{"_id": key, "source": "contender"}]}
+            rule = "txn.conflict"
+        else:
+            require(name in tx.snapshot and not tx.written and not any(s.live for s in tx.snapshot.values()),
+                    "read-only prior statements with no outstanding cursor required")
+            old = tx.snapshot[name].data
+            require(key in old and key in current and current[key] != old[key],
+                    "row must have changed since the snapshot")
+            cmd = {"update": name, "updates": [{"q": {"_id": key}, "u": {"$set": {"stale": True}}}]}
+            rule = "txn.stale"
+        body = {**cmd, **params, "$db": self.sessions.model.database}
+        self.steps.append(Step(("wire.frame", "wire.body", rule), body, transient(112, "WriteConflict")))
+        self.failed[session] = self.pending.pop(session)
+
     def end(self, session, commit):
+        if session in self.failed:
+            require(commit is True, "only commit after a failed transaction in this domain")
+            tx = self.failed.pop(session)
+            body = {"commitTransaction": 1, **tx.fields(session),
+                    "writeConcern": {"w": "majority"}, "$db": "admin"}
+            self.steps.append(Step(("wire.frame", "wire.body", "txn.gone"), body,
+                                   transient(251, "NoSuchTransaction")))
+            return
         tx = self.pending.get(session)
         require(tx and tx.snapshot is not None and type(commit) is bool, "no active server transaction")
         require(not any(s.live for s in tx.snapshot.values()), "drain transaction cursors first")
@@ -119,7 +159,8 @@ class Transactions:
         del self.pending[session]
 
     def finish(self):
-        require(not self.pending and not any(s.live for s in self.committed.values()), "unfinished work")
+        require(not self.pending and not self.failed and not any(s.live for s in self.committed.values()),
+                "unfinished work")
         self.sessions.manage("endSessions", *self.numbers)
         return replace(self.sessions.finish(), name=self.name)
 
@@ -182,4 +223,35 @@ def histories():
         while handle:
             handle = m.issue({"getMore": handle, "collection": c, "batchSize": 2}, s)
         m.end(s, True)
+    yield m.finish()
+
+    m = Transactions("conflict")
+    c = m.name
+    m.issue({"insert": c, "documents": [{"_id": 0}]})
+    a, b = m.session(), m.session()
+    m.begin(a)
+    m.issue({"insert": c, "documents": [{"_id": 1, "source": "owner"}]}, a)
+    m.begin(b)
+    m.conflict(b, c, 1)
+    m.issue(read(c))
+    m.end(a, True)
+    m.end(b, True)
+    m.issue(read(c))
+    m.begin(b)
+    m.issue({"insert": c, "documents": [{"_id": 2}]}, b)
+    m.end(b, True)
+    m.issue(read(c))
+    yield m.finish()
+
+    m = Transactions("stale")
+    c = m.name
+    m.issue({"insert": c, "documents": [{"_id": 1, "v": 0}]})
+    a = m.session()
+    m.begin(a, "snapshot")
+    m.issue(read(c), a)
+    m.issue({"update": c, "updates": [{"q": {"_id": 1}, "u": {"$set": {"v": 1}}}]})
+    m.issue(read(c), a)
+    m.conflict(a, c, 1)
+    m.end(a, True)
+    m.issue(read(c))
     yield m.finish()
