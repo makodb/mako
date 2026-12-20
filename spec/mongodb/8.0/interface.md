@@ -670,6 +670,33 @@ or increase. All other observed counts and times remain fixed. These
 histories use single-document writes and single-batch reads in an
 isolated process. They exclude background traffic to the measured collections.
 
+### Explaining an operation
+
+The [explain model](mongo80/explain.py) takes a seeded collection S
+and a supported inner operation A. Compute A(S) on a private copy.
+The post-state of `explain(A)` remains S. For a write, require a real
+difference between the hypothetical post-state and S, then read all of
+S in key order. Exercise multi-update, upsert, multi-delete and both
+update and removal through findAndModify.
+
+Use the [command's verbosity rules](https://www.mongodb.com/docs/v8.0/reference/command/explain/)
+on a single unsharded collection. Require a planner for the selected
+namespace. Accept either a direct root stage or a nested query plan.
+Planner-only mode omits execution statistics. Completed reads report
+the number returned after filtering, skip and limit. Documents and
+keys examined have separate nonnegative counts. Only allPlansExecution,
+the command default, may include statistics for candidate trials.
+Require such information when rejected plans are reported.
+
+The [documented fields](https://www.mongodb.com/docs/v8.0/reference/explain-results/)
+can vary between execution engines. This model checks selected 8.0
+categories, including when using Stable API v1. It leaves plan choices,
+exact stage names, elapsed time, hash values and internal fields open.
+For the [C driver example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_find_with_opts.rst#L163-L176),
+invoke `mongoc_collection_command_simple` and verify that the collection's
+read concern is absent on the wire. Aggregation explanations, sharded
+plans, plan cache effects and write-specific stage counters remain open.
+
 ## Runtime server parameters
 
 The [settings model](mongo80/settings.py) starts a standalone process

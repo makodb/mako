@@ -291,6 +291,11 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         bson_t reply;
         if (!strcmp(api, "mongoc_collection_find_and_modify_with_opts")) {
             ok = find_modify(coll, req, &filter, &update, &opts, &reply, &error);
+        } else if (!strcmp(api, "mongoc_collection_command_simple")) {
+            bson_t command;
+            subdoc(req, "command", &command);
+            ok = mongoc_collection_command_simple(coll, &command, NULL, &reply, &error);
+            bson_destroy(&command);
         } else if (!strcmp(api, "mongoc_collection_write_command_with_opts")) {
             bson_t command;
             subdoc(req, "command", &command);

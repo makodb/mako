@@ -311,6 +311,13 @@ passed the 81 mandatory steps in 17 diagnostic histories and returned
 3 for `diagnostic.host_scope`. There are 345 mandatory rules and 45
 partial commands.
 
+Spec `f82cb865c97e7da8` adds explain and the collection simple command
+API. The source gate verified 638 documents and libmongoc. All 164
+offline checks passed. The memory, durable and independent 8.0.38 runs
+each passed nine explain histories with 85 steps. The contract now has
+372 mandatory rules, 49 partial commands, 36 partial C entry points
+and 108 witnessed option paths.
+
 ### Runtime settings
 
 Spec `95c56dcf37d2a8f8` checks parameter values, runtime transitions,
