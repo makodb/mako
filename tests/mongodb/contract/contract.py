@@ -22,7 +22,8 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import configured, database_hash, diagnostics, explain, logging, metadata, range_size, settings, statistics, usage
+from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
+from mongo80 import settings, statistics, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -114,6 +115,8 @@ def rulebook(docs=None, driver=None):
             raise ValueError(f"invalid rule {key}")
         domains = {ref.split("/")[0] for ref in rule["evidence"]}
         required = {"server": "manual", "client": "libmongoc", "wire": "manual"}
+        if "mandatoryReview" in rule and (rule.get("sourceReview") or not rule["mandatoryReview"].strip()):
+            raise ValueError(f"inconsistent mandatory review for {key}")
         if required[rule["layer"]] not in domains:
             raise ValueError(f"missing authority for {key}")
         for citation in rule["evidence"]:
@@ -268,6 +271,9 @@ def _suites():
                 for citation in rules[key]["evidence"]):
             raise ValueError(f"uncited field type refinement {key}")
     catalog = catalog_histories()
+    capped_wire = list(capped.histories())
+    capped_reopen = capped.recovery()
+    catalog.extend(capped_wire)
     bulk = list(bulk_histories())
     aggregate = list(aggregate_histories())
     stable = list(stable_histories(sources.rows("stable")))
@@ -289,7 +295,7 @@ def _suites():
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     resets = [*settings.recovery(), configured.startup(True)]
     plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
-    storage = [*storage_histories(), *resets]
+    storage = [*storage_histories(), *resets, capped_reopen]
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -326,6 +332,7 @@ def _suites():
             "diagnostics": diagnostic + diag_clients,
             "explain": explained + plan_clients,
             "metadata": meta + meta_clients,
+            "capped": capped_wire + [capped_reopen],
             "settings": runtime + resets,
             "all": plans + clients + storage}
 
@@ -334,6 +341,11 @@ def compile_plans(suite="wire"):
     # Reuse immutable inputs only within this invocation. The runner checks
     # the contract fingerprint again before publishing a verdict.
     return _suites()[suite]
+
+
+def mandatory_reviews(plans, registry):
+    active = {key for plan in plans for step in plan.steps for key in step.rules}
+    return {key: registry[key]["mandatoryReview"] for key in sorted(active) if "mandatoryReview" in registry[key]}
 
 
 def coverage(details=False, command=None):
@@ -352,6 +364,7 @@ def coverage(details=False, command=None):
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
+              "mandatoryReviews": mandatory_reviews(plans, registry),
               "sourceReviews": {key: {"witnesses": n, "reason": registry[key]["sourceReview"]}
                                 for key, n in reviews.items()},
               "generated": {"histories": len(plans), "steps": len(steps),

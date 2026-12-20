@@ -570,6 +570,26 @@ store. Document state persists and connection-local bindings expire.
 The next read must return the pre-interruption rows. This checks process
 recovery. Host power loss and replica rollback have separate requirements.
 
+## Capped collections
+
+For the [capped model](mongo80/capped.py), use one writer and an ordered
+sequence of flat records. Each fits individually. After each successful
+insertion append the new record and remove the shortest prefix needed to
+satisfy both configured limits. Compute logical sizes using BSON element
+lengths. Check forward and reverse natural scans, count, current byte
+limit and explicit document limits. The selected large records cannot
+fit in pairs after the cap shrinks. Exact storage allocation, concurrency,
+oplog retention and growth on update remain open.
+
+[Resizing](https://www.mongodb.com/docs/v8.0/core/capped-collections/change-size-capped-collection/)
+updates the byte limit immediately. Existing excess records remain until
+the next insert. A zero document limit removes the count restriction.
+Check explicit flush, interruption, retained order and continued
+eviction after reopening. An ordinary collection can be copied to a new
+name with room for every document. Subsequent writes are independent.
+[Conversion](https://www.mongodb.com/docs/v8.0/reference/command/convertToCapped/)
+retains the namespace and recreates only the primary index.
+
 ## Catalog and constraints
 
 Each [catalog history](mongo80/catalog_cases.py) owns one private database.
@@ -774,9 +794,11 @@ With [notablescan](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongo
 enabled, require an error for a simple equality predicate on a field
 without an index. Allow the unfiltered read and the primary-key read.
 Adding a secondary index permits the query, removing it blocks the
-query again and disabling the setting restores the scan. This example
-uses one ordinary collection. Capped, clustered and complex plans
-remain open.
+query again and disabling the setting restores the scan. The separate
+capped example confirms the collection type, active setting and unfiltered
+read before requiring the documented exception for a filtered read.
+The [source conflict](progress.md#capped-collections) leaves that requirement
+mandatory. Clustered and complex plans remain open.
 
 ## Domain and obligations still open
 

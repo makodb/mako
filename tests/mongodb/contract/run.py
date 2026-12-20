@@ -134,12 +134,14 @@ def run(args):
         plans = [p for p in plans if p.name not in excluded]
         if not plans:
             raise ValueError("recovery histories require a persistent target")
+    mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
     binary = targets.binary_for(args.target, args.offline)
     report = {
         "target": args.target, "suite": args.suite, "binarySHA256": targets.binary_id(binary),
         "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(plans), "steps": sum(len(h.steps) for h in plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
+        "mandatoryReviews": mandatory_reviews,
         "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in plans)),
     }
     with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
@@ -157,7 +159,9 @@ def run(args):
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
     reviews = report["sourceReviews"]
     report["verdict"] = ("failed" if report["failures"] else
-                         "source-review" if reviews else "passed")
+                         "source-review" if reviews or mandatory_reviews else "passed")
+    for key in mandatory_reviews:
+        print(f"Mandatory rule {key} remains under source review. No clean verdict.")
     for rule in sorted({entry["rule"] for entry in reviews}):
         checks = [entry for entry in reviews if entry["rule"] == rule]
         n = sum(entry["matched"] for entry in checks)
@@ -165,5 +169,5 @@ def run(args):
     record(report)
     if report["failures"]:
         raise SystemExit(1)
-    if reviews:
+    if reviews or mandatory_reviews:
         raise SystemExit(3)

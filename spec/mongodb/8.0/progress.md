@@ -89,6 +89,24 @@ steps and durable Mako passed 823. MongoDB 8.0.38 passed 823 steps in its
 standalone profile. The remaining 133 commands are visible in
 `coverage --details`.
 
+### Capped collections
+
+Spec `6b9dfe161c0b861d` adds capped count and byte bounds, resizing,
+cloneCollectionAsCapped, convertToCapped, scan policy and recovery.
+All 173 offline checks passed and the source gate verified 649 documents
+and libmongoc. The contract has 392 mandatory rules, 52 partial commands
+and 123 witnessed option paths.
+
+**Open mandatory review for `capped.exempt`.** The
+[8.0 parameter documentation](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.notablescan)
+explicitly exempts capped collections. The independent 8.0.38 check
+failed the filtered read at step seven of `capped_scan` after verifying
+the collection was capped, the setting was active and an unfiltered
+read succeeded. It passed 84 of 85 steps and returned 1. The rule
+remains mandatory. Memory Mako passed 74 steps and durable Mako passed
+85 steps. Both returned 3 pending review. No implementation change
+was made from the independent failure.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

@@ -156,6 +156,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case curs
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable
@@ -196,8 +197,12 @@ Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
 open reviews for [Stable API](progress.md#4-sessions-and-deployments),
 [hostInfo](progress.md#diagnostics) and [sparse indexes](progress.md#metadata-validation).
-Only a new source
-review decision can close it. Never substitute a value from an endpoint.
+For a direct source conflict with no documented alternative, a
+`mandatoryReview` keeps the original rule in the required set. Its
+failure returns 1. A run that passes the rule still returns 3 while
+the conflict is open. See [capped collections](progress.md#capped-collections).
+Only a new source review decision can close a review. Never substitute
+a value from an endpoint.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

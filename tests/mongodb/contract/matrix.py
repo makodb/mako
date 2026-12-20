@@ -139,7 +139,9 @@ def markdown(report):
     for key, review in sorted(report["sourceReviews"].items()):
         unit = "check" if review["witnesses"] == 1 else "checks"
         yield f"- `{key}` has {review['witnesses']} {unit} under review. {review['reason']}"
-    if not report["sourceReviews"]:
+    for key, reason in report["mandatoryReviews"].items():
+        yield f"- `{key}` remains mandatory during review. {reason}"
+    if not report["sourceReviews"] and not report["mandatoryReviews"]:
         yield "No separate review predicates are registered."
     yield ""
     yield "### Wire rules"
