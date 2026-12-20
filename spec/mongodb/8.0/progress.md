@@ -237,6 +237,12 @@ is withheld. All 122 offline checks passed. Each target passed 12 stream
 histories with 156 steps. The recovery case also passed in 12 fresh
 memory deployments.
 
+Spec `9b46fdb6519d5fe2` adds collection, database and cluster scope
+checks and terminal catalog changes. Each target passed 18 stream
+histories with 211 steps. All 127 offline checks passed. The field
+ledger records the collectionless integer 1 from the aggregate
+description alongside its original string label.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.

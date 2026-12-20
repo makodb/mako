@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from .model import Model
 from .snapshot import majority
-from .terms import Bind, Contains, Kind, OneOf, Ref, Step, TimeFloor, fail, ok, require
+from .terms import Bind, CollectionOf, Contains, Kind, NamespaceIn, OneOf, Ref, Step, TimeFloor, fail, ok, require
 
 WIRE = ("wire.frame", "wire.body")
 CURSOR = (*WIRE, "cursor.reply", "stream.batch")
@@ -17,6 +17,7 @@ class Change:
     key: int
     before: dict | None
     after: dict | None
+    namespace: dict | None = None
 
 
 def event(change, namespace, token, time, lookup=False, current=None):
@@ -46,7 +47,8 @@ def event(change, namespace, token, time, lookup=False, current=None):
 
 
 def empty_batch(request):
-    ns = request["$db"] + "." + request["collection"]
+    coll = request["collection"]
+    ns = coll.namespace if type(coll) is CollectionOf else request["$db"] + "." + coll
     return ok(cursor=Contains({"id": request["getMore"], "ns": ns, "nextBatch": [],
                                "postBatchResumeToken": Kind.TOKEN}))
 
@@ -54,15 +56,20 @@ def empty_batch(request):
 class Stream:
     """A resume position denotes the next event, independent of the cursor id."""
 
-    def __init__(self, name, lookup=False):
-        self.model = Model("stream_" + name, "stream_" + name)
+    def __init__(self, name, lookup=False, *, scope="collection", database="contract"):
+        require(scope in ("collection", "database", "cluster"), "stream scope")
+        self.model = Model("stream_" + name, "stream_" + name, database)
+        self.scope = scope
+        self.database = "admin" if scope == "cluster" else database
         self.collection = self.model.collection
+        self.continuation = self.collection
         self.namespace = {"db": self.model.database, "coll": self.collection}
         self.ns = self.model.database + "." + self.collection
         self.log = []
         self.lookup = lookup
         self.handle = None
         self.positions = {}
+        self.invalidated = set()
         self.times = {}
         self.index = 0
         self.tokens = {}
@@ -97,31 +104,52 @@ class Stream:
 
     def _watch(self, options):
         stage = {"fullDocument": "updateLookup"} if self.lookup else {}
-        return {"aggregate": self.collection, "pipeline": [{"$changeStream": {**stage, **options}}],
-                "cursor": {"batchSize": 0}, "$db": self.model.database}
+        if self.scope == "cluster":
+            stage["allChangesForCluster"] = True
+        source = self.collection if self.scope == "collection" else 1
+        return {"aggregate": source, "pipeline": [{"$changeStream": {**stage, **options}}],
+                "cursor": {"batchSize": 0}, "$db": self.database}
+
+    def other_insert(self, model, doc):
+        require(self.handle is not None and model.database not in ("admin", "local", "config")
+                and not model.collection.startswith("system.") and not model.steps
+                and (model.database, model.collection) != (self.model.database, self.collection),
+                "separate fresh user collection")
+        majority(model, {"insert": model.collection, "documents": [doc]})
+        self.model.steps.extend(model.steps)
+        if self.scope == "cluster" or self.scope == "database" and self.database == model.database:
+            ns = {"db": model.database, "coll": model.collection}
+            self.log.append(Change("insert", doc["_id"], None, deepcopy(doc), ns))
 
     def open(self, **options):
         require(self.handle is None and len(options) <= 1, "one starting point on a new stream")
-        rules = [*CURSOR, "stream.watch", "aggregate.read"]
+        rules = [*CURSOR, "aggregate.read", "aggregate.source"]
+        rules.append("stream.watch" if self.scope == "collection" else "stream." + self.scope)
         self.index = len(self.log)
         if options:
             key, ref = next(iter(options.items()))
             require(key in ("resumeAfter", "startAfter", "startAtOperationTime"), "unknown resume mode")
             positions = self.times if key == "startAtOperationTime" else self.positions
             require(type(ref) is Ref and ref in positions, "unknown stream position")
+            require(ref not in self.invalidated or key == "startAfter", "invalidate requires startAfter")
             self.index = positions[ref]
             rules.append("stream.at_time" if key == "startAtOperationTime" else "stream.resume")
         self.clock = None
         self.serial += 1
         self.handle = Ref("streamCursor" + str(self.serial))
-        cursor = Contains({"id": Bind(self.handle.name, Kind.LIVE_CURSOR), "ns": self.ns,
+        namespace = self.ns
+        if self.scope != "collection":
+            self.ns = Ref("streamNS" + str(self.serial))
+            self.continuation = CollectionOf(self.ns, self.database)
+            namespace = Bind(self.ns.name, NamespaceIn(self.database))
+        cursor = Contains({"id": Bind(self.handle.name, Kind.LIVE_CURSOR), "ns": namespace,
                            "firstBatch": [], "postBatchResumeToken": Kind.TOKEN})
         self.model.steps.append(Step(tuple(rules), self._watch(options), ok(cursor=cursor)))
 
     def _request(self):
         require(self.handle is not None, "open a stream before reading it")
-        return {"getMore": self.handle, "collection": self.collection, "batchSize": 1,
-                "maxTimeMS": 100, "$db": self.model.database}
+        return {"getMore": self.handle, "collection": self.continuation, "batchSize": 1,
+                "maxTimeMS": 100, "$db": self.database}
 
     def empty(self):
         require(self.index == len(self.log), "there are still events to consume")
@@ -152,7 +180,7 @@ class Stream:
             expected_id = Bind(token.name, Kind.TOKEN, fresh=True)
             expected_time = Bind(time.name, TimeFloor(self.clock) if self.clock else Kind.LOGICAL_TIME)
         self.clock = time
-        row = event(entry, self.namespace, expected_id, expected_time,
+        row = event(entry, entry.namespace or self.namespace, expected_id, expected_time,
                     self.lookup, self.model.state.data.get(entry.key))
         cursor = Contains({"id": self.handle, "ns": self.ns, "nextBatch": [row],
                            "postBatchResumeToken": Kind.TOKEN})
@@ -162,7 +190,7 @@ class Stream:
 
     def close(self):
         require(self.handle is not None, "no live stream")
-        req = {"killCursors": self.collection, "cursors": [self.handle], "$db": self.model.database}
+        req = {"killCursors": self.continuation, "cursors": [self.handle], "$db": self.database}
         reply = ok(cursorsKilled=[self.handle], cursorsNotFound=[], cursorsAlive=[], cursorsUnknown=[])
         self.model.steps.append(Step((*WIRE, "cursor.kill"), req, reply))
         self.handle = None
@@ -176,11 +204,23 @@ class Stream:
 
     def finish(self):
         require(self.handle is None, "close stream before finishing")
-        self.model.issue({"find": self.collection, "sort": {"_id": 1}})
+        self.model.issue({"find": self.model.collection, "sort": {"_id": 1}})
         return replace(self.model.finish(), profile="replica")
 
 
 def histories():
+    for scope in ("collection", "database", "cluster"):
+        m = Stream("scope_" + scope, scope=scope)
+        m.open()
+        m.other_insert(Model("other", "other_" + scope), {"_id": 1, "v": 10})
+        m.other_insert(Model("far", "other_" + scope, "other_db"), {"_id": 2, "v": 20})
+        m.write("insert", 3, {"v": 30})
+        while m.index < len(m.log):
+            m.next()
+        m.empty()
+        m.close()
+        yield m.finish()
+
     for lookup in (False, True):
         m = Stream("data_" + str(lookup), lookup)
         m.open()

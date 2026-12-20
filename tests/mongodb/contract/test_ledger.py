@@ -7,6 +7,16 @@ from mongo80.fields import compatible, values
 
 
 class LedgerTests(unittest.TestCase):
+    def test_collectionless_aggregate_is_integer_one(self):
+        fields = contract.coverage(command="aggregate")["aggregate"]["fields"]
+        [arg] = [f for f in fields if f["path"] == "aggregate"]
+        self.assertEqual((arg["line"], arg["typeLabel"]), (86, "string"))
+        self.assertEqual(arg["typeRule"], "aggregate.source")
+        for value in (1, "items"):
+            self.assertTrue(compatible(arg["effectiveType"], value))
+        for invalid in (0, 2, True, 1.0, None):
+            self.assertFalse(compatible(arg["effectiveType"], invalid))
+
     def test_bulk_write_concern_type_tracks_both_sources(self):
         fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
         [wc] = [f for f in fields if f["path"] == "writeConcern"]

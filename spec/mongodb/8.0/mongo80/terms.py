@@ -105,6 +105,21 @@ class Kind(Enum):
 
 
 @dataclass(frozen=True)
+class NamespaceIn:
+    database: str
+
+    def accepts(self, value):
+        return (type(value) is str and "\x00" not in value and value.startswith(self.database + ".")
+                and len(value) > len(self.database) + 1)
+
+
+@dataclass(frozen=True)
+class CollectionOf:
+    namespace: Ref
+    database: str
+
+
+@dataclass(frozen=True)
 class TimeFloor:
     """A logical time at or after the timestamp bound to an earlier step."""
     lower: Ref
@@ -113,7 +128,7 @@ class TimeFloor:
 @dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor
+    kind: Kind | TimeFloor | NamespaceIn
     fresh: bool = False
 
 
@@ -168,6 +183,11 @@ class Violation(AssertionError):
 
 
 def resolve(value, bindings):
+    if type(value) is CollectionOf:
+        ns = resolve(value.namespace, bindings)
+        if not NamespaceIn(value.database).accepts(ns):
+            raise Violation("invalid cursor namespace")
+        return ns[len(value.database) + 1:]
     if type(value) is Ref:
         if value.name not in bindings:
             raise Violation(f"unbound handle {value.name}")
@@ -180,7 +200,7 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
-    if type(pattern) is Ref:
+    if type(pattern) in (Ref, CollectionOf):
         pattern = resolve(pattern, env)
     if type(pattern) is TimeFloor:
         lower = resolve(pattern.lower, env)
@@ -201,7 +221,7 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
-    if type(pattern) is Kind:
+    if type(pattern) in (Kind, NamespaceIn):
         if pattern.accepts(value):
             return
     elif type(pattern) is OneOf:

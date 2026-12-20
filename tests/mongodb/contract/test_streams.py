@@ -3,14 +3,71 @@ import unittest
 from unittest.mock import patch
 
 import contract
+from mongo80.stream_catalog import CatalogStream
 from mongo80.streams import Change, Stream, event
-from mongo80.terms import (Bind, Contains, IfPresent, Kind, Long, Millis, OneOf, Ref, Timestamp,
-                           Unsupported, Violation, check)
+from mongo80.terms import (Bind, CollectionOf, Contains, IfPresent, Kind, Long, Millis, NamespaceIn,
+                           OneOf, Ref, Timestamp, Unsupported, Violation, check, resolve)
 import run
 import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_invalidation_requires_closure_and_a_new_start_after_watch(self):
+        stream = CatalogStream("drop")
+        stream.open()
+        token = stream.invalidate()
+        self.assertIsNone(stream.handle)
+        terminal = stream.model.steps[-1].expect.fields["cursor"].fields
+        with self.assertRaises(Violation):
+            check(terminal["id"], Long(55), {})
+        with self.assertRaises(Unsupported):
+            stream.open(resumeAfter=token)
+        with self.assertRaises(Unsupported):
+            stream.empty()
+        stream.restart(token)
+        _, reopen = [s for s in stream.model.steps if s.command == "aggregate" and
+                     s.request["pipeline"][0]["$changeStream"]]
+        self.assertEqual(reopen.request["pipeline"], [{"$changeStream": {"startAfter": token}}])
+
+    def test_catalog_event_order_and_namespaces(self):
+        for name, operations in (("dropDatabase", ["drop", "dropDatabase", "invalidate"]),
+                                 ("rename", ["rename", "invalidate"])):
+            plan = run.selected("streams", "stream_" + name)[-1]
+            rows = [s.expect.fields["cursor"].fields["nextBatch"][0].fields for s in plan.steps if s.pending]
+            self.assertEqual([row["operationType"] for row in rows], operations)
+            if name == "rename":
+                with self.assertRaises(Violation):
+                    check(rows[0]["to"], rows[0]["ns"].fields, {})
+            else:
+                with self.assertRaises(Violation):
+                    check(rows[1]["ns"], rows[0]["ns"].fields, {})
+
+    def test_collection_name_is_derived_only_from_the_bound_database_namespace(self):
+        suffix = CollectionOf(Ref("ns"), "admin")
+        for bad in ("lost", "admin.", "foreign.a", "admin.a\0b", None):
+            with self.assertRaises(Violation):
+                check(NamespaceIn("admin"), bad, {})
+            with self.assertRaises(Violation):
+                resolve(suffix, {"ns": bad})
+        env = {}
+        check(Bind("ns", NamespaceIn("admin")), "admin.stream.part", env)
+        self.assertEqual(resolve(suffix, env), "stream.part")
+        check(suffix, "stream.part", env)
+        with self.assertRaises(Violation):
+            check(suffix, "part", env)
+
+    def test_stream_scope_and_namespace_ownership(self):
+        for scope in ("collection", "database", "cluster"):
+            plan = run.selected("streams", "stream_scope_" + scope)[-1]
+            rows = [s.expect.fields["cursor"].fields["nextBatch"][0] for s in plan.steps if s.pending]
+            self.assertEqual([row.fields["documentKey"]["_id"] for row in rows],
+                             {"collection": [3], "database": [1, 3], "cluster": [1, 2, 3]}[scope])
+            if scope != "collection":
+                get = next(s for s in plan.steps if s.command == "getMore")
+                kill = next(s for s in plan.steps if s.command == "killCursors")
+                self.assertEqual(get.request["collection"], kill.request["killCursors"])
+                self.assertIsInstance(get.request["collection"], CollectionOf)
+
     def test_one_optional_cleanup_cannot_introduce_a_handle_or_swallow_retries(self):
         events = ["getMore", IfPresent("killCursors"), "aggregate", "getMore"]
         check(events, ["getMore", "aggregate", "getMore"], {})

@@ -81,7 +81,7 @@ across operations. Retryable writes are disabled for these histories.
 Enabling both snapshot and causal consistency or issuing an unacknowledged
 write in an explicit session fails before an application command is sent.
 
-## Collection change streams
+## Change streams
 
 The [change log](mongo80/streams.py) on one voting member records each
 committed data change. It excludes rejected inserts and unmatched deletes.
@@ -123,6 +123,20 @@ is lost, require one new aggregate with the last cached batch token
 and the same session. Allow cleanup only for the old cursor. The new
 cursor's continuation must deliver the missed event with the original
 identity and timestamp. The next wait must return no duplicates.
+
+For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
+use the collectionless aggregate argument 1. The deployment watch
+runs on admin with `allChangesForCluster`. Require a cursor namespace
+under the requested database. Derive the getMore and killCursors
+collection from that namespace, preserving dots in the suffix. Check
+membership with writes to three collections in two user databases.
+
+The [catalog transition](mongo80/stream_catalog.py) reports a drop
+or rename before invalidating a collection watch. Dropping the
+one-collection database emits its collection drop, its database drop
+then [invalidation](https://www.mongodb.com/docs/v8.0/reference/change-events/invalidate/).
+Require closure. A drop's invalidate token fails with resumeAfter.
+With startAfter on a new stream, see the recreated collection.
 
 ## Causal consistency
 
@@ -284,6 +298,8 @@ sort and pipeline inputs is preserved.
 | `Bind(x,K)` | x is fresh and the observed value has kind K. Bind it only on success. |
 | `Ref(x)` | The value equals the binding of x including its BSON type. |
 | `TimeFloor(x)` | Positive BSON timestamp at or after the previously bound logical time x. |
+| `NamespaceIn(db)` | A namespace beginning with the exact database name and a dot, followed by a nonempty collection name. |
+| `CollectionOf(x,db)` | The collection suffix of the validated namespace bound to x in database db. |
 | `IfPresent(P)` | An optional field or a single optional position in an array. If present, it satisfies P. It cannot introduce handles. |
 | `OneOf(P)` | Exactly one whole alternative matches. Each arm exposes the same set of handle obligations in the same order. |
 

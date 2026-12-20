@@ -4,7 +4,7 @@ An index row identifies a table by its header line. Subfields are resolved
 against the syntax block, which may use a different nesting from the tables.
 """
 
-from .terms import Long, Ref
+from .terms import CollectionOf, Long, Ref
 
 
 # Tables of reply fields, including nested reply objects.
@@ -30,6 +30,7 @@ PARENTS = {
 # Unabridged descriptions can explicitly allow additional forms. Keep
 # the extracted label and line in the key so a change requires review.
 REFINEMENTS = {
+    ("aggregate", 86, "aggregate", "string"): ("string or integer one", "aggregate.source"),
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
 }
@@ -78,7 +79,9 @@ def compatible(label, value):
     if label in ("any", "any type"):
         return True
     if label in ("string", "namespace"):
-        return type(value) is str
+        return type(value) in (str, CollectionOf)
+    if label == "integer one":
+        return type(value) in (int, Long) and value == 1
     if label in ("document", "object"):
         return type(value) is dict
     if label in ("boolean", "bool"):
