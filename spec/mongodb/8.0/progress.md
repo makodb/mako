@@ -332,6 +332,12 @@ checks passed. Independent 8.0.38 validation passed nine histories with
 69 steps. Both Mako profiles initially failed `log.components` at the
 first read. There are 359 mandatory rules and 48 partial commands.
 
+After Mako change `607e98954`, memory passed eight histories with
+65 steps. Durable Mako passed nine with 69. Ten focused Rust tests,
+formatting and Clippy passed. Debug records contain a static outcome,
+connection ID, category and severity. Query contents and namespaces
+are excluded. Startup component settings still need a separate rule.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs
