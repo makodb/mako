@@ -28,7 +28,12 @@ def validate(value):
         literal(value)
 
 
-def insert(data, request, rules):
+def write_error(index, code):
+    return Contains({"index": Number(index, True), "code": Number(code, True),
+                     "errmsg": Kind.NONEMPTY})
+
+
+def insert(data, request, rules, reject=None):
     fields(request, ["insert", "documents"], ["ordered"])
     docs = request["documents"]
     ordered = request.get("ordered", True)
@@ -41,11 +46,13 @@ def insert(data, request, rules):
     errors = []
     n = 0
     for index, row in enumerate(docs):
-        if row["_id"] in data:
+        duplicate = row["_id"] in data
+        code = 11000 if duplicate else reject(row) if reject else None
+        if code:
             require(ordered or row["_id"] in existing, "unordered conflicting insertions")
-            rules.add("insert.ordered" if ordered else "insert.unordered")
-            errors.append(Contains({"index": Number(index, True), "code": Number(11000, True),
-                                    "errmsg": Kind.NONEMPTY}))
+            if duplicate:
+                rules.add("insert.ordered" if ordered else "insert.unordered")
+            errors.append(write_error(index, code))
             if ordered:
                 break
         else:
@@ -147,7 +154,7 @@ def same_doc(left, right):
         type(v) is type(right[k]) and v == right[k] for k, v in left.items())
 
 
-def update(data, request, rules):
+def update(data, request, rules, reject=None):
     fields(request, ["update", "updates"])
     operations = request["updates"]
     require(type(operations) is list and operations, "expected nonempty updates")
@@ -175,11 +182,17 @@ def update(data, request, rules):
             rules.add("update.upsert")
         if not selected and upsert:
             row = apply(op["q"], inserting=True)
+            require(not reject or not reject(row), "unmodeled upsert constraint failure")
             data[row["_id"]] = row
             n += 1
             inserted.append(Contains({"index": Number(index, True), "_id": row["_id"]}))
         for row in selected:
             new = apply(row)
+            if reject and (code := reject(new)):
+                require(len(operations) == 1 and not multi, "one rejected update at a time")
+                return Contains({"ok": Number(1), "n": Number(0, True),
+                                 "nModified": Number(0, True), "writeErrors": [write_error(index, code)]},
+                                ("writeConcernError", "upserted"))
             data[row["_id"]] = new
             n += 1
             modified += not same_doc(row, new)

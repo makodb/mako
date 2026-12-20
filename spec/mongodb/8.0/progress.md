@@ -42,8 +42,10 @@ checks sorted replacements and comment propagation. The source extractor
 audits 22 applicable examples from 12 CRUD files, separately identifying
 12 examples for other versions.
 
-Open work includes deeper query and update operators, collection and index
-lifecycle, bulk and aggregation cases. Preserve rejected or unspecified domains.
+Five catalog histories cover ordinary creation, filtered discovery, rename,
+drop, single-key indexes, visibility, uniqueness, schema validation and
+document counts. Open work includes broader DDL options, multikey behavior,
+deeper query and update operators, bulk and aggregation cases.
 
 ## 4. Sessions and deployments
 

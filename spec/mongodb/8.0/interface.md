@@ -140,6 +140,25 @@ store. Document state persists and connection-local bindings expire.
 The next read must return the pre-interruption rows. This checks process
 recovery. Host power loss and replica rollback have separate requirements.
 
+## Catalog and constraints
+
+Each [catalog history](mongo80/catalog_cases.py) owns one private database.
+The [catalog state](mongo80/catalog.py) contains the current collection
+name, existence flag, named index definitions and validation policy.
+Creation initializes the primary index. A rename changes the namespace
+while retaining the data and indexes. A drop clears both. Recreating an
+ordinary collection cannot resurrect either user data or secondary indexes.
+Catalog listings are unordered and checked against the expected definitions.
+
+For scalar unique keys, compute the new key before publishing a write.
+Exclude the same document from the collision test. A sparse index skips
+missing fields. An explicit null is indexed. Visibility affects planning
+and leaves uniqueness intact. The strict validator evaluates the proposed
+post-image. A rejected single write leaves the original data unchanged.
+The warn witness checks whether the write succeeds, with log contents
+still open. Multikey constraints, competing failures and concurrent
+catalog operations remain outside this slice.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

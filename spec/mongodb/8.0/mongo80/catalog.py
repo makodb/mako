@@ -1,0 +1,185 @@
+"""Collection, index and validation transitions in a private database."""
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+from .predicate import equals, predicate
+from .query import fields, simple
+from .terms import Bag, Contains, Kind, Long, Number, ok, require
+
+
+COMMANDS = {"create", "listCollections", "drop", "renameCollection", "collMod",
+            "listIndexes", "createIndexes", "dropIndexes", "validate",
+            "listDatabases", "dropDatabase"}
+ADMIN = {"renameCollection", "listDatabases"}
+
+
+def primary():
+    return {"_id_": {"name": "_id_", "key": {"_id": 1}}}
+
+
+@dataclass
+class Catalog:
+    exists: bool = False
+    indexes: dict = field(default_factory=primary)
+    validator: dict | None = None
+    action: str = "error"
+
+    def configure(self, request, rules):
+        require(request.get("validationLevel", "strict") == "strict", "strict validators only")
+        action = request.get("validationAction", self.action)
+        require(action in ("warn", "error"), "unsupported validation action")
+        if "validator" in request:
+            # Parse the complete predicate even on a new collection.
+            predicate(request["validator"], set())
+            self.validator = deepcopy(request["validator"])
+        self.action = action
+        rules.add("validation.configure")
+
+    def constraint(self, data, rules, bypass):
+        if bypass:
+            rules.add("validation.bypass")
+        test = predicate(self.validator, set()) if self.validator is not None else None
+
+        def reject(row):
+            if test is not None and not bypass and not test(row):
+                if self.action == "error":
+                    rules.add("validation.reject")
+                    return 121
+                rules.add("validation.warn")
+            for name, spec in self.indexes.items():
+                if name == "_id_" or not spec.get("unique"):
+                    continue
+                key, = spec["key"]
+                sparse = spec.get("sparse", False)
+                if sparse or key not in row:
+                    rules.add("catalog.sparse")
+                if sparse and key not in row:
+                    continue
+                require(type(row.get(key)) not in (dict, list), "single scalar index key")
+                for current in data.values():
+                    if current["_id"] == row["_id"] or (sparse and key not in current):
+                        continue
+                    if equals(current.get(key), row.get(key)):
+                        rules.add("catalog.unique")
+                        return 11000
+            return None
+
+        return reject
+
+    def create_indexes(self, definitions, data, rules):
+        require(type(definitions) is list and definitions, "expected named indexes")
+        rules.add("catalog.build")
+        before = len(self.indexes)
+        for definition in definitions:
+            fields(definition, ["name", "key"], ["unique", "hidden", "sparse"])
+            name = simple(definition["name"])
+            key = definition["key"]
+            require(type(key) is dict and len(key) == 1, "one key per index")
+            path, direction = next(iter(key.items()))
+            simple(path)
+            require(type(direction) is int and direction in (1, -1), "ordinary index direction")
+            for option in ("unique", "hidden", "sparse"):
+                require(option not in definition or definition[option] is True,
+                        "only enabled options in this profile")
+            if name in self.indexes:
+                require(self.indexes[name] == definition, "conflicting definitions")
+            else:
+                require(all(index["key"] != key for index in self.indexes.values()),
+                        "equivalent key specification")
+                require(not data or not definition.get("unique"), "unique build on empty collection")
+                self.indexes[name] = deepcopy(definition)
+        return ok(numIndexesBefore=Number(before, True), numIndexesAfter=Number(len(self.indexes), True))
+
+    def transition(self, cmd, db, coll, data, rules):
+        name = next(iter(cmd))
+        arg = cmd[name]
+        ns = db + "." + coll
+        if name == "listDatabases":
+            fields(cmd, [name, "filter", "nameOnly"])
+            require(arg == 1 and cmd["filter"] == {"name": db} and cmd["nameOnly"] is True,
+                    "exact database name filter")
+            rules.add("catalog.databases")
+            return ok(databases=[{"name": db}] if self.exists else [])
+        if name == "listCollections":
+            fields(cmd, [name, "filter", "nameOnly"])
+            fields(cmd["filter"], ["name"])
+            require(arg == 1 and cmd["nameOnly"] is True, "filtered collection listing")
+            visible = self.exists and cmd["filter"]["name"] == coll
+            rows = [{"name": coll, "type": "collection"}] if visible else []
+            rules.add("catalog.collections")
+            return ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": rows}))
+        if name == "create":
+            fields(cmd, [name], ["validator", "validationLevel", "validationAction"])
+            require(arg == coll, "wrong name")
+            if self.exists:
+                require(len(cmd) == 1 and self.validator is None, "repeat identical create only")
+            self.exists = True
+            rules.add("catalog.create")
+            if len(cmd) > 1:
+                self.configure(cmd, rules)
+            return ok()
+        require(self.exists, "operation requires an existing collection")
+        if name == "renameCollection":
+            fields(cmd, [name, "to"], ["dropTarget"])
+            require(arg == ns and cmd["to"].startswith(db + ".") and cmd["to"] != ns
+                    and cmd.get("dropTarget", False) is False, "same database, unused target only")
+            simple(cmd["to"].split(".", 1)[1])
+            rules.add("catalog.rename")
+            return ok()
+        if name in ("drop", "dropDatabase"):
+            fields(cmd, [name])
+            require(arg == (coll if name == "drop" else 1), "unexpected drop argument")
+            data.clear()
+            self.exists = False
+            self.indexes = primary()
+            self.validator = None
+            self.action = "error"
+            rules.add("catalog.drop" if name == "drop" else "catalog.drop_database")
+            return ok()
+        require(arg == coll, "wrong collection")
+        if name == "createIndexes":
+            fields(cmd, [name, "indexes"])
+            return self.create_indexes(cmd["indexes"], data, rules)
+        if name == "listIndexes":
+            fields(cmd, [name], ["cursor"])
+            require(cmd.get("cursor", {}) == {}, "one batch only")
+            rows = [Contains(deepcopy(index), () if index.get("hidden") else ("hidden",))
+                    for index in self.indexes.values()]
+            rules.add("catalog.indexes")
+            return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
+        if name == "dropIndexes":
+            fields(cmd, [name, "index"])
+            index = cmd["index"]
+            if index == "*":
+                self.indexes = primary()
+            else:
+                require(index in self.indexes and index != "_id_", "named secondary index required")
+                del self.indexes[index]
+            rules.add("catalog.drop_index")
+            return ok()
+        if name == "collMod":
+            if "index" not in cmd:
+                fields(cmd, [name], ["validator", "validationAction", "validationLevel"])
+                require(len(cmd) > 1, "expected validation options")
+                self.configure(cmd, rules)
+                return ok()
+            fields(cmd, [name, "index"])
+            fields(cmd["index"], ["name", "hidden"])
+            index, hidden = cmd["index"]["name"], cmd["index"]["hidden"]
+            require(index in self.indexes and index != "_id_" and type(hidden) is bool,
+                    "visibility change on a secondary index")
+            rules.add("catalog.hidden")
+            definition = self.indexes[index]
+            old = definition.pop("hidden", False)
+            if hidden:
+                definition["hidden"] = True
+            if old == hidden:
+                return Contains({"ok": Number(1)}, ("hidden_old", "hidden_new"))
+            return ok(hidden_old=old, hidden_new=hidden)
+        if name == "validate":
+            fields(cmd, [name], ["full"])
+            require(cmd.get("full", False) is False, "ordinary validation only")
+            rules.add("catalog.validate")
+            return ok(valid=True, nrecords=Number(len(data), True), nIndexes=Number(len(self.indexes), True))
+        require(False, f"unsupported catalog command {name}")

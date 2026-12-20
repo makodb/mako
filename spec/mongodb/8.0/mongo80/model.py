@@ -3,7 +3,8 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import query, writes
+from . import catalog, query, writes
+from .catalog import Catalog
 from .query import fields, nat, simple
 from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
 
@@ -15,6 +16,7 @@ class State:
     closed: set = field(default_factory=set)
     handles: int = 0
     durable: bool = False
+    catalog: Catalog = field(default_factory=Catalog)
 
 
 class Model:
@@ -50,7 +52,13 @@ class Model:
                     "recovery needs a durable boundary and a fresh read")
             rules.add("storage.recover")
             state.closed.clear()
-        if command == "fsync":
+        if command in catalog.COMMANDS:
+            require(not state.live and self.database.startswith("catalog_"),
+                    "catalog transitions require an isolated database")
+            expect = state.catalog.transition(source, self.database, self.collection, state.data, rules)
+            handle = None
+            state.durable = False
+        elif command == "fsync":
             require(source == {"fsync": 1, "lock": False} and type(source["lock"]) is bool
                     and type(source[command]) is int, "only unlocked fsync")
             rules.add("storage.flush")
@@ -66,7 +74,10 @@ class Model:
                             "only journaled standalone acknowledgment")
                     rules.add("storage.journal")
             expect, handle = self._transition(state, source, rules)
-        body = {**deepcopy(request), "$db": "admin" if command == "fsync" else self.database}
+        admin = command == "fsync" or command in catalog.ADMIN
+        body = {**deepcopy(request), "$db": "admin" if admin else self.database}
+        if command == "renameCollection":
+            self.collection = source["to"].split(".", 1)[1]
         self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags, reopen_before))
         self.state = state
         return handle
@@ -99,8 +110,12 @@ class Model:
         require(argument == self.collection, "unexpected collection")
         if command == "findAndModify":
             require(not state.live, "concurrent updates not in this profile")
+            require(state.catalog.validator is None and len(state.catalog.indexes) == 1,
+                    "findAndModify with constraints is outside this profile")
             state.durable = False
-            return writes.find_and_modify(state.data, request, rules), None
+            result = writes.find_and_modify(state.data, request, rules)
+            state.catalog.exists |= bool(state.data)
+            return result, None
         if command == "killCursors":
             fields(request, ["killCursors", "cursors"])
             handles = request["cursors"]
@@ -113,8 +128,15 @@ class Model:
             return ok(cursorsKilled=[ref], cursorsNotFound=[], cursorsAlive=[], cursorsUnknown=[]), None
         if command in ("insert", "update", "delete"):
             require(not state.live, "concurrent cursor writes not in this profile")
-            change = {"insert": writes.insert, "update": writes.update, "delete": writes.delete}[command]
-            return change(state.data, request, rules), None
+            if command == "delete":
+                return writes.delete(state.data, request, rules), None
+            bypass = request.pop("bypassDocumentValidation", False)
+            require(type(bypass) is bool, "boolean bypass only")
+            reject = state.catalog.constraint(state.data, rules, bypass)
+            change = writes.insert if command == "insert" else writes.update
+            result = change(state.data, request, rules, reject)
+            state.catalog.exists |= bool(state.data)
+            return result, None
         rows = list(state.data.values())
         if command == "find":
             fields(request, ["find"], ["filter", "sort", "skip", "limit", "projection",
