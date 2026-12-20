@@ -132,6 +132,15 @@ nine and 171 on durable Mako, and nine and 171 on the independent 8.0.38
 check. All 187 offline tests passed. These results leave compound bounds,
 non-integer endpoints, exact full terminal batches and exhaust mode open.
 
+Spec `df391afbab884efa` adds collation to reads, individual writes,
+collection creation and index definitions. It tests case and accent
+distinctions, numeric ordering, index inheritance and overrides, rejected
+builds, failed inserts, public C helpers and recovery. All 192 offline
+tests passed. The memory profile passed nine histories and 67 steps.
+Durable Mako passed ten histories and 76 steps including a restart.
+The independent MongoDB 8.0.38 check passed ten histories and 76 steps.
+This is a finite comparison domain with original strings in results.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

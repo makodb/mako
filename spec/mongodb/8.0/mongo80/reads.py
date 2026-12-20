@@ -1,6 +1,6 @@
 """Finite options on a standalone, single-key integer find."""
 
-from . import expressions, query
+from . import collation, expressions, query
 from .terms import Bind, Kind, Ref, require
 
 
@@ -14,11 +14,13 @@ def hinted_keys(indexes, hint):
     return None
 
 
-def select(rows, request, rules, indexes, identifiers=None):
+def select(rows, request, rules, indexes, identifiers=None, default=None):
     """Return None only for explicitly modeled planning errors."""
     options = ("filter", "sort", "skip", "limit", "projection", "batchSize", "singleBatch",
-               "hint", "min", "max", "returnKey", "showRecordId", "let", "maxTimeMS", "allowDiskUse")
+               "hint", "min", "max", "returnKey", "showRecordId", "let", "maxTimeMS", "allowDiskUse", "collation")
     query.fields(request, ["find"], options)
+    mode = collation.operation(request, default, rules)
+    require(not mode or "let" not in request, "collated expressions outside this profile")
     for option in ("allowDiskUse", "returnKey", "showRecordId"):
         require(option not in request or type(request[option]) is bool, f"boolean {option}")
     if "allowDiskUse" in request:
@@ -71,7 +73,7 @@ def select(rows, request, rules, indexes, identifiers=None):
                 and (upper is None or r[index] < upper)]
         rules.add("find.bounds")
 
-    selected = query.select(rows, request, rules)
+    selected = query.select(rows, request, rules, mode)
     if "returnKey" in request:
         rules.add("find.keys")
         if request["returnKey"]:

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .histories import seed
 from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, require
-from . import aggregation, catalog, query, reads, writes
+from . import aggregation, catalog, collation, query, reads, writes
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,8 @@ class Client:
                   reply=Contains(reply, ("insertedId",) if errors else ()),
                   success=not errors, **options)
 
-    def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False, let=None):
+    def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False, let=None,
+               compare=None):
         op = {"q": selector, "u": update}
         args = {"filter": selector, "update": update}
         rules = ["client.update"]
@@ -87,6 +88,9 @@ class Client:
             op["sort"] = sort
             args.setdefault("opts", {})["sort"] = sort
             rules.append("client.sort")
+        if compare is not None:
+            op["collation"] = args.setdefault("opts", {})["collation"] = compare
+            rules.append("client.collated_write")
         if replace:
             rules.append("client.replace")
         cmd = {"update": self.collection, "updates": [op]}
@@ -103,16 +107,22 @@ class Client:
             reply["upsertedId"] = inserted[0].fields["_id"]
         cmd["updates"] = [Contains({"multi": IfPresent(False), "upsert": IfPresent(False), **op})]
         api = "replace_one" if replace else "update_many" if many else "update_one"
-        self.call(api, args, tuple(rules), [cmd],
+        self.call(api, args, tuple(rules), [cmd], absent=("collation",),
                   reply=Contains(reply, () if inserted else ("upsertedId",)))
 
-    def delete(self, selector, many=False):
+    def delete(self, selector, many=False, *, compare=None):
         op = {"q": selector, "limit": 0 if many else 1}
+        args = {"filter": selector}
+        rules = ["client.delete"]
+        if compare is not None:
+            op["collation"] = compare
+            args["opts"] = {"collation": compare}
+            rules.append("client.collated_write")
         cmd = {"delete": self.collection, "deletes": [op]}
         result = writes.delete(self.data, cmd, set()).fields
         cmd["deletes"] = [Contains(op)]
-        self.call("delete_many" if many else "delete_one", {"filter": selector},
-                  ("client.delete",), [cmd], reply=Contains({"deletedCount": result["n"].value}))
+        self.call("delete_many" if many else "delete_one", args, tuple(rules), [cmd],
+                  absent=("collation",), reply=Contains({"deletedCount": result["n"].value}))
 
     def find(self, selector, **opts):
         if "sort" not in opts and "batchSize" in opts:
@@ -127,6 +137,8 @@ class Client:
             result = rows
         cmds = [{"find": self.collection, "filter": selector, **opts}]
         rules = ("client.find",)
+        if "collation" in opts:
+            rules += ("client.collated_read",)
         if set(opts).intersection(("allowDiskUse", "let", "min", "max", "hint", "returnKey")):
             rules += ("client.find_options",)
         if size := opts.get("batchSize"):
@@ -144,12 +156,15 @@ class Client:
                    **{k: v for k, v in opts.items() if k != "batchSize"}}
         args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
         rules = ["client.aggregate", "client.agg_disk"]
+        if "collation" in opts:
+            rules.append("client.collated_read")
         if "let" in opts:
             rules.append("client.agg_let")
         if "comment" in opts:
             rules.append("client.comment")
         absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
-        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"))
+        mode = collation.operation(opts, None, set())
+        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode)
         commands = [command]
         if size := opts.get("batchSize"):
             length = len(rows.members) if type(rows) is Bag else len(rows)
@@ -165,7 +180,8 @@ class Client:
         self.call("aggregate", args, tuple(rules), commands, absent=absent, rows=rows)
 
     def count(self, selector, **opts):
-        match = query.predicate(selector, set())
+        mode = collation.operation(opts, None, set())
+        match = collation.matcher(selector, set(), mode)
         rows = [r for r in self.data.values() if match(r)]
         stages = [{"$match": selector}]
         if "skip" in opts:
@@ -175,9 +191,13 @@ class Client:
             stages.append({"$limit": opts["limit"]})
             rows = rows[:opts["limit"]]
         stages.append({"$group": {"_id": 1, "n": {"$sum": 1}}})
-        self.call("count_documents", {"filter": selector, "opts": opts}, ("client.count",),
-                  [{"aggregate": self.collection, "pipeline": stages, "cursor": {}}],
-                  count=Long(len(rows)))
+        command = {"aggregate": self.collection, "pipeline": stages, "cursor": {}}
+        rules = ["client.count"]
+        if mode:
+            command["collation"] = mode
+            rules.append("client.collated_read")
+        self.call("count_documents", {"filter": selector, "opts": opts}, tuple(rules),
+                  [command], count=Long(len(rows)))
 
 
 def example_call(c, name, args):

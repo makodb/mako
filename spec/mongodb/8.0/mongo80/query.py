@@ -1,5 +1,6 @@
 """Finite, deterministic sublanguage for selection, ordering and projection."""
 
+from . import collation
 from .predicate import predicate
 from .terms import require
 
@@ -28,7 +29,7 @@ def literal(value):
     return value
 
 
-def order(rows, spec, rules):
+def order(rows, spec, rules, mode=None):
     # Do not impose a tie-breaker on the server. Require a unique final key.
     require(type(spec) is dict and spec and next(reversed(spec)) == "_id",
             "sort requires a unique _id suffix")
@@ -36,8 +37,12 @@ def order(rows, spec, rules):
     for key, direction in reversed(spec.items()):
         simple(key)
         require(type(direction) is int and direction in (-1, 1), "unsupported direction")
-        require(all(type(row.get(key)) is int for row in rows), "sort requires int32 keys")
-        rows = sorted(rows, key=lambda row: row[key], reverse=direction < 0)
+        if mode and mode["locale"] == "en_US" and key != "_id":
+            rules.add("collation.numeric")
+            rows = sorted(rows, key=lambda row: collation.sort_key(row.get(key), mode), reverse=direction < 0)
+        else:
+            require(all(type(row.get(key)) is int for row in rows), "sort requires int32 keys")
+            rows = sorted(rows, key=lambda row: row[key], reverse=direction < 0)
     return rows
 
 
@@ -54,11 +59,11 @@ def project(rows, spec, rules):
              if spec.get(key, key == "_id" or not include)} for row in rows]
 
 
-def select(rows, request, rules):
-    match = predicate(request.get("filter", {}), rules)
+def select(rows, request, rules, mode=None):
+    match = collation.matcher(request.get("filter", {}), rules, mode)
     rows = [row for row in rows if match(row)]
     if "sort" in request:
-        rows = order(rows, request["sort"], rules)
+        rows = order(rows, request["sort"], rules, mode)
     else:
         require(len(rows) <= 1, "multi-row find requires deterministic order")
     skip = nat(request.get("skip", 0))

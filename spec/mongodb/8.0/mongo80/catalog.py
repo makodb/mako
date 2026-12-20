@@ -3,7 +3,8 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from .predicate import equals, predicate
+from . import collation
+from .predicate import predicate
 from .query import fields, simple
 from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, fail, ok, require
 
@@ -33,6 +34,7 @@ class Catalog:
     images: bool = False
     generation: int = 0
     identity: Ref | None = None
+    default_collation: dict | None = None
 
     def capture(self, cmd, rules):
         fields(cmd, [next(iter(cmd)), "changeStreamPreAndPostImages"])
@@ -78,8 +80,11 @@ class Catalog:
                 for current in data.values():
                     if current["_id"] == row["_id"] or (sparse and key not in current):
                         continue
-                    if equals(current.get(key), row.get(key)):
+                    mode = spec.get("collation", self.default_collation)
+                    if collation.equivalent(current.get(key), row.get(key), mode):
                         rules.add("catalog.unique")
+                        if mode:
+                            rules.add("collation.unique")
                         return Rejection(11000, {"keyPattern": spec["key"],
                                                  "keyValue": {key: row.get(key)}})
             return None
@@ -91,7 +96,11 @@ class Catalog:
         rules.add("catalog.build")
         before = len(self.indexes)
         for definition in definitions:
-            fields(definition, ["name", "key"], ["unique", "hidden", "sparse"])
+            fields(definition, ["name", "key"], ["unique", "hidden", "sparse", "collation"])
+            mode = definition.get("collation", self.default_collation)
+            if "collation" in definition or mode:
+                collation.validate(mode)
+                rules.add("collation.index")
             name = simple(definition["name"])
             key = definition["key"]
             require(type(key) is dict and len(key) == 1, "one key per index")
@@ -120,8 +129,10 @@ class Catalog:
                             continue
                         value = row.get(path)
                         require(type(value) not in (dict, list), "single scalar index key")
-                        if any(equals(value, known) for known in seen):
+                        if any(collation.equivalent(value, known, mode) for known in seen):
                             require(len(definitions) == 1, "one conflicting build at a time")
+                            if mode:
+                                rules.add("collation.unique")
                             return fail(11000)
                         seen.append(value)
                 self.indexes[name] = deepcopy(definition)
@@ -151,6 +162,9 @@ class Catalog:
                     self.identity = Ref(f"collection_{db}_{coll}_{self.generation}")
                     uid = Bind(self.identity.name, Kind.UUID, fresh=True)
                 opts = Kind.DOCUMENT
+                if self.default_collation:
+                    opts = Contains({"collation": Contains(self.default_collation)})
+                    rules.add("collation.metadata")
                 if self.images:
                     opts = Contains({"changeStreamPreAndPostImages": {"enabled": True}})
                     rules.add("catalog.image_options")
@@ -160,13 +174,20 @@ class Catalog:
             rules.add("catalog.collections")
             return ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": rows}))
         if name == "create":
-            fields(cmd, [name], ["validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages"])
+            fields(cmd, [name], ["validator", "validationLevel", "validationAction",
+                                  "changeStreamPreAndPostImages", "collation"])
             require(arg == coll, "wrong name")
             if self.exists:
-                require(len(cmd) == 1 and self.validator is None and not self.images, "repeat identical create only")
+                require(len(cmd) == 1 and self.validator is None and not self.images and not self.default_collation,
+                        "repeat identical create only")
             self.exists = True
             rules.add("catalog.create")
-            if "changeStreamPreAndPostImages" in cmd:
+            if "collation" in cmd:
+                require(len(cmd) == 2, "isolated collation option")
+                self.default_collation = deepcopy(collation.validate(cmd["collation"]))
+                require(self.default_collation["locale"] == "fr", "French collection default")
+                rules.add("collation.collection")
+            elif "changeStreamPreAndPostImages" in cmd:
                 self.capture(cmd, rules)
             elif len(cmd) > 1:
                 self.configure(cmd, rules)
@@ -188,6 +209,7 @@ class Catalog:
             self.validator = None
             self.action = "error"
             self.images = False
+            self.default_collation = None
             self.identity = None
             self.generation += 1
             rules.add("catalog.drop" if name == "drop" else "catalog.drop_database")
@@ -206,7 +228,12 @@ class Catalog:
                     rules.add("catalog.text_list")
                     rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}))
                 else:
-                    rows.append(Contains(deepcopy(index), () if index.get("hidden") else ("hidden",)))
+                    spec = deepcopy(index)
+                    mode = spec.pop("collation", self.default_collation)
+                    if mode and mode["locale"] != "simple":
+                        spec["collation"] = Contains(mode)
+                        rules.add("collation.metadata")
+                    rows.append(Contains(spec, () if index.get("hidden") else ("hidden",)))
             rules.add("catalog.indexes")
             return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
         if name == "dropIndexes":

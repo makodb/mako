@@ -580,6 +580,31 @@ local cursor error in [libmongoc 2.6.1](https://github.com/mongodb/mongo-c-drive
 Destroying the exhausted cursor sends no kill. All these observations
 use public calls and started events, without access to driver internals.
 
+### Collation
+
+Use the [operation setting](https://www.mongodb.com/docs/v8.0/reference/collation/)
+when present, then the collection default, then binary equality. Indexes
+resolve their own setting on creation. A different comparison for a
+query never changes unique-key enforcement. The [finite model](mongo80/collation.py)
+checks direct equalities on present scalar fields and preserves the
+original strings in every returned document. Its French vocabulary uses
+ASCII letters and precomposed e-acute. Strength one removes case and
+accent distinctions. Strength two retains accents. Strength three
+retains both. Case level restores case distinctions at the first two
+strengths. The [examples](mongo80/collation_cases.py) include the
+manual's restaurant query and a nonmatching control. Numeric ordering
+uses short unsigned decimal strings without leading zeros for `en_US`.
+Require a unique final sort field. Other locales, normalization, general
+ICU ordering, numeric substrings, date comparisons, string representatives
+in distinct and collated expression evaluation remain open.
+
+Observe operation placement in [the driver contract](https://specifications.readthedocs.io/en/latest/collation/collation/).
+Require a comparison document on the corresponding individual statement
+for updates and deletes. Find, findAndModify and aggregate receive it
+on the command, including count_documents implemented with a pipeline.
+For durable profiles repeat an inherited read, catalog inspection and
+unique insertion attempt across a flush and reopen.
+
 ## Acknowledgment and response ordering
 
 The [write-concern histories](mongo80/concerns.py) distinguish a sent

@@ -1,14 +1,15 @@
 """Pipeline composition with explicit order and cardinality constraints."""
 
+from . import collation
 from .accumulators import group
 from .expressions import bindings, truth, value
-from .query import fields, nat, order, predicate, simple
+from .query import fields, nat, order, simple
 from .reshape import transform
 from .terms import Bag, require
 
 
 def options(opts):
-    require(not set(opts) - {"hint", "maxTimeMS", "comment", "allowDiskUse", "batchSize", "let"},
+    require(not set(opts) - {"hint", "maxTimeMS", "comment", "allowDiskUse", "batchSize", "let", "collation"},
             "unmodeled aggregate option")
     require(type(opts.get("allowDiskUse", False)) is bool, "boolean disk use")
     require(nat(opts.get("maxTimeMS", 0)) == 0, "no finite time limits in this profile")
@@ -19,7 +20,7 @@ def options(opts):
         require(type(opts["let"]) is dict, "command let requires a document")
 
 
-def pipeline(rows, stages, rules, let=None):
+def pipeline(rows, stages, rules, let=None, mode=None):
     require(type(stages) is list, "pipeline must be an array")
     scope = {}
     if let is not None:
@@ -29,15 +30,17 @@ def pipeline(rows, stages, rules, let=None):
     for stage in stages:
         require(type(stage) is dict and len(stage) == 1, "one stage per document")
         name, arg = next(iter(stage.items()))
+        require(not mode or name in ("$match", "$sort", "$count") and not (type(arg) is dict and "$expr" in arg),
+                "collated pipeline profile")
         if name == "$match" and type(arg) is dict and "$expr" in arg:
             fields(arg, ["$expr"])
             rules.add("stage.expression")
             rows = [row for row in rows if truth(value(arg["$expr"], row, rules, scope))]
         elif name == "$match":
-            match = predicate(arg, rules)
+            match = collation.matcher(arg, rules, mode)
             rows = [row for row in rows if match(row)]
         elif name == "$sort":
-            rows = order(rows, arg, rules)
+            rows = order(rows, arg, rules, mode)
             ordered = True
         elif name in ("$project", "$unset", "$set", "$addFields", "$replaceWith", "$replaceRoot"):
             rows = transform(rows, name, arg, rules, scope)

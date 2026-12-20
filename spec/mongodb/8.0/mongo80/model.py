@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, query, reads, writes
+from . import aggregation, catalog, collation, query, reads, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
 from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
@@ -130,6 +130,7 @@ class Model:
             rules.add("cursor.more")
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         require(argument == self.collection, "unexpected collection")
+        default = state.catalog.default_collation
         if command == "findAndModify":
             require(not state.live, "concurrent updates not in this profile")
             if "hint" in request:
@@ -144,7 +145,7 @@ class Model:
             require(type(bypass) is bool, "boolean bypass only")
             reject = state.catalog.constraint(state.data, rules, bypass)
             state.durable = False
-            result = writes.find_and_modify(state.data, request, rules, reject)
+            result = writes.find_and_modify(state.data, request, rules, reject, default)
             state.catalog.exists |= bool(state.data)
             return result, None
         if command == "killCursors":
@@ -160,17 +161,19 @@ class Model:
         if command in ("insert", "update", "delete"):
             require(not state.live, "concurrent cursor writes not in this profile")
             if command == "delete":
-                return writes.delete(state.data, request, rules), None
+                return writes.delete(state.data, request, rules, default), None
             bypass = request.pop("bypassDocumentValidation", False)
             require(type(bypass) is bool, "boolean bypass only")
             reject = state.catalog.constraint(state.data, rules, bypass)
-            change = writes.insert if command == "insert" else writes.update
-            result = change(state.data, request, rules, reject)
+            if command == "insert":
+                result = writes.insert(state.data, request, rules, reject)
+            else:
+                result = writes.update(state.data, request, rules, reject, default)
             state.catalog.exists |= bool(state.data)
             return result, None
         rows = list(state.data.values())
         if command == "find":
-            values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids)
+            values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids, default)
             if values is None:
                 return fail(), None
             rules.add("find.read")
@@ -186,23 +189,25 @@ class Model:
             return self._batch(state, values, size, single, "firstBatch", rules)
         if command == "aggregate":
             required = ("aggregate", "pipeline", "cursor")
-            fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS", "let"])
+            fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS", "let", "collation"])
             opts = {key: v for key, v in request.items() if key not in required}
             if opts:
                 aggregation.options(opts)
                 rules.add("aggregate.options")
             fields(request["cursor"], [], ["batchSize"])
             rules.add("aggregate.read")
-            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"))
+            mode = collation.operation(request, default, rules)
+            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode)
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):
             rules.add("read." + command)
             if command == "count":
-                fields(request, ["count", "query"], ["skip", "limit"])
+                fields(request, ["count", "query"], ["skip", "limit", "collation"])
             else:
-                fields(request, ["distinct", "key"], ["query"])
-            matches = query.predicate(request.get("query", {}), rules)
+                fields(request, ["distinct", "key"], ["query", "collation"])
+            mode = collation.operation(request, default, rules)
+            matches = collation.matcher(request.get("query", {}), rules, mode)
             rows = [row for row in rows if matches(row)]
             if command == "count":
                 require(request["query"], "use a nonempty predicate for exact counts")
@@ -210,6 +215,8 @@ class Model:
                 limit = nat(request.get("limit", 0))
                 return ok(n=Number(min(count, limit) if limit else count, True)), None
             key = simple(request["key"])
+            require(not mode or all(type(row.get(key)) is int for row in rows),
+                    "collated distinct projects integer keys")
             require(all(type(row.get(key)) in (str, int) for row in rows),
                     "distinct requires present scalar keys")
             return ok(values=Bag(list(dict.fromkeys(row[key] for row in rows)))), None

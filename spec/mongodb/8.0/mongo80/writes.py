@@ -3,9 +3,10 @@
 from copy import deepcopy
 from math import isfinite
 
+from . import collation
 from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
-from .query import fields, literal, order, predicate, project, simple
+from .query import fields, literal, order, project, simple
 from .reshape import transform
 from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, fail, ok, require
 
@@ -132,17 +133,18 @@ def modifications(update, rules, selector, filters):
     return apply
 
 
-def choose(data, selector, spec, multi, rules, scope=None):
+def choose(data, selector, spec, multi, rules, scope=None, mode=None):
     if type(selector) is dict and "$expr" in selector:
+        require(not mode, "collated expression selection")
         fields(selector, ["$expr"])
         rules.add("write.expression")
         selected = [row for row in data.values() if truth(value(selector["$expr"], row, rules, scope))]
     else:
-        match = predicate(selector, rules)
+        match = collation.matcher(selector, rules, mode)
         selected = [row for row in data.values() if match(row)]
     if spec is not None:
         require(not multi, "sort cannot be used with multi")
-        selected = order(selected, spec, rules)[:1]
+        selected = order(selected, spec, rules, mode)[:1]
     require(multi or len(selected) <= 1, "single update requires unique selection")
     return selected
 
@@ -193,7 +195,7 @@ def same_doc(left, right):
         type(v) is type(right[k]) and v == right[k] for k, v in left.items())
 
 
-def update(data, request, rules, reject=None):
+def update(data, request, rules, reject=None, default=None):
     fields(request, ["update", "updates"], ["let"])
     scope = variables(request, rules)
     operations = request["updates"]
@@ -202,7 +204,10 @@ def update(data, request, rules, reject=None):
     n = modified = 0
     inserted = []
     for index, op in enumerate(operations):
-        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters", "c"])
+        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters", "c", "collation"])
+        mode = collation.operation(op, default, rules)
+        require(not mode or type(op["u"]) is dict and set(op["u"]) == {"$set"} and "arrayFilters" not in op,
+                "collated assignment only")
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
         local = scope
@@ -212,7 +217,7 @@ def update(data, request, rules, reject=None):
                     "int32 c constants")
             local = bindings(op["c"], None, rules, {})
             rules.add("write.variables")
-        selected = choose(data, op["q"], op.get("sort"), multi, rules, scope)
+        selected = choose(data, op["q"], op.get("sort"), multi, rules, scope, mode)
         if "sort" in op:
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
@@ -254,14 +259,14 @@ def update(data, request, rules, reject=None):
     return Contains(result, forbidden)
 
 
-def delete(data, request, rules):
+def delete(data, request, rules, default=None):
     fields(request, ["delete", "deletes"])
     operations = request["deletes"]
     require(type(operations) is list and operations, "expected nonempty deletes")
     n = 0
     for op in operations:
-        fields(op, ["q", "limit"])
-        match = predicate(op["q"], rules)
+        fields(op, ["q", "limit"], ["collation"])
+        match = collation.matcher(op["q"], rules, collation.operation(op, default, rules))
         limit = op["limit"]
         require(type(limit) is int and limit in (0, 1), "delete limit must be zero or one")
         rules.add("delete.one" if limit else "delete.many")
@@ -273,9 +278,9 @@ def delete(data, request, rules):
     return ok(n=Number(n, True))
 
 
-def find_and_modify(data, request, rules, reject=None):
+def find_and_modify(data, request, rules, reject=None, default=None):
     fields(request, ["findAndModify"],
-           ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters", "let"])
+           ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters", "let", "collation"])
     scope = variables(request, rules)
     remove = request.get("remove", False)
     upsert = request.get("upsert", False)
@@ -284,7 +289,10 @@ def find_and_modify(data, request, rules, reject=None):
     require(remove != ("update" in request) and not (remove and (after or upsert)),
             "choose one compatible modification")
     selector = request.get("query", {})
-    selected = choose(data, selector, request.get("sort"), False, rules, scope)
+    mode = collation.operation(request, default, rules)
+    require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
+            and "arrayFilters" not in request, "collated remove or assignment only")
+    selected = choose(data, selector, request.get("sort"), False, rules, scope, mode)
     before = selected[0] if selected else None
     value = before
     status = {"n": Number(len(selected), True)}
