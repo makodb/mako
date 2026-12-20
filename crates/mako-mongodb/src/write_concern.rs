@@ -1,5 +1,5 @@
-//! Write concern parsing for the local durable server. The storage adapter
-//! commits synchronously; replica-set admission remains a separate capability.
+//! Parse write concern before execution. Members can report a concern that
+//! cannot be satisfied after the local commit, including on a retry.
 use crate::{
     command::bson_type_name,
     error::{Error, Result},
@@ -45,7 +45,7 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
             ),
         )
     })?;
-    parse_ordered(&Fields::borrowed(document), true)
+    parse_ordered(&Fields::borrowed(document), !crate::replica::active(), None)
 }
 
 pub(crate) fn parse_field(field: &Field<'_>) -> Result<Concern> {
@@ -54,20 +54,38 @@ pub(crate) fn parse_field(field: &Field<'_>) -> Result<Concern> {
         command.insert("writeConcern", field.value.as_ref().clone());
         return parse(&command);
     }
-    parse_ordered(&field.document("writeConcern")?, true)
+    parse_ordered(
+        &field.document("writeConcern")?,
+        !crate::replica::active(),
+        None,
+    )
 }
 
 /// A proposed default can name a replication mode even when the receiving
 /// server cannot apply that mode to a local write.
 pub(crate) fn default_concern(document: &Fields<'_>) -> Result<()> {
-    parse_ordered(document, false).map(|_| ())
+    parse_ordered(document, false, None).map(|_| ())
 }
 
-fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
+pub(crate) fn effective(document: &Document) -> Result<Document> {
+    let mut normalized = Document::new();
+    parse_ordered(&Fields::borrowed(document), false, Some(&mut normalized))?;
+    Ok(normalized)
+}
+
+fn parse_ordered(
+    document: &Fields<'_>,
+    local: bool,
+    normalized: Option<&mut Document>,
+) -> Result<Concern> {
     let mut count = 1;
     let mut mode = None;
     let mut journal = false;
+    let mut has_journal = false;
     let mut fsync = false;
+    let mut tagged = None;
+    let mut timeout = 0;
+    let mut provenance = "clientSupplied";
     let mut seen = std::collections::HashSet::new();
     for element in &document.0 {
         let (field, value) = (&element.name, element.value.as_ref());
@@ -132,6 +150,7 @@ fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
                             return Err(Error::from_bytes(9, "FailedToParse", message));
                         }
                     }
+                    tagged = Some(tags);
                 }
                 value => {
                     return Err(Error::new(
@@ -152,6 +171,7 @@ fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
                 )?
                 .unwrap_or(false);
                 if field == "j" {
+                    has_journal = true;
                     journal = flag;
                 } else {
                     fsync = flag;
@@ -160,7 +180,8 @@ fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
             Some("wtimeout") => {
                 // The custom parser accepts other BSON types as zero, rounds
                 // Decimal128 and truncates doubles through safeNumberLong.
-                if crate::key::numeric_i64(value)?.unwrap_or(0) > i64::from(i32::MAX) {
+                timeout = crate::key::numeric_i64(value)?.unwrap_or(0);
+                if timeout > i64::from(i32::MAX) {
                     return Err(Error::new(
                         9,
                         "FailedToParse",
@@ -193,8 +214,7 @@ fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
                     );
                     return Err(Error::from_bytes(2, "BadValue", message));
                 }
-                // A standalone mongod accepts every declared provenance. The
-                // source labels how a concern was chosen, not its durability.
+                provenance = std::str::from_utf8(source).expect("validated concern provenance");
             }
             _ => {
                 return Err(Error::new(
@@ -227,6 +247,31 @@ fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
         message.extend_from_slice(mode);
         message.extend_from_slice(b"\" when a host is not a member of a replica set");
         return Err(Error::from_bytes(2, "BadValue", message));
+    }
+    if let Some(report) = normalized {
+        let w = if let Some(tags) = tagged {
+            let mut values = Document::new();
+            for (name, value) in tags {
+                values.insert(
+                    name.clone(),
+                    crate::key::numeric_i32(value)?.expect("numeric tag count"),
+                );
+            }
+            Bson::Document(values)
+        } else if let Some(name) = mode {
+            Bson::from_string_bytes(name.to_vec())
+        } else {
+            Bson::Int32(count as i32)
+        };
+        report.insert("w", w);
+        if has_journal && !fsync {
+            report.insert("j", journal);
+        }
+        report.insert("wtimeout", timeout as i32);
+        if fsync {
+            report.insert("fsync", true);
+        }
+        report.insert("provenance", provenance);
     }
     Ok(Concern {
         acknowledged: count != 0 || journal || fsync,

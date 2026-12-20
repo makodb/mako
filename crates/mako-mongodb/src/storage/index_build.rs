@@ -150,6 +150,10 @@ impl Store {
         database: &str,
         request: &crate::index_command::Create,
     ) -> Result<Document> {
+        let quorum = match self.replica.get() {
+            Some(node) => node.index_quorum(database, request.quorum.as_ref())?,
+            None => None,
+        };
         let (collection, started) = self.transaction(worker, |tx| {
             // The same transaction resolves views, chooses validation order,
             // and installs the pending definitions. No catalog state is cached.
@@ -183,7 +187,17 @@ impl Store {
                 tx.start_indexes_from(database, &collection, &normalized, Some(&specs))?;
             Ok((collection, started))
         })?;
-        self.finish_started_indexes(worker, database, &collection, started, request.specs.len())
+        let mut reply = self.finish_started_indexes(
+            worker,
+            database,
+            &collection,
+            started,
+            request.specs.len(),
+        )?;
+        if let Some(quorum) = quorum {
+            reply.insert("commitQuorum", quorum);
+        }
+        Ok(reply)
     }
 
     fn finish_started_indexes(

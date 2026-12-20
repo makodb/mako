@@ -11,6 +11,7 @@ pub(crate) struct Create {
     pub collection: String,
     pub specs: Vec<Document>,
     pub strict: bool,
+    pub quorum: Option<Bson>,
 }
 
 pub(crate) enum Selection {
@@ -76,6 +77,7 @@ impl Create {
     pub fn parse(command: &Document) -> Result<Self> {
         crate::index_catalog::validate_read_concern_type(command)?;
         let mut indexes = None;
+        let mut quorum = None;
         for (field, value) in command {
             validate_field(
                 "createIndexes",
@@ -111,7 +113,13 @@ impl Create {
                 }
                 (Some("commitQuorum"), Bson::Null | Bson::Undefined) => (),
                 (Some("commitQuorum"), value) => {
-                    crate::commit_quorum::Quorum::parse(value, true)?.validate()?
+                    use crate::commit_quorum::Quorum;
+                    let parsed = Quorum::parse(value, true)?;
+                    parsed.validate()?;
+                    quorum = Some(match parsed {
+                        Quorum::Mode(_) => value.clone(),
+                        Quorum::Members(n) => Bson::Int32(n as i32),
+                    });
                 }
                 (
                     Some("ignoreUnknownIndexOptions"),
@@ -147,13 +155,11 @@ impl Create {
                 "Must specify at least one index to create",
             ));
         }
-        if command
-            .get("commitQuorum")
-            .is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined))
-        {
+        if quorum.is_some() && !crate::replica::active() {
             return Err(Error::bad_value("Standalones can't specify commitQuorum"));
         }
         Ok(Self {
+            quorum,
             collection,
             specs: indexes.into_iter().cloned().collect(),
             strict: command.get_bool("apiStrict") == Ok(true),

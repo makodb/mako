@@ -140,7 +140,49 @@ fn member(input: &Document) -> Result<Document> {
     )
 }
 
-fn settings(input: &Document, id: ObjectId) -> Result<Document> {
+fn modes(value: Option<&Bson>, tags: &Document) -> Result<Document> {
+    let Some(value) = value else {
+        return Ok(Document::new());
+    };
+    let type_name = crate::command::bson_type_name;
+    let modes = value.as_document().ok_or_else(|| {
+        invalid(format!(
+            "Expected getLastErrorModes to be an Object, it actually had type {}",
+            type_name(value)
+        ))
+    })?;
+    let mut normalized = Document::new();
+    for (name, mode) in modes {
+        let pattern = mode.as_document().ok_or_else(|| {
+            invalid(format!(
+                "Expected getLastErrorModes.{name} to be an Object, not {}",
+                type_name(mode)
+            ))
+        })?;
+        let mut counts = Document::new();
+        for (key, count) in pattern {
+            let n = crate::key::numeric_i32(count)?.ok_or_else(|| {
+                invalid(format!(
+                    "Expected getLastErrorModes.{name}.{key} to be a number, not {}",
+                    type_name(count)
+                ))
+            })?;
+            if n <= 0 {
+                return Err(invalid(format!(
+                    "Value of getLastErrorModes.{name}.{key} must be positive, but found {n}"
+                )));
+            }
+            if !tags.contains_key(key) {
+                return Err(invalid(format!("No replica set tag key {key} in config")));
+            }
+            counts.insert(key.clone(), n);
+        }
+        normalized.insert(name.clone(), counts);
+    }
+    Ok(normalized)
+}
+
+fn settings(input: &Document, id: ObjectId, tags: &Document) -> Result<Document> {
     let empty = Document::new();
     let options = match input.get("settings") {
         None => &empty,
@@ -153,14 +195,7 @@ fn settings(input: &Document, id: ObjectId) -> Result<Document> {
             return Err(Error::new(20,"IllegalOperation","Customized getLastErrorDefaults is deprecated. Use setDefaultRWConcern to set a cluster-wide default writeConcern."));
         }
     }
-    if options
-        .get("getLastErrorModes")
-        .is_some_and(|m| !m.as_document().is_some_and(Document::is_empty))
-    {
-        return Err(Error::unsupported(
-            "custom replica set write concern modes are not implemented",
-        ));
-    }
+    let modes = modes(options.get("getLastErrorModes"), tags)?;
     let mut settings =
         doc! {"chainingAllowed":boolean(options,"ReplSetConfig.settings","chainingAllowed",true)?};
     for (field, default, min) in [
@@ -173,7 +208,7 @@ fn settings(input: &Document, id: ObjectId) -> Result<Document> {
         settings.insert(field, number(options, field, default, min, i32::MAX)?);
     }
     settings
-        .extend(doc! {"getLastErrorModes":{},"getLastErrorDefaults":defaults,"replicaSetId":id});
+        .extend(doc! {"getLastErrorModes":modes,"getLastErrorDefaults":defaults,"replicaSetId":id});
     Ok(settings)
 }
 
@@ -271,7 +306,11 @@ impl Node {
                 "new and old configurations differ in replica set ID",
             ));
         }
-        let settings = settings(input, id)?;
+        let settings = settings(
+            input,
+            id,
+            member.get_document("tags").expect("normalized member"),
+        )?;
         let journal = boolean(
             input,
             "ReplSetConfig",

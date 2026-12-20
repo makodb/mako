@@ -4123,6 +4123,27 @@ comparison memory replay passed. The latter ran in 371 seconds.
 The Node find error test now preserves BSON Long on both cursor
 open paths so small random identifiers cannot be resent as doubles.
 
+## Single-member write concern and index commit quorum
+
+The member normalizes numeric, named and tagged [write concerns](https://www.mongodb.com/docs/v8.0/reference/write-concern/).
+After local application an unavailable acknowledgment returns
+`writeConcernError` with the requested concern and provenance.
+A client can retry the same statement with another concern. Local
+database writes skip replication acknowledgment. Configuration checks
+include positive counts and tag keys in named modes.
+
+[createIndexes](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/) checks member count and named
+tag modes before installation. It returns the normalized quorum for
+new and existing indexes. A request that cannot reach its quorum
+leaves the catalog unchanged. Tests include successful and failed
+transactional builds, a reconfiguration, restart and a PyMongo
+WriteConcernError with the inserted document still visible.
+
+The binary passed 425 replica comparisons, 27,026 standalone comparisons
+in 45 suites and strict Clippy. Multi-member votes, lag, elections,
+changes during an active build, more detailed error ordering and
+unusual tag combinations still need coverage.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

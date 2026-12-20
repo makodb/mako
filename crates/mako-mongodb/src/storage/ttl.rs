@@ -452,6 +452,7 @@ mod tests {
                 .unwrap();
             assert_eq!(result.inserted, 5);
             let request = crate::index_command::Create {
+                quorum: None,
                 collection: "meter".into(),
                 strict: false,
                 specs: vec![

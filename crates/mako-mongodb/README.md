@@ -38,6 +38,13 @@ another connection, include new statements or follow a server restart.
 The current profile retains history beyond session expiry and has a
 32 MiB native limit including keys, indexes, a reply and session records.
 Cross-command statement reuse and complete error precedence need more work.
+
+For one voting member, `w: 1` and `w: "majority"` can both succeed.
+A larger count or an unavailable tag mode produces `writeConcernError`
+after application. Check the result before issuing a new write. Index
+builds check `commitQuorum` before any catalog changes. The member also
+checks modes configured through `settings.getLastErrorModes`.
+
 In the single-member profile, an explicit session can start a multi-command
 transaction and commit or abort it from another connection. The server
 pins a native snapshot, stages data and index changes and rechecks

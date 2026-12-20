@@ -334,7 +334,6 @@ impl Context {
         if succeeded(&reply) {
             if name == "createIndexes" {
                 reply.insert("createdCollectionAutomatically", true);
-                reply.insert("commitQuorum", "votingMembers");
             }
             if active.pending.changed()
                 && matches!(

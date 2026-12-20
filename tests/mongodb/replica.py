@@ -17,6 +17,7 @@ from pymongo import MongoClient
 from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
+import replica_concern
 import retry_writes
 import transactions
 
@@ -83,6 +84,10 @@ def initial(connection, address, check_local):
         {**one, "priority": 0}, {**one, "hidden": True}, {**one, "votes": 0},
         {**one, "votes": 2}, {**one, "buildIndexes": False}, {**one, "arbiterOnly": True},
         {**one, "bad": 1}])
+    invalid.extend({"settings": {"getLastErrorModes": modes}} for modes in [
+        1, [], {"abc": 1}, {"abc": {"region": "bogus"}}, {"abc": {"region": 0}},
+        {"abc": {"region": -1}}, {"abc": {"unconfigured": 1}},
+    ])
     for change in invalid:
         results.append(error(admin, {"replSetInitiate": {**config, **change}}, 93, address))
     if check_local:
@@ -113,6 +118,7 @@ def reconfigure(admin, address):
     prior = admin.command("hello")
     config["version"] += 1
     config["members"][0].update(priority=2.0, tags={"region": "local"})
+    config["settings"]["getLastErrorModes"] = {"oneZone": {"region": 1}, "twoZones": {"region": 2}}
     assert admin.command({"replSetReconfig": config})["ok"]
     changed = admin.command({"hello": 1, "topologyVersion": prior["topologyVersion"],
                              "maxAwaitTimeMS": 100})
@@ -226,6 +232,7 @@ def run(paths, binary, log, directory, node_script):
         results += retry_writes.concurrent(conn, address)
         results += retry_writes.recovery(conn, address, session_id, False)
         results += reconfigure(conn.admin, address)
+        results += replica_concern.check(conn, address)
         last = conn.admin.command("ping")["operationTime"]
         if binary:
             duplicate = conn.discovery.command({"insert": "python", "documents": [{"_id": 0}]})
@@ -241,6 +248,7 @@ def run(paths, binary, log, directory, node_script):
         results += driver_checks(paths, address, "restart", node_script)
         results += retry_writes.recovery(conn, address, session_id, True)
         results += transactions.recover(conn, address, True)
+        results += replica_concern.check(conn, address, reopened=True)
     return results, digest
 
 

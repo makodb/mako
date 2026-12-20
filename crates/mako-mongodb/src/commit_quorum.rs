@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 pub(crate) const HELP: &str = "Resets the commitQuorum for the given index builds in a collection. Usage:\n{\n    setIndexCommitQuorum: <string> collection name,\n    indexNames: array<string> list of index names,\n    commitQuorum: <string|number|object> option to define the required quorum for\n                  the index builds to commit\n}\nThis command is useful if the commitQuorum of an active index build is no longer possible or desirable (replica set membership has changed), or potential secondary replication lag has become a greater concern";
 
+#[derive(Clone, Copy)]
 pub(crate) enum Quorum<'a> {
     Mode(&'a [u8]),
     Members(i64),

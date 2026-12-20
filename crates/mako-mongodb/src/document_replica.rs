@@ -107,7 +107,12 @@ impl Context {
             reply
         };
         if node.initialized() {
-            if command.get_bool("autocommit") == Ok(false) {
+            if !local {
+                node.acknowledge(name, command, &mut reply);
+            }
+            if command.get_bool("autocommit") == Ok(false)
+                && !reply.contains_key("writeConcernError")
+            {
                 super::transaction::label(&mut reply);
             }
             node.append_times(
