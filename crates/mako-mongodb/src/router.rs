@@ -12,6 +12,7 @@ use bson::{doc, Bson, Document};
 use std::sync::Mutex;
 
 pub(crate) mod catalog;
+pub(crate) mod chunk;
 pub(crate) mod collection;
 pub(crate) mod reply;
 #[cfg(test)]
@@ -196,14 +197,19 @@ pub(crate) fn execute(
         name,
         "enableSharding"
             | "shardCollection"
+            | "refineCollectionShardKey"
             | "transitionFromDedicatedConfigServer"
             | "transitionToDedicatedConfigServer"
             | "movePrimary"
             | "changePrimary"
     );
     match name {
-        "shardCollection" => {
+        "shardCollection" | "mergeChunks" | "split" => {
             collection::namespace(target)?;
+        }
+        "clearJumboFlag" | "mergeAllChunksOnShard" => chunk::validate(name, cmd)?,
+        "refineCollectionShardKey" => {
+            collection::Refine::parse(cmd)?;
         }
         "transitionFromDedicatedConfigServer" | "transitionToDedicatedConfigServer" => {
             crate::ddl_request::fields(
@@ -241,6 +247,13 @@ pub(crate) fn execute(
         return Ok(doc! {"collectionsharded":request.ns,"ok":1.0});
     }
     match name {
+        "refineCollectionShardKey" => {
+            let refinement = collection::Refine::parse(cmd)?;
+            return store.transaction(worker, |tx| tx.refine(&refinement));
+        }
+        "split" | "mergeChunks" | "mergeAllChunksOnShard" | "clearJumboFlag" => {
+            return chunk::execute(node, store, worker, name, cmd);
+        }
         "shardingState" => {
             let cluster = store.read_transaction(worker, |tx| tx.verify_router(&address))?;
             return Ok(

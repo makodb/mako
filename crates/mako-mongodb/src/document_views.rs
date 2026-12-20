@@ -192,6 +192,11 @@ impl Context {
         }
         request.validate_mode()?;
         request.validation.validate_images(database)?;
+        if crate::router::active() {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.start_coll_mod(database, collection)
+            })?;
+        }
         let context = self
             .engine
             .store

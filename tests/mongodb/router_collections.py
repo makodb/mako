@@ -124,6 +124,8 @@ def writes(conn, command, checks):
     command({"shardCollection": "shop.protected", "key": {"x": 1}})
     command({"collMod": "protected", "index": {"name": "x_1", "hidden": True}}, "shop")
     checks.append(list(conn.shop.protected.list_indexes()))
+    protected = conn.config.collections.find_one({"_id": "shop.protected"})
+    assert conn.config.chunks.find_one({"uuid": protected["uuid"]})["lastmod"] == Timestamp(1, 2)
     command({"shardCollection": "shop.hashed", "key": {"x": "hashed"}})
     command({"dropIndexes": "hashed", "index": "x_hashed"}, "shop")
     command({"insert": "hashed", "documents": [{"x": [1]}]}, "shop")

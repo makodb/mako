@@ -154,9 +154,23 @@ impl Access {
                 self.cluster("enableSharding") || self.database(coll, "enableSharding")
             }
             "getDatabaseVersion" => self.database(coll, name),
+            "split" | "mergeChunks" | "mergeAllChunksOnShard" | "clearJumboFlag"
+                if crate::router::active() =>
+            {
+                let action = if name == "clearJumboFlag" {
+                    name
+                } else {
+                    "splitChunk"
+                };
+                coll.split_once('.')
+                    .is_some_and(|(db, c)| self.requirement(db, c, action))
+            }
             "shardCollection" | "shardcollection" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "enableSharding")),
+            "refineCollectionShardKey" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, name)),
             "getShardVersion" => coll.split_once('.').map_or_else(
                 || self.database(coll, name),
                 |(db, c)| self.requirement(db, c, name),

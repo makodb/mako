@@ -182,11 +182,7 @@ impl Request {
 
     pub(crate) fn check_shard_key(&self, key: &Document) -> Result<()> {
         if !self.key_pattern.is_empty()
-            && !crate::compare::compare(
-                &Bson::Document(self.key_pattern.clone()),
-                &Bson::Document(key.clone()),
-            )?
-            .is_eq()
+            && !crate::compare::compare_documents(&self.key_pattern, key)?.is_eq()
         {
             return Err(Error::bad_value(
                 "keyPattern must be empty or must be an object that equals the shard key",
@@ -245,7 +241,7 @@ fn database_shape(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn bound(pattern: &Document, input: &Document) -> Result<Vec<u8>> {
+pub(crate) fn bound(pattern: &Document, input: &Document) -> Result<Vec<u8>> {
     let mut fields = pattern.iter();
     for (name, _) in input {
         let Some((field, _)) = fields.next() else {

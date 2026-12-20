@@ -910,18 +910,30 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         &mut self,
         bounds: &crate::index_bounds::Bounds,
         fetch: bool,
+        visitor: impl FnMut(Option<&[u8]>) -> Result<bool>,
+    ) -> Result<bool> {
+        self.visit_selected_records(bounds, |_| fetch, visitor)
+    }
+
+    /// Unselected entries count towards the ordinal without a record lookup.
+    pub fn visit_selected_records(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        mut fetch: impl FnMut(u64) -> bool,
         mut visitor: impl FnMut(Option<&[u8]>) -> Result<bool>,
     ) -> Result<bool> {
         if !self.root()?.is_some_and(|root| root.ready) {
             return Err(invalid());
         }
+        let mut ordinal = 0;
         self.visit_entries(bounds, None, false, false, |tree, _, entry, _| {
-            let bytes = if fetch {
+            let bytes = if fetch(ordinal) {
                 let key = tree.record(entry)?;
                 Some(tree.get(&key)?.ok_or_else(invalid)?)
             } else {
                 None
             };
+            ordinal += 1;
             visitor(bytes.as_deref())
         })
     }

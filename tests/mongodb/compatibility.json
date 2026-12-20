@@ -1500,12 +1500,20 @@
       ]
     },
     "clearJumboFlag": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clearjumboflag/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_chunks.py"
+      ],
+      "gaps": [
+        "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
       ]
     },
     "cloneCollectionAsCapped": {
@@ -1570,7 +1578,8 @@
         "Signed time-series expiration windows and late appends have durable restart coverage. Partial TTL indexes have a durable boundary test. Interval changes during expiration and scheduler behavior need more comparison.",
         "Time-series definitions include translated key patterns, grouped builds, visibility changes, partial filters and TTL. Additional plugins, physical DDL, recovery during index builds and concurrent catalog changes need further tests.",
         "changeStreamPreAndPostImages accepts a Boolean enabled field. Exact catalog ordering with several options, more system namespace checks and concurrent changes remain open.",
-        "The config shard protects compatible prefix indexes and checks uniqueness when sharding. A rejected change leaves Mako placement unchanged. MongoDB can update chunk versions during a failed collMod. Concurrent builds, conversions and distributed DDL still need comparison."
+        "The config shard protects compatible prefix indexes and checks uniqueness when sharding. Concurrent builds, conversions and distributed DDL still need comparison.",
+        "The embedded router advances the newest chunk version while validating index eligibility. Refinement extends ranges and preserves ownership. Multi-shard coordination, writes during DDL, index selection diagnostics, time-series and zone edge cases remain open."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1777,7 +1786,11 @@
         "crates/mako-mongodb/src/router/reply.rs",
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
-        "tests/mongodb/router.mjs"
+        "tests/mongodb/router.mjs",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "tests/mongodb/router_chunks.py"
       ]
     },
     "collStats": {
@@ -5785,10 +5798,15 @@
         "crates/mako-mongodb/src/router/collection.rs",
         "crates/mako-mongodb/src/storage/routing/sharded.rs",
         "crates/mako-mongodb/src/router/reply.rs",
-        "tests/mongodb/router_collections.py"
+        "tests/mongodb/router_collections.py",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "tests/mongodb/router_chunks.py"
       ],
       "gaps": [
-        "The embedded router reads the initial chunk version, epoch, creation time and complete bounds. Remote cache refresh, independent shard versions and topology changes remain open."
+        "The embedded router reads the initial chunk version, epoch, creation time and complete bounds. Remote cache refresh, independent shard versions and topology changes remain open.",
+        "The embedded router reads the latest committed bounds after DDL. MongoDB may retain earlier bounds until its cache refreshes. Multiple caches and inter-shard version checks remain open."
       ]
     },
     "grantPrivilegesToRole": {
@@ -6956,12 +6974,20 @@
       ]
     },
     "mergeAllChunksOnShard": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergeallchunksonshard/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_chunks.py"
+      ],
+      "gaps": [
+        "Chunk merging checks the history and transaction windows, ownership and a batch limit. Distributed merging, external operators, failover during migration and additional time limits need validation."
       ]
     },
     "mergeChunks": {
@@ -6971,11 +6997,16 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/sharding_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_chunks.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
-        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
+        "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
       ]
     },
     "moveChunk": {
@@ -7223,12 +7254,20 @@
       ]
     },
     "refineCollectionShardKey": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_chunks.py"
+      ],
+      "gaps": [
+        "The embedded router advances the newest chunk version while validating index eligibility. Refinement extends ranges and preserves ownership. Multi-shard coordination, writes during DDL, index selection diagnostics, time-series and zone edge cases remain open."
       ]
     },
     "refreshSessions": {
@@ -8241,12 +8280,20 @@
       ]
     },
     "split": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/split/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/chunk.rs",
+        "crates/mako-mongodb/src/storage/routing/chunks.rs",
+        "crates/mako-mongodb/src/storage/routing/refine.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_chunks.py"
+      ],
+      "gaps": [
+        "The config shard can split by middle, query or exact bounds, merge contiguous chunks and clear jumbo metadata. Work remains on multiple owners, time-series translation, jumbo production, distributed locks and concurrent moves."
       ]
     },
     "startSession": {

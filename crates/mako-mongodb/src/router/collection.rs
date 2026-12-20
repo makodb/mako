@@ -2,6 +2,29 @@
 use super::*;
 use crate::ddl_request::wrong_types;
 
+pub(crate) struct Refine<'a> {
+    pub ns: &'a str,
+    pub key: &'a Document,
+    pub enforce: bool,
+}
+
+impl<'a> Refine<'a> {
+    pub fn parse(cmd: &'a Document) -> Result<Self> {
+        let name = "refineCollectionShardKey";
+        let key = cmd
+            .get("key")
+            .filter(|v| !matches!(v, Bson::Null | Bson::Undefined))
+            .ok_or_else(|| missing("refineCollectionShardKey.key"))?;
+        Ok(Self {
+            key: key
+                .as_document()
+                .ok_or_else(|| wrong_type("refineCollectionShardKey.key", key, "object"))?,
+            ns: string(cmd, name, name)?,
+            enforce: flag(cmd, "enforceUniquenessCheck", true)?,
+        })
+    }
+}
+
 pub(crate) struct ShardCollection<'a> {
     pub ns: &'a str,
     pub key: &'a Document,

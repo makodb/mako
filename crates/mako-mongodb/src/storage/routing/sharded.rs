@@ -8,7 +8,7 @@ fn incompatible(message: impl Into<String>) -> Error {
     Error::new(72, "InvalidOptions", message)
 }
 
-fn prefix(index: &Document, key: &Document, check_direction: bool) -> Result<bool> {
+pub(super) fn prefix(index: &Document, key: &Document, check_direction: bool) -> Result<bool> {
     if index.len() < key.len() {
         return Ok(false);
     }
@@ -21,7 +21,7 @@ fn prefix(index: &Document, key: &Document, check_direction: bool) -> Result<boo
     Ok(true)
 }
 
-fn preserves_uniqueness(spec: &Document, key: &Document) -> Result<bool> {
+pub(super) fn preserves_uniqueness(spec: &Document, key: &Document) -> Result<bool> {
     if spec.get_bool("unique") != Ok(true) && spec.get_bool("prepareUnique") != Ok(true) {
         return Ok(true);
     }
@@ -80,7 +80,11 @@ impl DocumentTransaction<'_> {
         })
     }
 
-    fn compatible_index(&mut self, index: &crate::catalog::Index, key: &Document) -> Result<bool> {
+    pub(super) fn compatible_index(
+        &mut self,
+        index: &crate::catalog::Index,
+        key: &Document,
+    ) -> Result<bool> {
         let spec = &index.spec;
         if index.build.is_some()
             || spec.get_bool("hidden") == Ok(true)
@@ -461,7 +465,7 @@ impl DocumentTransaction<'_> {
 // A missing scalar maps to BSON null. An array anywhere along the path
 // prevents uniquely targeting a document. Arrays below a terminal object
 // are legal because the entire object is the key.
-fn component<'a>(doc: &'a Document, path: &str) -> Option<&'a Bson> {
+pub(super) fn component<'a>(doc: &'a Document, path: &str) -> Option<&'a Bson> {
     let mut parts = path.split('.');
     let mut value = doc.get(parts.next()?).unwrap_or(&Bson::Null);
     for part in parts {

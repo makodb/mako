@@ -2,9 +2,11 @@
 //! database updates both catalogs in a single storage transaction.
 use super::*;
 use bson::{Timestamp, Uuid};
+mod chunks;
+mod refine;
 mod sharded;
 
-pub(super) fn invalid() -> Error {
+pub(crate) fn invalid() -> Error {
     Error::new(
         93,
         "InvalidReplicaSetConfig",

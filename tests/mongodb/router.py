@@ -11,6 +11,7 @@ import tempfile
 from bson import Binary, ObjectId, Timestamp
 from pymongo import MongoClient
 
+import router_chunks
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -134,7 +135,8 @@ def discovery(endpoints, direct, conn):
     for name in ("hello", "isMaster", "listShards", "isdbgrid", "enableSharding", "getDatabaseVersion",
                  "getShardVersion", "transitionFromDedicatedConfigServer", "transitionToDedicatedConfigServer",
                  "getShardMap", "flushRouterConfig", "movePrimary", "changePrimary", "balancerStatus",
-                 "balancerStart", "balancerStop", "aggregate", "listDatabases", "commitTransaction", "find"):
+                 "balancerStart", "balancerStop", "shardCollection", "split", "mergeChunks",
+                 "mergeAllChunksOnShard", "clearJumboFlag", "refineCollectionShardKey", "aggregate", "listDatabases", "commitTransaction", "find"):
         checks.append((name, commands[name]))
     return checks
 
@@ -209,6 +211,7 @@ def run(paths, root, binary, log, script, digests):
                         assert conn.shop.items.find_one({"_id": 1}, session=session)["price"] == 2
                 checks += router_collections.run(conn, f"{SET}/{member}", address)
                 admin.command("balancerStop")
+                checks += router_chunks.run(conn, direct, address)
             else:
                 assert config.version.find_one() == cluster
                 assert config.databases.find_one({"_id": "shop"}) == placement
@@ -216,6 +219,7 @@ def run(paths, root, binary, log, script, digests):
                 assert restarted == {**shard, "replSetConfigVersion": 1}, (shard, restarted)
                 assert conn.auto.inventory.find_one() == {"_id": 10}
             checks += router_collections.verify(conn)
+            checks += router_chunks.verify(conn)
             for name in ["shards", "databases", "tags", "chunks", "collections", "version"]:
                 checks.append((name, list(config[name].list_indexes())))
             checks.append(list(conn.shop.items.find().sort("_id").batch_size(2)))

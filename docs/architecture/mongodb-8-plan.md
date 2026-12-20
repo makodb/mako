@@ -4761,6 +4761,35 @@ The streaming OP_MSG release with digest prefix `0f24af298e23de7e` passed
 2,295,810 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 11:39 UTC on 2026-12-20.
 
+## Chunk edits and shard key refinement
+
+The embedded router supports [split](https://www.mongodb.com/docs/v8.0/reference/command/split/)
+by explicit middle, query or exact bounds. It counts entries through a
+supporting index, then seeks the median in a second scan. When the
+lowest key repeats through the median, it advances to the next distinct
+key. The router also accepts [mergeChunks](https://www.mongodb.com/docs/v8.0/reference/command/mergeChunks/),
+`mergeAllChunksOnShard` and `clearJumboFlag`. The merge eligibility
+test temporarily reduces both history windows in a disposable cluster
+and restores them even on failure.
+
+[Refinement](https://www.mongodb.com/docs/v8.0/reference/command/refineCollectionShardKey/)
+keeps the collection UUID and ownership history while extending bounds,
+updating the epoch and preserving a global maximum. Failed eligibility
+checks can still advance a chunk version on the reference server. The
+driver suite checks this behavior as well as a complete transaction
+rollback after injected errors. Mako consults the committed catalog
+immediately. MongoDB can return earlier bounds from the router cache
+until refresh, so comparisons explicitly run `flushRouterConfig`.
+
+The build with digest prefix `395ceaf1` passed nine focused native tests,
+strict Clippy and 588 router comparisons over two driver cycles. External
+routing caches, multi-owner placement, jumbo production and concurrent
+migrations remain open.
+
+The tagged-voter release with digest prefix `41e17c000252c0da` passed
+2,295,810 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 12:09 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

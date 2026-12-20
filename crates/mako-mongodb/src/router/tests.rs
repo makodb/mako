@@ -245,7 +245,7 @@ fn sharding_preserves_previous_state_on_index_failure() {
     let row = rows[0].as_document().unwrap();
     assert_eq!(row.get_document("key"), Ok(&key));
     let filter = doc! {"uuid":&row["uuid"]};
-    let chunks = first_batch(&mut router, "config", "chunks", filter.clone());
+    let mut chunks = first_batch(&mut router, "config", "chunks", filter.clone());
     assert_eq!(chunks.len(), 1);
     ok(&mut router, request);
     code(
@@ -262,6 +262,13 @@ fn sharding_preserves_previous_state_on_index_failure() {
         &mut router,
         doc! {"collMod":"events","index":{"name":"acct","hidden":true},"$db":"shop"},
         72,
+    );
+    chunks[0].as_document_mut().unwrap().insert(
+        "lastmod",
+        bson::Timestamp {
+            time: 1,
+            increment: 2,
+        },
     );
     assert_eq!(
         first_batch(&mut router, "config", "chunks", filter.clone()),
@@ -370,4 +377,128 @@ fn ranged_size_and_count_use_the_router_view() {
         doc! {"dataSize":"shop.log","maxObjects":2,"$db":"shop"},
     );
     assert_eq!(size.get_bool("maxReached"), Ok(true));
+}
+
+fn version(ctx: &mut Context, ns: &str) -> Document {
+    let info = ok(ctx, doc! {"getShardVersion":ns,"fullMetadata":true});
+    ["version", "versionEpoch", "versionTimestamp", "chunks"]
+        .into_iter()
+        .map(|field| (field.to_owned(), info[field].clone()))
+        .collect()
+}
+
+#[test]
+fn split_and_merge_keep_contiguous_bounds_with_monotonic_versions() {
+    let mut router = config_shard();
+    let ns = "shop.events";
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    let values = [1, 1, 1, 1, 1, 1, 1, 2, 3];
+    let rows = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| doc! {"_id":i as i32,"x":x})
+        .collect::<Vec<_>>();
+    ok(
+        &mut router,
+        doc! {"insert":"events","documents":rows,"$db":"shop"},
+    );
+    ok(&mut router, doc! {"split":ns,"find":{"x":{"$eq":1}}});
+    let current = version(&mut router, ns);
+    assert_eq!(
+        current.get_timestamp("version"),
+        Ok(bson::Timestamp {
+            time: 1,
+            increment: 2
+        })
+    );
+    let ranges = current.get_array("chunks").unwrap();
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(
+        ranges[0].as_array().unwrap()[1],
+        Bson::Document(doc! {"x":2})
+    );
+    let duplicate = run(&mut router, doc! {"split":ns,"middle":{"x":2}});
+    assert_eq!(duplicate.get_f64("ok"), Ok(0.0));
+    assert!(!duplicate.contains_key("code"));
+    code(&mut router, doc! {"split":ns,"find":{"x":1}}, 87);
+    code(
+        &mut router,
+        doc! {"mergeChunks":ns,"bounds":[{"x":1},{"x":3}]},
+        13388,
+    );
+    assert_eq!(version(&mut router, ns), current);
+    ok(
+        &mut router,
+        doc! {"mergeChunks":ns,"bounds":[{"x":Bson::MinKey},{"x":Bson::MaxKey}]},
+    );
+    let merged = version(&mut router, ns);
+    assert_eq!(
+        merged.get_timestamp("version"),
+        Ok(bson::Timestamp {
+            time: 1,
+            increment: 3
+        })
+    );
+    assert_eq!(merged.get_array("chunks").unwrap().len(), 1);
+    assert_eq!(first_batch(&mut router, "shop", "events", doc! {}).len(), 9);
+}
+
+#[test]
+fn rollback_after_chunk_or_refinement_writes_restores_the_entire_catalog() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    let ns = "shop.events";
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"x":1}});
+    ok(
+        &mut router,
+        doc! {"createIndexes":"events","indexes":[{"name":"xy","key":{"x":1,"y":1}}],"$db":"shop"},
+    );
+    ok(&mut router, doc! {"split":ns,"middle":{"x":10}});
+    let original = version(&mut router, ns);
+    let rows = first_batch(&mut router, "config", "chunks", doc! {});
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        let failure: Result<()> = store.transaction(&mut worker, |tx| {
+            let mut map = chunk::ChunkMap::load(tx, ns, false)?;
+            tx.split_chunk(&mut map, 0, doc! {"x":5})?;
+            let key = doc! {"x":1,"y":1};
+            tx.refine(&collection::Refine {
+                ns,
+                key: &key,
+                enforce: true,
+            })?;
+            let after = chunk::ChunkMap::load(tx, ns, false)?;
+            assert_eq!(after.key()?, &key);
+            assert_eq!(after.chunks.len(), 3);
+            Err(Error::bad_value("injected abort after metadata edits"))
+        });
+        assert_eq!(failure.unwrap_err().code, 2);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(original, version(&mut router, ns));
+    assert_eq!(rows, first_batch(&mut router, "config", "chunks", doc! {}));
+    ok(
+        &mut router,
+        doc! {"refineCollectionShardKey":ns,"key":{"x":1,"y":1}},
+    );
+    let refined = version(&mut router, ns);
+    assert_ne!(refined.get("versionEpoch"), original.get("versionEpoch"));
+    assert_eq!(
+        refined.get_timestamp("version"),
+        Ok(bson::Timestamp {
+            time: 1,
+            increment: 4
+        })
+    );
+    let ranges = refined.get_array("chunks").unwrap();
+    assert_eq!(
+        ranges[0].as_array().unwrap()[1],
+        Bson::Document(doc! {"x":10,"y":Bson::MinKey})
+    );
+    assert_eq!(
+        ranges[1].as_array().unwrap()[1],
+        Bson::Document(doc! {"x":Bson::MaxKey,"y":Bson::MaxKey})
+    );
 }

@@ -131,7 +131,7 @@ pub(crate) fn compare(left: &Bson, right: &Bson) -> Result<Ordering> {
     })
 }
 
-fn compare_documents(left: &Document, right: &Document) -> Result<Ordering> {
+pub(crate) fn compare_documents(left: &Document, right: &Document) -> Result<Ordering> {
     for ((lk, lv), (rk, rv)) in left.iter().zip(right) {
         let order = rank(lv).cmp(&rank(rv)).then_with(|| lk.cmp(rk));
         if order != Ordering::Equal {
