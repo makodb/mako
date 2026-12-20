@@ -33,7 +33,7 @@ class CatalogClient(Client):
             fields(model, ["keys"], ["options"])
             keys = model["keys"]
             options = model.get("options", {})
-            fields(options, [], ["name", "hidden", "unique"])
+            fields(options, [], ["name", "hidden", "unique", "partialFilterExpression", "expireAfterSeconds"])
             require(len(keys) == 1, "single key index")
             specs.append({"key": keys, "name": index_name(keys), **options})
         opts = {"comment": "build"}

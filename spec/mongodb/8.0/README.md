@@ -167,6 +167,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite out
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite crud-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-conditions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite views
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite facet
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

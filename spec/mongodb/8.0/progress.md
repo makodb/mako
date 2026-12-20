@@ -226,6 +226,16 @@ still names the namespace. Memory passed ten histories and 83 steps.
 Durable Mako passed eleven and 97. The independent MongoDB 8.0.38
 check passed eleven and 97.
 
+### Partial indexes and TTL metadata
+
+At `163cfb89d21b2267` all 252 offline tests passed. The source check
+verified 681 documents and the C driver. Memory passed ten histories
+and 79 steps. Durable Mako passed twelve histories and 108 steps. The
+independent MongoDB 8.0.38 check passed twelve histories and 108 steps.
+Coverage includes filtered build conflicts, writes entering and leaving
+the unique subset, TTL conversion and replacement, C catalog calls and
+two restart histories. The TTL checks use only ineligible documents.
+
 ### Standard views
 
 The first source check at `70175e38a2185596` exposed two questions.

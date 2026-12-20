@@ -7,6 +7,7 @@ from .terms import Bind, Kind, Ref, require
 def hinted_keys(indexes, hint):
     for spec in indexes.values():
         if hint in (spec["name"], spec["key"]) and not spec.get("hidden"):
+            require("partialFilterExpression" not in spec, "partial index hint outside this profile")
             keys = spec["key"]
             require(len(keys) == 1 and type(next(iter(keys.values()))) is int
                     and next(iter(keys.values())) == 1, "ascending key")
@@ -30,6 +31,8 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         rules.add("find.unbounded")
 
     selector = request.get("filter", {})
+    if any("partialFilterExpression" in spec for spec in indexes.values()) and "hint" not in request:
+        rules.add("partial.read")
     if "let" in request:
         query.fields(selector, ["$expr"])
         bindings = request["let"]

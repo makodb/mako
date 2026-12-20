@@ -34,7 +34,8 @@ def main():
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
-                                          "output", "merge", "crud-options", "index-options", "views", "facet", "joins",
+                                          "output", "merge", "crud-options", "index-options", "index-conditions",
+                                          "views", "facet", "joins",
                                           "concern", "replica", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")

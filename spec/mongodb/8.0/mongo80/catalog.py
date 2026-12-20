@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import collation
+from . import collation, index_conditions
 from .predicate import predicate
 from .query import fields, simple
 from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, fail, ok, require
@@ -70,17 +70,21 @@ class Catalog:
                                                                 "details": Kind.DOCUMENT})})
                 rules.add("validation.warn")
             for name, spec in self.indexes.items():
+                if "expireAfterSeconds" in spec:
+                    index_conditions.retained(row, next(iter(spec["key"])))
                 if name == "_id_" or not spec.get("unique"):
                     continue
                 key, = spec["key"]
-                sparse = spec.get("sparse", False)
-                if sparse or key not in row:
+                included = index_conditions.membership(spec)
+                if "partialFilterExpression" in spec:
+                    rules.add("partial.unique")
+                elif spec.get("sparse") or key not in row:
                     rules.add("catalog.sparse")
-                if sparse and key not in row:
+                if not included(row):
                     continue
                 require(type(row.get(key)) not in (dict, list), "single scalar index key")
                 for current in data.values():
-                    if current["_id"] == row["_id"] or (sparse and key not in current):
+                    if current["_id"] == row["_id"] or not included(current):
                         continue
                     mode = spec.get("collation", self.default_collation)
                     if collation.equivalent(current.get(key), row.get(key), mode):
@@ -98,7 +102,11 @@ class Catalog:
         rules.add("catalog.build")
         before = len(self.indexes)
         for definition in definitions:
-            fields(definition, ["name", "key"], ["unique", "hidden", "sparse", "collation"])
+            fields(definition, ["name", "key"], ["unique", "hidden", "sparse", "collation",
+                                                  "partialFilterExpression", "expireAfterSeconds"])
+            if "partialFilterExpression" in definition or "expireAfterSeconds" in definition:
+                require(len(definitions) == 1 and not self.default_collation and "collation" not in definition,
+                        "one filtered or expiring index with simple collation")
             mode = definition.get("collation", self.default_collation)
             if "collation" in definition or mode:
                 collation.validate(mode)
@@ -118,6 +126,8 @@ class Catalog:
             for option in ("unique", "hidden", "sparse"):
                 require(option not in definition or definition[option] is True,
                         "only enabled options in this profile")
+            if error := index_conditions.validate(self.indexes, definition, data, rules):
+                return error
             if definition.get("hidden"):
                 rules.add("catalog.build_hidden")
             if name in self.indexes:
@@ -128,8 +138,9 @@ class Catalog:
                 if data and definition.get("unique"):
                     rules.add("catalog.unique_build")
                     seen = []
+                    included = index_conditions.membership(definition)
                     for row in data.values():
-                        if path not in row and definition.get("sparse"):
+                        if not included(row):
                             continue
                         value = row.get(path)
                         require(type(value) not in (dict, list), "single scalar index key")
@@ -239,11 +250,15 @@ class Catalog:
                     rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}, ("ns",)))
                 else:
                     spec = deepcopy(index)
+                    if "expireAfterSeconds" in spec:
+                        spec["expireAfterSeconds"] = Number(spec["expireAfterSeconds"])
                     mode = spec.pop("collation", self.default_collation)
                     if mode and mode["locale"] != "simple":
                         spec["collation"] = Contains(mode)
                         rules.add("collation.metadata")
-                    rows.append(Contains(spec, ("ns",) if index.get("hidden") else ("ns", "hidden")))
+                    tracked = ("hidden", "expireAfterSeconds", "partialFilterExpression")
+                    absent = ("ns",) + tuple(option for option in tracked if option not in index)
+                    rows.append(Contains(spec, absent))
             rules.add("catalog.indexes")
             return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
         if name == "dropIndexes":
@@ -266,6 +281,8 @@ class Catalog:
                 self.configure(cmd, rules)
                 return ok()
             fields(cmd, [name, "index"])
+            if "expireAfterSeconds" in cmd["index"]:
+                return index_conditions.change(self.indexes, data, cmd["index"], rules)
             fields(cmd["index"], ["name", "hidden"])
             index, hidden = cmd["index"]["name"], cmd["index"]["hidden"]
             require(index in self.indexes and index != "_id_" and type(hidden) is bool,

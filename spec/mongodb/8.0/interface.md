@@ -820,6 +820,25 @@ locally with ordered int32 and int64 directions. A batch creation call
 uses supplied names or derives them from the keys and reports one
 command. Observe catalog membership after each drop.
 
+For a [partial index](https://www.mongodb.com/docs/v8.0/core/index-partial/)
+with filter `P` on a single key `k`, the unique constraint quantifies
+over pairs of distinct rows that both satisfy `P`. Apply this rule during
+the build and to each prospective write. Moving out of the filter releases
+a key. Moving in checks it before publishing any change. Unhinted queries
+retain all qualifying rows even if the partial index omits some. Reject
+partial indexes on `_id` or in combination with sparse. Explicit partial
+hints, collation and compound keys remain outside this model.
+
+The [TTL model](mongo80/index_conditions.py) covers an ordinary single key
+and an integer interval in [0, 2147483647]. Zero is a real interval.
+An existing non-TTL index can be converted with [`collMod`](https://www.mongodb.com/docs/v8.0/reference/command/collMod/).
+Require the new value and, for a change, the previous value. Check the
+catalog after rejected changes and after recovery. All rows here lack
+dates or contain only dates in 2100 and later. These histories test
+retention before eligibility. Background deletion, time series buckets
+and primary handoff require a separate [expiration](https://www.mongodb.com/docs/v8.0/core/index-ttl/)
+profile.
+
 For scalar unique keys, compute the new key before publishing a write.
 Exclude the same document from the collision test. A sparse index skips
 missing fields. An explicit null is indexed. Visibility affects planning

@@ -72,7 +72,7 @@ class Client:
         if ordered is not None:
             cmd["ordered"] = ordered
             args["opts"] = {"ordered": ordered}
-        result = writes.insert(self.data, cmd, set()).fields
+        result = writes.insert(self.data, cmd, set(), self.catalog.constraint(self.data, set(), False)).fields
         reply = {"insertedCount": result["n"].value}
         rules = ("client.batch" if many else "client.insert",)
         errors = result.get("writeErrors")
