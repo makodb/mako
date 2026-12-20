@@ -209,6 +209,10 @@ pub(super) fn handles(name: &str) -> bool {
             | "balancerCollectionStatus"
             | "configureCollectionBalancing"
             | "setAllowMigrations"
+            | "moveChunk"
+            | "moveRange"
+            | "moveCollection"
+            | "removeShard"
     )
 }
 
@@ -236,9 +240,13 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "listShards" => "list all shards of the system",
         "mergeAllChunksOnShard" => "Merge all contiguous chunks on a specific shard\nusage: {mergeAllChunksOnShard: <ns>, shard: <shard>}",
         "mergeChunks" => "Merge Chunks command\nusage: { mergeChunks : <ns>, bounds : [ <min key>, <max key> ] }",
+        "moveChunk" => "Example: move chunk that contains the doc {num : 7} to shard001\n  { movechunk : 'test.foo' , find : { num : 7 } , to : 'shard0001' }\nExample: move chunk with lower bound 0 and upper bound 10 to shard001\n  { movechunk : 'test.foo' , bounds : [ { num : 0 } , { num : 10 } ]  , to : 'shard001' }\n",
+        "moveCollection" => "Move an unsharded collection from source shard to destination shard.",
+        "moveRange" => "Example: move range starting from {num : 7} to shard001 (max bound automatically chosen)\n  { moveRange : 'test.foo' , min : { num : 7 } , to : 'shard0001' }\nExample: move range with lower bound 0 and upper bound 10 to shard001\n  { moveRange : 'test.foo' , min : { num : 0 } , max: { num : 10 }  , to : 'shard001' }\n",
         "planCacheClear" => "Drops one or all plan cache entries for a collection.",
         "planCacheSetFilter" => "Sets index filter for a query shape. Overrides existing index filter.",
         "refineCollectionShardKey" => "Adds a suffix to the shard key of an existing collection ('refines the shard key').",
+        "removeShard" => "remove a shard from the system.",
         "removeShardFromZone" => "removes a shard from the zone",
         "replSetGetStatus" => "Not supported through mongos",
         "setClusterParameter" => "Set a cluster wide parameter on every node",
@@ -284,6 +292,10 @@ pub(crate) fn listing() -> Document {
                 ("balancerCollectionStatus", false, true),
                 ("configureCollectionBalancing", false, true),
                 ("setAllowMigrations", false, true),
+                ("moveChunk", true, true),
+                ("moveRange", false, true),
+                ("moveCollection", false, true),
+                ("removeShard", false, true),
             ]
             .into_iter()
             .find(|(k, _, _)| *k == name) else {

@@ -4842,6 +4842,27 @@ The durable oplog release with digest prefix `e57e3ca9c4c9f150` passed
 2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
 It finished at 12:55 UTC on 2026-12-20.
 
+## Placement requests on one shard
+
+[moveChunk](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+resolves a query or exact bounds, validates the destination and reports
+elapsed time when the recipient already owns the chunk.
+[moveRange](https://www.mongodb.com/docs/v8.0/reference/command/moveRange/)
+checks bounds and write concern. The local owner keeps its data.
+[moveCollection](https://www.mongodb.com/docs/v8.0/reference/command/moveCollection/)
+requires another shard. Removing the config shard directs callers to
+the dedicated config server transition. Transfer to a different owner,
+recipient recovery, orphan cleanup, zone reassignment and draining are
+still pending.
+
+The build with digest prefix `d4a4cfac` passed 13 focused native tests,
+strict Clippy and 995 router comparisons. A separate set of 637 probes
+covered validation, aliases, malformed bounds and destination forms.
+
+The three-voter replication release with digest prefix `093b440fa83af64b` passed
+2,296,155 Python comparisons and 110 Node scenarios across 107 scripts.
+It finished at 13:31 UTC on 2026-12-20.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

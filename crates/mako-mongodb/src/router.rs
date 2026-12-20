@@ -15,6 +15,7 @@ pub(crate) mod balancing;
 pub(crate) mod catalog;
 pub(crate) mod chunk;
 pub(crate) mod collection;
+mod placement;
 pub(crate) mod reply;
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,8 @@ fn canonical(name: &str) -> &str {
         "shardcollection" => "shardCollection",
         "listshards" => "listShards",
         "moveprimary" => "movePrimary",
+        "movechunk" => "moveChunk",
+        "removeshard" => "removeShard",
         "ismaster" => "isMaster",
         "buildinfo" => "buildInfo",
         "findandmodify" => "findAndModify",
@@ -189,6 +192,9 @@ pub(crate) fn execute(
     let accepts_write = matches!(
         name,
         "enableSharding"
+            | "moveChunk"
+            | "moveRange"
+            | "removeShard"
             | "shardCollection"
             | "refineCollectionShardKey"
             | "setAllowMigrations"
@@ -199,7 +205,11 @@ pub(crate) fn execute(
     );
     let mut balance = None;
     let mut refinement = None;
+    let mut placement = None;
     match name {
+        "moveChunk" | "moveRange" | "moveCollection" | "removeShard" => {
+            placement = Some(placement::Placement::parse(cmd, name, key)?);
+        }
         "shardCollection" | "mergeChunks" | "split" => {
             collection::namespace(target)?;
         }
@@ -229,6 +239,9 @@ pub(crate) fn execute(
     if request.help_requested()? {
         return Ok(doc! {"help":format!("help for: {name} {}",help(name)),"ok":1.0});
     }
+    if !accepts_write && cmd.contains_key("writeConcern") {
+        crate::write_concern::parse(cmd)?;
+    }
     crate::operation::set_deadline(request.check_options(name != "isdbgrid", accepts_write)?);
     if name == "isdbgrid" {
         let host = std::fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "localhost".into());
@@ -238,6 +251,9 @@ pub(crate) fn execute(
         return Ok(
             doc! {"info":"mongos","ok":0.0,"errmsg":"replSetGetStatus is not supported through mongos"},
         );
+    }
+    if let Some(change) = placement {
+        return change.execute(node, store, worker, cmd);
     }
     let (address, host) = node.config_address()?;
     if name == "shardCollection" {

@@ -147,6 +147,19 @@ impl Node {
         self.defaults().write(cmd)
     }
 
+    // The router reports an impossible recipient write concern as the
+    // command error, with the normalized concern in the diagnostic.
+    pub(crate) fn check_router_concern(&self, cmd: &Document) -> Result<()> {
+        let concern = self.effective_write(cmd)?;
+        if let Err(mut err) = self.concern_config()?.check_write(&concern["w"]) {
+            let info = concern_error(&err, concern);
+            err.message.extend_from_slice(b"; Error details: ");
+            crate::bson_diagnostic::document(&mut err.message, &info)?;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     pub(super) fn confirm_write(
         &self,
         store: &Store,

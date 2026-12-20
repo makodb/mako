@@ -13,6 +13,7 @@ from pymongo import MongoClient
 
 import router_chunks
 import router_zones
+import router_moves
 import router_collections
 from integration import client, process, wait_ready
 from replica_group import addresses, poll
@@ -139,7 +140,8 @@ def discovery(endpoints, direct, conn):
                  "balancerStart", "balancerStop", "shardCollection", "split", "mergeChunks",
                  "mergeAllChunksOnShard", "clearJumboFlag", "refineCollectionShardKey",
                  "addShardToZone", "removeShardFromZone", "updateZoneKeyRange", "configureCollectionBalancing",
-                 "setAllowMigrations", "balancerCollectionStatus", "aggregate", "listDatabases", "commitTransaction", "find"):
+                 "setAllowMigrations", "balancerCollectionStatus", "moveRange", "moveChunk",
+                 "moveCollection", "removeShard", "aggregate", "listDatabases", "commitTransaction", "find"):
         checks.append((name, commands[name]))
     return checks
 
@@ -216,6 +218,7 @@ def run(paths, root, binary, log, script, digests):
                 admin.command("balancerStop")
                 checks += router_chunks.run(conn, direct, address)
                 checks += router_zones.run(conn, address)
+                checks += router_moves.run(conn, address, f"{SET}/{member}")
                 shard, = admin.command("listShards")["shards"]
                 assert shard == config.shards.find_one()
             else:

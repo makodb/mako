@@ -182,9 +182,13 @@ impl Access {
             }
             "balancerCollectionStatus" => self.ns("config", "collections", "find"),
             "configureCollectionBalancing" => self.ns("config", "collections", "update"),
-            "setAllowMigrations" => coll
+            "setAllowMigrations" | "moveChunk" | "movechunk" | "moveRange" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "moveChunk")),
+            "moveCollection" => coll
+                .split_once('.')
+                .is_some_and(|(db, c)| self.requirement(db, c, "moveCollection")),
+            "removeShard" | "removeshard" => self.cluster("removeShard"),
             "balancerStart" | "balancerStop" => self.ns("config", "settings", "update"),
             "movePrimary" | "moveprimary" | "changePrimary" => self.database(coll, "moveChunk"),
             "transitionFromDedicatedConfigServer"

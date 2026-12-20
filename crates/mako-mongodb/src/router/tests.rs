@@ -656,3 +656,66 @@ fn failed_zone_presplit_preserves_ranges_and_index_catalog() {
         doc! {"removeShardFromZone":"config","zone":"west"},
     );
 }
+
+#[test]
+fn same_owner_moves_validate_bounds_and_never_rewrite_chunks() {
+    let mut router = config_shard();
+    let ns = "shop.shipments";
+    ok(
+        &mut router,
+        doc! {"shardCollection":ns,"key":{"region":1,"x":"hashed"}},
+    );
+    let mid = doc! {"region":"west","x":Bson::MinKey};
+    ok(&mut router, doc! {"split":ns,"middle":&mid});
+    let previous = first_batch(&mut router, "config", "chunks", doc! {});
+    let find = doc! {"region":"west","x":{"$eq":1}};
+    ok(&mut router, doc! {"moveChunk":ns,"to":"config","find":find});
+    ok(
+        &mut router,
+        doc! {"movechunk":ns,"to":"config","bounds":[&mid,{"region":Bson::MaxKey,"x":Bson::MaxKey}]},
+    );
+    code(
+        &mut router,
+        doc! {"moveChunk":ns,"to":"config","find":{"region":"west"}},
+        656450,
+    );
+    code(
+        &mut router,
+        doc! {"moveChunk":ns,"to":"config","bounds":[&mid,{}]},
+        656451,
+    );
+    code(
+        &mut router,
+        doc! {"moveChunk":ns,"to":"config","bounds":[&mid,&mid]},
+        656452,
+    );
+    code(
+        &mut router,
+        doc! {"moveChunk":ns,"to":"elsewhere","find":{}},
+        70,
+    );
+    ok(
+        &mut router,
+        doc! {"moveRange":ns,"toShard":"config","min":&mid},
+    );
+    code(
+        &mut router,
+        doc! {"moveRange":ns,"toShard":"config","min":&mid,"writeConcern":{"w":2}},
+        100,
+    );
+    code(
+        &mut router,
+        doc! {"moveCollection":ns,"toShard":"config"},
+        20,
+    );
+    code(&mut router, doc! {"removeShard":"config"}, 20);
+    code(&mut router, doc! {"removeShard":"missing"}, 70);
+    assert_eq!(
+        previous,
+        first_batch(&mut router, "config", "chunks", doc! {})
+    );
+    assert_eq!(
+        first_batch(&mut router, "config", "shards", doc! {}).len(),
+        1
+    );
+}

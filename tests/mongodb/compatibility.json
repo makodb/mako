@@ -7058,21 +7058,33 @@
       ]
     },
     "moveChunk": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movechunk/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/placement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_moves.py"
+      ],
+      "gaps": [
+        "The config shard validates placement, shard keys, range requests and concerns when the existing owner is the destination. Transfer, range deletion, recipient durability, distributed locks, majority retries and timeline behavior remain open."
       ]
     },
     "moveCollection": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movecollection/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/placement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_moves.py"
+      ],
+      "gaps": [
+        "The router parses the target and rejects a move until a second shard exists. Cross-shard copying, concurrent writes, cancellation, recovery and cleanup remain open."
       ]
     },
     "movePrimary": {
@@ -7094,12 +7106,18 @@
       ]
     },
     "moveRange": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moverange/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/placement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_moves.py"
+      ],
+      "gaps": [
+        "The config shard validates placement, shard keys, range requests and concerns when the existing owner is the destination. Transfer, range deletion, recipient durability, distributed locks, majority retries and timeline behavior remain open."
       ]
     },
     "ping": {
@@ -7446,12 +7464,18 @@
       ]
     },
     "removeShard": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshard/",
       "standalone": "CommandNotFound",
       "evidence": [
         "tests/mongodb/router_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex",
+        "crates/mako-mongodb/src/router/placement.rs",
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/router_moves.py"
+      ],
+      "gaps": [
+        "The router resolves the config shard by host or id and requires the dedicated-config transition. Removing external shards, enforcing constraints during draining, zone reassignment and metadata cleanup remain open."
       ]
     },
     "removeShardFromZone": {
