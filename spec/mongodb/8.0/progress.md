@@ -31,9 +31,14 @@ this checkpoint. No whole command is certified.
 
 ## 3. Document semantics
 
-Open work includes an option ledger, durable reopen, nested and array
-semantics, broader query and update operators, collection and index lifecycle,
-bulk and aggregation cases. Preserve rejected or unspecified domains.
+The option ledger classifies request paths and results with source lines.
+Two persistent histories check recovery after journaled writes and explicit
+flush. The selector slice adds 36 queries across arrays, nested documents,
+null and absent fields, numeric types and logical predicates. Offline
+counterexamples distinguish whole-document order and same-element predicates.
+
+Open work includes deeper query and update operators, collection and index
+lifecycle, bulk and aggregation cases. Preserve rejected or unspecified domains.
 
 ## 4. Sessions and deployments
 

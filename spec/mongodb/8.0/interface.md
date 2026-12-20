@@ -64,8 +64,14 @@ a reply invalid. A present checksum covers all bytes before the checksum.
 
 ## State transitions
 
-For the closed [query language](mongo80/query.py), predicate restrictions
-are conjoined. A missing field fails the supported scalar equality.
+For the closed [query language](mongo80/query.py), ordinary field
+restrictions are conjoined. The [selector](mongo80/predicate.py) resolves
+each dotted path to a list of candidates. An absent path has no candidates.
+A present empty array is one candidate. Null equality includes absent
+paths. Comparisons apply BSON type bracketing with numeric equivalence.
+Whole-document equality respects field order. Multiple bounds can match
+different array elements unless an element predicate binds them together.
+The regular expression subset is literal ASCII text or a literal prefix.
 A multi-row ordered result needs an explicit sort with a unique final key.
 A query window takes a suffix after skipping, then a bounded prefix, then
 projects fields. Zero find limit means unbounded. Aggregation uses
@@ -134,7 +140,7 @@ The wire ceiling is fixed to 25. Size limits are required to be positive
 in the standalone handshake. The model uses small documents below every
 size boundary, literal scalar filters, int32 arithmetic without overflow
 and ordinary collections. It does not yet specify capacity boundaries,
-collation, numeric promotion, malformed requests, arrays in selectors,
+collation, numeric promotion, malformed requests, all nested array paths,
 concurrent visibility, topology changes or every error priority. Rules
 for one option do not imply coverage of another. Every command with a
 witness remains **partial**. See `coverage --details` for the current

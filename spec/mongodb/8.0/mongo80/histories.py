@@ -122,8 +122,49 @@ def bounded(depth=3):
         yield m.finish()
 
 
+def selectors():
+    cases = {
+        "absence": (
+            [{}, {"a": None}, {"a": []}, {"a": [1, None]}, {"a": [3]}, {"a": False}],
+            [{"a": term} for term in (None, {"$ne": None}, {"$exists": True}, {"$exists": False},
+                                      {"$type": "array"}, {"$type": "null"}, {"$eq": []})]),
+        "numeric": (
+            [{"n": n} for n in (-7, 0, 1, 3, Long(3), 3.0, True, "3")] + [{}],
+            [{"n": term} for term in (3, {"$ne": 3}, {"$in": [1, 3]}, {"$nin": [0, 3]},
+                                      {"$gt": 0, "$lte": 3}, {"$gte": 0, "$lt": 3},
+                                      {"$mod": [3, -1]}, {"$type": ["bool", "long"]},
+                                      {"$type": "number"}, {"$not": {"$gte": 1}})]),
+        "array": (
+            [{"x": xs} for xs in ([1, 9], [5], [1, 5, 9], [9, 1], [], [3, 3])],
+            [{"x": term} for term in (1, [1, 9], {"$gt": 3, "$lt": 7},
+                                      {"$elemMatch": {"$gt": 3, "$lt": 7}}, {"$all": [9, 1]},
+                                      {"$all": []}, {"$size": 2}, {"$in": [1, 5]})]
+            + [{"x.0": 1}]),
+        "nested": (
+            [{"a": [{"k": "A", "v": 2}, {"k": "B", "v": 6}]},
+             {"a": [{"v": 6, "k": "A"}]}, {"a": [{"k": "A", "v": 6}]},
+             {"a": {"k": "A", "v": 6}}, {}],
+            [{"a.k": "A", "a.v": 6}, {"a": {"$elemMatch": {"k": "A", "v": 6}}},
+             {"a.0.v": 2}, {"a": {"k": "A", "v": 6}}, {"a.k": {"$exists": False}}]),
+        "logic": (
+            [{"s": s} for s in ("Apple", "pear", "APPLE", "pineapple", "apple")] + [{}],
+            [{"s": {"$regex": "^Ap"}}, {"s": {"$regex": "apple", "$options": "i"}},
+             {"$or": [{"s": "pear"}, {"s": "apple"}]},
+             {"$and": [{"s": {"$exists": True}}, {"s": {"$ne": "Apple"}}]},
+             {"$nor": [{"s": "pear"}, {"s": "APPLE"}]}]),
+    }
+    for name, (docs, predicates) in cases.items():
+        m = Model("select-" + name, "select_" + name)
+        m.issue({"insert": m.collection,
+                 "documents": [{"_id": i, **d} for i, d in enumerate(docs)]}, sequence="documents")
+        for test in predicates:
+            m.issue({"find": m.collection, "filter": test, "sort": {"_id": 1},
+                     "projection": {"_id": 1}})
+        yield m.finish()
+
+
 def histories():
-    return [*smoke(), *batches(), *reads(), *bounded()]
+    return [*smoke(), *batches(), *reads(), *selectors(), *bounded()]
 
 
 def storage_histories():

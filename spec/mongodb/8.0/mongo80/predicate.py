@@ -1,0 +1,179 @@
+"""Documented query predicates for simple collation over a finite BSON domain."""
+
+from .terms import Binary, Long, Millis, ObjectId, require
+
+TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
+         type(None): "null", list: "array", dict: "object", ObjectId: "objectId",
+         Binary: "binData", Millis: "date"}
+NUMBERS = (int, Long, float)
+LOGIC = ("$and", "$or", "$nor")
+
+
+def equals(a, b):
+    if type(a) in NUMBERS and type(b) in NUMBERS:
+        return a == b
+    if type(a) is not type(b):
+        return False
+    if type(a) is list:
+        return len(a) == len(b) and all(equals(x, y) for x, y in zip(a, b))
+    if type(a) is dict:
+        return list(a) == list(b) and all(equals(a[k], b[k]) for k in a)
+    return a == b
+
+
+def path_values(value, parts):
+    """A path yields zero or more values. A present empty array is a value."""
+    if not parts:
+        return [value]
+    head, tail = parts[0], parts[1:]
+    if type(value) is list:
+        if head.isdecimal():
+            index = int(head)
+            return path_values(value[index], tail) if index < len(value) else []
+        return [x for member in value if type(member) is dict for x in path_values(member, parts)]
+    if type(value) is dict and head in value:
+        return path_values(value[head], tail)
+    return []
+
+
+def members(values):
+    return [item for v in values for item in (v if type(v) is list else [v])]
+
+
+def validate(value):
+    require(type(value) in TYPES, "unsupported comparison type")
+    if type(value) is int:
+        require(-(2**31) <= value < 2**31, "out-of-range int32")
+    if type(value) is list:
+        for item in value:
+            validate(item)
+    if type(value) is dict:
+        for key, child in value.items():
+            require(not key.startswith("$"), "query expression in literal")
+            validate(child)
+
+
+def equal_candidate(values, arg):
+    if not values:
+        return arg is None
+    return any(equals(v, arg) or (type(v) is list and any(equals(x, arg) for x in v))
+               for v in values)
+
+
+def operator(name, arg, rules, options):
+    if name in ("$eq", "$ne"):
+        validate(arg)
+        rules.add("query." + name[1:])
+        if arg is None:
+            rules.add("query.null")
+        return lambda vs: equal_candidate(vs, arg) == (name == "$eq")
+    if name in ("$lt", "$lte", "$gt", "$gte"):
+        require(type(arg) in (*NUMBERS, str), "ordered numeric or string operand")
+        validate(arg)
+        rules.add("query.order")
+
+        def bound(v):
+            numeric = type(v) in NUMBERS and type(arg) in NUMBERS
+            if not numeric and not (type(v) is str and type(arg) is str):
+                return False
+            return {"$lt": v < arg, "$lte": v <= arg, "$gt": v > arg, "$gte": v >= arg}[name]
+
+        return lambda vs: any(bound(v) for v in members(vs))
+    if name in ("$in", "$nin"):
+        require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
+                "membership requires scalar candidates")
+        validate(arg)
+        rules.add("query.membership")
+        return lambda vs: any(equal_candidate(vs, x) for x in arg) == (name == "$in")
+    if name == "$exists":
+        require(type(arg) is bool, "boolean existence predicate")
+        rules.add("query.exists")
+        return lambda vs: bool(vs) == arg
+    if name == "$type":
+        aliases = arg if type(arg) is list else [arg]
+        require(aliases and all(x in TYPES.values() or x == "number" for x in aliases),
+                "unknown type alias")
+        rules.add("query.type")
+        return lambda vs: any(TYPES[type(v)] in aliases or
+                              ("number" in aliases and type(v) in NUMBERS)
+                              for v in vs + members(vs))
+    if name == "$not":
+        require(type(arg) is dict and arg and all(k.startswith("$") for k in arg),
+                "operator expression required")
+        rules.add("query.logic")
+        inner = condition(arg, rules)
+        return lambda vs: not inner(vs)
+    if name == "$size":
+        require(type(arg) is int and arg >= 0, "expected integer array size")
+        rules.add("query.size")
+        return lambda vs: any(type(v) is list and len(v) == arg for v in vs)
+    if name == "$all":
+        require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
+                "expected operand list")
+        rules.add("query.all")
+        return lambda vs: bool(arg) and all(equal_candidate(vs, a) for a in arg)
+    if name == "$elemMatch":
+        require(type(arg) is dict and arg, "element predicate required")
+        rules.add("query.element")
+        if all(k.startswith("$") and k not in LOGIC for k in arg):
+            inner = condition(arg, rules)
+            return lambda vs: any(inner([v]) for seq in vs if type(seq) is list for v in seq)
+        inner = predicate(arg, rules)
+        return lambda vs: any(inner(v) for seq in vs if type(seq) is list
+                              for v in seq if type(v) is dict)
+    if name == "$mod":
+        require(type(arg) is list and len(arg) == 2 and all(type(v) is int for v in arg)
+                and arg[0] > 0, "positive integral divisor required")
+        rules.add("query.mod")
+        return lambda vs: any(type(v) in (int, Long) and
+                              (abs(v) % arg[0]) * (-1 if v < 0 else 1) == arg[1]
+                              for v in members(vs))
+    if name == "$regex":
+        require(type(arg) is str and arg.isascii() and arg.removeprefix("^").isalnum()
+                and options in ("", "i"), "only literal ASCII regex and prefix")
+        rules.add("query.regex")
+        term = arg.removeprefix("^")
+        if options:
+            term = term.lower()
+
+        def matches(v):
+            if type(v) is not str:
+                return False
+            if options:
+                require(v.isascii(), "only ASCII case folding")
+                v = v.lower()
+            return v.startswith(term) if arg.startswith("^") else term in v
+
+        return lambda vs: any(matches(v) for v in members(vs))
+    require(False, f"unsupported predicate {name}")
+
+
+def condition(spec, rules):
+    if type(spec) is not dict or not any(k.startswith("$") for k in spec):
+        return operator("$eq", spec, rules, "")
+    require("$options" not in spec or "$regex" in spec, "$options requires $regex")
+    predicates = [operator(k, v, rules, spec.get("$options", ""))
+                  for k, v in spec.items() if k != "$options"]
+    return lambda values: all(test(values) for test in predicates)
+
+
+def clause(key, value, rules):
+    if key in LOGIC:
+        require(type(value) is list and value, "expected nonempty logical clauses")
+        rules.add("query.logic")
+        tests = [predicate(sub, rules) for sub in value]
+        if key == "$and":
+            return lambda row: all(p(row) for p in tests)
+        return lambda row: any(p(row) for p in tests) == (key == "$or")
+    parts = key.split(".")
+    require(all(p and not p.startswith("$") and "\0" not in p for p in parts), "invalid query path")
+    if len(parts) > 1:
+        rules.add("query.path")
+    test = condition(value, rules)
+    return lambda row: test(path_values(row, parts))
+
+
+def predicate(query, rules):
+    require(type(query) is dict, "expected a query document")
+    clauses = [clause(k, v, rules) for k, v in query.items()]
+    return lambda row: all(test(row) for test in clauses)

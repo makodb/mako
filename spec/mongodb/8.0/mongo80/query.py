@@ -1,5 +1,6 @@
 """Finite, deterministic sublanguage for selection, ordering and projection."""
 
+from .predicate import predicate
 from .terms import require
 
 
@@ -25,29 +26,6 @@ def literal(value):
     require(type(value) in (int, str, bool) and
             (type(value) is not int or -(2**31) <= value < 2**31), "expected int32, text or bool")
     return value
-
-
-def predicate(query, rules):
-    require(type(query) is dict, "expected a query document")
-    tests = []
-    for key, value in query.items():
-        simple(key)
-        if type(value) is dict:
-            fields(value, ["$eq"])
-            value = value["$eq"]
-        tests.append((key, literal(value)))
-        rules.add("query.eq")
-
-    def matches(row):
-        for key, expected in tests:
-            if key not in row:
-                return False
-            actual = literal(row[key])
-            if type(actual) is not type(expected) or actual != expected:
-                return False
-        return True
-
-    return matches
 
 
 def order(rows, spec, rules):
