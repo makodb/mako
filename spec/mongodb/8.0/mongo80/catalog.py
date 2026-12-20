@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from .predicate import equals, predicate
 from .query import fields, simple
-from .terms import Bag, Contains, Kind, Long, Number, ok, require
+from .terms import Bag, Contains, Kind, Long, Number, fail, ok, require
 
 
 COMMANDS = {"create", "listCollections", "drop", "renameCollection", "collMod",
@@ -16,6 +16,12 @@ ADMIN = {"renameCollection", "listDatabases"}
 
 def primary():
     return {"_id_": {"name": "_id_", "key": {"_id": 1}}}
+
+
+@dataclass
+class Rejection:
+    code: int
+    info: dict
 
 
 @dataclass
@@ -45,7 +51,8 @@ class Catalog:
             if test is not None and not bypass and not test(row):
                 if self.action == "error":
                     rules.add("validation.reject")
-                    return 121
+                    return Rejection(121, {"errInfo": Contains({"failingDocumentId": row["_id"],
+                                                                "details": Kind.DOCUMENT})})
                 rules.add("validation.warn")
             for name, spec in self.indexes.items():
                 if name == "_id_" or not spec.get("unique"):
@@ -62,7 +69,8 @@ class Catalog:
                         continue
                     if equals(current.get(key), row.get(key)):
                         rules.add("catalog.unique")
-                        return 11000
+                        return Rejection(11000, {"keyPattern": spec["key"],
+                                                 "keyValue": {key: row.get(key)}})
             return None
 
         return reject
@@ -87,7 +95,18 @@ class Catalog:
             else:
                 require(all(index["key"] != key for index in self.indexes.values()),
                         "equivalent key specification")
-                require(not data or not definition.get("unique"), "unique build on empty collection")
+                if data and definition.get("unique"):
+                    rules.add("catalog.unique_build")
+                    seen = []
+                    for row in data.values():
+                        if path not in row and definition.get("sparse"):
+                            continue
+                        value = row.get(path)
+                        require(type(value) not in (dict, list), "single scalar index key")
+                        if any(equals(value, known) for known in seen):
+                            require(len(definitions) == 1, "one conflicting build at a time")
+                            return fail(11000)
+                        seen.append(value)
                 self.indexes[name] = deepcopy(definition)
         return ok(numIndexesBefore=Number(before, True), numIndexesAfter=Number(len(self.indexes), True))
 

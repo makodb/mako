@@ -6,6 +6,25 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class CatalogTests(unittest.TestCase):
+    def test_failure_never_publishes_postimage_or_conflicting_index(self):
+        histories = {h.name: h.steps for h in contract.compile_plans("catalog")}
+        build = histories["unique-build"]
+        check(build[1].expect, {"ok": 0, "code": 11000, "errmsg": "duplicate"}, {})
+        for i, count in ((2, 1), (5, 2)):
+            self.assertEqual(len(build[i].expect.fields["cursor"].fields["firstBatch"].members), count)
+        unique = histories["atomic-unique"]
+        failure = {"ok": 0, "code": 11000, "errmsg": "duplicate", "keyPattern": {"x": 1},
+                   "keyValue": {"x": "alpha"}}
+        check(unique[2].expect, failure, {})
+        with self.assertRaises(Violation):
+            check(unique[2].expect, {**failure, "keyValue": {"x": "other"}}, {})
+        check(unique[3].expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "x": "alpha"}], {})
+        invalid = histories["atomic-validation"]
+        with self.assertRaises(Violation):
+            check(invalid[2].expect, {"ok": 0, "code": 121, "errmsg": "invalid"}, {})
+        check(invalid[3].expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "x": "alpha"}], {})
+        check(invalid[-1].expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "x": 7}], {})
+
     def test_visibility_keeps_unique_constraint_and_drop_removes_it(self):
         m = Model("visibility", "c", "catalog_test")
         m.issue({"create": "c"})

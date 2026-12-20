@@ -89,5 +89,37 @@ def validation():
     yield m.finish()
 
 
+def atomic_errors():
+    m = Model("unique-build", "items", "catalog_build")
+    c = m.collection
+    index = {"name": "k_1", "key": {"k": 1}, "unique": True}
+    m.issue({"insert": c, "documents": [{"_id": 1, "k": 1}, {"_id": 2, "k": 1}]})
+    m.issue({"createIndexes": c, "indexes": [index]})
+    m.issue({"listIndexes": c})
+    m.issue({"update": c, "updates": [{"q": {"_id": 2}, "u": {"$set": {"k": 2}}}]})
+    m.issue({"createIndexes": c, "indexes": [index]})
+    m.issue({"listIndexes": c})
+    m.issue({"find": c, "sort": {"_id": 1}})
+    yield m.finish()
+
+    for kind in ("unique", "validation"):
+        m = Model("atomic-" + kind, "items", "catalog_" + kind + "_atomic")
+        c = m.collection
+        m.issue({"insert": c, "documents": [{"_id": 1, "x": "alpha"}]})
+        if kind == "unique":
+            m.issue({"createIndexes": c, "indexes": [{"key": {"x": 1}, "name": "x_1",
+                                                      "unique": True}]})
+            m.issue({"findAndModify": c, "query": {"_id": 2}, "upsert": True,
+                     "update": {"$set": {"x": "alpha"}}})
+        else:
+            m.issue({"collMod": c, "validator": {"x": {"$type": "string"}}})
+            request = {"findAndModify": c, "query": {"_id": 1}, "update": {"$set": {"x": 7}}}
+            m.issue(request)
+            m.issue({"find": c, "sort": {"_id": 1}})
+            m.issue({**request, "bypassDocumentValidation": True, "new": True})
+        m.issue({"find": c, "sort": {"_id": 1}})
+        yield m.finish()
+
+
 def histories():
-    return [*collections(), *indexes(), *validation()]
+    return [*collections(), *indexes(), *validation(), *atomic_errors()]

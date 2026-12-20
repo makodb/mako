@@ -7,7 +7,7 @@ from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, predicate, project, simple
 from .reshape import transform
-from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, ok, require
+from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, fail, ok, require
 
 
 def validate(value):
@@ -49,7 +49,8 @@ def insert(data, request, rules, reject=None):
     n = 0
     for index, row in enumerate(docs):
         duplicate = row["_id"] in data
-        code = 11000 if duplicate else reject(row) if reject else None
+        violation = reject(row) if reject and not duplicate else None
+        code = 11000 if duplicate else violation.code if violation else None
         if code:
             require(ordered or row["_id"] in existing, "unordered conflicting insertions")
             if duplicate:
@@ -237,10 +238,11 @@ def update(data, request, rules, reject=None):
             inserted.append(Contains({"index": Number(index, True), "_id": row["_id"]}))
         for row in selected:
             new = apply(row)
-            if reject and (code := reject(new)):
+            if reject and (violation := reject(new)):
                 require(len(operations) == 1 and not multi, "one rejected update at a time")
                 return Contains({"ok": Number(1), "n": Number(0, True),
-                                 "nModified": Number(0, True), "writeErrors": [write_error(index, code)]},
+                                 "nModified": Number(0, True),
+                                 "writeErrors": [write_error(index, violation.code)]},
                                 ("writeConcernError", "upserted"))
             data[row["_id"]] = new
             n += 1
@@ -271,7 +273,7 @@ def delete(data, request, rules):
     return ok(n=Number(n, True))
 
 
-def find_and_modify(data, request, rules):
+def find_and_modify(data, request, rules, reject=None):
     fields(request, ["findAndModify"],
            ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters", "let"])
     scope = variables(request, rules)
@@ -304,6 +306,9 @@ def find_and_modify(data, request, rules):
             rules.add("atomic.upsert")
         if before is not None or upsert:
             post = apply(before if before is not None else selector, inserting=before is None)
+            if reject and (violation := reject(post)):
+                rules.add("atomic.unique" if violation.code == 11000 else "atomic.validation")
+                return Contains({**fail(violation.code).fields, **violation.info}, ("writeErrors",))
             data[post["_id"]] = post
             if before is None:
                 status.update(n=Number(1, True), upserted=post["_id"])

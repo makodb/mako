@@ -110,10 +110,11 @@ class Model:
         require(argument == self.collection, "unexpected collection")
         if command == "findAndModify":
             require(not state.live, "concurrent updates not in this profile")
-            require(state.catalog.validator is None and len(state.catalog.indexes) == 1,
-                    "findAndModify with constraints is outside this profile")
+            bypass = request.pop("bypassDocumentValidation", False)
+            require(type(bypass) is bool, "boolean bypass only")
+            reject = state.catalog.constraint(state.data, rules, bypass)
             state.durable = False
-            result = writes.find_and_modify(state.data, request, rules)
+            result = writes.find_and_modify(state.data, request, rules, reject)
             state.catalog.exists |= bool(state.data)
             return result, None
         if command == "killCursors":
