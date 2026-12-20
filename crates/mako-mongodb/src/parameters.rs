@@ -10,12 +10,16 @@ use bson::{doc, Bson, Document};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::{sync::Arc, time::Duration};
 
+mod verbosity;
+use verbosity::Verbosity;
+
 const CHECK_LOG: &str = "dbCheckHealthLogEveryNBatches";
 const CHECK_QUEUE: &str = "dbCheckMaxRunsOnQueue";
 const CHECK_RATE: &str = "maxDbCheckMBperSec";
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
 const LOG_LEVEL: &str = "logLevel";
+const COMPONENTS: &str = "logComponentVerbosity";
 const NO_TABLE_SCAN: &str = "notablescan";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
 const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
@@ -40,7 +44,7 @@ pub(crate) struct TtlPolicy {
 }
 
 pub(crate) struct Limits {
-    log_level: AtomicI32,
+    verbosity: Verbosity,
     no_table_scan: AtomicBool,
     check_log: AtomicI32,
     check_queue: AtomicI32,
@@ -63,7 +67,7 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            log_level: AtomicI32::new(0),
+            verbosity: Verbosity::default(),
             no_table_scan: AtomicBool::new(false),
             check_log: AtomicI32::new(25),
             check_queue: AtomicI32::new(5),
@@ -192,7 +196,8 @@ impl Limits {
             let level = value
                 .parse::<i32>()
                 .map_err(|_| "logLevel must be an integer")?;
-            set_log_level(&self.log_level, level)
+            self.verbosity
+                .set_root(&Bson::Int32(level))
                 .map_err(|e| String::from_utf8_lossy(&e.message).into_owned())?;
             return Ok(true);
         }
@@ -240,13 +245,6 @@ impl Limits {
     }
 }
 
-fn set_log_level(field: &AtomicI32, level: i32) -> Result<i32> {
-    if !(0..=5).contains(&level) {
-        return Err(Error::bad_value("logLevel must be between 0 and 5"));
-    }
-    Ok(field.swap(level, Ordering::Relaxed))
-}
-
 pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
     let problem = |text: &str| Error::bad_value(format!("Failed validating {name}: {text}"));
     let nonfinite = || problem("Unable to coerce NaN/Inf to integral type");
@@ -268,7 +266,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 31] = [
+const NAMES: [&str; 32] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -278,6 +276,7 @@ const NAMES: [&str; 31] = [
     "enableTestCommands",
     FCV,
     "localLogicalSessionTimeoutMinutes",
+    COMPONENTS,
     LOG_LEVEL,
     "logicalSessionRefreshMillis",
     DRIFT,
@@ -332,6 +331,7 @@ fn runtime(name: &str) -> bool {
     matches!(
         name,
         DISK | CHECK_LOG
+            | COMPONENTS
             | LOG_LEVEL
             | NO_TABLE_SCAN
             | CHECK_QUEUE
@@ -355,7 +355,7 @@ fn runtime(name: &str) -> bool {
 }
 
 fn startup(name: &str) -> bool {
-    !matches!(name, FCV | "sslMode" | "tlsMode")
+    !matches!(name, FCV | COMPONENTS | "sslMode" | "tlsMode")
 }
 
 pub(crate) fn help(name: &str) -> String {
@@ -384,7 +384,7 @@ pub(crate) fn parameter_help(name: &str, routed: bool) -> String {
 // The embedded mongos has its own process-local knobs. In particular,
 // changing writePeriodicNoops here must not pause the member's oplog.
 struct RouterSettings {
-    log_level: AtomicI32,
+    verbosity: Verbosity,
     authentication: Arc<crate::authorization::Settings>,
     tls: crate::tls::Listener,
     allow_disk: AtomicBool,
@@ -426,7 +426,7 @@ impl Parameters {
 
     pub fn enable_router(&mut self) {
         self.router = Some(Box::new(RouterSettings {
-            log_level: AtomicI32::new(self.limits.log_level.load(Ordering::Relaxed)),
+            verbosity: self.limits.verbosity.for_router(),
             authentication: Arc::new(self.authentication.for_router()),
             tls: self.tls.for_router(),
             allow_disk: AtomicBool::new(self.allow_disk.load(Ordering::Relaxed)),
@@ -460,13 +460,25 @@ impl Parameters {
         self.flag(DISK).load(Ordering::Relaxed)
     }
 
-    fn log_level_field(&self) -> &AtomicI32 {
+    fn verbosity(&self) -> &Verbosity {
         self.router()
-            .map_or(&self.limits.log_level, |s| &s.log_level)
+            .map_or(&self.limits.verbosity, |s| &s.verbosity)
     }
 
-    pub(crate) fn log_level(&self) -> i32 {
-        self.log_level_field().load(Ordering::Relaxed)
+    pub(crate) fn debug_component(&self, command: &Document) -> Option<(&'static str, i32)> {
+        let verbosity = self.verbosity();
+        if !verbosity.debugging() {
+            return None;
+        }
+        let (component, label) = match crate::command::command_name(command).ok()? {
+            "find" | "aggregate" | "distinct" | "count" | "getMore" => ("query", "QUERY"),
+            "insert" | "delete" | "update" | "findAndModify" | "bulkWrite" => ("write", "WRITE"),
+            "createIndexes" | "dropIndexes" => ("index", "INDEX"),
+            "commitTransaction" | "abortTransaction" => ("transaction", "TXN"),
+            _ => ("command", "COMMAND"),
+        };
+        let level = verbosity.effective(component);
+        (level > 0).then_some((label, level))
     }
 
     pub fn get(&self, command: &Document) -> Result<Document> {
@@ -507,6 +519,7 @@ impl Parameters {
             }
         }
         let mut reply = Document::new();
+        let verbosity = self.verbosity().snapshot();
         for name in NAMES {
             if !visible(name)
                 || (!all && !command.contains_key(name))
@@ -518,7 +531,8 @@ impl Parameters {
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
                 DRIFT => Bson::Int64(self.limits.clock_drift()),
-                LOG_LEVEL => Bson::Int32(self.log_level()),
+                COMPONENTS => Bson::Document(verbosity.document()),
+                LOG_LEVEL => Bson::Int32(verbosity.root),
                 NO_TABLE_SCAN | NOOPS | TTL_BATCH | TTL_ENABLED => {
                     Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
@@ -605,8 +619,12 @@ impl Parameters {
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}
                 }
+                COMPONENTS => {
+                    let old = self.verbosity().set(value)?;
+                    doc! {"was":old,"ok":1.0}
+                }
                 LOG_LEVEL => {
-                    let old = set_log_level(self.log_level_field(), integer(key, value)?)?;
+                    let old = self.verbosity().set_root(value)?;
                     doc! {"was":old,"ok":1.0}
                 }
                 DISK | NO_TABLE_SCAN | NOOPS | TTL_BATCH | TTL_ENABLED => {
@@ -648,18 +666,45 @@ mod tests {
         assert!(limits.startup(LOG_LEVEL, "2").unwrap());
         assert!(limits.startup(LOG_LEVEL, "-1").is_err());
         assert!(limits.startup(LOG_LEVEL, "6").is_err());
-        assert_eq!(parameters.log_level(), 2);
+        assert_eq!(parameters.verbosity().snapshot().root, 2);
         parameters.enable_router();
         {
             let _routed = crate::router::Scope::enter(true);
             let set = |n| doc! {"setParameter":1, "logLevel":n};
             parameters.set(&Fields::borrowed(&set(5))).unwrap();
             assert!(parameters.set(&Fields::borrowed(&set(6))).is_err());
-            assert_eq!(parameters.log_level(), 5);
+            assert_eq!(parameters.verbosity().snapshot().root, 5);
             assert!(!visible(NO_TABLE_SCAN));
         }
-        assert_eq!(parameters.log_level(), 2);
+        assert_eq!(parameters.verbosity().snapshot().root, 2);
         assert!(visible(NO_TABLE_SCAN));
+    }
+
+    #[test]
+    fn debugging_logs_only_static_outcomes_for_the_selected_component() {
+        let mut context = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+        let mut execute = |command: Document| context.execute(&command, 1);
+        let set = |v| doc! {"setParameter":1,"logComponentVerbosity":{"query":v},"$db":"admin"};
+        let find =
+            doc! {"find":"private-collection","filter":{"private-payload":1},"$db":"private-db"};
+        let invalid = doc! {"find":"private-collection","filter":true,"$db":"private-db"};
+        let read = doc! {"getLog":"global","$db":"admin"};
+        assert_eq!(execute(set(2)).get_f64("ok"), Ok(1.0));
+        assert_eq!(execute(find.clone()).get_f64("ok"), Ok(1.0));
+        assert_eq!(execute(invalid).get_f64("ok"), Ok(0.0));
+        let logs = execute(read.clone());
+        let entries = logs.get_array("log").unwrap();
+        assert_eq!(entries.len(), 2);
+        for (entry, message) in entries.iter().zip(["Command completed", "Command failed"]) {
+            let line = entry.as_str().unwrap();
+            assert!(line.contains(message));
+            assert!(line.contains(r#""s":"D2""#));
+            assert!(line.contains(r#""c":"QUERY""#));
+            assert!(!line.contains("private-"));
+        }
+        assert_eq!(execute(set(-1)).get_f64("ok"), Ok(1.0));
+        assert_eq!(execute(find).get_f64("ok"), Ok(1.0));
+        assert_eq!(execute(read).get_array("log"), Ok(entries));
     }
 
     #[test]

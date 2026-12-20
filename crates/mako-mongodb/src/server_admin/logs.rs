@@ -45,6 +45,25 @@ fn line(severity: &str, component: &str, id: i32, context: &str, message: &str) 
 }
 
 impl Logs {
+    pub(crate) fn completed(&self, component: &'static str, level: i32, id: i64, success: bool) {
+        let (code, message) = if success {
+            (8020001, "Command completed")
+        } else {
+            (8020002, "Command failed")
+        };
+        let entry = line(
+            &format!("D{level}"),
+            component,
+            code,
+            &format!("conn{id}"),
+            message,
+        );
+        self.global
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(entry);
+    }
+
     pub(crate) fn started(&self) {
         let warning=line("W","CONTROL",22120,"initandlisten","Access control is disabled. Read and write access to data and configuration is unrestricted.");
         self.startup

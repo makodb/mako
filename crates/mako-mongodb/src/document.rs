@@ -982,6 +982,16 @@ impl Context {
         if let Some(event) = sample {
             event.complete(&self.engine.store, &mut self.worker, command, &reply);
         }
+        if let Some((component, level)) = self.engine.parameters.debug_component(command) {
+            if let Ok(registry) = crate::operation::registry() {
+                registry.logs.completed(
+                    component,
+                    level,
+                    connection_id,
+                    reply.get_f64("ok") == Ok(1.0),
+                );
+            }
+        }
         if embedded.is_some() {
             self.embedded
                 .as_ref()
