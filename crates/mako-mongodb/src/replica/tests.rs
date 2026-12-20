@@ -439,6 +439,38 @@ fn idle_primary_notes_use_local_time_and_obey_write_settings() {
 }
 
 #[test]
+fn causal_write_bound_is_limited_to_supported_member_operations() {
+    use crate::read_metadata::write_time_bound;
+    let store = Store::in_memory().unwrap();
+    let _engine = primary(store.clone());
+    let node = store.replica.get().unwrap();
+    let time = node.last();
+    let mut cmd = doc! {"readConcern":{"afterClusterTime":time}};
+    assert!(write_time_bound(&cmd, "create").is_none());
+    let _member = Scope::enter(node);
+    for name in [
+        "insert",
+        "bulkWrite",
+        "create",
+        "dropIndexes",
+        "dropDatabase",
+    ] {
+        assert!(write_time_bound(&cmd, name).is_some());
+    }
+    for name in ["renameCollection", "listIndexes", "getMore", "collMod"] {
+        assert!(write_time_bound(&cmd, name).is_none());
+    }
+    cmd.insert("autocommit", false);
+    assert!(write_time_bound(&cmd, "insert").is_none());
+    cmd.remove("autocommit");
+    cmd.insert(
+        "readConcern",
+        doc! {"afterClusterTime":time,"level":"majority"},
+    );
+    assert!(write_time_bound(&cmd, "bulkWrite").is_none());
+}
+
+#[test]
 fn causal_write_waits_for_application_and_leaves_no_effect_on_timeout() {
     let store = Store::in_memory().unwrap();
     let mut ctx = Context::new(primary(store.clone())).unwrap();

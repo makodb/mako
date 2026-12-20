@@ -150,6 +150,9 @@ pub(crate) fn validate_read_concern_type(command: &Document) -> Result<()> {
 }
 
 pub(crate) fn local_read_concern(command: &Document, name: &str) -> Result<()> {
+    if crate::read_metadata::write_time_bound(command, name).is_some() {
+        return Ok(());
+    }
     let Ok(concern) = command.get_document("readConcern") else {
         return Ok(());
     };

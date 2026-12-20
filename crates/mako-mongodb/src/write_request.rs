@@ -118,7 +118,8 @@ impl<'a> Request<'a> {
                     )))?;
                 }
                 Some("writeConcern" | "maxTimeMS") => (),
-                Some("readConcern") if crate::read_metadata::write_time_bound(value).is_some() => {}
+                Some("readConcern")
+                    if crate::read_metadata::write_time_bound(command, kind).is_some() => {}
                 // These are recognized generic request fields. Their pending
                 // implementations must not mask an invalid transaction.
                 Some("readConcern") | Some("help") => {

@@ -222,6 +222,8 @@ impl<'a> Request<'a> {
                     }
                 }
                 Some("writeConcern") => (),
+                Some("readConcern")
+                    if crate::read_metadata::write_time_bound(command, "bulkWrite").is_some() => {}
                 Some("readConcern") => {
                     if let Some(concern) = object("request.readConcern", value)? {
                         for (field, value) in concern {

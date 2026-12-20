@@ -30,6 +30,9 @@ pub(crate) fn field(name: &str, key: impl AsRef<[u8]>, allowed: &[&str]) -> Resu
 
 pub(crate) fn fields(command: &Document, name: &str, allowed: &[&str]) -> Result<()> {
     for key in command.keys() {
+        if key == "readConcern" && crate::read_metadata::write_time_bound(command, name).is_some() {
+            continue;
+        }
         field(name, key, allowed)?;
     }
     command::validate_generic_fields(command)

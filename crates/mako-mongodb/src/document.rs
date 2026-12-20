@@ -1766,6 +1766,11 @@ impl Context {
         crate::session::validate(command)?;
         crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         for key in ["readConcern", "help"] {
+            if key == "readConcern"
+                && crate::read_metadata::write_time_bound(command, "drop").is_some()
+            {
+                continue;
+            }
             if command.contains_key(key) {
                 return Err(Error::unsupported(format!(
                     "drop option {key} is not implemented"

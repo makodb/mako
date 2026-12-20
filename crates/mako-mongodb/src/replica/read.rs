@@ -37,21 +37,11 @@ impl Node {
         name: &str,
         command: &Document,
     ) -> Result<()> {
-        if !matches!(
-            name,
-            "insert" | "update" | "delete" | "findAndModify" | "findandmodify"
-        ) || command.contains_key("autocommit")
-        {
-            return Ok(());
-        }
-        let Some(bound) = command
-            .get("readConcern")
-            .and_then(crate::read_metadata::write_time_bound)
-        else {
+        let Some(bound) = crate::read_metadata::write_time_bound(command, name) else {
             return Ok(());
         };
         if !self.initialized() {
-            return Ok(());
+            return Err(uninitialized());
         }
         crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(bound))?;
         self.admit_read(store, command, bound)
