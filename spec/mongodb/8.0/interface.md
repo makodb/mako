@@ -159,6 +159,28 @@ The warn witness checks whether the write succeeds, with log contents
 still open. Multikey constraints, competing failures and concurrent
 catalog operations remain outside this slice.
 
+## Multi-namespace writes
+
+For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed
+by the ordered namespace table. Each operation i modifies only its selected
+D[j]. Accumulate six int32 counters for errors, inserts, matches, changes,
+upserts and deletions. A newly inserted upsert increments only the upsert
+counter. A matched no-op increments only the match counter. In ordered
+execution, keep the successful prefix and stop on the first failure.
+Unordered histories use independent inserts with distinct target keys.
+
+The cursor retains original operation indexes. Filtering to errors leaves
+the counters and committed state unchanged. Check paginated ordered
+results across the initial batch and continuation. Check unordered results
+as a multiset. Finally, read back every namespace.
+
+For an inserting upsert, the [manual](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/)
+describes per-item `n` in terms of affected documents. The
+[driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L780-L805)
+describes matches. The exact value remains open. Require int32 zero or one
+in this case and independently check the upserted identifier, modified
+count and summary. Size-based splitting and encryption remain open.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

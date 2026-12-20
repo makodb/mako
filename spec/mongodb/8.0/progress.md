@@ -44,8 +44,11 @@ audits 22 applicable examples from 12 CRUD files, separately identifying
 
 Five catalog histories cover ordinary creation, filtered discovery, rename,
 drop, single-key indexes, visibility, uniqueness, schema validation and
-document counts. Open work includes broader DDL options, multikey behavior,
-deeper query and update operators, bulk and aggregation cases.
+document counts. Five bulk histories cover multiple namespaces, independent
+unordered writes, stopping on error, filtered results and continuation.
+The [per-item upsert count](interface.md#multi-namespace-writes) needs
+source clarification. Open work includes broader DDL options, multikey
+behavior, deeper query and update operators, bulk and aggregation cases.
 
 ## 4. Sessions and deployments
 

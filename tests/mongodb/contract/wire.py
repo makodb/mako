@@ -22,10 +22,11 @@ def crc32c(data):
 def frame(request_id, request, sequence=None, flags=0):
     body = dict(request)
     tail = b""
-    if sequence:
-        documents = body.pop(sequence)
-        payload = cstring(sequence) + b"".join(encode(d) for d in documents)
-        tail = b"\x01" + i32(len(payload) + 4) + payload
+    names = (sequence,) if type(sequence) is str else sequence or ()
+    for name in names:
+        documents = body.pop(name)
+        payload = cstring(name) + b"".join(encode(d) for d in documents)
+        tail += b"\x01" + i32(len(payload) + 4) + payload
     payload = b"\x00" + encode(body) + tail
     length = 20 + len(payload) + (4 if flags & 1 else 0)
     msg = struct.pack("<iiiiI", length, request_id, 0, OP_MSG, flags) + payload
