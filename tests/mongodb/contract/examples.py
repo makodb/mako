@@ -1,4 +1,4 @@
-"""Audit a closed subset of libmongoc's published unified CRUD tests offline.
+"""Audit a closed subset of libmongoc's published unified tests offline.
 
 The extractor consumes the pinned source archive only. Keep suite positions
 and facts about the checks in the inventory. No payloads become fixtures.
@@ -10,6 +10,7 @@ from mongo80.client import Client, example_call
 from mongo80.atomic_client import AtomicClient
 from mongo80.bulk_client import execute as execute_bulk
 from mongo80.stable_client import API_KEYS, api_fields
+from mongo80.stream_image_client import image_plan, histories as image_histories
 from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
@@ -48,7 +49,7 @@ def implies(published, modeled, path):
         return
     if modeled is Kind.UNIT_DOUBLE and published == {"$$type": "double"}:
         return
-    if modeled is Kind.DOCUMENT and published == {"$$type": "object"}:
+    if (modeled is Kind.DOCUMENT or type(modeled) is dict) and published == {"$$type": "object"}:
         return
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
@@ -229,6 +230,70 @@ def api_examples(folder):
                    "assertions": ["apiFields"], "events": events}
 
 
+def audit_image(initial, test, name):
+    setup, watch, update, read = test["operations"]
+    operations = [(op["name"], op["object"]) for op in test["operations"]]
+    if (operations != [("runCommand", "database0"), ("createChangeStream", "collection0"),
+                       ("updateOne", "collection0"), ("iterateUntilDocumentOrError", "changeStream0")]
+            or watch["saveResultAsEntity"] != "changeStream0" or test.get("runOnRequirements")):
+        raise ValueError(f"{name} unexpected stream schedule")
+    args = dict(watch["arguments"])
+    if args.pop("pipeline") != []:
+        raise ValueError(f"{name} unexpected stream filter")
+    [(field, mode)] = args.items()
+    cmd = setup["arguments"]["command"]
+    setting = cmd["changeStreamPreAndPostImages"]
+    plan = image_plan(field, mode, setting["enabled"])
+    by_name = {s.command: s for s in plan.steps if s.command}
+    initial_collection = initial["collectionName"]
+    collection = by_name["aggregate"].request["collection"]
+    implies(initial["documents"], [by_name["insert"].request["document"]], name + ".initial")
+    if (cmd["collMod"] != initial_collection or setup["arguments"]["commandName"] != "collMod"
+            or set(cmd) != {"collMod", "changeStreamPreAndPostImages"}):
+        raise ValueError(f"{name} unexpected image configuration")
+    implies({**cmd, "collMod": collection}, by_name["collMod"].request["command"], name + ".setup")
+    implies(update["arguments"], by_name["update"].request, name + ".update")
+    [group] = test["expectEvents"]
+    [started] = group["events"]
+    aggregate = started["commandStartedEvent"]["command"]
+    if aggregate["aggregate"] != initial_collection:
+        raise ValueError(f"{name} unexpected image watch collection")
+    [event] = by_name["aggregate"].expect.fields["events"]
+    implies({**aggregate, "aggregate": collection}, event["command"], name + ".started")
+    result = by_name["getMore"].expect.fields
+    if "expectError" in read:
+        [status] = [s for s in plan.steps if "client.image_status" in s.rules]
+        error = status.expect.fields
+        if (read["expectError"] != {"isClientError": False} or result["success"]
+                or not error["hasError"] or error["reply"].fields["ok"].value != 0):
+            raise ValueError(f"{name} expected stream server error")
+        return plan.name, "serverError"
+    expected = read["expectResult"]
+    if not result["success"] or expected["ns"] != {"db": initial["databaseName"], "coll": initial_collection}:
+        raise ValueError(f"{name} expected a change on the configured namespace")
+    implies({**expected, "ns": {"db": "contract", "coll": collection}}, result["event"], name + ".change")
+    return plan.name, "resultFields"
+
+
+def image_examples(folder):
+    suite = "change_streams/unified/change-streams-pre_and_post_images"
+    data = json.loads((folder / (suite + ".json")).read_text())
+    [guard] = data["runOnRequirements"]
+    if ("replicaset" not in guard["topologies"] or guard["serverless"] != "forbid"
+            or set(guard) != {"topologies", "serverless", "minServerVersion"}
+            or version(guard["minServerVersion"]) > (8, 0, 0)):
+        raise ValueError("unreviewed image profile")
+    [initial] = data["initialData"]
+    remaining = {p.name for p in image_histories()}
+    for index, test in enumerate(data["tests"]):
+        plan, check = audit_image(initial, test, f"{suite}[{index}]")
+        remaining.remove(plan)
+        yield {"suite": suite, "testIndex": index, "history": plan, "status": "checked",
+               "assertions": ["startedFields", check]}
+    if remaining:
+        raise ValueError(f"unmatched image scenarios {remaining}")
+
+
 def extract(root):
     folder = root / "src/libmongoc/tests/json/crud/unified"
     for suite in (*SUITES, *ATOMIC):
@@ -263,3 +328,4 @@ def extract(root):
             checks = audit_bulk(data, test, f"{suite}[{index}]")
             yield {**record, "status": "checked", "assertions": checks}
     yield from api_examples(folder.parents[1])
+    yield from image_examples(folder.parents[1])

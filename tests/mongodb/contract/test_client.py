@@ -21,6 +21,9 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             examples.implies({"x": {"$$exists": False}}, Contains({}), "result")
         examples.implies({"x": {"$$exists": False}}, Contains({}, ("x",)), "result")
+        examples.implies({"$$type": "object"}, Contains({"x": 1}), "result")
+        with self.assertRaises(ValueError):
+            examples.implies({"$$type": "object"}, [], "result")
         optional = Contains({"multi": IfPresent(False)})
         examples.implies({"multi": {"$$unsetOrMatches": False}}, optional, "update")
         with self.assertRaises(ValueError):

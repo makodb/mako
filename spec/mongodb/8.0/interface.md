@@ -112,6 +112,13 @@ pre-image missing at delete time fails delivery. Account for the
 cursor during cleanup, allowing the error itself to close it. These
 short histories exclude expiration and truncation of retained history.
 
+For the [published C driver image cases](mongo80/stream_image_client.py),
+select each option separately on each capture setting. Only the exact
+published addition of field x to the identifier-only document requires
+an update event with a delta. A missing required pre- or post-image
+returns false from next, leaves the previous resume token intact and
+exposes the server failure through the error accessor.
+
 A [resume position](https://www.mongodb.com/docs/v8.0/changeStreams/#resume-a-change-stream)
 is local to this history and pipeline. Treat token bodies as opaque
 documents. Both resumeAfter and startAfter skip the named event. An

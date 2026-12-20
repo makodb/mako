@@ -129,3 +129,13 @@
 {"suite": "versioned_api/crud-api-version-1-strict", "testIndex": 14, "status": "checked", "assertions": ["apiFields"], "events": 1}
 {"suite": "versioned_api/crud-api-version-1-strict", "testIndex": 15, "status": "checked", "assertions": ["apiFields"], "events": 1}
 {"suite": "versioned_api/crud-api-version-1-strict", "testIndex": 16, "status": "checked", "assertions": ["apiFields"], "events": 1}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 0, "history": "driver-stream_image_fullDocument_whenAvailable_True", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 1, "history": "driver-stream_image_fullDocument_whenAvailable_False", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 2, "history": "driver-stream_image_fullDocument_required_True", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 3, "history": "driver-stream_image_fullDocument_required_False", "status": "checked", "assertions": ["startedFields", "serverError"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 4, "history": "driver-stream_image_fullDocumentBeforeChange_whenAvailable_True", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 5, "history": "driver-stream_image_fullDocumentBeforeChange_whenAvailable_False", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 6, "history": "driver-stream_image_fullDocumentBeforeChange_required_True", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 7, "history": "driver-stream_image_fullDocumentBeforeChange_required_False", "status": "checked", "assertions": ["startedFields", "serverError"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 8, "history": "driver-stream_image_fullDocumentBeforeChange_off_True", "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images", "testIndex": 9, "history": "driver-stream_image_fullDocumentBeforeChange_off_False", "status": "checked", "assertions": ["startedFields", "resultFields"]}

@@ -257,6 +257,11 @@ settings, delivery after later writes and a required pre-image failure.
 All 132 offline checks passed. Each target passed 27 stream histories
 with 369 steps. There are 308 mandatory rules and 94 witnessed options.
 
+Spec `9ef6ff0ccb744171` links ten published C image scenarios to
+generated histories. All 133 offline checks passed. Each target passed
+37 stream histories with 479 steps. There are 312 mandatory rules and
+113 published tests with selected assertions audited.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.

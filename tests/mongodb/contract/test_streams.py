@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import contract
+import sources
 from mongo80.stream_catalog import CatalogStream
 from mongo80.stream_transaction import TransactionStream
 from mongo80.streams import Change, Images, Stream, event
@@ -13,6 +14,36 @@ import wire
 
 
 class StreamTests(unittest.TestCase):
+    def test_driver_image_examples_each_select_their_own_mode_and_outcome(self):
+        plans = {p.name: p for p in run.selected("streams", None) if p.name.startswith("driver-stream_image_")}
+        indexed = {row["history"] for row in sources.rows("examples") if
+                   row["suite"].endswith("/change-streams-pre_and_post_images")}
+        self.assertEqual(len(plans), 10)
+        self.assertEqual(set(plans), indexed)
+        for name, plan in plans.items():
+            option, mode, capture = name.removeprefix("driver-stream_image_").split("_")
+            open_call = next(s for s in plan.steps if s.command == "aggregate")
+            [started] = open_call.expect.fields["events"]
+            self.assertEqual(started["command"].fields["pipeline"], [{"$changeStream": {option: mode}}])
+            step = next(s for s in plan.steps if s.command == "getMore")
+            if mode == "required" and capture == "False":
+                self.assertFalse(step.expect.fields["success"])
+                [error] = [s for s in plan.steps if "client.image_status" in s.rules]
+                with self.assertRaises(Violation):
+                    check(error.expect, {"events": [], "success": True, "hasError": False}, {})
+                [start, end] = [s.expect.fields["token"] for s in plan.steps if "token" in s.expect.fields]
+                self.assertEqual(start, end)
+            else:
+                row = step.expect.fields["event"]
+                self.assertEqual(row.fields["operationType"], "update")
+                if mode == "off":
+                    self.assertIn(option, row.absent)
+                elif capture == "False":
+                    self.assertIsNone(row.fields[option])
+                else:
+                    value = {"_id": 1, "x": 1} if option == "fullDocument" else {"_id": 1}
+                    self.assertEqual(row.fields[option], value)
+
     def test_only_committed_notifications_appear_with_their_writer(self):
         m = TransactionStream("visibility")
         m.open()

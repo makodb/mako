@@ -53,7 +53,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
-| `examples` | Version gate and assertions audited against the client model in selected CRUD suites | Checks only the listed assertions for one operation, including multi-namespace bulk writes |
+| `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior
@@ -67,7 +67,11 @@ fields and final document state where specified. For example, the
 has a server version precondition. Earlier-server tests retain an explicit
 disposition. The [bulk audit](mongo80/bulk_client.py) also checks the
 driver's versioned bulk examples for ordering, namespace reuse, counts,
-upserts and partial results. An open row is a known omission.
+upserts and partial results. Each of the ten [image scenarios](mongo80/stream_image_client.py)
+has a corresponding [C driver test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-pre_and_post_images.json).
+The extraction checks the replica set guard, setup, watched option,
+update, aggregate command and expected image or server failure.
+An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
 

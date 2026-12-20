@@ -3,22 +3,24 @@
 from dataclasses import replace
 
 from .client import Call, Client, event
-from .streams import Change, event as change_event
+from .streams import Change, Images, event as change_event
 from .terms import Bind, CollectionOf, Contains, IfPresent, Kind, Long, NamespaceIn, Ref, fail, ok, require
 
 
 class WatchClient(Client):
-    def __init__(self, name):
+    def __init__(self, name, *, seed=0):
         super().__init__("stream_" + name)
-        self.insert([{"_id": 0}])
+        self.insert([{"_id": seed}])
         self.lsid = Ref("reader")
         self.cursor = Ref("stream")
         self.opened = False
         self.token = None
 
-    def stream(self, api, rule, *, request=None, commands=(), success=True, absent=(), **result):
+    def stream(self, api, rule, *, request=None, commands=(), success=True, absent=(), extra_rules=(), **result):
         body = {"api": "mongoc_" + api, **(request or {})}
-        rules = (rule, "client.monitor") if commands else (rule,)
+        rules = (rule, *extra_rules)
+        if commands:
+            rules += ("client.monitor",)
         command = commands[0]["name"] if commands else None
         expected = Contains({"events": list(commands), "success": success, **result}, ("error", *absent))
         self.calls.append(Call(rules, command, body, expected))
@@ -45,7 +47,8 @@ class WatchClient(Client):
             self.stream("change_stream_error_document", "client.stream_status", hasError=False,
                         absent=("message", "reply"))
 
-    def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1, scope="collection"):
+    def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1, scope="collection",
+              images=Images()):
         require(not self.opened, "one live stream")
         require(scope in ("collection", "database", "client"), "public watch scope")
         self.db = "admin" if scope == "client" else "contract"
@@ -53,7 +56,8 @@ class WatchClient(Client):
         self.source = self.collection if scope == "collection" else CollectionOf(self.ns, self.db)
         require(type(batch_size) is int and batch_size in (0, 1), "zero or one initial batch")
         self.batch_size = batch_size
-        stage = {"fullDocument": "updateLookup"} if lookup else {}
+        stage = images.stage(lookup)
+        self.images = images
         opts = {**stage, "batchSize": batch_size, "maxAwaitTimeMS": Long(250)}
         pipeline = extra or []
         if scope == "client":
@@ -73,6 +77,7 @@ class WatchClient(Client):
         rule = {"collection": "client.stream_watch", "database": "client.database_watch",
                 "client": "client.cluster_watch"}[scope]
         self.stream(scope + "_watch", "client.stream_bad_stage" if invalid else rule,
+                    extra_rules=("client.image_options",) if images != Images() else (),
                     request=args, commands=[self.command(cmd, ("maxTimeMS", "maxAwaitTimeMS"))], **expected)
         self.opened = True
         self.lookup = lookup
@@ -92,15 +97,20 @@ class WatchClient(Client):
 
     def next(self, change=None):
         require(self.opened and self.token, "no live cursor")
-        result = {}
+        expected = None
         if change:
             ns = {"db": "contract", "coll": self.collection}
-            result["event"] = change_event(change, ns, Kind.TOKEN, Kind.LOGICAL_TIME, self.lookup,
-                                           self.data.get(change.key))
-        self.stream("change_stream_next", "client.stream_event" if change else "client.stream_empty",
+            expected = change_event(change, ns, Kind.TOKEN, Kind.LOGICAL_TIME, self.lookup,
+                                    self.data.get(change.key), self.images)
+        self.receive(expected)
+
+    def receive(self, expected, extra_rules=()):
+        match = expected is not None
+        result = {"event": expected} if match else {}
+        self.stream("change_stream_next", "client.stream_event" if match else "client.stream_empty",
                     request={"observeStream": True}, commands=[self.continuation(self.cursor)],
-                    success=change is not None, absent=() if change else ("event",),
-                    batches=self.batch(self.cursor, int(change is not None)), **result)
+                    success=match, absent=() if match else ("event",), extra_rules=extra_rules,
+                    batches=self.batch(self.cursor, int(match)), **result)
         self.status()
         self.check_token()
 
