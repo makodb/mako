@@ -111,6 +111,27 @@ killed cursor requires error 43. No live cursor can remain at the end
 of a history. Cases exactly filling the final batch without explicit
 closure are intentionally left open because a further fetch can be needed.
 
+## Aggregation
+
+The [pipeline](mongo80/aggregation.py) carries an orderedness flag. A
+sort establishes order with a unique suffix. Projection and selection
+preserve it. The [group transition](mongo80/accumulators.py) partitions
+the stream by evaluated key and applies each accumulator to the members
+of that partition. A group loses order between partitions even when a
+preceding sort defines the sequence of values inside each partition.
+Require defined order for positional folds. Match unordered final groups
+in a single batch, including within-group sets. Reject ambiguous windows,
+frequency ties and pagination of unordered groups from this domain.
+
+For [numeric accumulation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sum/),
+consider only numeric operands. Preserve BSON widths and widen int32
+overflow to int64. Mixed double cases use exactly representable sums.
+With no numeric inputs, sum is zero and average is null. Distinguish an
+empty input stream, where [the count stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/)
+produces no document, from a group of documents with no numeric inputs.
+Decimal128, cancellation across overflow, non-finite input and capacity
+limits remain open.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a

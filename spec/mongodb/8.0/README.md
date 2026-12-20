@@ -124,6 +124,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wir
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable

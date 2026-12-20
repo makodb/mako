@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import catalog, query, writes
+from . import aggregation, catalog, query, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
 from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
@@ -155,7 +155,7 @@ class Model:
             fields(request, ["aggregate", "pipeline", "cursor"])
             fields(request["cursor"], [], ["batchSize"])
             rules.add("aggregate.read")
-            values = query.pipeline(rows, request["pipeline"], rules)
+            values = aggregation.pipeline(rows, request["pipeline"], rules)
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):
@@ -178,6 +178,11 @@ class Model:
         require(False, f"unmodeled command {command}")
 
     def _batch(self, state, rows, size, single, field_name, rules, previous=None):
+        if type(rows) is Bag:
+            require(size > len(rows.members), "unordered result must fit one batch")
+            rules.update(("cursor.reply", "cursor.end"))
+            return ok(cursor=Contains({"id": Long(0), "ns": f"{self.database}.{self.collection}",
+                                       field_name: rows})), None
         require(single or size != len(rows), "ambiguous exact batch boundary")
         rules.add("cursor.reply")
         if not single and len(rows) > size:

@@ -59,6 +59,10 @@ histories. Durable Mako passed 718 steps in 118 histories, including
 recovery. The independent MongoDB 8.0.38 check passed its 118 histories.
 There are 133 non-removed commands without a raw witness at this point.
 
+Four aggregation histories exercise counts, grouped numeric results,
+ordered folds and sets. The [aggregation domain](interface.md#aggregation)
+records restrictions on key types, input order and arithmetic.
+
 ## 4. Sessions and deployments
 
 Open work includes read and write concerns, client retry and session rules,
