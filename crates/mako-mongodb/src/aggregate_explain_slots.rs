@@ -6,6 +6,8 @@ use std::fmt::Write;
 
 #[path = "aggregate_explain_join.rs"]
 mod join;
+#[path = "aggregate_explain_slots_text.rs"]
+mod text;
 
 pub(super) struct Rendered {
     pub(super) plan: Document,
@@ -30,6 +32,19 @@ fn scan_node(mut scan: Document, id: &mut i32) -> Document {
     scan.remove("isCached");
     let kind = scan.remove("stage").unwrap();
     let mut node = doc! {"stage":kind, "planNodeId":*id};
+    if node.get_str("stage") == Ok("TEXT_MATCH") {
+        // The version 2 renderer reports the index format version here.
+        // A single-term suffix predicate is repeated on the match.
+        if let Some(filter) = child
+            .as_ref()
+            .and_then(|fetch| fetch.get_document("inputStage").ok())
+            .filter(|ix| ix.get_str("stage") == Ok("IXSCAN"))
+            .and_then(|ix| ix.get("filter"))
+        {
+            node.insert("filter", filter.clone());
+        }
+        scan.insert("textIndexVersion", 2);
+    }
     if matches!(node.get_str("stage"), Ok("COLLSCAN" | "CLUSTERED_IXSCAN"))
         && !scan.contains_key("filter")
     {
@@ -113,6 +128,16 @@ impl Slots {
     fn scan(&mut self, node: &Document, m: &Metrics, s: &Stats) -> Document {
         let id = node.get_i32("planNodeId").unwrap();
         let kind = node.get_str("stage").unwrap();
+        if kind == "TEXT_MATCH" {
+            return self.text_match(node, m);
+        }
+        if kind == "FETCH" {
+            if let Ok(text) = node.get_document("inputStage") {
+                if text.get_str("stage") == Ok("TEXT_MATCH") {
+                    return self.text_residual(node, text, m);
+                }
+            }
+        }
         let child = node
             .get_document("inputStage")
             .ok()

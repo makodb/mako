@@ -179,6 +179,7 @@ from explain_windows_cases import explain_windows_cases
 from explain_fill_cases import explain_fill_cases
 from window_demand_cases import window_demand_cases
 from explain_cursor_batches_cases import explain_cursor_batches_cases
+from explain_aggregate_text_cases import explain_aggregate_text_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -439,6 +440,7 @@ SUITES = {suite.__name__: suite for suite in (
     explain_fill_cases,
     window_demand_cases,
     explain_cursor_batches_cases,
+    explain_aggregate_text_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

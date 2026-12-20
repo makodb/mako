@@ -25,6 +25,7 @@ pub(crate) use competition::Competition;
 
 #[path = "secondary_text_explain.rs"]
 mod text_explain;
+pub(crate) use text_explain::TextInput;
 
 #[derive(Clone)]
 pub(crate) struct Index {

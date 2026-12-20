@@ -45,8 +45,19 @@ impl Query {
             (!matches!(value, bson::Bson::Document(_) | bson::Bson::Array(_)))
                 .then_some((path, *op, value))
         }
-        if comparison(&self.root).is_some_and(|left| Some(left) == comparison(&other.root)) {
-            return self;
+        if let Some(right) = comparison(&other.root) {
+            fn contains(
+                expr: &Expression,
+                right: (&[bson::FieldName], super::Comparison, &bson::Bson),
+            ) -> bool {
+                match expr {
+                    Expression::And(children) => children.iter().any(|c| contains(c, right)),
+                    _ => comparison(expr) == Some(right),
+                }
+            }
+            if contains(&self.root, right) {
+                return self;
+            }
         }
         self.combine_stages(other)
     }

@@ -199,7 +199,7 @@ impl Pipeline {
         terminal: Option<Document>,
     ) -> Result<Document> {
         let mut descriptions = self.prepare_explain_stages(request, terminal)?;
-        plan.source.cursor_access(tx, ns)?;
+        plan.cursor_access(tx, ns)?;
         let start = Instant::now();
         if request.runs_pipeline() {
             let mut m = Metrics::default();

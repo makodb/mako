@@ -427,6 +427,7 @@ from explain_windows_cases import explain_windows_cases
 from explain_fill_cases import explain_fill_cases
 from window_demand_cases import window_demand_cases
 from explain_cursor_batches_cases import explain_cursor_batches_cases
+from explain_aggregate_text_cases import explain_aggregate_text_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1859,6 +1860,7 @@ def main():
                     explain_fill_checks = explain_fill_cases(addresses, client)
                     window_demand_checks = window_demand_cases(addresses, client)
                     explain_cursor_batches_checks = explain_cursor_batches_cases(addresses, client)
+                    explain_aggregate_text_checks = explain_aggregate_text_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2074,6 +2076,7 @@ def main():
                               "python_explain_fill_cases": explain_fill_checks,
                               "python_window_demand_cases": window_demand_checks,
                               "python_explain_cursor_batches_cases": explain_cursor_batches_checks,
+                              "python_explain_aggregate_text_cases": explain_aggregate_text_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

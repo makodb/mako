@@ -255,6 +255,29 @@ for (const address of JSON.parse(process.argv[2])) {
             }
             const exactly = await rows.aggregate([equals('events'), {$limit: 7},
                 {$project: {ids: '$hits._id'}}], {batchSize: 2}).toArray();
+            if (!strict) {
+                const books = db.collection('books');
+                await books.insertMany(['blue sky', 'sky', 'blue', 'blue moon'].map((title, _id) =>
+                    ({_id, title, series: _id % 2})));
+                await books.createIndex({title: 'text'});
+                const text = {$match: {$text: {$search: 'blue'}}};
+                const score = {$meta: 'textScore'};
+                const limited = await books.aggregate([text, {$limit: 1}]).explain('executionStats');
+                assert.equal(limited.executionStats.totalDocsExamined, 1);
+                const scored = await books.aggregate([text, {$limit: 1}, {$set: {score}}])
+                    .explain('allPlansExecution');
+                const input = scored.stages[0].$cursor;
+                assert.equal(input.executionStats.totalDocsExamined, 3);
+                assert.equal(input.queryPlanner.winningPlan.inputStage.inputStage.stage, 'TEXT_OR');
+                const top = await books.aggregate([text, {$sort: {score, _id: 1}}, {$limit: 2},
+                    {$project: {_id: 1, score}}], {batchSize: 1}).toArray();
+                assert.deepEqual(top.map(row => row._id), [2, 0]);
+                assert.ok(top[0].score > top[1].score);
+                const groups = await books.aggregate([text, {$group: {_id: '$series', n: {$sum: 1}}}])
+                    .explain('executionStats');
+                assert.equal(groups.queryPlanner.winningPlan.queryPlan.inputStage.stage, 'TEXT_MATCH');
+                assert.equal(groups.executionStats.nReturned, 2);
+            }
             assert.deepEqual(exactly.map(row => row.ids), Array.from({length: 7}, (_, i) =>
                 Array.from({length: 6}, (_, j) => Math.floor(i / 6) * 6 + j)));
             for (const [operator, direction, ids] of [

@@ -59,6 +59,17 @@ impl Search {
         hint: &Hint,
         strict: bool,
     ) -> Result<()> {
+        self.resolve_projected(tx, (database, collection), hint, strict, None)
+    }
+
+    pub(super) fn resolve_projected(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        (database, collection): (&str, &str),
+        hint: &Hint,
+        strict: bool,
+        projection: Option<&Document>,
+    ) -> Result<()> {
         let (query, cursor, sort, skip, limit) = match self {
             Self::Text {
                 query,
@@ -86,6 +97,7 @@ impl Search {
                 err.with_plan_context(|attempted| {
                     crate::query::PlanContext {
                         sort: sort.as_ref(),
+                        projection: projection.map(crate::query::ProjectionSpec::Bson),
                         limit,
                         skip,
                         collation: Some(&crate::collation::description()),

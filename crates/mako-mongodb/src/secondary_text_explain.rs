@@ -7,21 +7,25 @@ use crate::text_search::Scan as TextScan;
 use bson::{doc, Bson};
 use std::time::Instant;
 
-struct Plan<'a> {
+struct TextPlan<'a> {
     index: &'a Index,
     query: &'a Query,
     prefix: Document,
     residual: Query,
+    terms: usize,
+    scored: bool,
+}
+
+struct Plan<'a> {
+    source: TextPlan<'a>,
     projection: &'a Projection,
     fields: Option<&'a Document>,
     sort: Option<&'a Sort>,
     sort_pattern: Document,
     before_sort: bool,
     return_key: bool,
-    scored: bool,
     skip: usize,
     limit: Option<usize>,
-    terms: usize,
 }
 
 #[derive(Default)]
@@ -71,23 +75,6 @@ impl Cursor {
         let started = Instant::now();
         let index = self.index.as_ref().expect("resolved text index");
         let scan = self.text.as_deref_mut().expect("text scan");
-        if !self.query.text_alternatives().is_empty() {
-            return Err(Error::unsupported(
-                "explain for alternate text branches is not implemented",
-            ));
-        }
-        let pattern = index.spec.get_document("key").expect("text index key");
-        let prefix: Document = pattern
-            .keys()
-            .cloned()
-            .zip(self.query.text_prefix(&index.spec)?.unwrap_or_default())
-            .collect();
-        let mut residual = self.query.text_residual(&prefix);
-        if let Some((bounds, _)) = scan.suffix() {
-            residual = residual.secondary_residual(bounds)?;
-        }
-        residual = residual.without_partial_guarantees(&index.spec)?;
-        residual.simplify_explain_residual();
         let fields = request
             .command
             .get_document("projection")
@@ -119,20 +106,15 @@ impl Cursor {
             }
         }
         let plan = Plan {
-            index,
-            query: &self.query,
-            residual,
-            prefix,
+            source: TextPlan::new(index, &self.query, scan, scored)?,
             projection: &self.projection,
             fields,
             sort,
             sort_pattern,
-            scored,
             before_sort,
             return_key: self.return_key,
             skip,
             limit,
-            terms: scan.num_terms(),
         };
         let mut result = doc! {"explainVersion":"1", "queryPlanner": {
             "namespace":namespace, "parsedQuery":if self.query.trivially_false() { doc! {"$alwaysFalse":1} } else { self.query.explain_secondary_parsed()? },
@@ -163,7 +145,7 @@ impl Cursor {
                 "nReturned":number(run.returned),
                 "executionTimeMillis":run.elapsed_ms,
                 "totalKeysExamined":number(scan.profile().iter().map(|s| s.keys).sum()),
-                "totalDocsExamined":number(run.read + if plan.residual.match_all() { 0 } else { run.matched }),
+                "totalDocsExamined":number(plan.source.documents(&run)),
                 "executionStages":plan.tree(scan, Some(&run))?,
             };
             if let Some(error) = failure {
@@ -182,24 +164,79 @@ impl Cursor {
     }
 }
 
-impl Plan<'_> {
-    fn execute(
+fn stage_builder(
+    run: Option<&Run>,
+) -> impl Fn(&str, Option<Document>, usize, usize, bool) -> Document + '_ {
+    let execution = run.is_some();
+    let elapsed_ms = run.map_or(0, |r| r.elapsed_ms);
+    move |name: &str, filter: Option<Document>, input: usize, returned: usize, eof: bool| {
+        let mut stage = doc! {"stage":name};
+        if let Some(filter) = filter {
+            stage.insert("filter", filter);
+        }
+        if execution {
+            stage.extend(doc! {
+                "nReturned":number(returned), "executionTimeMillisEstimate":elapsed_ms,
+                "works":number(input + usize::from(eof)), "advanced":number(returned),
+                "needTime":number(input.saturating_sub(returned)),
+                "needYield":0, "saveState":0, "restoreState":0, "isEOF":i32::from(eof),
+            });
+        }
+        stage
+    }
+}
+
+impl<'a> TextPlan<'a> {
+    fn new(index: &'a Index, query: &'a Query, scan: &TextScan, scored: bool) -> Result<Self> {
+        if !query.text_alternatives().is_empty() {
+            return Err(Error::unsupported(
+                "explain for alternate text branches is not implemented",
+            ));
+        }
+        let pattern = index.spec.get_document("key").expect("text index key");
+        let prefix: Document = pattern
+            .keys()
+            .cloned()
+            .zip(query.text_prefix(&index.spec)?.unwrap_or_default())
+            .collect();
+        let mut residual = query.text_residual(&prefix);
+        if let Some((bounds, _)) = scan.suffix() {
+            residual = residual.secondary_residual(bounds)?;
+        }
+        residual = residual.without_partial_guarantees(&index.spec)?;
+        residual.simplify_explain_residual();
+        residual.order_secondary_explain_filter(Some(&[]));
+        Ok(Self {
+            index,
+            query,
+            prefix,
+            residual,
+            scored,
+            terms: scan.num_terms(),
+        })
+    }
+
+    fn documents(&self, run: &Run) -> usize {
+        run.read
+            + if self.residual.match_all() {
+                0
+            } else {
+                run.matched
+            }
+    }
+
+    fn visit(
         &self,
         tx: &mut DocumentTransaction<'_>,
         namespace: (&str, &str),
         scan: &mut TextScan,
         run: &mut Run,
-        request: &Request,
-        allow_disk: bool,
+        deadline: Option<Instant>,
+        mut output: impl FnMut(&mut DocumentTransaction<'_>, Document, f64, &mut Run) -> Result<bool>,
     ) -> Result<()> {
-        let top = self.limit.and_then(|limit| limit.checked_add(self.skip));
-        let mut sorter = self
-            .sort
-            .map(|sort| Sorter::new(sort.clone(), allow_disk, top));
-        let mut skip = self.skip;
         let mut full = false;
         loop {
-            crate::read_metadata::check_deadline(request.deadline)?;
+            crate::read_metadata::check_deadline(deadline)?;
             let Some((_, document)) = scan.next(tx, namespace.0, namespace.1, self.index)? else {
                 run.exhausted = !full;
                 break;
@@ -219,48 +256,11 @@ impl Plan<'_> {
                 continue;
             }
             run.filtered += 1;
-            if let Some(sorter) = &mut sorter {
-                let doc = if self.before_sort {
-                    self.projection
-                        .apply_with_score(document, self.query, Some(score))?
-                } else {
-                    document
-                };
-                run.sort_bytes = run
-                    .sort_bytes
-                    .saturating_add(crate::codec::encode(&doc)?.len());
-                sorter.push_text(doc, Some(score))?;
-                continue;
-            }
-            if skip > 0 {
-                skip -= 1;
-                continue;
-            }
-            if !self.return_key {
-                self.projection
-                    .apply_with_score(document, self.query, Some(score))?;
-            }
-            run.returned += 1;
-            if self.limit == Some(run.returned) {
+            if !output(tx, document, score, run)? {
                 if !self.scored {
                     break;
                 }
                 full = true;
-            }
-        }
-        if let Some(sorter) = sorter {
-            let mut rows = sorter.finish()?;
-            while let Some(doc) = rows.next()? {
-                crate::read_metadata::check_deadline(request.deadline)?;
-                run.sorted += 1;
-                if skip > 0 {
-                    skip -= 1;
-                    continue;
-                }
-                if !self.before_sort && !self.return_key {
-                    self.projection.apply(doc, self.query)?;
-                }
-                run.returned += 1;
             }
         }
         Ok(())
@@ -270,14 +270,6 @@ impl Plan<'_> {
         let stats = Run::default();
         let r = run.unwrap_or(&stats);
         let execution = run.is_some();
-        if self.query.trivially_false() {
-            let mut stage = doc! {"isCached":false, "stage":"EOF"};
-            if execution {
-                stage.extend(doc! {"nReturned":0, "executionTimeMillisEstimate":r.elapsed_ms,
-                    "works":1,"advanced":0,"needTime":0,"needYield":0,"saveState":0,"restoreState":0,"isEOF":1});
-            }
-            return Ok(stage);
-        }
         let key_filter = scan
             .suffix()
             .map(|(_, q)| q.explain_ordered_filter())
@@ -337,22 +329,7 @@ impl Plan<'_> {
             }
             probes.push(stage);
         }
-        let stage =
-            |name: &str, filter: Option<Document>, input: usize, returned: usize, eof: bool| {
-                let mut stage = doc! {"stage":name};
-                if let Some(filter) = filter {
-                    stage.insert("filter", filter);
-                }
-                if execution {
-                    stage.extend(doc! {
-                        "nReturned":number(returned), "executionTimeMillisEstimate":r.elapsed_ms,
-                        "works":number(input + usize::from(eof)), "advanced":number(returned),
-                        "needTime":number(input.saturating_sub(returned)),
-                        "needYield":0, "saveState":0, "restoreState":0, "isEOF":i32::from(eof),
-                    });
-                }
-                stage
-            };
+        let stage = stage_builder(run);
         if probes.is_empty() {
             probes.push(stage("EOF", None, 0, 0, true));
         }
@@ -409,7 +386,7 @@ impl Plan<'_> {
         if !self.residual.match_all() {
             let mut fetch = stage(
                 "FETCH",
-                Some(self.residual.explain_secondary_parsed()?),
+                Some(self.residual.explain_ordered_filter()?),
                 r.matched,
                 r.filtered,
                 r.exhausted,
@@ -422,6 +399,92 @@ impl Plan<'_> {
             child = fetch;
         }
 
+        Ok(child)
+    }
+}
+
+impl Plan<'_> {
+    fn execute(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        namespace: (&str, &str),
+        scan: &mut TextScan,
+        run: &mut Run,
+        request: &Request,
+        allow_disk: bool,
+    ) -> Result<()> {
+        let top = self.limit.and_then(|limit| limit.checked_add(self.skip));
+        let mut sorter = self
+            .sort
+            .map(|sort| Sorter::new(sort.clone(), allow_disk, top));
+        let mut skip = self.skip;
+        self.source.visit(
+            tx,
+            namespace,
+            scan,
+            run,
+            request.deadline,
+            |_, document, score, run| {
+                if let Some(sorter) = &mut sorter {
+                    let doc = if self.before_sort {
+                        self.projection.apply_with_score(
+                            document,
+                            self.source.query,
+                            Some(score),
+                        )?
+                    } else {
+                        document
+                    };
+                    run.sort_bytes = run
+                        .sort_bytes
+                        .saturating_add(crate::codec::encode(&doc)?.len());
+                    sorter.push_text(doc, Some(score))?;
+                    return Ok(true);
+                }
+                if skip > 0 {
+                    skip -= 1;
+                    return Ok(true);
+                }
+                if !self.return_key {
+                    self.projection
+                        .apply_with_score(document, self.source.query, Some(score))?;
+                }
+                run.returned += 1;
+                Ok(self.limit != Some(run.returned))
+            },
+        )?;
+        if let Some(sorter) = sorter {
+            let mut rows = sorter.finish()?;
+            while let Some(doc) = rows.next()? {
+                crate::read_metadata::check_deadline(request.deadline)?;
+                run.sorted += 1;
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                if !self.before_sort && !self.return_key {
+                    self.projection.apply(doc, self.source.query)?;
+                }
+                run.returned += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn tree(&self, scan: &TextScan, run: Option<&Run>) -> Result<Document> {
+        let stats = Run::default();
+        let r = run.unwrap_or(&stats);
+        let execution = run.is_some();
+        if self.source.query.trivially_false() {
+            let mut stage = doc! {"isCached":false, "stage":"EOF"};
+            if execution {
+                stage.extend(doc! {"nReturned":0, "executionTimeMillisEstimate":r.elapsed_ms,
+                    "works":1,"advanced":0,"needTime":0,"needYield":0,"saveState":0,"restoreState":0,"isEOF":1});
+            }
+            return Ok(stage);
+        }
+        let stage = stage_builder(run);
+        let mut child = self.source.tree(scan, run)?;
         let project = |child: Document, n: usize| {
             if self.return_key {
                 let mut output = stage("RETURN_KEY", None, n, n, r.exhausted);
@@ -453,7 +516,7 @@ impl Plan<'_> {
             }
             sort.insert(
                 "type",
-                if self.scored || self.return_key {
+                if self.source.scored || self.return_key {
                     "default"
                 } else {
                     "simple"
@@ -497,5 +560,109 @@ impl Plan<'_> {
         let mut root = doc! {"isCached":false};
         root.extend(child);
         Ok(root)
+    }
+}
+
+/// The aggregation cursor owns the index and seeks until its consumer stops.
+/// Keep the measured plan separate from the logical plan used for planning.
+pub(crate) struct TextInput {
+    index: Index,
+    scan: TextScan,
+    pub(crate) scored: bool,
+    native: bool,
+    deadline: Option<Instant>,
+    logical: Document,
+    execution: Option<Document>,
+}
+
+impl TextInput {
+    pub(crate) fn new(
+        index: Index,
+        scan: TextScan,
+        query: &Query,
+        scored: bool,
+        native: bool,
+        deadline: Option<Instant>,
+    ) -> Result<Self> {
+        let logical = TextPlan::new(&index, query, &scan, scored)?.tree(&scan, None)?;
+        Ok(Self {
+            index,
+            scan,
+            scored,
+            native,
+            deadline,
+            logical,
+            execution: None,
+        })
+    }
+
+    pub(crate) fn access(&self, tx: &mut DocumentTransaction<'_>, database: &str) {
+        tx.index_access(database, self.index.id)
+    }
+
+    pub(crate) fn render(&self, execution: bool) -> Document {
+        if execution {
+            if let Some(tree) = &self.execution {
+                return tree.clone();
+            }
+        }
+        self.logical.clone()
+    }
+
+    pub(crate) fn visit(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        query: &Query,
+        stats: &mut crate::explain::read::Stats,
+        mut output: impl FnMut(
+            Option<&mut DocumentTransaction<'_>>,
+            Option<crate::expression_value::Value>,
+        ) -> Result<bool>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let plan = TextPlan::new(&self.index, query, &self.scan, self.scored)?;
+        self.scan.begin_profile();
+        let mut run = Run::default();
+        let result = plan.visit(
+            tx,
+            ns,
+            &mut self.scan,
+            &mut run,
+            self.deadline,
+            |storage, doc, score, _| {
+                let row = crate::expression_value::Value::from_document(doc)?
+                    .with_text_score(Some(score));
+                output(Some(storage), Some(row))
+            },
+        );
+        stats.ms = start.elapsed().as_millis() as u64;
+        run.elapsed_ms = stats.ms as i64;
+        stats.stopped = !run.exhausted;
+        // Native predicates reuse the fetched document. The classic
+        // executor counts the additional FETCH above TEXT_MATCH too.
+        stats.docs = if self.native {
+            run.read
+        } else {
+            plan.documents(&run)
+        } as u64;
+        stats.matched = run.filtered as u64;
+        stats.checks = run.matched as u64;
+        stats.visited = run.candidates as u64;
+        stats.duplicates = self.scan.duplicates() as u64;
+        for entry in self.scan.profile() {
+            stats.keys += entry.keys as u64;
+            stats.seeks += entry.seeks as u64;
+            stats.branches.push(crate::explain::read::Stats {
+                keys: entry.keys as u64,
+                seeks: entry.seeks as u64,
+                visited: entry.work.advanced as u64,
+                stopped: !entry.work.eof,
+                ..Default::default()
+            });
+        }
+        stats.works = stats.keys + stats.visited;
+        self.execution = Some(plan.tree(&self.scan, Some(&run))?);
+        result
     }
 }

@@ -790,7 +790,6 @@ impl Pipeline {
                         }
                         context =
                             text_context.get_or_init(|| context.clone().with_text_score(true));
-                        parsed_classic = true;
                     }
                     if query.near().is_some() {
                         return Err(crate::geo::near::prohibited());

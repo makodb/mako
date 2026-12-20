@@ -180,6 +180,7 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
     }
     dependencies.index_key |= later.index_key;
     dependencies.sort_key |= later.sort_key;
+    dependencies.text_score |= later.text_score;
     dependencies.whole |= !exhaustive;
 }
 

@@ -10,6 +10,7 @@ pub(crate) struct Dependencies {
     pub record_id: bool,
     pub index_key: bool,
     pub sort_key: bool,
+    pub text_score: bool,
     pub paths: BTreeSet<Vec<bson::FieldName>>,
 }
 
@@ -78,6 +79,7 @@ impl Expression {
             Self::RecordId => dependencies.record_id = true,
             Self::IndexKey => dependencies.index_key = true,
             Self::SortKey => dependencies.sort_key = true,
+            Self::TextScore => dependencies.text_score = true,
             _ => (),
         });
         self.visit_fields(false, &mut |path| dependencies.insert(path));

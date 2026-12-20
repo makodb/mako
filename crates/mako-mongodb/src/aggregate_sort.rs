@@ -207,6 +207,10 @@ impl Sorting {
     }
 
     pub fn dependencies(&self, dependencies: &mut Dependencies) {
+        dependencies.text_score |= self
+            .signature
+            .iter()
+            .any(|(path, _)| path[0] == "\0meta" && path[1] == "textScore");
         for (path, _) in &self.pattern.fields {
             let end = path
                 .iter()

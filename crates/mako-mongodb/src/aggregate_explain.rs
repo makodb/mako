@@ -16,6 +16,8 @@ use std::time::Instant;
 mod native;
 #[path = "aggregate_explain_stages.rs"]
 mod stages;
+#[path = "aggregate_explain_text.rs"]
+mod text;
 #[path = "aggregate_explain_trial.rs"]
 mod trial;
 
@@ -23,6 +25,7 @@ enum Access {
     Empty,
     Express { clustered: bool },
     Scan,
+    Text(Box<crate::secondary_scan::TextInput>),
 }
 
 struct Project {
@@ -117,6 +120,11 @@ impl Pipeline {
             prefix.source_materialized = self.source_materialized;
             self = prefix;
         }
+        if matches!(self.search, Some(search::Search::Text { .. })) {
+            let plan = self.text_plan(tx, ns, hint, request)?;
+            let parsed = plan.query.explain_secondary_parsed()?;
+            return self.explain_plan(tx, ns, request, terminal, plan, (parsed, false, started));
+        }
         if self.search.is_some() || self.source_prefix.is_some() {
             return Err(Error::unsupported(
                 "explain for this aggregation source is not implemented",
@@ -138,7 +146,6 @@ impl Pipeline {
                 })
             })?;
         self.extend_native_prefix(tx, db)?;
-        let residual = request.nested || self.source_end < self.stages.len() || terminal.is_some();
         let filtered = choice.filtered;
         let clustered = tx.record_layout(db, name)?.1;
         if exists {
@@ -153,7 +160,20 @@ impl Pipeline {
             }
         }
         let parsed = query.explain_secondary_parsed()?;
-        let mut plan = self.explain_prefix(query, choice, exists, clustered, None)?;
+        let plan = self.explain_prefix(query, choice, exists, clustered, None)?;
+        self.explain_plan(tx, ns, request, terminal, plan, (parsed, filtered, started))
+    }
+
+    fn explain_plan(
+        self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        terminal: Option<Document>,
+        mut plan: Plan,
+        (parsed, filtered, started): (Document, bool, Instant),
+    ) -> Result<Document> {
+        let residual = request.nested || self.source_end < self.stages.len() || terminal.is_some();
         if self.native_stage_count != 0 && !matches!(plan.access, Access::Express { .. }) {
             return self.explain_native(
                 tx,
@@ -269,24 +289,9 @@ impl Pipeline {
         Ok(())
     }
 
-    fn explain_prefix(
-        &mut self,
-        mut query: Query,
-        choice: Choice,
-        exists: bool,
-        clustered: bool,
-        trial_source: Option<Source>,
-    ) -> Result<Plan> {
+    fn take_operations(&mut self) -> (Option<Projection>, Option<Box<Sorting>>) {
         let mut projection = self.source_projection.as_deref().cloned();
-        let no_payload = matches!(self.source_batch, source::SourceBatch::Empty { .. });
-        let (skip, end) = self.source_cardinality();
         let mut sort = None;
-        let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
-        let count_scan = skip == 0
-            && end.is_none()
-            && (self.source_sort.is_none() || direction.is_some())
-            && no_payload
-            && trial_source.is_none();
         for stage in &mut self.stages[..self.source_end] {
             match stage {
                 Stage::Transform(transform) => {
@@ -303,6 +308,68 @@ impl Pipeline {
                 _ => (),
             }
         }
+        (projection, sort)
+    }
+
+    fn cursor_projection(
+        &self,
+        projection: Option<Projection>,
+        source: &mut Source,
+        query: &Query,
+        ordered: bool,
+        before_sort: Option<&Sorting>,
+    ) -> Result<Option<Project>> {
+        let projection = if let Some(mut projection) = projection {
+            let mut spec = projection.explain_pipeline()?;
+            let kind = projection_kind(
+                &mut projection,
+                source,
+                query,
+                ordered,
+                self.source_end < self.stages.len(),
+            )?;
+            if self.source_projection.is_some() {
+                spec = projection
+                    .cache_fields()
+                    .into_iter()
+                    .map(|name| (name, Bson::Int32(1)))
+                    .collect();
+                if !spec.contains_key("_id") {
+                    spec.insert("_id", 0);
+                }
+            }
+            let before_sort = before_sort
+                .and_then(|s| s.index_pattern())
+                .is_some_and(|s| projection.can_project_before_sort(&s.fields));
+            Some(Project {
+                projection,
+                spec,
+                kind,
+                before_sort,
+            })
+        } else {
+            None
+        };
+        Ok(projection)
+    }
+
+    fn explain_prefix(
+        &mut self,
+        mut query: Query,
+        choice: Choice,
+        exists: bool,
+        clustered: bool,
+        trial_source: Option<Source>,
+    ) -> Result<Plan> {
+        let no_payload = matches!(self.source_batch, source::SourceBatch::Empty { .. });
+        let (skip, end) = self.source_cardinality();
+        let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
+        let count_scan = skip == 0
+            && end.is_none()
+            && (self.source_sort.is_none() || direction.is_some())
+            && no_payload
+            && trial_source.is_none();
+        let (projection, mut sort) = self.take_operations();
         let empty = !exists || query.trivially_false();
         let point = !choice.explicit
             && !choice.filtered
@@ -382,39 +449,13 @@ impl Pipeline {
         if no_payload && projection.is_none() && sort.is_none() && !count_scan {
             source.count_index_entries(&query)?;
         }
-        let projection = if let Some(mut projection) = projection {
-            let mut spec = projection.explain_pipeline()?;
-            let kind = projection_kind(
-                &mut projection,
-                &mut source,
-                &query,
-                sort.is_none() || sort_from_keys,
-                self.source_end < self.stages.len(),
-            )?;
-            if self.source_projection.is_some() {
-                spec = projection
-                    .cache_fields()
-                    .into_iter()
-                    .map(|name| (name, Bson::Int32(1)))
-                    .collect();
-                if !spec.contains_key("_id") {
-                    spec.insert("_id", 0);
-                }
-            }
-            let before_sort = end.is_none()
-                && sort
-                    .as_ref()
-                    .and_then(|s| s.index_pattern())
-                    .is_some_and(|s| projection.can_project_before_sort(&s.fields));
-            Some(Project {
-                projection,
-                spec,
-                kind,
-                before_sort,
-            })
-        } else {
-            None
-        };
+        let projection = self.cursor_projection(
+            projection,
+            &mut source,
+            &query,
+            sort.is_none() || sort_from_keys,
+            sort.as_deref().filter(|_| end.is_none()),
+        )?;
         let skip_keys = if sort.is_none() && source.can_skip_keys() {
             skip
         } else {
@@ -587,6 +628,15 @@ impl FindScan<'_> {
 }
 
 impl Plan {
+    fn cursor_access(&self, tx: &mut DocumentTransaction<'_>, ns: (&str, &str)) -> Result<()> {
+        if let Access::Text(text) = &self.access {
+            text.access(tx, ns.0);
+            Ok(())
+        } else {
+            self.source.cursor_access(tx, ns)
+        }
+    }
+
     fn finish(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -626,7 +676,10 @@ impl Plan {
         let trace = Execution::new();
         let mut skip = self.skip - self.skip_keys;
         let project = |row: Value| match &self.projection {
-            Some(p) => p.projection.apply_pipeline(&row),
+            Some(p) => p
+                .projection
+                .apply_pipeline(&row)
+                .map(|v| v.with_metadata(&row)),
             None => Ok(row),
         };
         let before = self.projection.as_ref().is_some_and(|p| p.before_sort);
@@ -650,28 +703,33 @@ impl Plan {
                 }
                 Ok(more && self.limit != Some(metrics.returned))
             };
-        self.source.visit_from(
-            tx,
-            ns,
-            &self.query,
-            &mut metrics.read,
-            crate::explain::read::Delivery {
-                skip_keys: self.skip_keys,
-                nested: nested && self.sort.is_none(),
-            },
-            |storage, doc| {
-                let value = doc.map(Value::from_document).transpose()?;
-                if let Some(sort) = &mut self.sort {
-                    let row = value.expect("a blocking sort fetches its input");
-                    let row = if before { project(row)? } else { row };
-                    metrics.bytes = metrics.bytes.saturating_add(row.memory() as u64);
-                    sort.push(row)?;
-                    Ok(true)
-                } else {
-                    deliver(storage, value)
-                }
-            },
-        )?;
+        let buffered = nested && self.sort.is_none();
+        let mut accept = |storage: Option<&mut DocumentTransaction<'_>>, value: Option<Value>| {
+            if let Some(sort) = &mut self.sort {
+                let row = value.expect("a blocking sort fetches its input");
+                let row = if before { project(row)? } else { row };
+                metrics.bytes = metrics.bytes.saturating_add(row.memory() as u64);
+                sort.push(row)?;
+                Ok(true)
+            } else {
+                deliver(storage, value)
+            }
+        };
+        if let Access::Text(text) = &mut self.access {
+            text.visit(tx, ns, &self.query, &mut metrics.read, accept)?;
+        } else {
+            self.source.visit_from(
+                tx,
+                ns,
+                &self.query,
+                &mut metrics.read,
+                crate::explain::read::Delivery {
+                    skip_keys: self.skip_keys,
+                    nested: buffered,
+                },
+                |storage, doc| accept(storage, doc.map(Value::from_document).transpose()?),
+            )?;
+        }
         if let Some(sort) = &mut self.sort {
             sort.finish()?;
             while let Some(row) = sort.next()? {
@@ -695,13 +753,13 @@ impl Plan {
         let s = &m.read;
         let stats = metrics.map(|m| &m.read);
         let mut root = doc! {"isCached":false};
-        match self.access {
+        let mut input = match &self.access {
             Access::Empty => {
                 root.extend(self.source.render(stats));
                 return root;
             }
             Access::Express { clustered } => {
-                if clustered {
+                if *clustered {
                     root.insert("stage", "EXPRESS_CLUSTERED_IXSCAN");
                 } else {
                     root.extend(doc!{"stage":"EXPRESS_IXSCAN","keyPattern":"{ _id: 1 }","indexName":"_id_"});
@@ -711,9 +769,9 @@ impl Plan {
                 }
                 return root;
             }
-            Access::Scan => (),
-        }
-        let mut input = self.source.render(stats);
+            Access::Scan => self.source.render(stats),
+            Access::Text(text) => text.render(metrics.is_some()),
+        };
         let cursor_eof = if self.sort.is_some() {
             m.trial_eof.unwrap_or(!s.stopped)
         } else {
@@ -753,7 +811,8 @@ impl Plan {
             }
             sorted.insert(
                 "type",
-                if self.sort_from_keys {
+                if self.sort_from_keys || matches!(&self.access, Access::Text(text) if text.scored)
+                {
                     "default"
                 } else {
                     "simple"

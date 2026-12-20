@@ -160,11 +160,12 @@ const EXPLAIN_WINDOWS: &str = "explain_windows.hex";
 const EXPLAIN_FILL: &str = "explain_fill.hex";
 const WINDOW_DEMAND: &str = "window_demand.hex";
 const EXPLAIN_CURSOR_BATCHES: &str = "explain_cursor_batches.hex";
+const EXPLAIN_AGGREGATE_TEXT: &str = "explain_aggregate_text.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
 // BSON number types, term lists and all key, document and rejection counts.
-fn native_execution(root: &Document) -> Bson {
+fn native_execution(root: &Document, logical: &Document) -> Bson {
     fn take(stage: &Document, fields: &[&str]) -> Document {
         fields
             .iter()
@@ -223,6 +224,54 @@ fn native_execution(root: &Document) -> Bson {
             out.insert("lookup", work);
         }
     }
+    let mut source = logical;
+    while source.get_str("stage") != Ok("TEXT_MATCH") {
+        let Ok(input) = source.get_document("inputStage") else {
+            return Bson::Document(out);
+        };
+        source = input;
+    }
+    fn text_work(node: &Document, visits: &mut Vec<Document>) {
+        let fields = [
+            "stage",
+            "planNodeId",
+            "nReturned",
+            "numTested",
+            "dupsTested",
+            "dupsDropped",
+            "indexName",
+            "keysExamined",
+            "seeks",
+            "totalDocsExamined",
+            "totalKeysExamined",
+            "collectionSeeks",
+            "indexSeeks",
+            "indexesUsed",
+        ];
+        visits.push(
+            fields
+                .into_iter()
+                .filter_map(|key| node.get(key).map(|v| (key, v.clone())))
+                .collect(),
+        );
+        for key in ["inputStage", "outerStage"] {
+            if let Ok(child) = node.get_document(key) {
+                text_work(child, visits);
+            }
+        }
+        if let Ok(branches) = node.get_array("inputStages") {
+            for child in branches {
+                text_work(child.as_document().unwrap(), visits);
+            }
+        }
+    }
+    let mut input = root;
+    while input.get_str("stage") != Ok("filter") {
+        input = input.get_document("inputStage").unwrap();
+    }
+    let mut visits = Vec::new();
+    text_work(input, &mut visits);
+    out.insert("text", visits);
     Bson::Document(out)
 }
 
@@ -310,7 +359,7 @@ fn explain_result(reply: &Document) -> Document {
         result.insert(
             "executionStages",
             if native {
-                native_execution(root)
+                native_execution(root, winner.get_document("queryPlan").unwrap())
             } else {
                 stage(root)
             },
@@ -1118,6 +1167,23 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_aggregate_text_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE_TEXT, 2646));
+}
+
+#[test]
+fn explain_aggregate_text_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE_TEXT,
+            2646,
+        );
     });
 }
 

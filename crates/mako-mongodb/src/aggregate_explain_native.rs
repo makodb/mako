@@ -168,7 +168,7 @@ impl Pipeline {
         };
         let residual = request.nested || projected.is_some() || !tail.is_empty();
         if residual {
-            plan.source.cursor_access(tx, ns)?;
+            plan.cursor_access(tx, ns)?;
             // Even a group that consumes only a row count produces real
             // values. Preserve those fields in the post-group cursor.
             self.source_batch = source::SourceBatch::new(false);

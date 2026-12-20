@@ -3353,6 +3353,47 @@ It passed 255,925 comparisons in 219 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 
+## Text search through aggregation explain
+
+[Text aggregation](https://www.mongodb.com/docs/v8.0/tutorial/text-search-in-aggregation/),
+[the text predicate](https://www.mongodb.com/docs/v8.0/reference/operator/query/text/) and
+[metadata expressions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/) share a text index
+plan across find and aggregate. The planner keeps the parsed predicate
+before text rewrites, identifies compound equality prefixes, bounds
+suffixes and accounts for partial index guarantees. It propagates score
+dependencies from projection, ordering, groups and facets. A scored
+query consumes the postings before returning its first score. The
+unscored cursor can stop early, including when a later stage limits
+demand.
+
+Classic execution tracks term seeks, duplicate keys, fetched records,
+phrase checks and residual filtering. The native group path renders
+physical term scans, deduplication, joins and filters. It reuses the
+fetched record during rechecks. The logical plan reports the index
+version appropriate to each explain format. Rust replay and live
+comparisons check the per-stage counters, including the native seeks.
+
+Two independent MongoDB 8.0.38 captures produced the same 2,646 cases
+in `explain_aggregate_text` with SHA-256
+`32bf9fd34024337c482ada5c2c126f7eb62075640616f2f96892190d51cb1060`.
+All 208,875 in-memory comparisons passed in 361 groups over 159 traces
+in 282.99 seconds. The incremental binary with SHA-256
+`87d20a4805f2a83caf7dac47a07813310173ca4cfaa9ada55df29a307aa1ffca`
+passed 52,729 live comparisons in 26 suites including the Node.js
+aggregation explain checks. Score ties can change the number of phrase
+checks before an early limit. The repeatable captures exercise these
+filters separately from unfiltered score limits. Remaining work includes
+alternate Boolean branches, mixed metadata, view expansion, additional
+languages and collations, resource failures and diagnostic counters.
+
+Tree `d9bb99104416646a19e32c181e639675950f29d5` passed formatting, strict
+Clippy and 876 native tests. The same snapshot produced binary SHA-256
+`792482873c75b8cd86e60162f2cf22fc280037619104d861091d6aa059d1b680`.
+It passed 264,262 comparisons in 225 live suites against MongoDB
+8.0.38, the regular and strict PyMongo and Node.js restart scenarios,
+685 authorization checks, 15 authentication settings, 32 scripting
+checks and 31 TLS comparisons.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
