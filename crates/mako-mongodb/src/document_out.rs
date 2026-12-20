@@ -35,6 +35,18 @@ pub(super) struct Target {
 }
 
 impl Target {
+    // explain.output restricts execution statistics for $out only.
+    pub(super) fn check_explain(&self, verbosity: crate::explain::Verbosity) -> Result<()> {
+        if self.merge.is_none() && verbosity != crate::explain::Verbosity::QueryPlanner {
+            return Err(Error::new(
+                72,
+                "InvalidOptions",
+                "Use queryPlanner to explain a pipeline containing $out",
+            ));
+        }
+        Ok(())
+    }
+
     // The explain path only receives this description. The destination
     // handle and its publication methods stay outside the read executor.
     pub(super) fn explain(&self) -> Result<Document> {
@@ -535,6 +547,27 @@ impl Context {
 mod tests {
     use crate::storage::Store;
     use bson::doc;
+
+    #[test]
+    fn output_explain_permits_planning_but_rejects_execution_statistics() {
+        use crate::explain::Verbosity::{AllPlansExecution, ExecutionStats, QueryPlanner};
+
+        let context = crate::expression::Context::default();
+        for stage in [
+            doc! {"$out": "sink"},
+            doc! {"$out": {"db":"test", "coll":"sink"}},
+            doc! {"$merge": "sink"},
+        ] {
+            let out = stage.contains_key("$out");
+            let pipeline = [bson::Bson::Document(stage)];
+            let (target, _) = super::Target::split(&pipeline, "test", false, &context).unwrap();
+            let target = target.unwrap();
+            target.check_explain(QueryPlanner).unwrap();
+            for mode in [ExecutionStats, AllPlansExecution] {
+                assert_eq!(target.check_explain(mode).is_err(), out);
+            }
+        }
+    }
 
     #[test]
     fn output_read_concern_rejects_linearizable() {

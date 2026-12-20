@@ -2720,6 +2720,9 @@ impl Context {
             }
         }
         let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
+        if let (Some(target), Some(request)) = (&output, explain) {
+            target.check_explain(request.verbosity)?;
+        }
         // An untargeted pipeline has no executor or deferred publication.
         // Still parse its stages and cursor options before returning.
         let empty_source = collection.is_some() && crate::router::unregistered(database);
