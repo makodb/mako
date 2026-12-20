@@ -112,6 +112,11 @@ continuations. The audit checks API fields on 47 command events in 35
 published definitions across two versioned suites. No result or storage
 coverage is inferred from those event checks.
 
+Six concern histories check explicit standalone acknowledgments, writes
+without a reply, readback after ordered duplicate errors and C client
+validation. The wire checker correlates the next reply before crediting a
+send that requested no acknowledgment. All 70 offline checks passed.
+
 Open work includes read and write concerns, client retry and session rules,
 transaction and change-stream state, security and replica or router profiles.
 

@@ -151,9 +151,10 @@ class ContractTests(unittest.TestCase):
         read = {"find": "c", "filter": {"_id": 1}}
         with self.assertRaisesRegex(Unsupported, "durable boundary"):
             m.issue(read, reopen_before=True)
-        with self.assertRaisesRegex(Unsupported, "journaled"):
-            m.issue({"delete": "c", "deletes": [{"q": {}, "limit": 0}],
-                     "writeConcern": {"w": 1, "j": False}})
+        m.issue({"insert": "c", "documents": [{"_id": 2}], "writeConcern": {"w": 1, "j": False}})
+        self.assertIn("write.ack", m.steps[-1].rules)
+        with self.assertRaisesRegex(Unsupported, "durable boundary"):
+            m.issue(read, reopen_before=True)
         m.issue({"fsync": 1, "lock": False})
         self.assertEqual(m.steps[-1].request["$db"], "admin")
         m.issue(read, reopen_before=True)

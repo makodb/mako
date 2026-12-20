@@ -66,6 +66,8 @@ def read_exact(connection, n):
 def exchange(connection, number, step, env):
     request = resolve(step.request, env)
     connection.sendall(frame(number, request, step.sequence, step.flags))
+    if step.expect is None:
+        return None
     prefix = read_exact(connection, 4)
     length, = struct.unpack("<i", prefix)
     if not 26 <= length <= MAX_FRAME:

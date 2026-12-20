@@ -43,6 +43,7 @@ def execute(target, plans, deployment, report, adapter):
             else:
                 with ExitStack() as sockets:
                     connection = sockets.enter_context(wire.connect(deployment.port))
+                    pending = []
                     for index, step in enumerate(plan.steps, 1):
                         if step.reopen_before:
                             sockets.close()
@@ -50,11 +51,16 @@ def execute(target, plans, deployment, report, adapter):
                             env.clear()
                             connection = sockets.enter_context(wire.connect(deployment.port))
                         matched = wire.exchange(connection, index, step, env)
+                        if step.expect is None:
+                            pending.append(step)
+                            continue
                         if step.review:
                             report["sourceReviews"].append({"history": plan.name, "step": index,
                                                             "rule": step.review.rule, "matched": matched})
-                        passed.update(step.rules)
-                        report["passedSteps"] += 1
+                        for confirmed in [*pending, step]:
+                            passed.update(confirmed.rules)
+                            report["passedSteps"] += 1
+                        pending.clear()
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError) as error:
             failure = {"history": plan.name, "step": index, "command": step.command,

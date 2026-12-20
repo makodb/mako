@@ -23,6 +23,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import stable_client
+from mongo80 import concerns
 from mongo80.terms import Bind, Ref
 import ledger
 
@@ -104,7 +105,16 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         bound = set()
+        silent = False
         for step in plan.steps:
+            if layer == "wire":
+                if silent and step.reopen_before:
+                    raise ValueError(f"{plan.name} unobserved silent writes before reopen")
+                silent = step.expect is None
+                if silent != bool(step.flags & 2) or silent != ("wire.silence" in step.rules):
+                    raise ValueError(f"{plan.name} inconsistent acknowledgment flags")
+                if silent and (step.review or step.request.get("writeConcern", {}).get("w") != 0):
+                    raise ValueError(f"{plan.name} invalid silent request")
             if layer == "client" and step.request["api"] not in exports:
                 raise ValueError(f"unknown C entry point {step.request['api']}")
             if not step.rules:
@@ -129,6 +139,8 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} rebinds {term.name}")
                 else:
                     bound.add(term.name)
+        if silent:
+            raise ValueError(f"{plan.name} no response after silent request")
     expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}
     if expected - used.keys():
         raise ValueError(f"rules without histories {sorted(expected - used.keys())}")
@@ -165,7 +177,8 @@ def _suites():
     bulk = list(bulk_histories())
     aggregate = list(aggregate_histories())
     stable = list(stable_histories(sources.rows("stable")))
-    plans = histories() + catalog + bulk + aggregate + stable
+    concern = list(concerns.writes())
+    plans = histories() + catalog + bulk + aggregate + stable + concern
     storage = list(storage_histories())
     validate(plans + storage, rules)
     ledger.options(plans + storage)
@@ -173,9 +186,12 @@ def _suites():
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
+    concern_clients = list(stable_client.ordinary(concerns.clients()))
+    clients.extend(concern_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
-            "aggregate": aggregate, "stable": stable + api_clients, "all": plans + clients + storage}
+            "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
+            "all": plans + clients + storage}
 
 
 def compile_plans(suite="wire"):

@@ -37,14 +37,14 @@ class Client:
     def finish(self):
         return ClientHistory("driver-" + self.name, tuple(self.calls))
 
-    def call(self, api, args, rules, commands, *, success=True, absent=(), **result):
+    def call(self, api, args, rules, commands, *, success=True, absent=(), local_command=None, **result):
         request = {"api": "mongoc_collection_" + api, "collection": self.collection, **args}
         events = [event(cmd, absent if i == 0 else ()) for i, cmd in enumerate(commands)]
         if events:
             rules = (*rules, "client.monitor")
         expect = Contains({"events": events, "success": success, **result},
                           ("error",) if success else ())
-        self.calls.append(Call(rules, next(iter(commands[0])) if commands else "update",
+        self.calls.append(Call(rules, next(iter(commands[0])) if commands else local_command,
                                request, expect))
 
     def insert(self, docs, many=False, ordered=None):
@@ -305,7 +305,8 @@ def histories():
     c.insert([{"_id": 1, "preserved": True}])
     for api, change in (("update_one", {"plain": 1}), ("replace_one", {"$set": {"x": 1}})):
         c.call(api, {"filter": {"_id": 1}, "update": change}, ("client.invalid",), [],
-               success=False, error=Contains({"domain": "command", "invalidArgument": True,
+               success=False, local_command="update",
+               error=Contains({"domain": "command", "invalidArgument": True,
                                               "message": Kind.NONEMPTY}))
     c.find({"_id": 1})
     yield c.finish()

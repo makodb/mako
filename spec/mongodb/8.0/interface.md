@@ -1,7 +1,7 @@
 # Executable interface semantics
 
-Version 8.0, standalone profile, acknowledged operations on a new ordinary
-collection with no competing writers. This is a **partial specification**.
+Version 8.0, standalone profile, operations on private ordinary collections
+with no competing writers. This is a **partial specification**.
 [Rules](rules.json) identify the approved obligations and evidence.
 [The transition system](mongo80/model.py) and its pure subroutines define
 the executable part. Each [history](mongo80/histories.py) is a witness.
@@ -204,6 +204,23 @@ Require the ordinary predicate P before evaluating S. Retain the exact
 documented requirement in S. It must be ground and separately registered.
 Neither its result nor any information from the observed response can
 affect another step. Any pending S precludes a clean verdict.
+
+## Acknowledgment and response ordering
+
+The [write-concern histories](mongo80/concerns.py) distinguish a sent
+operation from an acknowledged operation. For a [request with moreToCome](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#L124-L132)
+use `w: 0` and omit journaling or set it to false. Apply the abstract
+write, including ordered failure effects, with no reply predicate.
+Continue on the same connection. The next acknowledged command must
+receive the next response with its own request ID and the predicted rows.
+Until that check succeeds, the runner credits none of the pending sends.
+A history cannot end or change connections with a silent write pending.
+
+An unacknowledged C call can succeed locally without server counts or
+per-item errors. Require absence of a session identifier. The
+[driver options](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L284-L304)
+reject journaling with zero acknowledgments before sending a command.
+The raw command combination is outside this slice.
 
 ## Persistent profile
 

@@ -29,13 +29,18 @@ class Model:
 
     def finish(self):
         require(self.steps and not self.state.live, "empty history or leaked cursors")
+        require(self.steps[-1].expect is not None, "a silent write needs a following response")
         return History(self.name, tuple(self.steps))
 
     def issue(self, request, *, sequence=None, flags=0, reopen_before=False):
         require(type(request) is dict and request, "command document required")
         command = next(iter(request))
         require("$db" not in request, "database supplied by the model")
-        require(flags in (0, 1, 1 << 31), "unsupported request flags")
+        require(flags in (0, 1, 2, 1 << 31), "unsupported request flags")
+        silent = flags == 2
+        if silent:
+            require(command in ("insert", "update", "delete") and "writeConcern" in request,
+                    "moreToCome requires an unacknowledged write")
         rules = {"wire.frame", "wire.body"}
         if command in ("insert", "find"):
             rules.add("wire.bson")
@@ -43,7 +48,9 @@ class Model:
             require((command, sequence) in (("insert", "documents"), ("update", "updates"),
                                             ("delete", "deletes")), "invalid document sequence")
             rules.add("wire.sequence")
-        if flags:
+        if silent:
+            rules.add("wire.silence")
+        elif flags:
             rules.add("wire.checksum" if flags == 1 else "wire.optional")
         state = deepcopy(self.state)
         source = deepcopy(request)
@@ -66,14 +73,22 @@ class Model:
             expect, handle = ok(), None
         else:
             if command in ("insert", "update", "delete"):
-                state.durable = "writeConcern" in source
-                if state.durable:
+                state.durable = False
+                if "writeConcern" in source:
                     wc = source.pop("writeConcern")
-                    fields(wc, ["w", "j"])
-                    require(type(wc["w"]) is int and wc["w"] == 1 and wc["j"] is True,
-                            "only journaled standalone acknowledgment")
-                    rules.add("storage.journal")
+                    fields(wc, ["w"], ["j", "wtimeout"])
+                    require(type(wc["w"]) is int and wc["w"] in (0, 1), "standalone w")
+                    require(type(wc.get("j", False)) is bool, "boolean j")
+                    nat(wc.get("wtimeout", 0))
+                    require(silent == (wc["w"] == 0) and not (silent and wc.get("j")),
+                            "moreToCome must correspond to w zero without journaling")
+                    rules.add("write.unack" if silent else "write.ack")
+                    state.durable = wc.get("j", False)
+                    if state.durable:
+                        rules.add("storage.journal")
             expect, handle = self._transition(state, source, rules)
+            if silent:
+                expect = None
         admin = command == "fsync" or command in catalog.ADMIN
         body = {**deepcopy(request), "$db": "admin" if admin else self.database}
         if command == "renameCollection":

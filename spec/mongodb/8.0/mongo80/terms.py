@@ -200,7 +200,7 @@ class SourceReview:
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains
+    expect: Contains | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False
