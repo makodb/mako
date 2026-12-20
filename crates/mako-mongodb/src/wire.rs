@@ -650,6 +650,7 @@ impl<'a> Input<'a> {
                         | b"lockInfo"
                         | b"connPoolStats"
                         | b"splitVector"
+                        | b"dbCheck"
                         | b"checkShardingIndex"
                         | b"autoSplitVector"
                         | b"connPoolSync"

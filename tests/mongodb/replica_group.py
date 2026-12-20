@@ -19,6 +19,7 @@ from pymongo.read_preferences import Secondary
 
 from integration import client, process, wait_ready
 from retry_writes import send
+import dbcheck
 import replica_changes
 import replica_output
 import replica_security
@@ -205,15 +206,17 @@ def topology(group, leader):
 def secondary_commands(address):
     commands = send(address, {"listCommands": 1, "$db": "admin"})["commands"]
     assert not commands["collMod"]["secondaryOk"]
+    assert not commands["dbCheck"]["secondaryOk"]
     assert not commands["mapReduce"]["secondaryOk"] and commands["mapReduce"]["secondaryOverrideOk"]
     results = []
     for preference in [{}, {"$readPreference": {"mode": "secondaryPreferred"}}]:
-        for query in [{"collMod": "rows"}, {"collMod": "rows", "help": True}] + [
+        for query in [{"collMod": "rows"}, {"collMod": "rows", "help": True},
+                      {"dbCheck": "rows"}, {"dbCheck": "rows", "help": True}, {"dbCheck": "absent", "unknown": True}] + [
                 {key: "rows", "map": "function () { emit(this._id, 1); }",
                  "reduce": "function (k, v) { return Array.sum(v); }", "out": {"inline": 1}}
                 for key in ["mapReduce", "mapreduce"]]:
             reply = send(address, {**query, **preference, "$db": "group"})
-            if "collMod" in query:
+            if "collMod" in query or "dbCheck" in query:
                 assert (reply.get("help") if query.get("help") else reply.get("code") == 10107), reply
             elif preference:
                 assert reply["ok"] and "results" in reply
@@ -744,6 +747,7 @@ def run(group, script):
                    concern(group, leader, "missing", 79)]
         checks.append(node(group, script, leader, "start"))
         checks += replica_output.run(group, leader, poll)
+        checks += dbcheck.voters(group, conn, client)
         checks += member_local(group)
         checks += local_metadata(group)
         checks += voter_expiration(group)
@@ -797,6 +801,8 @@ def run(group, script):
             assert "install-" in (group.root / str(leader) / "CURRENT").read_text()
         checks.append(conn.group.max_document.count_documents({}))
         checks += member_local(group, restart=True)
+        checks += dbcheck.voters(group, conn, client, reopened=True)
+        checks += dbcheck.controls(group, conn, client, poll)
         more, restored = topology(group, current)
         assert restored == identity
         checks += more

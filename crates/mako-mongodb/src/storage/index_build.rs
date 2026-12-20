@@ -243,7 +243,7 @@ impl Store {
         collection: &str,
         build: &Build,
     ) -> Result<()> {
-        crate::session_cache::index_cleanup(|| {
+        crate::session_cache::maintenance_cleanup(|| {
             self.transaction(worker, |tx| {
                 tx.abort_index_build(database, collection, build)
             })

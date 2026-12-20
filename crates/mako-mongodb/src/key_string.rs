@@ -1,7 +1,6 @@
-//! KeyString ordering for change event identifiers. The resume parser
-//! treats the identifier as opaque and verifies it against the journal.
-use super::*;
-use bson::{spec::BinarySubtype, Binary};
+//! BSON KeyString encoding for resume tokens and dbCheck index digests.
+use crate::error::Result;
+use bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
 
 fn signed(out: &mut Vec<u8>, positive: u8, negative: u8, bytes: &[u8], sign: bool) {
     if sign {
@@ -13,7 +12,7 @@ fn signed(out: &mut Vec<u8>, positive: u8, negative: u8, bytes: &[u8], sign: boo
     }
 }
 
-pub(super) fn integer(out: &mut Vec<u8>, n: i64) {
+pub(crate) fn integer(out: &mut Vec<u8>, n: i64) {
     if n == 0 {
         out.push(0x29);
         return;
@@ -248,7 +247,28 @@ impl Bits {
     }
 }
 
-pub(super) fn identity(bytes: &mut Vec<u8>, doc: &Document) -> Result<Option<Binary>> {
+/// A secondary-index check hashes each key without its record identifier
+/// or type bits, retaining the end discriminator.
+pub(crate) fn index_key(pattern: &Document, values: &Document) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut bits = Bits {
+        index: 0,
+        data: Vec::new(),
+    };
+    for (direction, value) in pattern.values().zip(values.values()) {
+        let from = bytes.len();
+        bits.value(&mut bytes, value)?;
+        if crate::key::numeric_i32(direction)?.is_some_and(|n| n < 0) {
+            for b in &mut bytes[from..] {
+                *b = !*b;
+            }
+        }
+    }
+    bytes.push(4);
+    Ok(bytes)
+}
+
+pub(crate) fn identity(bytes: &mut Vec<u8>, doc: &Document) -> Result<Option<Binary>> {
     // Three integers (version, token type and transaction offset) precede
     // the event identifier in the KeyString.
     let mut bits = Bits {

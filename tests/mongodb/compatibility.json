@@ -3193,7 +3193,8 @@
         "broader authorization and multi-user visibility checks",
         "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
         "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
-        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit"
+        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit",
+        "Queued and active dbCheck operations have listener-scoped identifiers. Precise timing, counters, per-client lock statistics and additional interruption races need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/operation.rs",
@@ -3214,7 +3215,9 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "tests/mongodb/dbcheck.py",
+        "crates/mako-mongodb/src/storage/database_check.rs"
       ]
     },
     "dataSize": {
@@ -3287,6 +3290,35 @@
         "crates/mako-mongodb/src/router/tests.rs",
         "tests/mongodb/router_collections.py",
         "tests/mongodb/router.mjs"
+      ]
+    },
+    "dbCheck": {
+      "status": "partial",
+      "reference": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/dbcheck_command.cpp",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/database_check.rs",
+        "crates/mako-mongodb/src/storage/database_check/request.rs",
+        "crates/mako-mongodb/src/storage/database_check/scan.rs",
+        "crates/mako-mongodb/src/storage/database_check/conformance.rs",
+        "crates/mako-mongodb/src/storage/database_check/log.rs",
+        "crates/mako-mongodb/src/storage/database_check/replica.rs",
+        "crates/mako-mongodb/src/storage/database_check/tests.rs",
+        "crates/mako-mongodb/src/identifier_index/check.rs",
+        "crates/mako-mongodb/src/key_string.rs",
+        "crates/mako-mongodb/src/operation/background.rs",
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/tests/fixtures/dbcheck.hex",
+        "tests/mongodb/dbcheck_cases.py",
+        "tests/mongodb/dbcheck.py",
+        "tests/mongodb/replica.py",
+        "tests/mongodb/replica_group.py",
+        "tests/mongodb/router_security.py"
+      ],
+      "gaps": [
+        "The worker serializes checks and coalesces simultaneous queue warnings. Concurrent database scans, equal requests, throughput shaping, cancellation races and queued checks during stepdown need broader parity.",
+        "The data and index scans cover ordinary, sparse, partial, multikey, hashed, collated and clustered cases. Additional collation ranges, large duplicate runs, uncommon BSON and KeyString encodings, extended validation, legacy formats and concurrent index replacement remain open.",
+        "Missing or stale keys are detected. Detailed corruption reporting, encrypted and specialized data types, capped truncation, unavailable old snapshots, secondary timeouts, replay across oplog rollover and health log retention under heavy load require further testing.",
+        "The local worker requires a running server. Full system and configuration catalog coverage, sharded fan-out, concurrent migrations, initial sync, recovery and mixed-version replica behavior remain open."
       ]
     },
     "dbHash": {
@@ -6075,7 +6107,9 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/router.py",
         "tests/mongodb/router_options.py",
-        "crates/mako-mongodb/src/router/tests.rs"
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/dbcheck.py",
+        "crates/mako-mongodb/src/storage/database_check.rs"
       ],
       "gaps": [
         "The implemented settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
@@ -6085,7 +6119,8 @@
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
         "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
         "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open.",
-        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open."
+        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open.",
+        "dbCheckHealthLogEveryNBatches, dbCheckMaxRunsOnQueue and maxDbCheckMBperSec have runtime coverage. Additional consistency-check limits and startup settings remain open."
       ]
     },
     "getShardMap": {
@@ -6338,7 +6373,8 @@
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
         "Fixed groups count applied voter positions for numeric and majority write concerns and distinct applied tag values for named concerns. Driver tests cover tagged secondary selection, numeric and named modes, offline voters and timeout errors. Delayed members, concurrent reconfiguration, cancellation and exact error precedence need more testing.",
         "Ordinary local collections are private to each voter. Tests cover mixed bulk writes and publication from a primary or a loopback secondary to a replicated collection. Cross-store joins, profiling and retryable writes to local namespaces need coverage.",
-        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison."
+        "The config shard validates shard keys and gates key changes on numbered writes or transactions. Additional upsert targeting, array paths, shard key changes in bulk operations, stale placement and moving documents between shards need comparison.",
+        "Duplicate field names in inserted documents can close the connection before storage. MongoDB can retain those duplicate elements and report them during full dbCheck validation."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -6723,7 +6759,8 @@
         "authentication, authorization and multi-user visibility",
         "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
         "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
-        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit"
+        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit",
+        "Queued and active dbCheck operations have listener-scoped identifiers. Precise timing, counters, per-client lock statistics and additional interruption races need comparison."
       ],
       "evidence": [
         "crates/mako-mongodb/src/operation.rs",
@@ -6740,7 +6777,9 @@
         "tests/mongodb/operation_driver.mjs",
         "tests/mongodb/operation_observations_provenance.json",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "tests/mongodb/dbcheck.py",
+        "crates/mako-mongodb/src/storage/database_check.rs"
       ]
     },
     "killSessions": {
@@ -8744,7 +8783,9 @@
         "tests/mongodb/replica.py",
         "tests/mongodb/router.py",
         "tests/mongodb/router_options.py",
-        "crates/mako-mongodb/src/router/tests.rs"
+        "crates/mako-mongodb/src/router/tests.rs",
+        "tests/mongodb/dbcheck.py",
+        "crates/mako-mongodb/src/storage/database_check.rs"
       ],
       "gaps": [
         "Runtime changes include allowDiskUseByDefault, SCRAM iteration counts and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
@@ -8754,7 +8795,8 @@
         "Logical time and applied operation times are tracked independently. Unsigned gossip is accepted without authentication within maxAcceptableLogicalClockDriftSecs. Idle primaries support periodicNoopIntervalSecs and writePeriodicNoops. Signed time, clock changes under load, exact no-op timing and a complete parameter inventory remain open.",
         "Six TTL options have startup and runtime support. The monitor reports committed deletions, passes and sub-passes. Exact per-collection scheduling, priority changes, concurrent changes to settings and counter timing require more tests.",
         "The member accepts the minimum resharding duration and the delay before a remaining-time query. The local worker uses the longer delay. Recipient estimates and adaptive polling remain open.",
-        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open."
+        "The router hides storage-only settings and has independent runtime values, TLS policy and certificate rotation. Parameter help only enumerates implemented settings. Additional controls, startup defaults and global side effects remain open.",
+        "dbCheckHealthLogEveryNBatches, dbCheckMaxRunsOnQueue and maxDbCheckMBperSec have runtime coverage. Additional consistency-check limits and startup settings remain open."
       ]
     },
     "setProfilingFilterGlobally": {

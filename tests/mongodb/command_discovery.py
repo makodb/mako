@@ -22,9 +22,9 @@ def assert_names(commands, profile, reference, extra=()):
 
 
 def parameter_names(routed):
-    from parameter_cases import NAMES, RUNTIME, TTL_NAMES, RESHARD, HISTORY, INTERVAL, LIFETIME
+    from parameter_cases import CHECKS, NAMES, RUNTIME, TTL_NAMES, RESHARD, HISTORY, INTERVAL, LIFETIME
 
-    excluded = set(TTL_NAMES).union(RESHARD, [HISTORY, INTERVAL, LIFETIME]) if routed else set()
+    excluded = set(TTL_NAMES).union(CHECKS, RESHARD, [HISTORY, INTERVAL, LIFETIME]) if routed else set()
     return [name for name in NAMES if name not in excluded], [name for name in RUNTIME if name not in excluded]
 
 

@@ -14,6 +14,9 @@ use std::{
     time::Instant,
 };
 
+mod background;
+pub(crate) use background::Background;
+
 #[derive(Default)]
 struct State {
     next_operation: u32,
@@ -22,6 +25,7 @@ struct State {
 
 #[derive(Clone)]
 struct Client {
+    background: Option<Arc<background::Description>>,
     owner: Option<crate::authorization::access::Owner>,
     address: Option<String>,
     metadata: Option<Arc<Document>>,
@@ -90,15 +94,15 @@ impl Registry {
 
     pub fn client_counts(&self) -> Result<crate::server_admin::Clients> {
         let state = self.state.lock().map_err(|_| poisoned())?;
-        let mut clients = crate::server_admin::Clients {
-            current: state.connections.len(),
-            ..Default::default()
-        };
-        for active in state
+        let connections = state
             .connections
             .values()
-            .filter_map(|client| client.operation.as_ref())
-        {
+            .filter(|client| client.background.is_none());
+        let mut clients = crate::server_admin::Clients {
+            current: connections.clone().count(),
+            ..Default::default()
+        };
+        for active in connections.filter_map(|client| client.operation.as_ref()) {
             clients.active += 1;
             if active.waiting_for_backup.load(Ordering::Acquire) {
                 clients.pending += 1;
@@ -172,6 +176,7 @@ impl Registry {
         state.connections.insert(
             id,
             Client {
+                background: None,
                 owner: None,
                 address,
                 metadata: None,
@@ -214,7 +219,9 @@ impl Registry {
             .map_err(|_| poisoned())?
             .connections
             .iter()
-            .filter(|(_, client)| include_idle || client.operation.is_some())
+            .filter(|(_, client)| {
+                include_idle || (client.background.is_none() && client.operation.is_some())
+            })
             .filter(|(_, client)| {
                 crate::authorization::access::may_observe(client.owner.as_ref(), all_users)
             })
@@ -225,6 +232,9 @@ impl Registry {
         clients
             .into_iter()
             .map(|(id, client)| {
+                if let Some(job) = client.background {
+                    return job.describe(&self.host, &timestamp, client.operation.as_deref());
+                }
                 let mut row = doc! {"type":"op", "host":&self.host, "desc":format!("conn{id}")};
                 row.insert(
                     "connectionId",
@@ -419,6 +429,11 @@ impl Connection {
         socket: Option<Arc<std::net::TcpStream>>,
         exhaust: bool,
     ) -> Result<Scope> {
+        let active = self.activate(command, exhaust)?;
+        Ok(self.enter(active, socket))
+    }
+
+    fn activate(&self, command: &Document, exhaust: bool) -> Result<Arc<Active>> {
         let command = Arc::new(diagnostic_command(command));
         let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
         if self.stopping() {
@@ -471,6 +486,10 @@ impl Connection {
         // request must not appear under an earlier authenticated owner.
         client.owner = None;
         client.operation = Some(Arc::clone(&active));
+        Ok(active)
+    }
+
+    fn enter(&self, active: Arc<Active>, socket: Option<Arc<std::net::TcpStream>>) -> Scope {
         let current = Current {
             registry: Arc::clone(&self.registry),
             connection: self.id,
@@ -479,11 +498,11 @@ impl Connection {
             #[cfg(target_os = "linux")]
             output_sender: None,
         };
-        Ok(Scope {
+        Scope {
             previous: CURRENT.with(|slot| slot.replace(Some(current))),
             owned_connection: None,
             _thread: PhantomData,
-        })
+        }
     }
 
     pub fn remember_client(&self, metadata: &Document) -> Result<()> {
@@ -499,7 +518,13 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         if let Ok(mut state) = self.registry.state.lock() {
-            state.connections.remove(&self.id);
+            if state
+                .connections
+                .remove(&self.id)
+                .is_some_and(|client| client.background.is_some())
+            {
+                return;
+            }
         }
         if self.registry.shutdown.is_some() {
             self.registry.logs.connection(self.id, false);

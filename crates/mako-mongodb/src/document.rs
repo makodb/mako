@@ -744,6 +744,11 @@ impl Engine {
         self.store.maintain_compaction(shutdown)
     }
 
+    pub(crate) fn maintain_checks(&self, shutdown: &AtomicBool) -> Result<()> {
+        self.store
+            .maintain_checks(&self.parameters.limits, shutdown)
+    }
+
     pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
         let mut worker = self.store.attach_worker()?;
         let mut local = self
@@ -787,6 +792,9 @@ impl Engine {
                 && self.store.reclaim_batch(&mut worker)?;
             if let (Some(private), Some(worker)) = (self.store.member_local(), &mut local) {
                 reclaimed |= private.reclaim_batch(worker)?;
+            }
+            if let Err(error) = self.store.flush_check_overflow(&mut worker, local.as_mut()) {
+                eprintln!("MongoDB dbCheck queue report failed: {error}");
             }
             let expiring = expiration.tick(
                 &self.parameters,
@@ -1018,6 +1026,17 @@ impl Context {
         if name == "applyOps" {
             return apply_ops::execute(command, raw, has_document_sequences, Some(self))
                 .unwrap_or_else(|e| e.response());
+        }
+        if name == "dbCheck" {
+            return crate::storage::database_check::execute(
+                &self.engine.store,
+                &mut self.worker,
+                &self.engine.parameters.limits,
+                command,
+                raw,
+                has_document_sequences,
+            )
+            .unwrap_or_else(|error| error.response());
         }
         if crate::split_vector::handles(name) {
             return crate::split_vector::execute(

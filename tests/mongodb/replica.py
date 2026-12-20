@@ -20,6 +20,7 @@ from integration import client, process, wait_ready
 import replica_oplog
 import command_discovery
 import gated_commands_cases
+import dbcheck
 import server_features
 import replica_clock
 import replica_changes
@@ -246,6 +247,7 @@ def run(paths, binary, log, directory, node_script):
         results += replica_oplog.check(conn, address)
         results += replica_oplog.ddl(conn)
         results += replica_oplog.differences(conn)
+        results += dbcheck.check(conn, True)
         with discovered(address) as streams:
             results += replica_changes.check(streams)
             results += replica_changes.identifiers(streams)

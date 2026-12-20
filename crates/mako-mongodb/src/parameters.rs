@@ -10,6 +10,9 @@ use bson::{doc, Bson, Document};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::{sync::Arc, time::Duration};
 
+const CHECK_LOG: &str = "dbCheckHealthLogEveryNBatches";
+const CHECK_QUEUE: &str = "dbCheckMaxRunsOnQueue";
+const CHECK_RATE: &str = "maxDbCheckMBperSec";
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
@@ -35,6 +38,9 @@ pub(crate) struct TtlPolicy {
 }
 
 pub(crate) struct Limits {
+    check_log: AtomicI32,
+    check_queue: AtomicI32,
+    check_rate: AtomicI32,
     lifetime: AtomicI32,
     history: AtomicI32,
     drift: AtomicI64,
@@ -53,6 +59,9 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            check_log: AtomicI32::new(25),
+            check_queue: AtomicI32::new(5),
+            check_rate: AtomicI32::new(1),
             lifetime: AtomicI32::new(60),
             history: AtomicI32::new(300),
             drift: AtomicI64::new(31_536_000),
@@ -71,6 +80,15 @@ impl Default for Limits {
 }
 
 impl Limits {
+    pub(crate) fn check_log_interval(&self) -> usize {
+        self.check_log.load(Ordering::Relaxed) as usize
+    }
+    pub(crate) fn check_queue_size(&self) -> usize {
+        self.check_queue.load(Ordering::Relaxed) as usize
+    }
+    pub(crate) fn check_bytes_per_sec(&self) -> u64 {
+        self.check_rate.load(Ordering::Relaxed) as u64 * 1024 * 1024
+    }
     pub(crate) fn ttl_interval(&self) -> Duration {
         Duration::from_secs(self.ttl_sleep.load(Ordering::Relaxed) as u64)
     }
@@ -110,6 +128,9 @@ impl Limits {
     }
     fn field(&self, name: &str) -> (&AtomicI32, i32) {
         match name {
+            CHECK_LOG => (&self.check_log, 1),
+            CHECK_QUEUE => (&self.check_queue, 1),
+            CHECK_RATE => (&self.check_rate, 0),
             LIFETIME => (&self.lifetime, 1),
             HISTORY => (&self.history, 0),
             INTERVAL => (&self.interval, 1),
@@ -132,6 +153,16 @@ impl Limits {
         if count < min {
             return Err(Error::bad_value(format!(
                 "Invalid value for parameter {name}: {count} is not greater than or equal to {min}"
+            )));
+        }
+        let max = match name {
+            CHECK_LOG => 10_000,
+            CHECK_QUEUE => 100,
+            _ => i32::MAX,
+        };
+        if count > max {
+            return Err(Error::bad_value(format!(
+                "Invalid value for parameter {name}: {count} is not less than or equal to {max}"
             )));
         }
         Ok(field.swap(count, Ordering::Relaxed))
@@ -168,6 +199,9 @@ impl Limits {
             name,
             LIFETIME
                 | HISTORY
+                | CHECK_LOG
+                | CHECK_QUEUE
+                | CHECK_RATE
                 | INTERVAL
                 | RESHARD_MIN
                 | RESHARD_DELAY
@@ -208,9 +242,11 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 26] = [
+const NAMES: [&str; 29] = [
     DISK,
     "authenticationMechanisms",
+    CHECK_LOG,
+    CHECK_QUEUE,
     "disableLogicalSessionCacheRefresh",
     "enableLocalhostAuthBypass",
     "enableTestCommands",
@@ -218,6 +254,7 @@ const NAMES: [&str; 26] = [
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
     DRIFT,
+    CHECK_RATE,
     "maxSessions",
     HISTORY,
     INTERVAL,
@@ -242,6 +279,9 @@ fn available(name: &str, routed: bool) -> bool {
         || !matches!(
             name,
             HISTORY
+                | CHECK_LOG
+                | CHECK_QUEUE
+                | CHECK_RATE
                 | INTERVAL
                 | LIFETIME
                 | RESHARD_DELAY
@@ -262,7 +302,10 @@ fn visible(name: &str) -> bool {
 fn runtime(name: &str) -> bool {
     matches!(
         name,
-        DISK | HISTORY
+        DISK | CHECK_LOG
+            | CHECK_QUEUE
+            | CHECK_RATE
+            | HISTORY
             | LIFETIME
             | RESHARD_MIN
             | RESHARD_DELAY
@@ -436,8 +479,8 @@ impl Parameters {
                 NOOPS | TTL_BATCH | TTL_ENABLED => {
                     Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
-                HISTORY | LIFETIME | INTERVAL | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS
-                | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
+                CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | INTERVAL
+                | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -513,8 +556,8 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
-                HISTORY | LIFETIME | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME
-                | TTL_SLEEP | TTL_SUBPASS => {
+                CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | RESHARD_MIN
+                | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
                     let count = integer(key, value)?;
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}

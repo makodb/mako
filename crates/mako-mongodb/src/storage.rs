@@ -37,6 +37,7 @@ mod cleanup;
 mod collection_stats;
 pub(crate) mod compaction;
 mod data_size;
+pub(crate) mod database_check;
 mod database_hash;
 mod database_list;
 mod database_stats;
@@ -117,6 +118,7 @@ pub struct Store {
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     index_usage: index_stats::Registry,
     compactor: compaction::Compactor,
+    checks: database_check::Queue,
     backup: Arc<backup::Backup>,
     capped_events: capped_notify::Registry,
 }
@@ -265,6 +267,7 @@ impl Store {
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
             index_usage: index_stats::Registry::default(),
             compactor: compaction::Compactor::default(),
+            checks: database_check::Queue::default(),
             backup,
             capped_events: capped_notify::Registry::default(),
         });

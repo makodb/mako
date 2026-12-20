@@ -43,6 +43,9 @@ def run(anonymous, address, member_address):
         def optional(target, endpoint):
             for db, query in [
                 ("shop", {"analyze": "secure"}),
+                ("shop", {"dbCheck": "absent"}),
+                ("shop", {"dbCheck": "secure", "help": True}),
+                ("shop", {"dbCheck": "secure", "unknown": 1}),
                 ("shop", {"setProfilingFilterGlobally": 1, "filter": {}}),
                 ("admin", {"setProfilingFilterGlobally": 1, "filter": "unset"}),
                 ("admin", {"getChangeStreamState": 1}),
@@ -53,6 +56,16 @@ def run(anonymous, address, member_address):
                     code = target[db].command(query, check=False).get("code")
                 except OperationFailure as exc:
                     code = exc.code
+                if "dbCheck" in query:
+                    if endpoint == "router":
+                        expected = 59
+                    elif query.get("help") and user != "anonymous":
+                        expected = None
+                    elif user in ("manager", "clusterAdmin", "clusterManager", "anyDbCheck"):
+                        expected = 40415 if query.get("unknown") else 26
+                    else:
+                        expected = 13
+                    assert code == expected, (user, endpoint, query, code)
                 checks.append((user, endpoint, db, next(iter(query)), code))
 
         optional(conn, "router")
@@ -77,7 +90,8 @@ def run(anonymous, address, member_address):
             checks.append((user, "router", next(iter(query)), reply.get("code")))
         if user in ("manager", "clusterAdmin", "clusterManager", "readWriteAnyDatabase", "ns_splitVector", "ns_find",
                     "ns_getShardVersion", "database", "clusterSplitVector", "clusterInternal", "dbAdminAnyDatabase",
-                    "readState", "writeState", "globalProfiler", "shopProfiler", "clusterProfiler", "analyzeRows"):
+                    "readState", "writeState", "globalProfiler", "shopProfiler", "clusterProfiler", "analyzeRows",
+                    "anyDbCheck", "clusterDbCheck", "databaseDbCheck", "allDbCheck", "nsDbCheck"):
             with MongoClient(member_address, username=user, password=password, authSource="admin", directConnection=True,
                              authMechanism="SCRAM-SHA-256", serverSelectionTimeoutMS=20000) as shard:
                 optional(shard, "member")
@@ -145,6 +159,8 @@ def run(anonymous, address, member_address):
             for target, actions in grants:
                 if target == "cluster":
                     resource = {"cluster": True}
+                elif target == "any":
+                    resource = {"anyResource": True}
                 else:
                     db, coll = target.split(".", 1)
                     resource = {"db": db, "collection": coll}
@@ -175,6 +191,9 @@ def run(anonymous, address, member_address):
         custom("shopProfiler", ("shop.", "enableProfiler"))
         custom("clusterProfiler", ("cluster", "enableProfiler"))
         custom("analyzeRows", (ns, "analyze"))
+        for name, target in [("any", "any"), ("cluster", "cluster"), ("database", "shop."),
+                             ("all", "."), ("ns", ns)]:
+            custom(name + "DbCheck", (target, "dbCheck"))
         custom("placementHistory", ("admin.", "moveChunk"))
         custom("clusterRead", ("cluster", "listShards getShardMap"))
         custom("collectionRows", ("config.collections", "find update"))

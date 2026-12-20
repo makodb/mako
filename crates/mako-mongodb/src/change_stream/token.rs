@@ -3,7 +3,7 @@
 //! transaction, invalidation, collection UUID and document or DDL operation.
 use super::*;
 
-mod key;
+use crate::key_string as key;
 
 pub(super) struct Start {
     pub(super) at: Timestamp,

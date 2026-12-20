@@ -36,6 +36,7 @@ const QUERY_SOURCES: &str = "query_sources.hex";
 const QUERY_CONTROLS: &str = "query_controls.hex";
 const SPLIT_VECTOR: &str = "split_vector.hex";
 const GATED_COMMANDS: &str = "gated_commands.hex";
+const DB_CHECK: &str = "dbcheck.hex";
 const DEPLOYMENT_STAGES: &str = "deployment_stages.hex";
 const SEARCH_INDEXES: &str = "search_indexes.hex";
 const GEO_PREDICATES: &str = "geo_predicates.hex";
@@ -4051,6 +4052,19 @@ fn deployment_stages_reference_on_mako() {
             DEPLOYMENT_STAGES,
             1441,
         );
+    });
+}
+
+#[test]
+fn dbcheck_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), DB_CHECK, 795));
+}
+
+#[test]
+fn dbcheck_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), DB_CHECK, 795);
     });
 }
 

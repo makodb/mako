@@ -72,6 +72,7 @@ mod index_spec;
 mod insert;
 mod javascript;
 mod key;
+mod key_string;
 mod legacy_value;
 #[path = "expression_hash_md5.rs"]
 mod md5;

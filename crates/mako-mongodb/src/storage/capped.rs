@@ -122,7 +122,11 @@ impl DocumentTransaction<'_> {
                 .map(|n| n as u64)
                 .unwrap_or(u64::MAX);
             let (mut start, end) = scan_range(&metadata.id, None)?;
-            let truncation = (metadata.idless(crate::replica::OPLOG) && usage.bytes > maximum)
+            // Only oplog rows carry the retention clock. Diagnostic rows
+            // with generated IDs can also use a capped store without an index.
+            let truncation = (!document.contains_key("_id")
+                && metadata.idless(crate::replica::OPLOG)
+                && usage.bytes > maximum)
                 .then(std::time::Instant::now);
             let cutoff = truncation
                 .filter(|_| self.oplog.retain_for_hours > 0.0)

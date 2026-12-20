@@ -311,10 +311,10 @@ pub(crate) fn current_token() -> Result<Arc<AtomicI32>> {
 
 thread_local! { static CLEANING_UP: Cell<bool> = const {Cell::new(false)}; }
 
-/// A cancelled index build still owns durable catalog entries. Let only the
-/// transaction retiring those entries complete, preserving the original
-/// cancellation token and deadline for the rest of the command.
-pub(crate) fn index_cleanup<T>(cleanup: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Allow a cancelled maintenance operation to retire a pending index build
+/// or append its last local diagnostic. Preserve the original cancellation
+/// token and deadline for the rest of the command.
+pub(crate) fn maintenance_cleanup<T>(cleanup: impl FnOnce() -> Result<T>) -> Result<T> {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {

@@ -10,6 +10,7 @@ use crate::{
 use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
 
+mod check;
 mod unique;
 mod validate;
 mod wildcard;

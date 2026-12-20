@@ -191,7 +191,7 @@ fn decorate(entry: &mut Document, ts: Timestamp, term: i64, wall: DateTime) {
     entry.extend(doc! {"ts":ts,"t":term,"v":2_i64,"wall":wall});
 }
 
-fn address(at: Timestamp) -> [u8; 12] {
+pub(super) fn address(at: Timestamp) -> [u8; 12] {
     let mut key = [0; 12];
     key[4..8].copy_from_slice(&at.time.to_be_bytes());
     key[8..].copy_from_slice(&at.increment.to_be_bytes());

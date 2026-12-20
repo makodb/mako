@@ -136,6 +136,12 @@ impl Access {
             "features" => !on(c, "oidReset") || self.cluster("oidReset"),
             "connPoolSync" => self.cluster("connPoolSync"),
             "listDatabasesForAllTenants" => self.cluster("internal"),
+            "dbCheck" => {
+                crate::distinct::help_requested(c).unwrap_or(false)
+                    || self.inherited.grants.iter().any(|g| {
+                        matches!(g.resource, super::privilege::Resource::Any) && g.allows(name)
+                    })
+            }
             "getChangeStreamState" | "setChangeStreamState" => self.cluster(name),
             "setProfilingFilterGlobally" => self.database("", "enableProfiler"),
             "autoSplitVector" => self.cluster("splitVector"),

@@ -12,20 +12,22 @@ LIFETIME = "transactionLifetimeLimitSeconds"
 DRIFT = "maxAcceptableLogicalClockDriftSecs"
 INTERVAL = "periodicNoopIntervalSecs"
 NOOPS = "writePeriodicNoops"
+CHECKS = {"dbCheckHealthLogEveryNBatches": 25, "dbCheckMaxRunsOnQueue": 5, "maxDbCheckMBperSec": 1}
 RESHARD = {"reshardingDelayBeforeRemainingOperationTimeQueryMillis": 30_000,
            "reshardingMinimumOperationDurationMillis": 300_000}
 TTL_COUNTS = {"ttlIndexDeleteTargetDocs": 50_000, "ttlIndexDeleteTargetTimeMS": 1000,
               "ttlMonitorSleepSecs": 60, "ttlMonitorSubPassTargetSecs": 60}
 TTL_FLAGS = ["ttlMonitorBatchDeletes", "ttlMonitorEnabled"]
 TTL_NAMES = sorted([*TTL_COUNTS, *TTL_FLAGS])
-NAMES = [DISK, "authenticationMechanisms", "disableLogicalSessionCacheRefresh",
+NAMES = [DISK, "authenticationMechanisms", "dbCheckHealthLogEveryNBatches", "dbCheckMaxRunsOnQueue",
+         "disableLogicalSessionCacheRefresh",
          "enableLocalhostAuthBypass", "enableTestCommands",
          "featureCompatibilityVersion",
-         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", DRIFT, "maxSessions",
+         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", DRIFT, "maxDbCheckMBperSec", "maxSessions",
          HISTORY, INTERVAL, *RESHARD, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
          *TTL_NAMES, NOOPS]
 COMMANDS = ("getParameter", "setParameter")
-RUNTIME = [DISK, HISTORY, *RESHARD, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
+RUNTIME = [DISK, *CHECKS, HISTORY, *RESHARD, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME,
            *TTL_NAMES, NOOPS]
 
 
@@ -67,8 +69,9 @@ def cases():
                       Decimal128("1E100"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
-    for field, default in [(HISTORY, 300), (LIFETIME, 60), *RESHARD.items(), *TTL_COUNTS.items()]:
-        for value in [*VALUES, 0, 1, 2, -1, 4.5, True, False, "3", Int64(4), Int64(2**33),
+    for field, default in [(HISTORY, 300), (LIFETIME, 60), *RESHARD.items(), *TTL_COUNTS.items(), *CHECKS.items()]:
+        limits = [100, 101, 10_000, 10_001] if field in CHECKS else []
+        for value in [*VALUES, 0, 1, 2, -1, 4.5, True, False, "3", Int64(4), Int64(2**33), *limits,
                       float("inf"), float("nan"), Decimal128("3.8"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})

@@ -80,8 +80,9 @@ pub fn serve_with_router(
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
         type Maintenance = fn(&document::Engine, &AtomicBool) -> crate::error::Result<()>;
-        let tasks: [(&str, Maintenance); 3] = [
+        let tasks: [(&str, Maintenance); 4] = [
             ("mongo-cleanup", document::Engine::maintain),
+            ("mongo-dbcheck", document::Engine::maintain_checks),
             ("mongo-sessions", document::Engine::maintain_sessions),
             ("mongo-compact", document::Engine::maintain_compaction),
         ];

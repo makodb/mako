@@ -559,7 +559,7 @@ impl Collection {
 
     pub(crate) fn idless(&self, name: &str) -> bool {
         name == crate::profiler::COLLECTION
-            || (name == crate::replica::OPLOG
+            || (matches!(name, crate::replica::OPLOG | "system.healthlog")
                 && self.capped()
                 && self.options.get_bool("autoIndexId") == Ok(false))
     }
