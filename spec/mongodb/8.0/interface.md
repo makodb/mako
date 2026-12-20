@@ -670,6 +670,26 @@ or increase. All other observed counts and times remain fixed. These
 histories use single-document writes and single-batch reads in an
 isolated process. They exclude background traffic to the measured collections.
 
+## Runtime server parameters
+
+The [settings model](mongo80/settings.py) starts a standalone process
+without overrides. Read documented defaults, keep the current value
+per parameter and check both simple and detailed [getParameter](https://www.mongodb.com/docs/v8.0/reference/command/getParameter/)
+forms. The string name is a dynamic request field. Its marker is ignored.
+An acknowledged [setParameter](https://www.mongodb.com/docs/v8.0/reference/command/setParameter/)
+changes later reads. A strict API request or a lifetime below one
+second fails and leaves state intact. Restart without an override to
+return to the default. Only the value and mutability of logLevel are
+checked here. Log contents require a separate profile.
+
+With [notablescan](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.notablescan)
+enabled, require an error for a simple equality predicate on a field
+without an index. Allow the unfiltered read and the primary-key read.
+Adding a secondary index permits the query, removing it blocks the
+query again and disabling the setting restores the scan. This example
+uses one ordinary collection. Capped, clustered and complex plans
+remain open.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

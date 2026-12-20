@@ -88,6 +88,28 @@ def execute(target, plans, deployment, report, adapter):
     report["passingWitnesses"] = dict(passed)
 
 
+def deployments(plans):
+    """Keep standalone process settings local even after an assertion fails."""
+    for profile in dict.fromkeys(p.profile for p in plans):
+        group = [p for p in plans if p.profile == profile]
+        if profile == "replica":
+            if group[0].name != replica.BOOTSTRAP:
+                raise ValueError("replica bootstrap missing or out of order")
+            yield profile, group
+            continue
+        shared = []
+        for plan in group:
+            if any(s.command == "setParameter" for s in plan.steps):
+                if shared:
+                    yield profile, shared
+                    shared = []
+                yield profile, [plan]
+            else:
+                shared.append(plan)
+        if shared:
+            yield profile, shared
+
+
 def run(args):
     version = contract.contract_id()
     plans = selected(args.suite, args.case)
@@ -111,10 +133,7 @@ def run(args):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
         start = time.monotonic()
-        for profile in report["deploymentHistories"]:
-            group = [p for p in plans if p.profile == profile]
-            if profile == "replica" and group[0].name != replica.BOOTSTRAP:
-                raise ValueError("replica bootstrap missing or out of order")
+        for profile, group in deployments(plans):
             with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, \
                     targets.Deployment(args.target, binary, Path(tmp), profile) as deployment:
                 execute(args.target, group, deployment, report, adapter)

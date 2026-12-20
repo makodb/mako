@@ -311,6 +311,16 @@ passed the 81 mandatory steps in 17 diagnostic histories and returned
 3 for `diagnostic.host_scope`. There are 345 mandatory rules and 45
 partial commands.
 
+### Runtime settings
+
+Spec `95c56dcf37d2a8f8` checks parameter values, runtime transitions,
+strict rejection, query eligibility and restart. The field ledger now
+recognizes the dynamic getParameter name, leaving eight unresolved rows.
+All 148 offline checks passed. Independent 8.0.38 validation passed six
+histories with 47 steps. Initial Mako validation failed three histories
+at `settings.read` and `settings.write` for logLevel and notablescan.
+There are 354 mandatory rules and 47 partial commands.
+
 ## 5. Release audit
 
 Open. Every declaration, option, operator and operational capability needs

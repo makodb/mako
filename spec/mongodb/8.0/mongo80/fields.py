@@ -41,6 +41,8 @@ def locate(command, table, line, symbol):
     pair = (command, table)
     if pair in OUTPUT:
         return "result", symbol
+    if pair == ("getParameter", 62) and line == 102 and symbol is None:
+        return "option", "<parameter>"
     if pair == ("bulkWrite", 123):
         # reference/command/bulkWrite.txt lines 48 through 109.
         if line == 263:
@@ -64,6 +66,9 @@ def locate(command, table, line, symbol):
 def values(doc, path):
     if not path:
         return []
+    if path == "<parameter>":
+        # The documented string is a dynamic field name. Its value is a marker.
+        return [k for k in doc if k not in ("getParameter", "comment", "$db")]
     key, _, tail = path.partition(".")
     array = key.endswith("[]")
     key = key.removesuffix("[]")
@@ -79,6 +84,8 @@ def compatible(label, value):
     """Check supported positive forms only. Unrecognized labels require review."""
     if label in ("any", "any type"):
         return True
+    if label == "int, string, document":
+        return type(value) in (int, Long, str, dict)
     if label in ("string", "namespace"):
         return type(value) in (str, CollectionOf)
     if label == "integer one":

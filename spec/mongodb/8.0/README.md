@@ -148,6 +148,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sna
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite settings
 
 # A release check uses the production STO/RocksDB binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable
@@ -178,6 +179,11 @@ review decision can close it. Never substitute a value from an endpoint.
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent
 targets. A memory verdict records these histories as inapplicable.
+
+Each standalone history containing setParameter runs in its own process
+and temporary directory. This prevents a failed setting change from
+affecting another history. The settings suite includes a controlled
+restart in the persistent profiles.
 
 The [replica profile](mongo80/replica.py) uses one local member. Its
 setup is itself a checked history. A filtered case includes the required
