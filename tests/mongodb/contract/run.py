@@ -89,7 +89,7 @@ def execute(target, plans, deployment, report, adapter):
 
 
 def deployments(plans):
-    """Keep standalone process settings local even after an assertion fails."""
+    """Isolate process settings and all-database metadata reads, including on failure."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
         if profile == "replica":
@@ -99,7 +99,7 @@ def deployments(plans):
             continue
         shared = []
         for plan in group:
-            if any(s.command == "setParameter" for s in plan.steps):
+            if any(s.command in ("setParameter", "validateDBMetadata") for s in plan.steps):
                 if shared:
                     yield profile, shared
                     shared = []

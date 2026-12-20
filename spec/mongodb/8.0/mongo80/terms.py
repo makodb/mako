@@ -187,6 +187,7 @@ class Contains:
 class OneOf:
     """Exactly one of the complete alternatives must match."""
     choices: tuple[Contains, ...]
+    agreement: str | None = None
 
 
 @dataclass(frozen=True)
@@ -292,16 +293,25 @@ def _match(pattern, value, env, path):
             return
     elif type(pattern) is OneOf:
         matches, failures = [], []
-        for candidate in pattern.choices:
+        for index, candidate in enumerate(pattern.choices):
             trial = dict(env)
             try:
                 _match(candidate, value, trial, path)
-                matches.append(trial)
+                matches.append((index, trial))
             except Violation as error:
                 failures.append(str(error))
         if len(matches) != 1:
             raise Violation(f"{path} expected one alternative, matched {len(matches)} {failures}")
-        env.update(matches[0])
+        index, trial = matches[0]
+        if pattern.agreement is not None:
+            # All predicates were evaluated independently. Compare only their
+            # positions, never values or review results. The tuple key cannot
+            # be referenced by a command or used as a BSON handle.
+            key = ("agreement", pattern.agreement)
+            position = ("choice", index)
+            if trial.setdefault(key, position) != position:
+                raise Violation(f"{path} inconsistent outcomes for {pattern.agreement}")
+        env.update(trial)
         return
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)

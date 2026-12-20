@@ -318,6 +318,25 @@ each passed nine explain histories with 85 steps. The contract now has
 372 mandatory rules, 49 partial commands, 36 partial C entry points
 and 108 witnessed option paths.
 
+### Metadata validation
+
+**Open source review for `metadata.sparse`.** The
+[8.0 createIndexes manual](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#stable-api)
+excludes the sparse option in API V1. At `095d01dab96f83c2` independent
+8.0.38 validation failed the inferred rejection. Retain the documented
+error and catalog predicates as separate checks. Require a coherent
+command and catalog transition regardless of the review. Text index
+rejection and sparse hint behavior remain mandatory. No Mako change
+follows from this disagreement.
+
+Spec `463b503079415c9b` models validateDBMetadata over four namespaces,
+the strict index rules and the C client's command and finding results.
+All 168 offline checks and source verification of 640 documents passed.
+Memory, durable Mako and independent 8.0.38 each ran five histories
+with 48 passing mandatory steps and returned 3 for `metadata.sparse`.
+There are 381 mandatory rules, 50 partial commands, 36 partial C calls
+and 112 witnessed option paths.
+
 ### Runtime settings
 
 Spec `95c56dcf37d2a8f8` checks parameter values, runtime transitions,

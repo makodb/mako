@@ -1,0 +1,134 @@
+"""Stable API catalog checks over a fresh set of private namespaces."""
+
+from copy import deepcopy
+from dataclasses import replace
+
+from .atomic_client import AtomicClient
+from .client import Call
+from .model import Model
+from .stable import STRICT, error
+from .terms import Bag, Contains, History, IfPresent, Kind, Number, OneOf, SourceReview, Step, fail, ok, require
+
+WIRE = ("wire.frame", "wire.body")
+TEXT = {"name": "item_text", "key": {"item": "text"}}
+SPARSE = {"name": "by_price", "key": {"price": 1}, "sparse": True}
+
+
+def check_metadata(catalogs, database=None, collection=None, *, strict=True, deprecation=True):
+    require(type(strict) is bool and type(deprecation) is bool, "version flags")
+    api = {"version": "1", "strict": strict, "deprecationErrors": deprecation}
+    body = {"validateDBMetadata": 1, "apiParameters": api}
+    for key, value in (("db", database), ("collection", collection)):
+        if value is not None:
+            require(type(value) is str and value and "." not in value, "simple namespace component")
+            body[key] = value
+    errors = []
+    for (db, coll), catalog in catalogs.items():
+        if not catalog.exists or database not in (None, db) or collection not in (None, coll):
+            continue
+        require(catalog.validator is None, "no expression validation")
+        for spec in catalog.indexes.values():
+            require(set(spec) == {"name", "key"}, "ordinary or default text index")
+            if strict and "text" in spec["key"].values():
+                errors.append(Contains({"ns": db + "." + coll, "code": Number(323, True),
+                                        "codeName": "APIStrictError", "errmsg": Kind.NONEMPTY}))
+    # A successful command can report incompatible metadata. See the example
+    # at validateDBMetadata lines 264-280 and the C reply parser.
+    expected = ok(apiVersionErrors=Bag(errors), hasMoreErrors=IfPresent(False))
+    return Step((*WIRE, "metadata.scope", "metadata.result"), {**body, "$db": "admin"}, expected)
+
+
+def inventory():
+    models = {}
+    steps = []
+
+    def issue(db, coll, cmd):
+        m = models.setdefault((db, coll), Model("metadata", coll, db))
+        m.issue(cmd)
+        steps.append(m.steps.pop())
+
+    def validate(*args, **kwargs):
+        catalogs = {key: model.state.catalog for key, model in models.items()}
+        steps.append(check_metadata(catalogs, *args, **kwargs))
+
+    a, b = "catalog_meta_a", "catalog_meta_b"
+    for db, coll in ((a, "sales"), (a, "stock"), (b, "sales"), (b, "stock")):
+        issue(db, coll, {"create": coll})
+        issue(db, coll, {"insert": coll, "documents": [{"_id": 1, "item": "hat", "price": 3}]})
+    validate()
+    for db, coll in ((a, "sales"), (a, "stock"), (b, "sales")):
+        issue(db, coll, {"createIndexes": coll, "indexes": [TEXT]})
+    issue(b, "stock", {"createIndexes": "stock", "indexes": [{"name": "price", "key": {"price": 1}}]})
+    for db, coll in ((a, "sales"), (b, "stock"), (None, "sales"), (a, None), (None, None)):
+        validate(db, coll)
+    validate(a, "sales", strict=False)
+    validate(a, "sales", deprecation=False)
+    validate(a, "sales")
+    for db, coll in models:
+        issue(db, coll, {"listIndexes": coll})
+        issue(db, coll, {"find": coll, "sort": {"_id": 1}})
+    issue(a, "sales", {"dropIndexes": "sales", "index": TEXT["name"]})
+    validate(a, "sales")
+    validate()
+    return History("metadata_scopes", tuple(steps))
+
+
+def restrictions():
+    def seeded(name):
+        m = Model("metadata_" + name, "items", "catalog_meta_" + name)
+        m.issue({"insert": m.collection, "documents": [{"_id": 1, "price": 3, "item": "hat"}]})
+        return m
+
+    m = seeded("sparse")
+    # Infer both complete transitions from the catalog algebra before I/O.
+    # The specific prohibition remains a separate unresolved source claim.
+    built = deepcopy(m)
+    create = {"createIndexes": m.collection, "indexes": [SPARSE]}
+    listing = {"listIndexes": m.collection}
+    built.issue(create)
+    built.issue(listing)
+    m.issue(listing)
+    unchanged = m.steps.pop()
+    for request, rejected, accepted in (
+            ({**create, **STRICT, "$db": m.database}, error("api.strict"), built.steps[-2].expect),
+            (unchanged.request, unchanged.expect, built.steps[-1].expect)):
+        pair = OneOf((rejected, accepted), agreement="strict_sparse")
+        m.steps.append(Step((*WIRE, "metadata.index_effect"), request, pair,
+                            review=SourceReview("metadata.sparse", rejected)))
+    yield m.finish()
+
+    m = seeded("text")
+    body = {"createIndexes": m.collection, "indexes": [TEXT], **STRICT, "$db": m.database}
+    m.steps.append(Step((*WIRE, "metadata.restrict"), body, error("api.strict")))
+    m.issue({"listIndexes": m.collection})
+    yield m.finish()
+    m = seeded("hint")
+    c = m.collection
+    m.issue({"createIndexes": c, "indexes": [SPARSE]})
+    for strict in (False, True, False):
+        m.issue({"find": c, "filter": {"price": 3}})
+        step = m.steps.pop()
+        command = {**step.request, "hint": SPARSE["name"]}
+        if strict:
+            expected = Contains({**fail(2).fields, "codeName": "BadValue"})
+            m.steps.append(Step((*WIRE, "metadata.ignore"), {**command, **STRICT}, expected))
+        else:
+            m.steps.append(replace(step, rules=(*step.rules, "metadata.hint"), request=command))
+    yield m.finish()
+
+
+def clients():
+    c = AtomicClient("metadata")
+    c.insert([{"_id": 1, "item": "scarf"}])
+    c.setup({"createIndexes": c.collection, "indexes": [TEXT]})
+    for strict in (True, False):
+        step = check_metadata({("contract", c.collection): c.catalog}, "contract", c.collection, strict=strict)
+        cmd = dict(step.request)
+        db = cmd.pop("$db")
+        request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
+        event = {"name": step.command, "database": db,
+                 "command": Contains(cmd, ("readConcern", "writeConcern", "$readPreference"))}
+        result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
+        c.calls.append(Call(("client.monitor", "client.metadata"), step.command, request, result))
+    c.find({}, sort={"_id": 1})
+    yield c.finish()

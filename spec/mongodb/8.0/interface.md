@@ -497,6 +497,38 @@ documented requirement in S. It must be ground and separately registered.
 Neither its result nor any information from the observed response can
 affect another step. Any pending S precludes a clean verdict.
 
+### Metadata validation
+
+Each [metadata history](mongo80/metadata.py) with a server-wide selector
+runs in a private catalog. A missing database or collection name leaves
+that dimension unrestricted. When both are present use their intersection.
+For the selected V1 profile, strict validation reports a finding per
+text index. Require namespace, numeric code, name and a nonempty explanation.
+Disabling strict validation suppresses that finding. The command checks
+metadata without repairing it. Repeat the scan after dropping a named index.
+
+The [validateDBMetadata field description](https://www.mongodb.com/docs/v8.0/reference/command/validateDBMetadata/)
+reverses the command success flag. Its worked example specifies a
+successful validation with an incompatible index. The
+[runCommand response definition](https://www.mongodb.com/docs/v8.0/reference/method/db.runCommand/#response)
+and [C driver's command checker](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-rpc.c#L172-L198)
+support the example. Use numeric one for command success. Evaluate
+`apiVersionErrors` independently of that flag.
+
+The [8.0 index restrictions](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#stable-api)
+give three distinct tests. Strict clients cannot build a text index.
+A hint requiring an existing sparse index fails in strict mode and
+works in the ordinary profile. The strict sparse creation prohibition
+remains under source review. Keep its original rejection and unchanged
+catalog predicates separate from the mandatory consistency check.
+
+For two consecutive observations x and y, the consistency condition is
+`(reject(x) ∧ unchanged(y)) ∨ (build(x) ∧ published(y))`. Both pairs
+are computed from the original catalog before any connection. Each
+observation must satisfy exactly one predicate. Check that their
+positions agree. No branch changes a request, binds a server value
+or consults the separate source-review result.
+
 ## Reading a standalone collection
 
 For a quiescent, unsharded collection the [available read level](https://www.mongodb.com/docs/v8.0/reference/read-concern-available/)

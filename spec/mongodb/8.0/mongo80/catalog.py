@@ -97,7 +97,13 @@ class Catalog:
             require(type(key) is dict and len(key) == 1, "one key per index")
             path, direction = next(iter(key.items()))
             simple(path)
-            require(type(direction) is int and direction in (1, -1), "ordinary index direction")
+            if direction == "text":
+                require(set(definition) == {"name", "key"}, "single default text key")
+                require(not any(other != name and "text" in idx["key"].values()
+                                for other, idx in self.indexes.items()), "one text index per collection")
+                rules.add("catalog.text")
+            else:
+                require(type(direction) is int and direction in (1, -1), "ordinary index direction")
             for option in ("unique", "hidden", "sparse"):
                 require(option not in definition or definition[option] is True,
                         "only enabled options in this profile")
@@ -193,8 +199,14 @@ class Catalog:
         if name == "listIndexes":
             fields(cmd, [name], ["cursor"])
             require(cmd.get("cursor", {}) == {}, "one batch only")
-            rows = [Contains(deepcopy(index), () if index.get("hidden") else ("hidden",))
-                    for index in self.indexes.values()]
+            rows = []
+            for index in self.indexes.values():
+                if "text" in index["key"].values():
+                    # The internal key encoding of text indexes is outside this contract.
+                    rules.add("catalog.text_list")
+                    rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}))
+                else:
+                    rows.append(Contains(deepcopy(index), () if index.get("hidden") else ("hidden",)))
             rules.add("catalog.indexes")
             return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
         if name == "dropIndexes":

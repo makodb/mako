@@ -169,6 +169,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cau
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite explain
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite metadata
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite settings
 
 # A release check uses the production STO/RocksDB binary.
@@ -193,17 +194,18 @@ checks, records whether it matched and returns 3 if no ordinary check
 failed. This includes the default full suite while a review is open.
 Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
-open reviews for [Stable API](progress.md#4-sessions-and-deployments)
-and [hostInfo](progress.md#diagnostics). Only a new source
+open reviews for [Stable API](progress.md#4-sessions-and-deployments),
+[hostInfo](progress.md#diagnostics) and [sparse indexes](progress.md#metadata-validation).
+Only a new source
 review decision can close it. Never substitute a value from an endpoint.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent
 targets. A memory verdict records these histories as inapplicable.
 
-Each standalone history containing setParameter runs in its own process
-and temporary directory. This prevents a failed setting change from
-affecting another history. The [configured standalone profile](mongo80/configured.py)
+Each standalone history containing setParameter or validateDBMetadata
+runs in its own process and temporary directory. This keeps runtime
+changes and cross-database catalog checks isolated. The [configured standalone profile](mongo80/configured.py)
 passes a fixed set of server parameters to the owned process.
 The settings suite checks controlled restarts with and without
 startup overrides in the persistent profiles.

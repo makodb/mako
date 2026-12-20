@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import configured, database_hash, diagnostics, explain, logging, range_size, settings, statistics, usage
+from mongo80 import configured, database_hash, diagnostics, explain, logging, metadata, range_size, settings, statistics, usage
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -41,7 +41,7 @@ def contract_id():
     return sha.hexdigest()
 
 
-def handles(pattern):
+def handles(pattern, *, allow_agreement=False):
     if isinstance(pattern, Elements):
         terms = list(handles(pattern.member))
         if type(pattern.minimum) is not int or pattern.minimum < 0 or any(type(t) is Bind for t in terms):
@@ -53,6 +53,8 @@ def handles(pattern):
             raise ValueError("optional terms cannot introduce handles")
         yield from terms
     elif isinstance(pattern, OneOf):
+        if pattern.agreement is not None and not allow_agreement:
+            raise ValueError("an agreement must be a top-level wire predicate")
         variants = [list(handles(choice)) for choice in pattern.choices]
         if len(variants) < 2 or any(row != variants[0] for row in variants[1:]):
             raise ValueError("alternatives require the same handle contract")
@@ -172,8 +174,15 @@ def validate(plans, rules, layer="wire"):
         silent = False
         seen_commands = set()
         drops = 0
-        for step in plan.steps:
+        agreements = {}
+        for index, step in enumerate(plan.steps):
             if layer == "wire":
+                if type(step.expect) is OneOf and step.expect.agreement is not None:
+                    name = step.expect.agreement
+                    if (type(name) is not str or not name or step.pending or step.reopen_before
+                            or list(handles(step.expect, allow_agreement=True))):
+                        raise ValueError(f"invalid outcome agreement in {plan.name}")
+                    agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if step.pending or "stream.await" in step.rules:
                     wait = (plan.profile == "replica" and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
@@ -210,7 +219,7 @@ def validate(plans, rules, layer="wire"):
                 if (rule["layer"] == "client") != (layer == "client"):
                     raise ValueError(f"wrong layer {key}")
                 used[key] += 1
-            for term in handles((step.request, step.expect)):
+            for term in (*handles(step.request), *handles(step.expect, allow_agreement=layer == "wire")):
                 if type(term) is Ref:
                     if term.name not in bound:
                         raise ValueError(f"{plan.name} uses unbound handles {term.name}")
@@ -218,6 +227,10 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} rebinds {term.name}")
                 else:
                     bound.add(term.name)
+        for positions in agreements.values():
+            i, arity = positions[0]
+            if positions != [(i, arity), (i + 1, arity)]:
+                raise ValueError(f"expected consecutive outcome agreement in {plan.name}")
         if silent:
             raise ValueError(f"{plan.name} no response after silent request")
     expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}
@@ -271,6 +284,8 @@ def _suites():
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
     diagnostic.extend(explained)
+    meta = [metadata.inventory(), *metadata.restrictions()]
+    diagnostic.extend(meta)
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     resets = [*settings.recovery(), configured.startup(True)]
     plans = histories() + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
@@ -296,7 +311,8 @@ def _suites():
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
     clients.extend(event_clients)
     plan_clients = list(stable_client.ordinary(explain.clients()))
-    diag_clients = [*stable_client.ordinary(diagnostics.clients()), *plan_clients]
+    meta_clients = list(stable_client.ordinary(metadata.clients()))
+    diag_clients = [*stable_client.ordinary(diagnostics.clients()), *plan_clients, *meta_clients]
     clients.extend(diag_clients)
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
@@ -309,6 +325,7 @@ def _suites():
             "streams": events + event_clients,
             "diagnostics": diagnostic + diag_clients,
             "explain": explained + plan_clients,
+            "metadata": meta + meta_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 
