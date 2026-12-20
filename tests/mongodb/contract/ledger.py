@@ -16,6 +16,7 @@ def options(plans, only=None):
     commands = {}
     known_tables = set()
     reviewed = set()
+    bindings = set()
     for command in sources.rows("commands"):
         name = command["command"]
         records = []
@@ -25,6 +26,18 @@ def options(plans, only=None):
                 role, path = fields.locate(name, table["line"], int(row), symbol)
                 label = table.get("types", {}).get(row)
                 item = {"line": int(row), "role": role, "path": path, "typeLabel": label}
+                cell = (name, table["line"], int(row), symbol)
+                if cell in fields.ROW_REVIEWS:
+                    bindings.add(cell)
+                    _, _, form, *lines = fields.ROW_REVIEWS[cell]
+                    item.update(sourceCell=symbol, evidence=[
+                        f"manual/reference/command/{name}.txt#{span}" for span in lines])
+                    if form:
+                        occurrences = sum(fields.user_form(r.get(path)) == form for r in requests[name])
+                        item.update(form=form, occurrences=occurrences,
+                                    status="witnessed" if occurrences else "open")
+                        if occurrences:
+                            totals["witnessedVariant"] += 1
                 key = (name, int(row), path, label)
                 if key in fields.REFINEMENTS:
                     reviewed.add(key)
@@ -52,8 +65,11 @@ def options(plans, only=None):
         raise ValueError("reviewed table locations changed")
     if reviewed != fields.REFINEMENTS.keys():
         raise ValueError("reviewed field type locations changed")
+    if bindings != fields.ROW_REVIEWS.keys():
+        raise ValueError("reviewed field binding locations changed")
     if only and not commands:
         raise ValueError(f"unknown command {only}")
+    totals.setdefault("unresolved", 0)
     return dict(totals), commands
 
 

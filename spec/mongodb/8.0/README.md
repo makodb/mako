@@ -47,7 +47,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | File | Extracted evidence | Limits |
 | --- | --- | --- |
 | `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
-| `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. A null cell needs review. Includes and prose may describe more fields. |
+| `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `operators` | Page, directive kind, symbol and line | A page may declare multiple roles or none |
 | `stable` | Version 1 command and operator declarations, version notes and explicit stage exclusions | Method names and database command names belong to different roles |
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
@@ -101,13 +101,23 @@ model checks and target adapters separate.
 ### Reading field coverage
 
 The [field ledger](mongo80/fields.py) distinguishes a command's main
-argument, request fields, result rows and unresolved entries. It uses
+argument, argument forms, request fields, result rows and unresolved entries. It uses
 the manual syntax to resolve nested shapes. For example, [update](https://www.mongodb.com/docs/v8.0/reference/command/update/)
 places `sort` inside each member of `updates`. The ledger records
 `updates[].sort`. An occurrence means an input supplied that path.
 This includes required fields and counts repeated array members. The
 offline gate checks supported type labels on positive requests. A single
 occurrence cannot establish defaults, limits, invalid forms or effects.
+
+Reviewed bindings retain the original cell and cite the relevant syntax.
+The [usersInfo argument table](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
+describes five forms of the same argument. The [currentOp filter](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)
+is a predicate at the top level. Only fields selected from the cited
+examples count toward it. The [getClusterParameter syntax](https://www.mongodb.com/docs/v8.0/reference/command/getClusterParameter/)
+places the selector in the command argument. The [addShardToZone declaration
+and syntax](https://www.mongodb.com/docs/v8.0/reference/command/addShardToZone/)
+determine the spelling used for that argument. Its table has a lower-case
+`t` in the middle of the name.
 
 When a table abbreviates the allowed forms, the ledger preserves the
 label and attaches an effective type with a rule ID. For example, the

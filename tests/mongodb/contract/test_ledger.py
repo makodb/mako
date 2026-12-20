@@ -3,7 +3,7 @@ import unittest
 
 import contract
 import ledger
-from mongo80.fields import compatible, values
+from mongo80.fields import compatible, user_form, values
 
 
 class LedgerTests(unittest.TestCase):
@@ -64,10 +64,40 @@ class LedgerTests(unittest.TestCase):
 
     def test_result_tables_do_not_add_command_options(self):
         stats, commands = ledger.options(contract.compile_plans("all"))
-        self.assertEqual(sum(stats[k] for k in ("option", "argument", "result", "unresolved")),
+        self.assertEqual(sum(stats[k] for k in ("option", "argument", "variant", "result", "unresolved")),
                          contract.sources.summary()["fieldTableRows"])
         outputs = [f["path"] for f in commands["find"]["fields"] if f["role"] == "result"]
         self.assertEqual(outputs, ["cursor", "ok"])
         self.assertEqual(commands["getLastError"]["removed"], "5.1")
         with self.assertRaisesRegex(ValueError, "unknown command"):
             ledger.options([], "imaginary")
+
+    def test_bound_placeholders_do_not_invent_new_field_names(self):
+        stats, commands = ledger.options([])
+        self.assertEqual(stats["unresolved"], 0)
+        [parameter] = commands["getClusterParameter"]["fields"]
+        self.assertEqual((parameter["role"], parameter["path"]), ("argument", "getClusterParameter"))
+        for value in ("*", "one", ["x", "y"]):
+            self.assertTrue(compatible(parameter["typeLabel"], value))
+        self.assertFalse(compatible(parameter["typeLabel"], ["x", 3]))
+        shard = commands["addShardToZone"]["fields"][0]
+        self.assertEqual((shard["path"], shard["sourceCell"]), ("addShardToZone", "addShardtoZone"))
+        self.assertTrue(shard["evidence"])
+        metadata = {"comment": "check", "apiVersion": "1", "$db": "admin", "lsid": {}}
+        self.assertEqual(values({"getParameter": "*", **metadata}, "<parameter>"), [])
+        op = {"currentOp": 1, "$all": False, "$ownOps": True, **metadata}
+        self.assertEqual(values(op, "<filter>"), [])
+        self.assertEqual(values({**op, "active": True, "numYields": 0}, "<filter>"),
+                         [{"active": True, "numYields": 0}])
+
+    def test_argument_examples_are_variants_of_one_field(self):
+        _, commands = ledger.options([], "usersInfo")
+        rows = commands["usersInfo"]["fields"]
+        variants = [r["form"] for r in rows if r["role"] == "variant"]
+        self.assertEqual(sum(r["role"] == "argument" for r in rows), 1)
+        qualified = {"user": "reader", "db": "work"}
+        inputs = [1, "reader", qualified, [qualified], {"forAllDBs": True}]
+        self.assertEqual([user_form(v) for v in inputs], variants)
+        self.assertEqual(user_form(["one", "two"]), "list")
+        for value in (None, True, {"forAllDBs": 1}, {"db": "work"}, ["one", qualified], []):
+            self.assertIsNone(user_form(value))

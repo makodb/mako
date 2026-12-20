@@ -97,6 +97,9 @@ def check_evidence(citation, files, docs=None, driver=None):
 
 def rulebook(docs=None, driver=None):
     files = sources.manifest()
+    for (name, _, _, _), (_, _, _, *lines) in ledger.fields.ROW_REVIEWS.items():
+        for span in lines:
+            check_evidence(f"manual/reference/command/{name}.txt#{span}", files, docs, driver)
     names = {row["command"] for row in sources.rows("commands") if row["removed"] is None}
     rules = {}
     for rule in json.loads((sources.SPEC / "rules.json").read_text()):

@@ -360,6 +360,13 @@ above. No whole-interface pass is claimed.
 
 ## 5. Release audit
 
+At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
+There are 92 arguments, five forms of one argument, 437 candidate option
+paths and 107 output fields. Only 106 option paths have a generated
+witness. The review retained the original cells and evidence locations.
+All 155 offline checks passed and source extraction was reproducible.
+This classification does not cover fields outside recognized tables.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

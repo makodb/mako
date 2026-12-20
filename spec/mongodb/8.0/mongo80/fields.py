@@ -36,13 +36,49 @@ REFINEMENTS = {
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
 }
 
+# The index extracts a single literal name from simple table cells. Bind
+# placeholders and examples to the syntax in the same locked source page.
+# Keys include the header, row and original extracted cell to detect drift.
+# Entries contain the role, path, optional argument form and evidence lines.
+ROW_REVIEWS = {
+    ("getParameter", 62, 102, None): ("option", "<parameter>", None, "L102-L106"),
+    ("getClusterParameter", 61, 65, None): ("argument", "getClusterParameter", None, "L39-L74"),
+    ("currentOp", 71, 90, None): ("option", "<filter>", None, "L90-L93", "L161-L212"),
+    ("addShardToZone", 66, 72, "addShardtoZone"): (
+        "argument", "addShardToZone", None, "L19", "L43-L55", "L72-L78"),
+    ("usersInfo", 132, 136, None): ("variant", "usersInfo", "database", "L136-L142"),
+    ("usersInfo", 132, 144, None): ("variant", "usersInfo", "username", "L144-L150"),
+    ("usersInfo", 132, 152, None): ("variant", "usersInfo", "qualified", "L152-L154"),
+    ("usersInfo", 132, 156, None): ("variant", "usersInfo", "list", "L156-L159"),
+    ("usersInfo", 132, 161, None): ("variant", "usersInfo", "all_databases", "L161-L163", "L297"),
+}
+
+
+def user_form(value):
+    def qualified(item):
+        return (type(item) is dict and set(item) == {"user", "db"}
+                and all(type(v) is str for v in item.values()))
+
+    if type(value) in (int, Long) and value == 1:
+        return "database"
+    if type(value) is str:
+        return "username"
+    if qualified(value):
+        return "qualified"
+    if type(value) is list and value and (all(qualified(v) for v in value)
+                                         or all(type(v) is str for v in value)):
+        return "list"
+    if type(value) is dict and set(value) == {"forAllDBs"} and value["forAllDBs"] is True:
+        return "all_databases"
+    return None
+
 
 def locate(command, table, line, symbol):
     pair = (command, table)
     if pair in OUTPUT:
         return "result", symbol
-    if pair == ("getParameter", 62) and line == 102 and symbol is None:
-        return "option", "<parameter>"
+    if reviewed := ROW_REVIEWS.get((command, table, line, symbol)):
+        return reviewed[:2]
     if pair == ("bulkWrite", 123):
         # reference/command/bulkWrite.txt lines 48 through 109.
         if line == 263:
@@ -58,8 +94,6 @@ def locate(command, table, line, symbol):
     if symbol == "sort" and command == "update":
         # The syntax at update.txt lines 59 through 74 places sort in updates[].
         return "option", "updates[].sort"
-    if command == "addShardToZone" and symbol == "addShardtoZone":
-        return "unresolved", symbol
     return "option", PARENTS.get(pair, "") + symbol
 
 
@@ -68,7 +102,14 @@ def values(doc, path):
         return []
     if path == "<parameter>":
         # The documented string is a dynamic field name. Its value is a marker.
-        return [k for k in doc if k not in ("getParameter", "comment", "$db")]
+        metadata = {"getParameter", "comment", "apiVersion", "apiStrict", "apiDeprecationErrors",
+                    "lsid", "maxTimeMS", "readConcern", "writeConcern"}
+        return [k for k in doc if not k.startswith("$") and k not in metadata]
+    if path == "<filter>":
+        # Count only the predicate fields in the cited currentOp examples.
+        predicates = {"waitingForLock", "$or", "active", "numYields", "secs_running", "ns", "op"}
+        selection = {k: v for k, v in doc.items() if k in predicates}
+        return [selection] if selection else []
     key, _, tail = path.partition(".")
     array = key.endswith("[]")
     key = key.removesuffix("[]")
@@ -107,6 +148,8 @@ def compatible(label, value):
                                            and next(iter(stage)).startswith("$") for stage in value)
     if label in ("array", "document array"):
         return type(value) is list
+    if label == "array of strings":
+        return type(value) is list and all(type(v) is str for v in value)
     if label and " or " in label:
         results = [compatible(part, value) for part in label.split(" or ")]
         return True if True in results else None if None in results else False
