@@ -203,6 +203,13 @@ getters and advancement. All 110 offline checks passed. The independent
 exposed a gap in `causal.write` for time-only read concerns on writes.
 The specification has 262 mandatory rules and 27 partial C entry points.
 
+Mako now admits time-only bounds for insert, update, delete and
+findAndModify using the replica's applied position. Both profiles passed
+all 47 replica histories and 619 steps at this checkpoint. All 17 focused
+Rust replica tests passed, including a deadline that prevents the write.
+This leaves multi-member causal ordering and clock advancement under
+failover open.
+
 Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, change
 streams, security and deployments with multiple members or a router.
