@@ -44,7 +44,11 @@ pins a native snapshot, stages data and index changes and rechecks
 conflicts at publication. A write conflict carries the driver's
 `TransientTransactionError` label. Retrying a committed write transaction
 after restart returns its decision. Uncommitted writes are discarded.
-The default transaction lifetime is 60 seconds.
+The default transaction lifetime is 60 seconds. Set
+`transactionLifetimeLimitSeconds` at startup or with `setParameter`
+to change the lifetime of new transactions. Idle transactions expire
+in the background. `serverStatus.transactions` reports open, committed
+and aborted transactions along with retryable command and statement counts.
 
 ```python
 with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs") as client:
@@ -56,7 +60,9 @@ with MongoClient("mongodb://127.0.0.1:27018/?replicaSet=rs") as client:
             )
 ```
 
-Snapshot reads use up to 1,024 recent committed positions for five minutes.
+Snapshot reads use up to 1,024 recent committed positions for five minutes
+by default. `minSnapshotHistoryWindowInSeconds` controls the time window
+at startup and at runtime. The position limit still applies.
 An open cursor retains its own position. Historical lookups can return
 `SnapshotTooOld` after eviction or restart. Concurrent writes to shared
 index pages or allocation counters can cause additional write conflicts.
@@ -64,7 +70,7 @@ Prepared and distributed transactions, complete option and validation
 coverage and automatic failover remain open.
 Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
 configuration, concurrent retries, lost replies, snapshot cursors,
-transaction callback retries and restart checks against MongoDB 8.0.38.
+transaction callback retries, expiration and restart checks against MongoDB 8.0.38.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

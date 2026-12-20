@@ -147,13 +147,13 @@ impl Context {
         crate::operation::set_deadline(request.deadline);
         let entry;
         let mut owner;
-        let statements = if let Some((node, attempt, original)) = retry {
+        let mut statements = if let Some((node, attempt, original)) = retry {
             let statements =
                 super::retry::statement_ids(original, "bulkWrite", request.operations.len())?;
             entry = node.participants.get(attempt.id)?;
             owner = Participant::checkout(&entry)?;
             owner.start_write(&self.engine.store, &mut self.worker, attempt)?;
-            Some((attempt, statements))
+            Some((attempt, statements, node.metrics.write()))
         } else {
             None
         };
@@ -167,19 +167,21 @@ impl Context {
         let mut inserts: Option<std::ops::Range<usize>> = None;
         let mut retried = Vec::new();
         for (index, operation) in request.operations.iter().enumerate() {
-            if let Some((attempt, ids)) = &statements {
+            if let Some((attempt, ids, stats)) = &mut statements {
                 if replies.stop_at_limit(index)? {
                     break;
                 }
                 let (database, collection) = request.namespaces[operation.namespace];
                 let _timer = crate::server_admin::WriteTimer::start(database, collection);
                 let outcome = if operation.multi {
+                    stats.begin();
                     Err(Error::new(
                         72,
                         "InvalidOptions",
                         "Cannot use retryable writes with multi=true",
                     ))
                 } else if database == "local" {
+                    stats.begin();
                     Err(super::retry::local_error(collection))
                 } else {
                     let kind = match operation.kind {
@@ -187,10 +189,17 @@ impl Context {
                         "delete" => "bulkWrite.delete",
                         _ => "bulkWrite.update",
                     };
-                    self.retry_statement(*attempt, ids[index], kind, |ctx| {
-                        ctx.bulk_operation(&request, operation, &context)
-                            .map(Outcome::saved)
-                    })
+                    self.retry_statement(
+                        *attempt,
+                        ids[index],
+                        kind,
+                        stats,
+                        (operation.kind == "insert").then_some(operation.namespace),
+                        |ctx| {
+                            ctx.bulk_operation(&request, operation, &context)
+                                .map(Outcome::saved)
+                        },
+                    )
                     .and_then(|(row, replay)| {
                         if replay {
                             retried.push(ids[index]);

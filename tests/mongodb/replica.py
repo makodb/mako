@@ -215,6 +215,7 @@ def run(paths, binary, log, directory, node_script):
         checks, before = discovery(conn, address, 1)
         results += checks
         results += driver_checks(paths, address, "start", node_script)
+        results += transactions.counters(conn, address)
         results += transactions.statements(conn, address)
         results += transactions.driver(address, SET)
         results += transactions.cursors(conn, address)

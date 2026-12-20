@@ -7,7 +7,6 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const MAX_POINTS: usize = 1024;
-const WINDOW: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 pub(crate) struct Point {
@@ -21,7 +20,17 @@ pub(crate) struct Point {
 pub(crate) struct History(Mutex<VecDeque<Point>>);
 
 impl History {
-    pub(crate) fn remember(&self, view: Option<Point>) {
+    pub(crate) fn expire(&self, window: Duration) {
+        let mut history = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        while history
+            .front()
+            .is_some_and(|p| p.captured.elapsed() > window)
+        {
+            history.pop_front();
+        }
+    }
+
+    pub(crate) fn remember(&self, view: Option<Point>, window: Duration) {
         let mut history = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Some(view) = view else {
             // An uncaptured commit breaks continuity. Never substitute a
@@ -35,16 +44,16 @@ impl History {
         while history.len() >= MAX_POINTS
             || history
                 .front()
-                .is_some_and(|p| p.captured.elapsed() > WINDOW)
+                .is_some_and(|p| p.captured.elapsed() > window)
         {
             history.pop_front();
         }
         history.push_back(view);
     }
 
-    fn lookup(&self, at: Timestamp) -> Result<Point> {
+    fn lookup(&self, at: Timestamp, window: Duration) -> Result<Point> {
         let history = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut point=history.iter().rev().find(|p|p.at<=at && p.captured.elapsed()<=WINDOW).cloned()
+        let mut point=history.iter().rev().find(|p|p.at<=at && p.captured.elapsed()<=window).cloned()
             .ok_or_else(||Error::new(239,"SnapshotTooOld",format!("Read timestamp Timestamp({}, {}) is older than the oldest available timestamp.",at.time,at.increment)))?;
         point.at = at;
         Ok(point)
@@ -83,11 +92,12 @@ impl Store {
         if let Some(at) = requested {
             node.check_time("atClusterTime", at)?;
             if at != current {
-                return node.history.lookup(at);
+                return node.history.lookup(at, node.limits.window());
             }
         }
         let point = worker.capture_point(current)?;
-        node.history.remember(Some(point.clone()));
+        node.history
+            .remember(Some(point.clone()), node.limits.window());
         Ok(point)
     }
 

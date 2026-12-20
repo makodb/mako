@@ -4099,6 +4099,30 @@ command-specific validation. See [snapshot read concern](https://www.mongodb.com
 [transaction operations](https://www.mongodb.com/docs/v8.0/core/transactions-operations/) and the
 [commit command](https://www.mongodb.com/docs/v8.0/reference/command/commitTransaction/).
 
+## Transaction limits and server counters
+
+Two [server settings](https://www.mongodb.com/docs/v8.0/reference/parameters/) now work at startup and
+at runtime. A new transaction takes its own deadline from
+`transactionLifetimeLimitSeconds`. Background maintenance and checkout
+discard expired transactions. A change to `minSnapshotHistoryWindowInSeconds`
+affects historical lookups while existing cursor leases stay usable.
+The limit of 1,024 positions still applies.
+
+Counters move with transaction checkout, inactivity and completion.
+Errors, supersession, killSessions and timeout all release an open
+transaction. Retry statistics count a replayed batch once and each
+replayed statement separately. Consecutive successful inserts to one
+namespace contribute a grouped session write. Detailed last-commit
+statistics, prepared transactions and interruption of long in-flight
+statements still need work.
+
+MongoDB 8.0.38 produced two byte-identical captures of 473 parameter
+comparisons. Ten native replica tests, strict Clippy, 335 single-member
+comparisons, 27,753 comparisons in 44 standalone suites and the 239,466
+comparison memory replay passed. The latter ran in 371 seconds.
+The Node find error test now preserves BSON Long on both cursor
+open paths so small random identifiers cannot be resent as doubles.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

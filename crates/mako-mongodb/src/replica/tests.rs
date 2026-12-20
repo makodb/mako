@@ -212,6 +212,90 @@ fn transaction(ctx: &mut Context, id: &Document, n: i64, mut q: Document, start:
 }
 
 #[test]
+fn snapshot_window_releases_history_without_revoking_a_cursor() {
+    let engine = primary(Store::in_memory().unwrap());
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    let at = ctx
+        .execute(
+            &doc! {"insert":"c","documents":[{"_id":1},{"_id":2}],"$db":"data"},
+            1,
+        )
+        .get_timestamp("operationTime")
+        .unwrap();
+    let query = doc! {"find":"c","batchSize":1,"readConcern":{"level":"snapshot","atClusterTime":at},"$db":"data"};
+    let first = ctx.execute(&query, 1);
+    let id = first.get_document("cursor").unwrap().get_i64("id").unwrap();
+    let changed = ctx.execute(
+        &doc! {"delete":"c","deletes":[{"q":{"_id":2},"limit":1}],"$db":"data"},
+        1,
+    );
+    assert_eq!(changed.get_i32("n"), Ok(1));
+    std::thread::spawn(move || {
+        let mut other = Context::new(engine).unwrap();
+        run(
+            &mut other,
+            doc! {"setParameter":1,"minSnapshotHistoryWindowInSeconds":0},
+        );
+    })
+    .join()
+    .unwrap();
+    assert_eq!(ctx.execute(&query, 1).get_i32("code"), Ok(239));
+    let more = ctx.execute(&doc! {"getMore":id,"collection":"c","$db":"data"}, 1);
+    assert_eq!(
+        more.get_document("cursor")
+            .unwrap()
+            .get_array("nextBatch")
+            .unwrap(),
+        &[Bson::Document(doc! {"_id":2})]
+    );
+}
+
+#[test]
+fn startup_limits_are_shared_by_the_member_and_server_parameters() {
+    let parse = |value: &str| {
+        Startup::parse(
+            [
+                "mako-mongodb",
+                "--dbpath",
+                "unused",
+                "--replSet",
+                "rs",
+                "--setParameter",
+                "minSnapshotHistoryWindowInSeconds=20",
+                "--setParameter",
+                value,
+            ]
+            .map(String::from)
+            .to_vec(),
+        )
+    };
+    assert!(parse("transactionLifetimeLimitSeconds=0").is_err());
+    assert!(parse("minSnapshotHistoryWindowInSeconds=-1").is_err());
+    let startup = parse("transactionLifetimeLimitSeconds=5").unwrap().unwrap();
+    let limits = startup.limits.clone();
+    let engine = Engine::for_listener(
+        Store::in_memory().unwrap(),
+        startup,
+        SocketAddr::from(([127, 0, 0, 1], 27018)),
+    )
+    .unwrap();
+    let mut ctx = Context::new(engine).unwrap();
+    run(&mut ctx, doc! {"replSetInitiate":1});
+    let values = run(
+        &mut ctx,
+        doc! {"getParameter":1,"minSnapshotHistoryWindowInSeconds":1,"transactionLifetimeLimitSeconds":1},
+    );
+    assert_eq!(values.get_i32("minSnapshotHistoryWindowInSeconds"), Ok(20));
+    assert_eq!(values.get_i32("transactionLifetimeLimitSeconds"), Ok(5));
+    run(
+        &mut ctx,
+        doc! {"setParameter":1,"minSnapshotHistoryWindowInSeconds":0,"transactionLifetimeLimitSeconds":10},
+    );
+    assert_eq!(limits.window(), Duration::ZERO);
+    assert_eq!(limits.lifetime(), Duration::from_secs(10));
+}
+
+#[test]
 fn snapshot_cursor_outlives_history_eviction_on_both_backends() {
     let root = tempfile::tempdir().unwrap();
     for store in [

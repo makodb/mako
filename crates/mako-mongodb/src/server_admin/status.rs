@@ -125,6 +125,11 @@ pub(super) fn describe(
             result.insert("security", security);
         }
     }
+    if enabled("transactions")? {
+        if let Some(stats) = engine.and_then(|engine| engine.transaction_stats()) {
+            result.insert("transactions", stats);
+        }
+    }
     if enabled("storageEngine")? {
         if let Some(engine) = &engine {
             let persistent = engine.persistent();

@@ -16,6 +16,7 @@ use std::{
 };
 mod config;
 mod discovery;
+pub(crate) mod metrics;
 pub(crate) mod participant;
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,8 @@ pub(crate) struct Node {
     applied: AtomicU64,
     pub(crate) participants: participant::Registry,
     pub(crate) history: crate::storage::history::History,
+    pub(crate) metrics: metrics::Metrics,
+    pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
 #[derive(Default)]
@@ -126,7 +129,12 @@ impl Primary {
 }
 
 impl Node {
-    pub(crate) fn open(store: &Store, name: String, address: SocketAddr) -> Result<Self> {
+    pub(crate) fn open(
+        store: &Store,
+        name: String,
+        address: SocketAddr,
+        limits: Arc<crate::parameters::Limits>,
+    ) -> Result<Self> {
         let node = Self {
             name,
             address,
@@ -137,6 +145,8 @@ impl Node {
             applied: AtomicU64::new(0),
             participants: participant::Registry::default(),
             history: crate::storage::history::History::default(),
+            metrics: metrics::Metrics::default(),
+            limits,
         };
         let mut worker = store.attach_worker()?;
         let saved = store.transaction(&mut worker, |tx| {

@@ -592,7 +592,8 @@ impl Engine {
                     "replica set already running",
                 ));
             }
-            let node = crate::replica::Node::open(&store, name, address)?;
+            let node =
+                crate::replica::Node::open(&store, name, address, Arc::clone(&startup.limits))?;
             store
                 .replica
                 .set(node)
@@ -612,6 +613,7 @@ impl Engine {
             startup.allow_disk,
         );
         parameters.tls = startup.tls;
+        parameters.limits = startup.limits;
         parameters.authentication = Arc::new(startup.authentication);
         parameters.scripting = startup.scripting;
         Self::configured(store, parameters)
@@ -668,6 +670,10 @@ impl Engine {
 
     pub(crate) fn session_count(&self) -> Result<i64> {
         self.sessions.active_count()
+    }
+
+    pub(crate) fn transaction_stats(&self) -> Option<Document> {
+        self.store.replica.get().map(|node| node.metrics.snapshot())
     }
 
     pub(crate) fn stop_backups(&self) {
@@ -731,6 +737,7 @@ impl Engine {
             if started >= reap {
                 if let Some(node) = self.store.replica.get() {
                     node.participants.reap()?;
+                    node.history.expire(node.limits.window());
                 }
                 reap = started + Duration::from_secs(1);
             }

@@ -271,11 +271,13 @@ impl Context {
                     "commitTransaction cannot provide commitTimestamp to unprepared transaction.",
                 ));
             }
-            if active.pending.changed() {
+            let changed = active.pending.changed();
+            if changed {
                 store.commit_batch(&mut self.worker, active.pending, |tx| {
                     tx.save_transaction(attempt, Some("committed"))
                 })?;
             }
+            active.activity.commit(changed);
             owner.committed();
             return Ok(doc! {"ok":1.0});
         }

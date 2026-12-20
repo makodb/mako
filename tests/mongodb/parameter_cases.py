@@ -7,13 +7,15 @@ from transaction_command_raw_cases import wire_command
 from transaction_generic_cases import rawdoc
 
 DISK = "allowDiskUseByDefault"
+HISTORY = "minSnapshotHistoryWindowInSeconds"
+LIFETIME = "transactionLifetimeLimitSeconds"
 NAMES = [DISK, "authenticationMechanisms", "disableLogicalSessionCacheRefresh",
          "enableLocalhostAuthBypass", "enableTestCommands",
          "featureCompatibilityVersion",
          "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions",
-         "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode"]
+         HISTORY, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME]
 COMMANDS = ("getParameter", "setParameter")
-RUNTIME = [DISK, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode"]
+RUNTIME = [DISK, HISTORY, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode", LIFETIME]
 
 
 def cases():
@@ -52,6 +54,11 @@ def cases():
         for value in [*VALUES, 4999, 5000, 5201.4, "5400", -1, Int64(2**31), float("inf"), float("nan"),
                       Decimal128("5043.9"), Decimal128("4999.999999999999999999"), Decimal128("Infinity"),
                       Decimal128("1E100"), Decimal128("NaN"), default]:
+            yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
+            yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
+    for field, default in [(HISTORY, 300), (LIFETIME, 60)]:
+        for value in [*VALUES, 0, 1, 2, -1, 4.5, True, False, "3", Int64(4), Int64(2**33),
+                      float("inf"), float("nan"), Decimal128("3.8"), Decimal128("NaN"), default]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
             yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
     for value in [*VALUES, "false", False, True]:

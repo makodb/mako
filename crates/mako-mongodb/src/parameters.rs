@@ -7,11 +7,86 @@ use crate::{
     session_options::Options,
 };
 use bson::{doc, Bson, Document};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::{sync::Arc, time::Duration};
 
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
-const NAMES: [&str; 13] = [
+const LIFETIME: &str = "transactionLifetimeLimitSeconds";
+const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
+
+pub(crate) struct Limits {
+    lifetime: AtomicI32,
+    history: AtomicI32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            lifetime: AtomicI32::new(60),
+            history: AtomicI32::new(300),
+        }
+    }
+}
+
+impl Limits {
+    pub(crate) fn lifetime(&self) -> Duration {
+        Duration::from_secs(self.lifetime.load(Ordering::Relaxed) as u64)
+    }
+    pub(crate) fn window(&self) -> Duration {
+        Duration::from_secs(self.history.load(Ordering::Relaxed) as u64)
+    }
+    fn field(&self, name: &str) -> (&AtomicI32, i32) {
+        match name {
+            LIFETIME => (&self.lifetime, 1),
+            HISTORY => (&self.history, 0),
+            _ => unreachable!(),
+        }
+    }
+    fn update(&self, name: &str, count: i32) -> Result<i32> {
+        let (field, min) = self.field(name);
+        if count < min {
+            return Err(Error::bad_value(format!(
+                "Invalid value for parameter {name}: {count} is not greater than or equal to {min}"
+            )));
+        }
+        Ok(field.swap(count, Ordering::Relaxed))
+    }
+    pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
+        if !matches!(name, LIFETIME | HISTORY) {
+            return Ok(false);
+        }
+        let count = value
+            .parse::<i32>()
+            .map_err(|_| format!("{name} must be an integer"))?;
+        self.update(name, count)
+            .map_err(|e| String::from_utf8_lossy(&e.message).into_owned())?;
+        Ok(true)
+    }
+}
+
+pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
+    let problem = |text: &str| Error::bad_value(format!("Failed validating {name}: {text}"));
+    let nonfinite = || problem("Unable to coerce NaN/Inf to integral type");
+    let bounds = || problem("Out of bounds coercing to integral value");
+    match value {
+        Bson::Boolean(b) => return Ok(i32::from(*b)),
+        Bson::Double(d) if !d.is_finite() => return Err(nonfinite()),
+        Bson::Double(d) if *d < f64::from(i32::MIN) || *d > f64::from(i32::MAX) => {
+            return Err(bounds())
+        }
+        Bson::Decimal128(d) if (u128::from_le_bytes(d.bytes()) >> 122 & 31) >= 30 => {
+            return Err(nonfinite())
+        }
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => (),
+        _ => return Err(problem("Unable to coerce value to integral type")),
+    }
+    crate::key::numeric_truncated_integer(value)?
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(bounds)
+}
+
+const NAMES: [&str; 15] = [
     DISK,
     "authenticationMechanisms",
     "disableLogicalSessionCacheRefresh",
@@ -21,16 +96,23 @@ const NAMES: [&str; 13] = [
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
     "maxSessions",
+    HISTORY,
     "scramIterationCount",
     "scramSHA256IterationCount",
     "sslMode",
     "tlsMode",
+    LIFETIME,
 ];
 
 fn runtime(name: &str) -> bool {
     matches!(
         name,
-        DISK | "scramIterationCount" | "scramSHA256IterationCount" | "sslMode" | "tlsMode"
+        DISK | HISTORY
+            | LIFETIME
+            | "scramIterationCount"
+            | "scramSHA256IterationCount"
+            | "sslMode"
+            | "tlsMode"
     )
 }
 
@@ -58,6 +140,7 @@ pub(crate) fn help(name: &str) -> String {
 }
 
 pub(crate) struct Parameters {
+    pub limits: Arc<Limits>,
     pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
     pub sessions: Options,
@@ -76,6 +159,7 @@ impl Parameters {
     pub fn new(sessions: Options, startup: Option<Document>, allow_disk: bool) -> Self {
         Self {
             tls: crate::tls::Listener::default(),
+            limits: Arc::default(),
             authentication: Default::default(),
             scripting: true,
             sessions,
@@ -135,6 +219,9 @@ impl Parameters {
             }
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
+                HISTORY | LIFETIME => {
+                    Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
+                }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
                 "disableLogicalSessionCacheRefresh" => Bson::Boolean(self.sessions.disable_refresh),
                 "enableTestCommands" => Bson::Boolean(self.sessions.enable_test_commands),
@@ -205,6 +292,11 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
+                HISTORY | LIFETIME => {
+                    let count = integer(key, value)?;
+                    let old = self.limits.update(key, count)?;
+                    doc! {"was":old,"ok":1.0}
+                }
                 DISK => {
                     let enabled = crate::operation_command::truthy(value)?;
                     let previous = self.allow_disk.swap(enabled, Ordering::Relaxed);

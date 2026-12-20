@@ -25,9 +25,10 @@ enum State {
 }
 
 pub(crate) struct Open {
+    pub(crate) activity: metrics::Activity,
     pub(crate) pending: Box<crate::storage::batch::Pending>,
     pub(crate) level: String,
-    started: Instant,
+    deadline: Instant,
     api: crate::command::ApiParameters,
 }
 
@@ -114,8 +115,7 @@ impl Participant {
     }
 
     fn expire(&mut self) {
-        if matches!(&self.state,State::Open(active) if active.started.elapsed()>=Duration::from_secs(60))
-        {
+        if matches!(&self.state,State::Open(active) if Instant::now()>=active.deadline) {
             self.state = State::Aborted;
         }
     }
@@ -208,10 +208,12 @@ impl Participant {
                 .to_owned();
             let mut pending = store.begin_batch(worker)?;
             pending.number = Some(number);
+            let node = store.replica.get().expect("single member");
             return Ok(Some(Open {
+                activity: node.metrics.start(),
                 pending,
                 level,
-                started: Instant::now(),
+                deadline: Instant::now() + node.limits.lifetime(),
                 api,
             }));
         }
@@ -236,16 +238,18 @@ impl Participant {
                 format!("Transaction with {{ txnNumber: {number} }} has been aborted."),
             )),
             State::Open(_) => {
-                let State::Open(open) = std::mem::replace(&mut self.state, State::Aborted) else {
+                let State::Open(mut open) = std::mem::replace(&mut self.state, State::Aborted) else {
                     unreachable!()
                 };
+                open.activity.activate();
                 Ok(Some(open))
             }
             State::Retryable => unreachable!(),
         }
     }
 
-    pub(crate) fn retain(&mut self, open: Open) {
+    pub(crate) fn retain(&mut self, mut open: Open) {
+        open.activity.idle();
         self.state = State::Open(open);
     }
 

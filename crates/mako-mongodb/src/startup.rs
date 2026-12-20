@@ -8,6 +8,7 @@ pub struct Startup {
     pub bind: String,
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
+    pub(crate) limits: std::sync::Arc<crate::parameters::Limits>,
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
@@ -24,6 +25,7 @@ impl Startup {
         let mut bind = None;
         let mut dbpath = None;
         let mut replica_set = None;
+        let limits = std::sync::Arc::new(crate::parameters::Limits::default());
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
         let mut allow_disk = true;
@@ -82,7 +84,9 @@ impl Startup {
                             "false" | "0" => false,
                             _ => return Err("allowDiskUseByDefault must be boolean".into()),
                         };
-                    } else if !authentication.startup(name, value)? {
+                    } else if !limits.startup(name, value)?
+                        && !authentication.startup(name, value)?
+                    {
                         sessions.set_parameter(parameter)?;
                     }
                     parameters.insert(name, value);
@@ -153,6 +157,7 @@ impl Startup {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
             replica_set,
+            limits,
             max_connections,
             sessions,
             allow_disk,

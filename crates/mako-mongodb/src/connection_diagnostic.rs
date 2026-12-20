@@ -325,7 +325,7 @@ mod tests {
         let parameters = Parameters::default();
         let mut differences = Vec::new();
         let rows = include_str!("../tests/fixtures/parameters.tsv").lines();
-        assert_eq!(rows.clone().count(), 217);
+        assert_eq!(rows.clone().count(), 473);
         for (i, line) in rows.enumerate() {
             let (command, expected) = line.split_once('\t').unwrap();
             let bytes = unhex(command);

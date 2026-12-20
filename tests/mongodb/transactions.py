@@ -107,6 +107,86 @@ def comparable(reply):
             ("$clusterTime", "operationTime", "opTime", "electionId", "topologyVersion")}
 
 
+def counters(conn, address):
+    admin = conn.admin
+    results = []
+    lifetime = "transactionLifetimeLimitSeconds"
+    history = "minSnapshotHistoryWindowInSeconds"
+    keys = ("retriedCommandsCount", "retriedStatementsCount", "transactionsCollectionWriteCount",
+            "currentActive", "currentInactive", "currentOpen", "totalAborted", "totalCommitted",
+            "totalStarted", "totalPrepared", "totalPreparedThenCommitted",
+            "totalPreparedThenAborted", "currentPrepared")
+
+    def status():
+        data = admin.command({"serverStatus": 1, "none": 1, "transactions": 1})["transactions"]
+        assert all(isinstance(data.get(key), Int64) for key in keys), data
+        return {key: data[key] for key in keys}
+
+    before = status()
+
+    def sample():
+        data = status()
+        assert data["currentOpen"] == data["currentActive"] + data["currentInactive"]
+        assert data["totalStarted"] == data["totalCommitted"] + data["totalAborted"] + data["currentOpen"]
+        results.append({k: v - before[k] for k, v in data.items()})
+
+    def execute(n, q, **options):
+        if "commitTransaction" in q or "abortTransaction" in q or "bulkWrite" in q:
+            options["db"] = "admin"
+        response = send(address, command(n, q, sid=74, **options))
+        results.append(comparable(response))
+        sample()
+        return response
+
+    def inserts(*ids):
+        return {"insert": "metrics", "documents": [{"_id": k, "n": 0} for k in ids]}
+
+    commit, abort = {"commitTransaction": 1}, {"abortTransaction": 1}
+    find = {"find": "metrics", "filter": {"_id": 0}}
+    results.append(comparable(admin.command({"getParameter": {"showDetails": True},
+                                             lifetime: 1, history: 1})))
+    for n, q in enumerate([
+        inserts(0, 1, 2),
+        {"update": "metrics", "updates": [{"q": {"_id": k}, "u": {"$inc": {"n": 1}}}
+                                          for k in (0, 1, 2, 99)]},
+        {"delete": "metrics", "deletes": [{"q": {"_id": k}, "limit": 1} for k in (1, 2)]},
+        {"bulkWrite": 1, "nsInfo": [{"ns": "txn.metrics"}],
+         "ops": [{"insert": 0, "document": {"_id": k}} for k in (1, 2)]},
+        {**inserts(3, 0, 4), "ordered": False},
+        {"findAndModify": "metrics", "query": {"_id": 0}, "update": {"$inc": {"n": 1}}, "new": True},
+    ], 1):
+        for _ in range(2):
+            assert execute(n, q, transaction=False)["ok"]
+    execute(7, inserts(7), start=True)
+    execute(7, find)
+    execute(7, commit)
+    execute(7, commit)
+    execute(8, find, start=True)
+    execute(8, commit)
+    execute(9, inserts(9), start=True)
+    execute(10, find, start=True)
+    execute(10, abort)
+    execute(11, inserts(0), start=True)
+    execute(11, commit)
+    execute(12, inserts(12), start=True)
+    admin.command({"killSessions": [identifier(74)]})
+    assert execute(12, commit)["code"] == 251
+    results.append(comparable(admin.command({"setParameter": 1, lifetime: 1})))
+    try:
+        execute(13, inserts(13), start=True)
+        deadline = time.monotonic() + 10
+        while status()["currentOpen"]:
+            assert time.monotonic() < deadline, status()
+            time.sleep(0.1)
+        sample()
+        response = execute(13, commit)
+        assert response["code"] == 251 and response["errorLabels"] == ["TransientTransactionError"]
+        results.append(list(conn.txn.metrics.find().sort("_id")))
+    finally:
+        results.append(comparable(admin.command({"setParameter": 1, lifetime: 60})))
+    return results
+
+
 def statements(conn, address):
     results = []
     rows = conn.txn.rows

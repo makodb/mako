@@ -148,10 +148,14 @@ impl Context {
                 if request.database == "local" {
                     return Err(local_error(request.collection));
                 }
-                let (mut reply, retried) =
-                    self.retry_statement(attempt, statement, "findAndModify", |ctx| {
-                        ctx.find_modify(&clean)
-                    })?;
+                let (mut reply, retried) = self.retry_statement(
+                    attempt,
+                    statement,
+                    "findAndModify",
+                    &mut node.metrics.write(),
+                    None,
+                    |ctx| ctx.find_modify(&clean),
+                )?;
                 if retried {
                     reply.insert("retriedStmtId", statement);
                 }
@@ -184,6 +188,7 @@ impl Context {
                 let mut upserted = Vec::new();
                 let mut errors = Vec::new();
                 let mut retried = Vec::new();
+                let mut stats = node.metrics.write();
                 for (index, statement) in statements.into_iter().enumerate() {
                     crate::session_cache::check_interrupt()?;
                     let multi = request.statements.get(index).is_some_and(|s| s.multi);
@@ -210,12 +215,18 @@ impl Context {
                             request.statements[index].document
                         };
                         one.insert(field, vec![doc.clone()]);
-                        let (response, replay) =
-                            self.retry_statement(attempt, statement, name, |ctx| match name {
+                        let (response, replay) = self.retry_statement(
+                            attempt,
+                            statement,
+                            name,
+                            &mut stats,
+                            (name == "insert").then_some(0),
+                            |ctx| match name {
                                 "insert" => ctx.insert(&one),
                                 "update" => ctx.update(&one),
                                 _ => ctx.delete(&one),
-                            })?;
+                            },
+                        )?;
                         if replay {
                             retried.push(statement);
                         }
@@ -258,14 +269,18 @@ impl Context {
         attempt: Attempt<'_>,
         id: i32,
         name: &str,
+        stats: &mut crate::replica::metrics::WriteStats<'_>,
+        insert: Option<usize>,
         mut run: impl FnMut(&mut Self) -> Result<Document>,
     ) -> Result<(Document, bool)> {
+        let previous = stats.begin();
         let engine = Arc::clone(&self.engine);
         let store = &engine.store;
         if id >= 0 {
             if let Some(reply) =
                 store.read_transaction(&mut self.worker, |tx| tx.retry_reply(attempt, id, name))?
             {
+                stats.replay();
                 return Ok((reply, true));
             }
         }
@@ -293,6 +308,9 @@ impl Context {
                 }
                 result => {
                     result?;
+                    if id >= 0 {
+                        stats.saved(insert, previous);
+                    }
                     return Ok((reply, false));
                 }
             }

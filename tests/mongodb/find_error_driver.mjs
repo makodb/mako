@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {Binary, MongoClient, ServerApiVersion} from 'mongodb';
+import {Binary, Long, MongoClient, ServerApiVersion} from 'mongodb';
 
 for (const address of JSON.parse(process.argv[2])) {
     const client = new MongoClient(`mongodb://${address}`, {
@@ -21,7 +21,8 @@ for (const address of JSON.parse(process.argv[2])) {
             const initialPrefix = kind === 'find' ? 'Executor error during find command: find_error_node.rows' : 'PlanExecutor error during aggregation';
             await assert.rejects(db.command(command(kind, 101)),
                 error => error.code === 2 && error.message === `${initialPrefix} :: caused by :: can't $divide by zero`);
-            const {cursor} = await db.command(command(kind, 1));
+            const {cursor} = await db.command(command(kind, 1), {promoteLongs: false});
+            assert(cursor.id instanceof Long && !cursor.id.isZero());
             assert.equal(cursor.firstBatch.length, 1);
             await assert.rejects(db.command({getMore: cursor.id, collection: 'rows', batchSize: 1}),
                 error => error.code === 2 && error.message === "Executor error during getMore :: caused by :: can't $divide by zero");
@@ -57,7 +58,10 @@ for (const address of JSON.parse(process.argv[2])) {
             const before = (await db.command({hello: 1})).connectionId;
             const opening = {find: 'rows', projection: {_id: 1, r: {$convert: {input: '$v', to: 'string', format: 'uuid'}}}, batchSize: batch};
             let cursor;
-            if (batch === 0) cursor = (await db.command(opening)).cursor;
+            if (batch === 0) {
+                cursor = (await db.command(opening, {promoteLongs: false})).cursor;
+                assert(cursor.id instanceof Long && !cursor.id.isZero());
+            }
             await assert.rejects(db.command(cursor ? {getMore: cursor.id, collection: 'rows', batchSize: 2} : opening),
                 error => error.code === 10334 && error.message.startsWith('BSONObj size: '));
             if (cursor) await assert.rejects(db.command({getMore: cursor.id, collection: 'rows'}), error => error.code === 43);
