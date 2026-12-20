@@ -3,10 +3,10 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, collation, crud_options, query, reads, writes
+from . import aggregation, catalog, collation, crud_options, joins, query, reads, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
-from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
+from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Step, fail, ok, require
 
 
 @dataclass
@@ -35,9 +35,11 @@ class Model:
         require(self.steps[-1].expect is not None, "a silent write needs a following response")
         return History(self.name, tuple(self.steps), self.profile)
 
-    def issue(self, request, *, sequence=None, flags=0, reopen_before=False):
+    def issue(self, request, *, sequence=None, flags=0, reopen_before=False, sources=None):
         require(type(request) is dict and request, "command document required")
         command = next(iter(request))
+        require(sources is None or command == "aggregate" and type(sources) is dict,
+                "foreign sources for aggregation only")
         require("$db" not in request, "database supplied by the model")
         require(flags in (0, 1, 2, 1 << 31), "unsupported request flags")
         silent = flags == 2
@@ -113,7 +115,7 @@ class Model:
                     state.durable = wc.get("j", False)
                     if state.durable:
                         rules.add("storage.journal")
-            expect, handle = self._transition(state, source, rules)
+            expect, handle = self._transition(state, source, rules, sources)
             if silent:
                 expect = None
         admin = command == "fsync" or command in catalog.ADMIN
@@ -124,7 +126,7 @@ class Model:
         self.state = state
         return handle
 
-    def _transition(self, state, request, rules):
+    def _transition(self, state, request, rules, sources):
         command = next(iter(request))
         argument = request[command]
         if command in ("hello", "ping"):
@@ -151,6 +153,14 @@ class Model:
             if type(rows) is CatalogPage:
                 return self._index_page(state, rows.members, size, rules, rows, argument)
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
+        if command == "aggregate" and type(argument) is int and argument == 1:
+            fields(request, ["aggregate", "pipeline", "cursor"], ["let"])
+            fields(request["cursor"], [])
+            require(sources is None, "inline source only")
+            rules.add("documents.database")
+            result = aggregation.database(request["pipeline"], rules, request.get("let"))
+            require(len(result.members if type(result) is Bag else result) < 101, "one inline document batch")
+            return ok(cursor=Contains({"id": Long(0), "ns": NamespaceIn(self.database), "firstBatch": result})), None
         require(argument == self.collection, "unexpected collection")
         default = state.catalog.default_collation
         crud_options.envelope(request, state.catalog, rules)
@@ -225,9 +235,13 @@ class Model:
             if aggregation.prohibited_facet(request["pipeline"]):
                 rules.add("facet.forbidden")
                 return fail(), None
+            if violation := joins.violation(request["pipeline"]):
+                rules.add(violation)
+                return fail(), None
             rules.add("aggregate.read")
             mode = collation.operation(request, default, rules)
-            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode)
+            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
+                                          sources=sources)
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):

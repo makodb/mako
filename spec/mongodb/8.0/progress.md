@@ -268,6 +268,14 @@ and independent MongoDB 8.0.38 runs each passed eight histories and
 branch isolation, variable scope, rejected nested stages, cursor
 continuations and real C client iteration.
 
+### Lookup, union and inline sources
+
+At `b3a9dec1eff90e73` the offline gate passed 245 tests and the source
+check verified 677 documents and libmongoc. Each of the memory, durable
+and independent MongoDB 8.0.38 runs passed eight histories and 53 steps.
+These include C database and collection pipelines, nested variable
+scope, duplicate retention, source selection errors and readbacks.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

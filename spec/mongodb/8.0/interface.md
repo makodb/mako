@@ -488,6 +488,26 @@ including on empty input. Check unordered arrays as multisets. Check
 downstream use of an ordered array, and reject the selected prohibited
 stages without creating an output namespace. Size bounds remain open.
 
+### Lookup, union and inline sources
+
+The [join model](mongo80/joins.py) reads a fixed set of named sources
+in one database. For [`$lookup`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/),
+treat a missing equality key as null. Match an array of local keys to
+scalar foreign keys. Filter by equality before evaluating the foreign
+pipeline. Bind local variables once per input document and retain them
+through nested lookups. An unmatched row gets an empty array. Check both
+collections again after each history.
+
+[`$unionWith`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unionWith/)
+adds all rows, including duplicates, with no ordering guarantee.
+In either subpipeline [8.0 checks the namespace](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/#namespaces-in-subpipelines)
+before execution. Require its omission when the first stage supplies
+[`$documents`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/)
+and its presence for collection reads. Reject output stages. At the
+database level, check `aggregate: 1` and a leading inline source,
+including both libmongoc pipeline forms. Multikey foreign paths, sharded
+sources and concurrent changes remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

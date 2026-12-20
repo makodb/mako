@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import collation
+from . import collation, joins
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -79,9 +79,21 @@ def prohibited_facet(stages):
     return False
 
 
-def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=False):
+def database(stages, rules, let=None):
+    require(type(stages) is list and stages and type(stages[0]) is dict
+            and list(stages[0]) == ["$documents"], "inline database source")
+    scope = {}
+    if let is not None:
+        rules.add("aggregate.let")
+        scope = bindings(let, None, rules, {})
+    rows = joins.inline_rows(stages[0]["$documents"], scope, rules)
+    return pipeline(rows, stages[1:], rules, scope=scope)
+
+
+def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=False, sources=None):
     require(type(stages) is list, "pipeline must be an array")
     require(not prohibited_facet(stages), "prohibited facet branch")
+    require(not joins.violation(stages), "unsupported source or subpipeline")
     scope = {} if scope is None else scope
     if let is not None:
         rules.add("aggregate.let")
@@ -107,8 +119,11 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             rows = unwind(rows, arg, rules)
             ordered = False
         elif name == "$facet":
-            rows = [{label: pipeline(deepcopy(rows), branch, rules, scope=scope, ordered=ordered)
+            rows = [{label: pipeline(deepcopy(rows), branch, rules, scope=scope, ordered=ordered, sources=sources)
                      for label, branch in arg.items()}]
+            ordered = False
+        elif name in ("$lookup", "$unionWith"):
+            rows = joins.expand(name, arg, rows, rules, scope, sources, pipeline)
             ordered = False
         elif name == "$group":
             rows = group(rows, arg, ordered, rules, scope)

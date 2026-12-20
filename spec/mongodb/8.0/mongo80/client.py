@@ -165,7 +165,7 @@ class Client:
         absent = () if "allowDiskUse" in opts else ("allowDiskUse",)
         self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, absent=absent, rows=result)
 
-    def aggregate(self, stages, *, wrapped=False, **opts):
+    def aggregate(self, stages, *, wrapped=False, sources=None, **opts):
         aggregation.options(opts)
         command = {"aggregate": self.collection, "pipeline": stages, "cursor": {},
                    **{k: v for k, v in opts.items() if k != "batchSize"}}
@@ -179,7 +179,7 @@ class Client:
             rules.append("client.comment")
         absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
         mode = collation.operation(opts, None, set())
-        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode)
+        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode, sources=sources)
         commands = [command]
         if size := opts.get("batchSize"):
             length = len(rows.members) if type(rows) is Bag else len(rows)
