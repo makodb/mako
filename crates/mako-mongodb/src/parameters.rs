@@ -10,6 +10,7 @@ use bson::{doc, Bson, Document};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::{sync::Arc, time::Duration};
 
+mod log_argument;
 mod verbosity;
 use verbosity::Verbosity;
 
@@ -192,6 +193,13 @@ impl Limits {
     }
 
     pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
+        if name == COMPONENTS {
+            let patch = log_argument::parse(value)?;
+            self.verbosity
+                .set(&Bson::Document(patch))
+                .map_err(|e| String::from_utf8_lossy(&e.message).into_owned())?;
+            return Ok(true);
+        }
         if name == LOG_LEVEL {
             let level = value
                 .parse::<i32>()
@@ -355,7 +363,7 @@ fn runtime(name: &str) -> bool {
 }
 
 fn startup(name: &str) -> bool {
-    !matches!(name, FCV | COMPONENTS | "sslMode" | "tlsMode")
+    !matches!(name, FCV | "sslMode" | "tlsMode")
 }
 
 pub(crate) fn help(name: &str) -> String {
@@ -705,6 +713,42 @@ mod tests {
         assert_eq!(execute(set(-1)).get_f64("ok"), Ok(1.0));
         assert_eq!(execute(find).get_f64("ok"), Ok(1.0));
         assert_eq!(execute(read).get_array("log"), Ok(entries));
+    }
+
+    #[test]
+    fn startup_components_share_runtime_validation_and_inheritance() {
+        let limits = Limits::default();
+        let input = r#" { command: 3, "storage": { 'journal': {verbosity: 1}, verbosity:2 } } "#;
+        assert!(limits.startup(COMPONENTS, input).unwrap());
+        assert_eq!(limits.verbosity.effective("command"), 3);
+        assert_eq!(limits.verbosity.effective("storage.journal"), 1);
+        assert_eq!(limits.verbosity.effective("storage.recovery"), 2);
+        assert!(limits
+            .startup(COMPONENTS, "{ storage: { journal: -1 } }")
+            .unwrap());
+        assert_eq!(limits.verbosity.effective("storage.journal"), 2);
+        let before = limits.verbosity.snapshot().document();
+        for invalid in [
+            "command: 4",
+            "{command: 5} trailing",
+            "{command: 7}",
+            "{command:}",
+            "{command: 4, command: 1}",
+            "{command: 4, storage: {journal: 5}",
+            "{command: 4, storage: {journal: {verbosity: {}}}}",
+            "{query: true}",
+            "{query: 1.2}",
+            "{query: fn()}",
+            "{nested: 2}",
+            "{query: -2147483649}",
+            "{query: 1,}",
+            "{'command: 5}",
+            "{verbosity: -1}",
+            "{\"\":3}",
+        ] {
+            assert!(limits.startup(COMPONENTS, invalid).is_err(), "{invalid}");
+            assert_eq!(limits.verbosity.snapshot().document(), before);
+        }
     }
 
     #[test]
