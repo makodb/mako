@@ -403,6 +403,26 @@ killed cursor requires error 43. No live cursor can remain at the end
 of a history. Cases exactly filling the final batch without explicit
 closure are intentionally left open because a further fetch can be needed.
 
+### Statement errors and ordinary command options
+
+The [batch projection](mongo80/crud_options.py) models independent
+[update](https://www.mongodb.com/docs/v8.0/reference/command/update/)
+and [delete](https://www.mongodb.com/docs/v8.0/reference/command/delete/)
+statements on an existing collection. Each equality selects a distinct
+integer on the same field, which these assignments cannot change.
+An attempted nonexistent index hint produces a write error with that
+statement's original zero-based index. With `ordered` true or omitted,
+execute only the prefix ending at the first error. With false, consider
+every statement. Compute counts and the final state from successful
+statements. Check the error array as a multiset. The code must be an
+integer. Its exact value is open. Combined constraint failures and
+overlapping writes are outside this projection.
+
+Allow command variables inside delete expressions. A zero `maxTimeMS`
+specifies unbounded operation time. Check comment acceptance and the
+observable results for name and key-pattern hints. These checks do
+not establish plan selection, log visibility or timeout enforcement.
+
 ## Aggregation
 
 The [pipeline](mongo80/aggregation.py) carries an orderedness flag. A

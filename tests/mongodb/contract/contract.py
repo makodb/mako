@@ -25,6 +25,7 @@ from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
+from mongo80 import crud_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -307,10 +308,12 @@ def _suites():
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
+    crud_wire = list(crud_cases.histories())
     collated = list(collation_cases.histories())
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
+    plans.extend(crud_wire)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     validate(plans + storage, rules)
     ledger.options(plans + storage)
@@ -369,6 +372,7 @@ def _suites():
             "bulk-options": bulk_options + bulk_option_calls,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
+            "crud-options": crud_wire,
             "settings": runtime + resets,
             "all": plans + clients + storage}
 

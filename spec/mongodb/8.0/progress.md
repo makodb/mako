@@ -190,6 +190,16 @@ independent action-pair review. Three focused Rust tests, formatting
 and Clippy passed. The contract requires rejection without specifying
 a numeric code or message for this read concern.
 
+### CRUD command options
+
+Spec `b787ac4e1c3c27ee` adds statement-local failures, order and counts
+for independent updates and deletes, delete expression bindings,
+comments, explicit unbounded times and read hints. All 214 offline
+tests passed. Memory passed 12 histories and 53 steps. Durable Mako
+passed 12 and 53. The independent MongoDB 8.0.38 check passed 12 and
+53. There are now 172 raw option paths with a witness. A witness
+does not imply all argument combinations, timing or error codes.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, collation, query, reads, writes
+from . import aggregation, catalog, collation, crud_options, query, reads, writes
 from .catalog import Catalog
 from .query import fields, nat, simple
 from .terms import Bag, Bind, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
@@ -131,6 +131,7 @@ class Model:
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         require(argument == self.collection, "unexpected collection")
         default = state.catalog.default_collation
+        crud_options.envelope(request, state.catalog, rules)
         if command == "findAndModify":
             require(not state.live, "concurrent updates not in this profile")
             if "hint" in request:
@@ -160,6 +161,10 @@ class Model:
             return ok(cursorsKilled=[ref], cursorsNotFound=[], cursorsAlive=[], cursorsUnknown=[]), None
         if command in ("insert", "update", "delete"):
             require(not state.live, "concurrent cursor writes not in this profile")
+            if command in ("update", "delete"):
+                result = crud_options.statements(state.data, request, state.catalog, rules)
+                if result is not None:
+                    return result, None
             if command == "delete":
                 return writes.delete(state.data, request, rules, default), None
             bypass = request.pop("bypassDocumentValidation", False)
