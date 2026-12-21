@@ -106,7 +106,10 @@ class Background:
 
     def stop(self):
         require(self.active, "running continuous compaction")
-        self.model.steps.append(admin("maint.stop", {"autoCompact": False}, ok()))
+        step = admin("maint.stop", {"autoCompact": False}, ok())
+        if "maint.start" in self.model.steps[-1].rules:
+            step = replace(step, rules=(*step.rules, "maint.immediate_stop"))
+        self.model.steps.append(step)
         self.active = False
 
     def reopen(self):

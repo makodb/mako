@@ -74,6 +74,26 @@ class MaintenanceTests(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(restart.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
 
+    def test_immediate_stop_is_distinct_from_restarting(self):
+        self.assertIn("mandatoryReview", contract.rulebook()["maint.immediate_stop"])
+        for reopen in (False, True):
+            history = m.background(reopen=reopen)
+            immediate = []
+            for previous, current in zip(history.steps, history.steps[1:]):
+                if "maint.stop" not in current.rules:
+                    continue
+                self.assertEqual("maint.start" in previous.rules, "maint.immediate_stop" in current.rules)
+                if "maint.immediate_stop" in current.rules:
+                    immediate.append(current)
+                    self.assertIs(current.request["autoCompact"], False)
+                    self.assertIsNone(current.pending)
+                    self.assertIsNone(current.review)
+                    self.assertNotIn("maint.restart", current.rules)
+                    check(current.expect, {"ok": 1}, {})
+                    with self.assertRaises(Violation):
+                        check(current.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
+            self.assertEqual(len(immediate), 2 if reopen else 1)
+
     def test_background_tasks_are_process_local(self):
         plans = run.selected("maintenance", None)
         private = [g for profile, g in run.deployments(plans) if profile == "standalone"
