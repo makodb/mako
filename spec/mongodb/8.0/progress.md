@@ -1709,6 +1709,40 @@ review despite passing. Together these account for 33 mandatory reviews.
 Seventeen separate source questions cover 43 checks on persistent
 targets. These numbers precede the statistical reductions work.
 
+### Statistics and graph checkpoint
+
+Spec `2238ec6d7be57e66` has 1,018 distinct histories, 7,668 steps
+and 1,231 mandatory rules. All 576 offline tests passed. Re-extraction
+verified 1,049 documents and libmongoc 2.6.1. Rules cite 272 of 320
+operator pages. Of 161 command pages, 118 have required successes,
+11 only rejections, one other checks, 28 no raw example and three
+are removed. Inputs cover 351 of 437 candidate options, 80 of 92
+argument rows and 64 C entry points. The frozen tree `625cec1509a3`
+from `bdf1531cf` used harness `655375dca01ba25`.
+
+| Target | Histories passed | Mandatory steps passed | Time | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 1,112/1,112 | 8,019/8,019 | 300.273 s | source review |
+| Mako durable | 1,135/1,135 | 8,242/8,242 | 300.251 s | source review |
+| MongoDB 8.0.38 source check | 1,056/1,135 | 8,020/8,242 | 333.637 s | failed 40 mandatory rules |
+
+Memory excluded 19 recovery histories and added 113 setups across
+167 deployments. Each persistent run included 117 extra setups across
+176 deployments. No deployment was blocked. The independent check
+failed 79 assertions under registered reviews and skipped 143 steps.
+The zone prerequisite remains under review despite passing. In total
+41 mandatory rules await clarification and a further 18 questions cover
+44 checks on persistent targets.
+
+Times include startup and exclude builds and the offline gate. Scheduling
+private routers alongside the remaining profiles allowed the three long
+clocks to overlap. The independent run's longest groups included two
+unshards, collation validation and the scheduled redistribution, each
+over 333 seconds. A separate early-commit history occupied 303.598
+seconds of its own deployment. The previous independent checkpoint
+took 682.048 seconds with a different case inventory. These measurements
+precede recursive redaction and random sampling.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
