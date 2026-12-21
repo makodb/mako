@@ -4,10 +4,11 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 
-from sources import CACHE, C_DRIVER, driver_source
+from sources import CACHE, C_DRIVER, driver_source, rows, verify_inventory
 
 # Keep installations with different compiled-in codec support separate.
 PREFIX = CACHE / f"libmongoc-{C_DRIVER['version']}-snappy-zlib-zstd"
@@ -50,6 +51,44 @@ def build(offline=False):
             subprocess.run(["cmake", "--install", target], check=True)
             check_version()
             stamp.write_text(C_DRIVER["sha256"])
+
+
+def audit():
+    """Check types against the real public include and names against the shared library."""
+    verify_inventory()
+    headers = rows("client")
+    installed = PREFIX / "include" / ("mongoc-" + C_DRIVER["version"]) / "mongoc"
+    wanted = {row["installed"] for row in headers}
+    actual = {p.name for p in installed.glob("*.h")}
+    if actual != wanted:
+        raise ValueError(f"installed libmongoc header set changed: {sorted(actual ^ wanted)}")
+    declarations = {r["name"]: r for r in rows("functions")}
+    accessible = {key for h in headers if h["via"] is not None for key in h["exports"]}
+    lines = ["#include <mongoc/mongoc.h>", "#include <stdio.h>", "#include <dlfcn.h>"]
+    for name in sorted(accessible):
+        record = declarations[name]
+        # The compiler resolves typedefs and validates the entire function type.
+        alias = "expected_" + name
+        signature = record["prototype"].replace(name + "(", alias + "(", 1)
+        lines.append(f"typedef {signature};")
+        lines.append(f'_Static_assert(_Generic(&{name}, {alias} *: 1, default: 0), "{name}");')
+    lines.extend(['int main(void) {', '    void *lib = dlopen("libmongoc2.so", RTLD_NOW | RTLD_LOCAL);',
+                  '    if (!lib) return 2;'])
+    for name in sorted(accessible):
+        lines.append(f'    if (!dlsym(lib, "{name}")) puts("{name}");')
+    lines.extend(['    dlclose(lib);', '    return 0;', '}'])
+    flags = subprocess.check_output(["pkg-config", "--cflags", PKG], env=env(), text=True)
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory) / "api"
+        subprocess.run(["cc", "-std=c11", "-Werror", "-D_POSIX_C_SOURCE=200809L",
+                        "-Wno-deprecated-declarations", *shlex.split(flags),
+                        "-x", "c", "-", "-ldl", "-o", probe], input="\n".join(lines),
+                       text=True, check=True, env=env())
+        unavailable = subprocess.check_output([probe], text=True, env=env()).splitlines()
+    return {"libmongoc": C_DRIVER["version"], "installedHeaders": len(actual),
+            "typeChecked": len(accessible), "resolved": len(accessible) - len(unavailable),
+            "notInPublicInclude": sorted(declarations.keys() - accessible),
+            "unavailable": unavailable}
 
 
 if __name__ == "__main__":

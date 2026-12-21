@@ -12,6 +12,8 @@ import tempfile
 import time
 import urllib.request
 
+import c_headers
+
 HOME = Path(__file__).resolve().parent
 SPEC = HOME.parents[2] / "spec/mongodb/8.0"
 ORIGINS = json.loads((SPEC / "origins.json").read_text())
@@ -408,19 +410,6 @@ def operator_references(docs, operators):
                 refs.setdefault((role, name), set()).add(f"{source}#L{line}")
     for key, locations in sorted(refs.items()):
         yield {"role": key[0], "symbol": key[1], "references": sorted(locations), "page": pages.get(key)}
-
-
-def client_rows(root):
-    directory = root / MONGOC
-    headers = re.findall(r"^#include <mongoc/([\w-]+\.h)>", (directory / "mongoc.h").read_text(), re.M)
-    for name in sorted(set(headers)):
-        header = directory / name
-        if not header.is_file() and header.with_suffix(".h.in").is_file():
-            header = header.with_suffix(".h.in")
-        text = header.read_text()
-        exports = re.finditer(r"^MONGOC_EXPORT\([^)]*\)\s+(mongoc_\w+)\s*\(", text, re.M)
-        symbols = {m[1]: text.count("\n", 0, m.start(1)) + 1 for m in exports}
-        yield {"header": header.name, "exports": symbols}
 
 
 def option_rows(root):
@@ -880,6 +869,7 @@ def inventory(offline, write):
             raise ValueError("wire version sources disagree")
         operators = list(operator_rows(docs))
         commands = list(command_rows(docs))
+        headers, functions = c_headers.inventory(root)
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
@@ -887,7 +877,8 @@ def inventory(offline, write):
                    "commands": commands, "syntax": syntax_rows(docs, commands), "operators": operators,
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
-                   "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
+                   "client": headers, "functions": functions,
+                   "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
                    "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"
@@ -964,7 +955,9 @@ def summary():
         "operatorPagesWithoutDeclaration": [op["page"] for op in operators if not op["declarations"]],
         "stableApiCommandRows": sum(e["role"] == "dbcommand" for e in rows("stable")),
         "stableApiExcludedStages": sum(not e["v1"] for e in rows("stable")),
-        "publicFunctions": sum(len(h["exports"]) for h in rows("client")),
+        "installedHeaders": len(rows("client")),
+        "installedDeclarations": len(rows("functions")),
+        "publicFunctions": sum(len(h["exports"]) for h in rows("client") if h["via"] is not None),
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),

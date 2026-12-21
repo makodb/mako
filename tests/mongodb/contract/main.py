@@ -27,6 +27,7 @@ def main():
     views.add_argument("--details", action="store_true")
     views.add_argument("--matrix", action="store_true", help="emit a Markdown snapshot by deployment")
     views.add_argument("--command", help="show field locations and witnesses for this command")
+    views.add_argument("--function", help="show the public C prototype, include path and witnesses")
     views.add_argument("--operator", help="show syntax examples for a quoted symbol or role and symbol")
     fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
     fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
@@ -104,7 +105,13 @@ def main():
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "coverage":
-        report = contract.coverage(args.details or args.matrix or args.operator is not None, args.command)
+        report = contract.coverage(args.details or args.matrix or args.operator is not None
+                                   or args.function is not None, args.command)
+        if args.function is not None:
+            functions = report["matrix"]["publicFunctions"]
+            if args.function not in functions:
+                raise ValueError("no matching public function declaration")
+            report = functions[args.function]
         if args.operator is not None:
             report = {key: row for key, row in report["operatorUsage"].items()
                       if args.operator in (key, key.split()[1])}
@@ -117,6 +124,7 @@ def main():
     elif args.action == "driver":
         import build_driver
         build_driver.build(args.offline)
+        print(json.dumps(build_driver.audit(), indent=2))
     elif args.action == "run":
         before = contract.contract_id(), contract.harness_id()
         check()

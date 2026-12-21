@@ -63,11 +63,17 @@ def collect(plans, fields):
             "suppliedOptions": [f["path"] for f in options if f["status"] == "witnessed"],
         }
     functions = {}
+    declarations = {r["name"]: r for r in sources.rows("functions")}
     for header in sources.rows("client"):
+        if header["via"] is None:
+            continue
         for name, line in header["exports"].items():
             if name in functions:
                 raise ValueError(f"ambiguous C declaration {name}")
-            functions[name] = {"header": header["header"], "line": line, "calls": Counter()}
+            entry = declarations[name]
+            if (entry["header"], entry["line"]) != (header["header"], line):
+                raise ValueError(f"mismatched declaration source for {name}")
+            functions[name] = {**entry, "via": header["via"], "calls": Counter()}
     by_profile = defaultdict(Counter)
     rules = defaultdict(Counter)
     for plan in plans:
@@ -309,6 +315,12 @@ def markdown(report):
                      ([f"`{name}`", ", ".join(notice_links(notices.get(name, {}))) or "—", len(ids)]
                       for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
     yield "## C driver entry points"
+    yield ""
+    yield (f"The pinned build installs {info['installedHeaders']} headers declaring "
+           f"{info['installedDeclarations']} functions. The public include reaches "
+           f"{info['publicFunctions']} declarations, including transitive headers and expanded "
+           "GridFS accessors. The separate OpenSSL implementation header is outside this count. "
+           "Declarations alone do not establish link availability in a particular build.")
     yield ""
     yield ("Each explicitly modeled call counts once, even if the driver rejects it locally or sends "
            "multiple commands. Internal calls by the adapter do not count. Use `coverage --details` "

@@ -69,7 +69,8 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |
 | `stable` | Version 1 command and operator declarations, version notes and explicit stage exclusions | Method names and database command names belong to different roles |
-| `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
+| `client` | Installed C headers, build-file lines, include paths from `mongoc.h` and declaration locations | A null path means the umbrella header does not expose the file |
+| `functions` | C prototypes, expansion sites, annotations, conditions, function deprecations and individual documentation paths where present | A declaration does not ensure a linkable symbol or a modeled call |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
@@ -112,6 +113,23 @@ An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
 
+### Public C declarations
+
+The [header extractor](../../../tests/mongodb/contract/c_headers.py)
+starts from the pinned [installation list](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/CMakeLists.txt#L699-L752).
+Trace the include graph from `mongoc.h`, deduplicate paths and expand
+the two [GridFS accessor macros](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-file.h#L29-L57).
+Use the 769 declarations reachable through the public include for
+call coverage. The 52 installed headers also declare a separate
+OpenSSL implementation constructor outside this graph.
+
+The `driver` action checks the installed file set and compiles a C11
+type assertion for every reachable declaration. It then looks up the
+names in the pinned shared library without executing the functions.
+This release declares [two deprecated cursor hints](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.h#L73-L85)
+that the tested build does not export. Keep them visible. Calls by
+the adapter for bookkeeping receive no coverage credit.
+
 ## Reproduction
 
 From the repository root, use the existing build image. The default check
@@ -128,6 +146,7 @@ scripts/mongodb_container.sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --matrix
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --command update
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --function mongoc_server_description_id
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver

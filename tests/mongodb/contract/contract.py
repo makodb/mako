@@ -321,7 +321,7 @@ def recovery_boundary(plan, index):
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
-    exports = {name for h in sources.rows("client") for name in h["exports"]}
+    exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")

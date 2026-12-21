@@ -2922,9 +2922,32 @@ on the insert, find and getMore requests. They distinguish the pinned
 legacy handshake from the Stable API declaration. Each target passed
 the combined 16 histories and 163 steps. All 863 offline checks passed.
 Re-extraction verified 1,260 documents and libmongoc 2.6.1.
-The release now has partial witnesses for 84 of 677 public C calls.
+The then-current inventory counted 84 public calls with partial witnesses
+out of 677 declarations. The transitive header audit below supersedes
+that denominator.
 The driver build uses a dedicated compression-enabled cache. No target
 response contributes to the expected offer, opcode or query result.
+
+### Handshake exception and transitive C headers
+
+The [handshake exception](interface.md#the-80-handshake-exception)
+`c6360c9e655c6a0e` passed 867 offline checks. Each target passed
+six histories and 18 steps. The six OP_QUERY greetings are counted
+separately from OP_MSG commands.
+
+Inventory `b9dd38d39544cb79` fixes the C entry point denominator.
+The previous extractor saw 677 direct declarations. Following
+transitive includes adds 82 and expanding GridFS macros adds ten.
+The public include exposes 769 declarations. One more is present
+only in the separate OpenSSL implementation header. The installed
+header set exactly matched the 52 names extracted from CMake. A C11
+compiler checked all 769 public function types and the pinned build
+resolved 767 symbols. Its deprecated `mongoc_cursor_get_hint` and
+`mongoc_cursor_set_hint` declarations lack corresponding exports.
+The [driver audit](README.md#public-c-declarations) reproduces the
+check. All 871 offline tests and source re-extraction passed. At this
+checkpoint 84 entry points have actual call histories. No new
+database behavior is inferred from the additional declarations.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

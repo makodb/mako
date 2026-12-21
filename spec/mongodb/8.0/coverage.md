@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c6360c9e655c6a0e`. Regenerate with `coverage --matrix`.
+Snapshot `b9dd38d39544cb79`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -443,6 +443,8 @@ Include every page with a scope or deprecation notice and every page lacking rul
 
 ## C driver entry points
 
+The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.
+
 Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Internal calls by the adapter do not count. Use `coverage --details` for each declaration, its source location and counts by profile.
 
 | Header | With a call | Without a call |
@@ -459,14 +461,21 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-cursor.h` | 13 | 7 |
 | `mongoc-database.h` | 6 | 20 |
 | `mongoc-error.h` | 0 | 1 |
+| `mongoc-find-and-modify.h` | 0 | 16 |
 | `mongoc-gridfs-bucket.h` | 8 | 4 |
 | `mongoc-gridfs-file-list.h` | 0 | 3 |
-| `mongoc-gridfs-file.h` | 0 | 13 |
+| `mongoc-gridfs-file.h` | 0 | 23 |
 | `mongoc-gridfs.h` | 0 | 10 |
 | `mongoc-handshake.h` | 0 | 1 |
 | `mongoc-init.h` | 0 | 2 |
 | `mongoc-log.h` | 0 | 6 |
+| `mongoc-oidc-callback.h` | 0 | 16 |
+| `mongoc-optional.h` | 0 | 5 |
 | `mongoc-rand.h` | 0 | 3 |
+| `mongoc-read-concern.h` | 0 | 7 |
+| `mongoc-read-prefs.h` | 0 | 13 |
+| `mongoc-server-api.h` | 0 | 10 |
+| `mongoc-server-description.h` | 0 | 9 |
 | `mongoc-sleep.h` | 0 | 2 |
 | `mongoc-socket.h` | 0 | 17 |
 | `mongoc-ssl.h` | 0 | 1 |
@@ -477,6 +486,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-stream-tls.h` | 0 | 3 |
 | `mongoc-stream.h` | 4 | 11 |
 | `mongoc-structured-log.h` | 0 | 18 |
+| `mongoc-topology-description.h` | 0 | 6 |
 | `mongoc-uri.h` | 3 | 48 |
 | `mongoc-version-functions.h` | 0 | 5 |
 | `mongoc-write-concern.h` | 1 | 19 |

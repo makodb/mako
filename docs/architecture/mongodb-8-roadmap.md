@@ -45,6 +45,9 @@ describe the implementation we inherited. They carry no conformance credit.
    and libmongoc. Extract command, field, operator and client entry points
    reproducibly. Keep unclassified material visible. Require an offline
    integrity check plus a clean re-extraction from verified source bytes.
+   For the C driver, verify the installed header set, follow indirect
+   includes, expand generated accessors and compile every public signature.
+   Record missing symbols separately from declarations that still need calls.
 2. **Executable core.** Specify BSON and OP_MSG, handshake, acknowledged
    writes, queries, cursor lifetime and errors on a standalone server.
    Check legal and illegal transitions offline, including counterexamples
@@ -137,6 +140,13 @@ and the [included field audit](../../spec/mongodb/8.0/progress.md#included-field
 The [identity and shared field checkpoint](../../spec/mongodb/8.0/progress.md#identity-and-shared-field-checkpoint)
 precedes the [candidate key measurements](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
 and [restricted administration probes](../../spec/mongodb/8.0/interface.md#restricted-administration).
+The [full status checkpoint](../../spec/mongodb/8.0/progress.md#full-checkpoint-after-additional-status-coverage)
+is followed by [three-member maintenance](../../spec/mongodb/8.0/progress.md#follower-maintenance-and-source-selection),
+[negotiated compression](../../spec/mongodb/8.0/progress.md#wire-compression-and-client-preferences)
+and [legacy handshake checks](../../spec/mongodb/8.0/interface.md#the-80-handshake-exception).
+The [public C inventory](../../spec/mongodb/8.0/README.md#public-c-declarations)
+includes declarations reached through indirect headers. Use the current
+denominator for planning. Earlier totals describe their own snapshots.
 An independently versioned shell invokes the method where the manual
 only gives helper syntax. Its traffic supplies no command grammar.
 Keep the option denominator tied to the extracted tables. A complete
