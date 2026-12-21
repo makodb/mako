@@ -21,6 +21,7 @@ from mongo80 import redistribution
 from mongo80 import routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
+from mongo80 import map_reduce
 from mongo80 import scripting_cases
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -457,6 +458,9 @@ def _suites():
     text_wire = list(fulltext_cases.histories())
     text_restart = fulltext_cases.lifecycle(reopen=True)
     catalog.extend(text_wire)
+    mapreduce_wire = list(map_reduce.histories())
+    mapreduce_restart = map_reduce.write("reduce", recovery=True)
+    catalog.extend(mapreduce_wire)
     proximity_wire = list(geo_near_cases.histories())
     proximity_restart = geo_near_cases.recovery()
     catalog.extend(proximity_wire)
@@ -616,6 +620,7 @@ def _suites():
     storage.append(index_reopen)
     storage.append(schema_restart)
     storage.append(text_restart)
+    storage.append(mapreduce_restart)
     storage.append(proximity_restart)
     storage.append(regions_restart)
     storage.extend(index_restarts)
@@ -709,6 +714,8 @@ def _suites():
     clients.extend(schema_clients)
     text_clients = list(stable_client.ordinary(fulltext_cases.clients()))
     clients.extend(text_clients)
+    mapreduce_clients = list(stable_client.ordinary(map_reduce.clients()))
+    clients.extend(mapreduce_clients)
     script_clients = list(stable_client.ordinary(scripting_cases.clients()))
     clients.extend(script_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
@@ -771,6 +778,7 @@ def _suites():
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
+            "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
             "scripting": script_wire + script_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],

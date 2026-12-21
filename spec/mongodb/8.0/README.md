@@ -206,6 +206,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-search
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite scripting
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite map-reduce
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite regions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite search-indexes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-catalog
