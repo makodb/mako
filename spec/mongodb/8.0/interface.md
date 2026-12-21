@@ -1851,6 +1851,22 @@ and comment. The public
 distinguish omission from either value of `allowDiskUse`. Verify the
 absence explicitly on the first command when the caller omits it.
 
+The [operator workloads](mongo80/operator_clients.py) take selected
+inputs from the formal histories. For each read-only pipeline `P`,
+start with a fresh collection `D`. Both forms must produce the event
+with `pipeline = P` and an exhausted result satisfying `pipeline(D,P)`
+under the same command variables. The final sorted read must still
+yield `D`. The driver model recomputes each result independently of
+any wire reply predicate. Filters use an ascending identity projection.
+
+For a nonempty array filter list, the [C update helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L1473-L1475)
+place that list in `updates[0].arrayFilters` and omit it at command
+level. Check one and many, then read back every document. Distinguish
+the first matching index, all positions, and filtered positions.
+Count changed documents once regardless of how many elements change.
+With a second upsert for the same identity, retain the original
+`$setOnInsert` value and apply the increment again.
+
 ## Stable API selection
 
 [API version 1](mongo80/stable.py) is independent of server version 8.0.
@@ -2369,6 +2385,25 @@ uses quoted identifiers. Limit the required value to 1 or 2 as
 an integer or a single decimal digit. Track numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
+
+## Query statistics access
+
+[The stage reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/)
+marks this interface unsupported. The [access profile](mongo80/query_stats.py)
+requires the admin database, a collectionless first stage and both
+options for identifier transformation. An account with no roles must
+receive Unauthorized. An account granted only `queryStatsRead` on
+the cluster must receive Unauthorized when asking for transformed
+identifiers. Use a synthetic subtype 8 placeholder in the latter
+request. The account with `clusterMonitor` must report both cluster
+actions. Check the role catalog and the authenticated connection
+independently.
+
+The [privilege reference](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/)
+describes the transformed action as sufficient for both forms. The
+stage page says a transformation needs both actions. Keep the case
+with only the transformed action open. This profile makes no claims
+about successful result documents, their availability or their format.
 
 ## Query sampling
 
