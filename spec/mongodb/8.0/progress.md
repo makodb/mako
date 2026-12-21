@@ -1952,6 +1952,22 @@ accounts. Authorization is tested on a separate authenticated TLS
 standalone through the C driver. These results do not cover concurrent
 reloads, full logging, revocation or an authority change.
 
+### Clean shutdown
+
+Commit `91a9c0c66` adds a separate [process exit observation](interface.md#clean-shutdown).
+Contract `dedae93d0f0c8afa`, harness `66d3c64127042e9`,
+passed 745 offline tests. Reproduction checked 1,175 documents and
+libmongoc 2.6.1. Independent 8.0 validation passed 5 histories and
+14 steps in 5.756 s. Durable Mako passed 5 and 14 in 0.716 s.
+Memory passed 4 and 11 in 0.690 s with persistent restart excluded.
+No server change was required.
+
+The persistent check verified clean exit before restarting on the
+same directory without a signal. A row acknowledged without an explicit
+journal request was visible after restart. These checks establish
+neither the wire reply shape on every termination nor the time allowed
+to drain active requests.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
