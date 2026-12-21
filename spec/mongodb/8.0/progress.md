@@ -2214,6 +2214,21 @@ steps. Their verdicts remain under source review. The histories
 verify identity loss, subsequent denial of a formerly readable
 collection, repetition and a new login on a fresh C client.
 
+### Certificate login
+
+Contract `2a1527d7531dbcb2` in `7b652d3fe` registers an external
+test subject using the C client. A temporary authority issues
+distinct server and client certificates. Verify the client purpose,
+subject, protected key files, optional username, password omission,
+missing-certificate rejection, authenticated role, read privileges
+and loss of access after logout. Generic C commands check the first
+application call after a new client login. No holder of a certificate
+receives write access. The account setup uses a separate client.
+
+All 809 offline tests passed and each independent target passed six
+histories and 35 steps. Certificate revocation, rollover during a
+login, complex names and cluster member identities remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
