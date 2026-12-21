@@ -63,8 +63,9 @@ def attempt_position(plan, key="writeFaults"):
 
 def observe(binary, port, plan):
     if any("overloadFaults" in s.request for s in plan.steps):
-        from contract import overload_cases
-        if plan not in overload_cases():
+        from contract import overload_cases, overload_transactions
+        source = overload_transactions if plan.name.startswith("driver-txn_overload_") else overload_cases
+        if plan not in source():
             raise ValueError("invalid overload retry schedule")
         index, attempts = attempt_position(plan, "overloadFaults")
         with loss.discard_first(port, "", attempts=attempts) as relay:

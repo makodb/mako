@@ -90,6 +90,14 @@ def disposition(row, site):
             named = subject == "downloadByName"
             suffix = "Error" if kind == "error" else "Bytes"
             return evidence(("composed" if named else "download") + suffix, partial=named)
+    if row["suite"].startswith("transactions/unified/backpressure-retryable-"):
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind in ("success", "error", "result", "outcome"):
+            return evidence({"success": "operationStatus", "error": "operationError",
+                             "result": "insertResult", "outcome": "finalDocuments"}[kind])
     if (row["suite"] == "transactions/unified/do-not-retry-read-in-transaction.json"
             or row["suite"] == "transactions/unified/retryable-writes.json" and row["testIndex"] == 1):
         if kind == "success" and subject == "failPoint":

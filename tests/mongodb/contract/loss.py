@@ -60,7 +60,8 @@ class Attempts:
         commands = {"insert", "update", "delete", "findAndModify", "bulkWrite"}
         if overload:
             commands.update(("aggregate", "find", "count", "distinct", "ping", "getMore", "killCursors",
-                             "listDatabases", "listCollections", "listIndexes", "createIndexes", "dropIndexes"))
+                             "listDatabases", "listCollections", "listIndexes", "createIndexes", "dropIndexes",
+                             "commitTransaction", "abortTransaction"))
             if not all(x == "send" or type(x) is dict and "error" in x for x in actions):
                 raise ValueError("only command errors allowed during overload")
         if (not 1 <= len(actions) <= len(names) <= 64 or len(prefix) > 64

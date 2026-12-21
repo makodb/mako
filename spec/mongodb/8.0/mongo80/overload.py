@@ -31,13 +31,14 @@ RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, WATCH, CHECKO
                    bulk.CLIENT, bulk.COLLECTION))
 
 
-def schedule(fault, name, enabled):
-    """No other retry policy applies to these synthetic BadValue replies."""
+def schedule(fault, name, enabled, *, transaction=False):
+    """Only overload retries apply to the labelled fixture command error."""
     mode = fault["mode"]
     payload = fault["data"]
     require(set(fault) == {"configureFailPoint", "mode", "data"}
             and fault["configureFailPoint"] == "failCommand"
-            and payload == {"failCommands": [name], "errorCode": 2, "errorLabels": list(LABELS)}
+            and payload == {"failCommands": [name], "errorCode": 112 if transaction else 2,
+                            "errorLabels": list(LABELS)}
             and type(payload["errorCode"]) is int, "labelled command interruption")
     require(type(enabled) is bool, "explicit retry eligibility")
     if mode == "alwaysOn":

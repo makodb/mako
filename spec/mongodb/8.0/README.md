@@ -734,6 +734,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tra
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern-errors --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite write-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite backpressure --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transaction-overload --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams

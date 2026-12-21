@@ -1703,6 +1703,27 @@ command events and leaves the helper assertion partial. Backoff duration,
 cross-server retargeting, pool check-in, mixed retry policies and connection
 establishment need further evidence.
 
+### Backpressure within a transaction
+
+The [transaction retry rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#interaction-with-client-backpressure)
+also apply to the first statement. The nine published 8.0 programs inject
+code 112 with both labels before dispatch. Use one explicit session, the
+first transaction number as BSON int64 and `autocommit: false`. Preserve
+`startTransaction: true` across attempts of the first statement. Omit the
+field on every later command. After an exhausted statement report the
+failure, then follow the input program's abort.
+
+All supplied completion failures in this subset carry only overload
+labels. Commit retries preserve the initially omitted write concern.
+An exhausted commit reports the failure and leaves the C session in its
+committed state. An exhausted abort returns success locally and enters
+the aborted state. In either case the relay has delivered no terminal
+command. An ordinary read after releasing the session must find none of
+the pending writes. A delivered commit exposes the exact documents.
+Visibility alone makes no claim about when an abandoned server transaction
+is reaped. Mixed failures, a lost commit reply and a caller retry after
+an uncertain outcome require separate schedules.
+
 ## Retryable reads
 
 For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)
