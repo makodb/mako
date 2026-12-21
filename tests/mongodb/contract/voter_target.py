@@ -3,13 +3,20 @@
 from contextlib import ExitStack
 import os
 import secrets
+import select
 import signal
 import subprocess
 import time
 
-from mongo80 import replica, voters
+from mongo80 import live_quorum, replica, voters
+from mongo80.terms import Violation
 import targets
 import wire
+
+
+def require_pending(inflight):
+    if select.select(list(inflight.values()), [], [], 0)[0]:
+        raise Violation("index creation replied or closed before the quorum change")
 
 
 class Group:
@@ -133,7 +140,8 @@ class Group:
         return voters.bindings(self.addresses, self.roles)
 
     def transition(self, step):
-        if self.roles is None or step not in [s for s in voters.loss().steps if s.member_event]:
+        plans = (voters.loss(), *live_quorum.histories())
+        if self.roles is None or step not in [s for plan in plans for s in plan.steps if s.member_event]:
             raise ValueError("unexpected voter transition")
         # The topology keeps three configured voters throughout. Interrupt
         # only the owned process in the original left secondary's slot.

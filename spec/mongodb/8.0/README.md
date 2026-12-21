@@ -346,6 +346,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
+three-voter deployments including active index builds,
 the read-limits suite, the timed query sampling suite,
 the wait for background pre-image deletion,
 the automatic resharding clock and the two successful key removals.

@@ -28,6 +28,7 @@ from mongo80 import query_stats
 from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
+from mongo80 import live_quorum
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -262,7 +263,7 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.VOTERS:
-            allowed = tuple(voters.wire()) if layer == "wire" else tuple(
+            allowed = (*voters.wire(), *live_quorum.histories()) if layer == "wire" else tuple(
                 stable_client.ordinary([voters.client()]))
             if plan not in allowed:
                 raise ValueError("invalid three-voter schedule")
@@ -278,6 +279,9 @@ def validate(plans, rules, layer="wire"):
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
             if layer != "wire" or plan != interrupt.interrupted():
                 raise ValueError("invalid private interruption schedule")
+        elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
+            if layer != "wire" or plan not in live_quorum.histories():
+                raise ValueError("invalid private index build schedule")
         elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
@@ -358,7 +362,8 @@ def validate(plans, rules, layer="wire"):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if plan.profile == replica.VOTERS:
-                        if not wait or not {"voter.visible", "voter.successor", "voter.rejoin"}.intersection(step.rules):
+                        if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
+                                            "quorum.observe"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules):
                         if not wait or plan.profile != replica.SAMPLING or not step.pending:
@@ -626,6 +631,8 @@ def _suites():
     plans.extend(store_wire)
     voter_wire = voters.wire()
     plans.extend(voter_wire)
+    building = live_quorum.histories()
+    plans.extend(building)
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)
     barriers = list(locks.histories())
@@ -839,6 +846,7 @@ def _suites():
             "driver-operators": operator_driver,
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
+            "live-quorum": [voters.bootstrap(), *building],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

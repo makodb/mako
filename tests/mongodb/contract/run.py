@@ -84,7 +84,7 @@ def execute(target, plans, deployment, report, adapter):
                         if multi:
                             if step.member_event:
                                 if inflight or pending:
-                                    raise ValueError("cannot change voter membership with pending messages")
+                                    raise ValueError("cannot interrupt a voter with pending messages")
                                 sockets.close()
                                 connections.clear()
                                 deployment.transition(step)
@@ -95,6 +95,8 @@ def execute(target, plans, deployment, report, adapter):
                             stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
                             connections[port] = sockets.enter_context(stream)
                         connection = connections[port]
+                        if multi and inflight and not step.start_before:
+                            voter_target.require_pending(inflight)
                         if index in early:
                             number, write = early[index]
                             peer = sockets.enter_context(wire.connect(port))

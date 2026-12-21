@@ -2146,7 +2146,8 @@ is listed and maintained, with its uniqueness constraint still active.
 Require hint rejection until unhidden. Exercise recovery and a later
 hinted read of an intervening insertion. On a private set with one
 data-bearing voter, cover `votingMembers`, `majority`, one and zero as
-commit quorum. Multi-node progress and voting failures are open. The
+commit quorum. See [live quorum changes](#index-build-quorum) for
+multi-node progress during a secondary interruption. The
 authorization flags are tested only with access control disabled.
 
 The [C catalog model](mongo80/catalog_client.py) distinguishes three
@@ -2427,11 +2428,24 @@ to its entire name set. A rejected change leaves the threshold intact.
 The [command reference](https://www.mongodb.com/docs/v8.0/reference/command/setIndexCommitQuorum/)
 specifies names as strings in its field description and example.
 
-The positive transition is currently exercised offline. A completed
-build or no build at all gives a negative wire case. Verify the catalog
-and constraint after the rejection. Do not infer that a listed index
-is ready, since the catalog also reports ongoing builds. A successful
-live change, tag sets and nodes that skip index builds remain open.
+A completed build or no build at all gives a negative wire case.
+Verify the catalog and constraint after the rejection.
+
+The [live schedule](mongo80/live_quorum.py) interrupts one secondary
+after all three voters show a common document. Start one two-index
+build with `votingMembers` on a separate socket. During the wait,
+require both new definitions in [listIndexes](https://www.mongodb.com/docs/v8.0/reference/command/listIndexes/).
+Reject a partial name set and a query hint on the unready index.
+Allow an insert before the [final constraint check](https://www.mongodb.com/docs/v8.0/core/index-creation/#constraint-violations-during-index-build).
+Any reply from the build before the complete quorum change fails the
+history. Keep the group membership fixed at three throughout.
+
+Change the vote requirement to majority with distinct keys. Require
+success, both usable indexes, the concurrent data and enforcement of
+uniqueness. With a duplicate key inserted during the wait, change the
+threshold to two and require the builder to fail. Neither index can
+remain and both rows must survive. Tag sets, resumption and members
+that skip index builds remain open.
 
 ## Plan cache and index filters
 
