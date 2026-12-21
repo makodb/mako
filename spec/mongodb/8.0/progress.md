@@ -2379,6 +2379,36 @@ rules need source review. Another 20 source questions cover 47
 persistent checks. This checkpoint includes discovery, controlled
 handoff and secondary recovery. The live quorum cases came later.
 
+### Files and quorum changes checkpoint
+
+Commit `22692eec8`, tree `94b3040dd0de`, used contract
+`d6aa2bc6cebc7e91` and harness `7e9287ec6a1b4c6`. This frozen
+checkpoint includes live quorum updates, GridFS, version confirmation,
+outgoing connection requests and log rotation. Certificate rotation
+is a subsequent focused result. All 732 offline tests passed and source
+verification covered 1,171 documents plus libmongoc 2.6.1.
+
+There were 1,316 distinct histories, 9,741 steps, 1,513 mandatory
+rules and 76 exercised C entry points. Of 161 command pages, 130 had
+a required success, 14 had only rejections, one had other outcomes,
+13 lacked raw histories and three were removed. Requests exercised
+394 of 437 option paths and 89 of 92 argument rows. Cited operator
+pages remained at 318 of 320.
+
+| Independent target | Histories passed | Mandatory steps passed | Deployments | Run time with startup | Verdict |
+|---|---:|---:|---:|---:|---|
+| Mako memory | 1,399 / 1,399 | 9,886 / 9,886 | 196 | 300.260 s | Source review |
+| Mako durable | 1,442 / 1,442 | 10,367 / 10,367 | 212 | 300.205 s | Source review |
+| MongoDB 8.0.38 | 1,342 / 1,442 | 10,105 / 10,367 | 212 | 401.166 s | Failed |
+
+Memory excluded 35 histories and repeated 118 setup histories.
+Persistent runs repeated 126 setups. Nothing was blocked.
+Independent 8.0 validation failed 100 steps on 52 of 53 reviewed
+mandatory rules and skipped 162 dependent steps. All failures were
+within the recorded review set. A further 20 source questions have
+separate predicates. Passing the mandatory steps does not clear either
+kind of review. No complete 8.0 compatibility claim is warranted.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
