@@ -210,6 +210,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sna
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite profiling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite explain
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite metadata
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite settings

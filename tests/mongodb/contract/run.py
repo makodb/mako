@@ -144,7 +144,7 @@ def deployments(plans):
             continue
         shared = []
         private = {"setParameter", "validateDBMetadata", "createUser", "usersInfo", "updateUser",
-                   "fsyncUnlock", "currentOp"}
+                   "fsyncUnlock", "currentOp", "profile"}
         for plan in group:
             if any(s.command in private for s in plan.steps):
                 if shared:

@@ -22,7 +22,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
-from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, range_size
+from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -405,6 +405,8 @@ def _suites():
     meta = [metadata.inventory(), *metadata.restrictions()]
     diagnostic.extend(meta)
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
+    profiler = list(profiling.histories())
+    runtime.extend(profiler)
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
     crud_wire = list(crud_cases.histories())
@@ -478,6 +480,8 @@ def _suites():
     meta_clients = list(stable_client.ordinary(metadata.clients()))
     diag_clients = [*stable_client.ordinary(diagnostics.clients()), *plan_clients, *meta_clients]
     clients.extend(diag_clients)
+    profile_clients = list(stable_client.ordinary(profiling.clients()))
+    clients.extend(profile_clients)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
     cursor_calls = list(stable_client.ordinary(cursor_client.histories()))
@@ -533,6 +537,7 @@ def _suites():
             "causal": causal_wire + causal_clients,
             "streams": events + event_clients,
             "diagnostics": diagnostic + diag_clients,
+            "profiling": profiler + profile_clients,
             "explain": explained + plan_clients,
             "metadata": meta + meta_clients,
             "capped": capped_wire + tail_clients + [capped_reopen],

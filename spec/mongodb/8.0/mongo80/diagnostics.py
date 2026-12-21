@@ -20,6 +20,13 @@ def diagnostic(request):
             rules.append("diagnostic.privileges")
         auth = Contains(fields, () if flag else ("authenticatedUserPrivileges",))
         reply = ok(authInfo=auth)
+    elif command == "connPoolStats":
+        require(len(request) == 1, "no pool options")
+        rules.append("diagnostic.pools")
+        # Only the shape is informative outside a sharded cluster.
+        counters = {name: Kind.NONNEGATIVE for name in
+                    ("totalInUse", "totalAvailable", "totalCreated", "totalLeased", "totalRefreshing")}
+        reply = ok(pools=Kind.DOCUMENT, hosts=Kind.DOCUMENT, **counters)
     elif command == "hostInfo":
         require(len(request) == 1, "no hostInfo arguments")
         rules.append("diagnostic.host")
@@ -52,6 +59,7 @@ def diagnostic(request):
 
 
 def histories():
+    yield History("diagnostic_pools", (diagnostic({"connPoolStats": 1}),))
     yield History("diagnostic_host", (diagnostic({"hostInfo": 1}),))
     yield History("diagnostic_startup", (diagnostic({"getCmdLineOpts": 1}),))
     yield History("diagnostic_build", (diagnostic({"buildInfo": 1}),))

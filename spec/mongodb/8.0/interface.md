@@ -1347,6 +1347,30 @@ client inherits its configured concern except where an explicit override
 applies to one bulk call. Explicit false on validation bypass is observable
 in the command-started event.
 
+## Database profiler
+
+The [model](mongo80/profiling.py) stores the level and optional filter
+per database, and the threshold and sampling fraction per process.
+Each successful [profile](https://www.mongodb.com/docs/v8.0/reference/command/profile/)
+call returns the previous settings. A previous filter implies a filter
+and explanatory note in that reply. Accept explicit and shorthand
+equality on the operation type. The literal `"unset"` clears the filter.
+Validate both endpoints of the unit interval for sampling and require
+out-of-range errors to leave the settings intact. Level 3 is outside
+the listed levels. Keep rejection under review and require unchanged
+state in either case.
+
+Enabling profiling creates a capped `system.profile`. Probe reads of
+one namespace before and after disabling the profiler. When level 1
+has a filter, its predicate alone determines capture. When sampling
+is zero and no filter exists, capture no reads. Level 2 captures each
+read even with a nonmatching filter. Project just namespace and
+operation from the [profiler records](https://www.mongodb.com/docs/v8.0/reference/database-profiler/).
+In addition to the full histories, independent storage histories check
+the same transitions and resulting records without requiring the
+settings metadata during setup. Rate distributions, lock timing,
+the diagnostic log, truncation and profiling overhead remain open.
+
 ## Read-only diagnostics
 
 The [diagnostic model](mongo80/diagnostics.py) uses fresh standalone
@@ -1356,6 +1380,12 @@ Check the selected database, command monitoring fields, boolean success
 and the returned BSON document. On an unauthenticated connection, request
 privileges and then omit the flag. Require no authenticated users or roles
 and enforce the privilege list shape only when explicitly requested.
+
+For [connPoolStats](https://www.mongodb.com/docs/v8.0/reference/command/connPoolStats/)
+require host and pool documents plus selected nonnegative counters.
+The manual limits meaningful pool details to sharded deployments
+and warns that counters are gathered without locking. Do not require
+exact values or sums across sampling points on a standalone instance.
 
 Require an 8.0 [build summary](https://www.mongodb.com/docs/v8.0/reference/command/buildInfo/)
 whose version string agrees with the numeric patch in the four-part

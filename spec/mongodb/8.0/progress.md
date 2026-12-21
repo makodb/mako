@@ -754,6 +754,25 @@ histories before test discovery so a shared specification error
 is reported once. The ledger now covers 78 commands partially
 and 273 extracted option paths, with 637 mandatory rules.
 
+### Profiling controls and outgoing connections
+
+Spec `559be8dfd5545a15` has 828 rules, nine additional review
+questions and 300 witnessed option paths. All 378 offline tests
+passed and 892 source documents reproduced the inventory.
+The `connPoolStats` shape checks passed over OP_MSG and the C driver
+in memory and on the independent MongoDB 8.0.38 run. The earlier
+diagnostic reviews remain open.
+
+The independent profiling check passed six of twelve histories and
+37 of 72 steps. Four separate record checks passed. The six failures
+concern `profile.note` and `client.profiling`, with 29 later steps
+skipped. [The wrapper's output definition](https://www.mongodb.com/docs/v8.0/reference/method/db.setProfilingLevel/)
+requires a previous filter for a note. Retain that obligation. The
+manual enumerates levels but does not specify the response to 3.
+The original rejection probe `profile.level` failed. Keep it under
+review with a required check that this request cannot change settings.
+Before implementation the Mako memory check failed six note assertions.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
