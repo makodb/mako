@@ -26,7 +26,8 @@ MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
                     "killAllSessions", "killAllSessionsByPattern", "appendOplogNote", "replSetResizeOplog",
-                    "setUserWriteBlockMode", "setClusterParameter"}
+                    "setUserWriteBlockMode", "setClusterParameter", "setFeatureCompatibilityVersion",
+                    "dropConnections"}
 
 
 def simple_admin(name, rule, steps):

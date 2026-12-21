@@ -31,6 +31,7 @@ from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
+from mongo80 import node_admin
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -292,6 +293,10 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid query sampling schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
+        if any(s.command in (node_admin.FCV, node_admin.DROP) for s in plan.steps):
+            schedules = node_admin.histories() if layer == "wire" else node_admin.clients()
+            if plan not in schedules:
+                raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), *live_quorum.histories()) if layer == "wire" else tuple(
                 stable_client.ordinary([voters.client()]))
@@ -692,6 +697,8 @@ def _suites():
     grid_vectors = sources.rows("gridfs")
     legacy_file = gridfs.explicit(grid_vectors)
     plans.append(legacy_file)
+    admin_actions = list(node_admin.histories())
+    plans.extend(admin_actions)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -726,6 +733,8 @@ def _suites():
                                                 *grid_client.histories(grid_vectors),
                                                 *grid_client.broken(sources.rows("gridfs_downloads"))]))
     clients.extend(file_clients)
+    admin_clients = list(node_admin.clients())
+    clients.extend(admin_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
@@ -888,6 +897,7 @@ def _suites():
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
             "gridfs": [legacy_file, *file_clients, grid_restart],
+            "node-admin": [*admin_actions, *admin_clients],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

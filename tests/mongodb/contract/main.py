@@ -65,6 +65,7 @@ def main():
                                           "index-quorum",
                                           "live-quorum",
                                           "gridfs",
+                                          "node-admin",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

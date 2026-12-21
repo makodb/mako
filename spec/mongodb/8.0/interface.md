@@ -2445,6 +2445,29 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Version and outgoing connections
+
+The [node administration model](mongo80/node_admin.py) assumes an
+initialized 8.0 deployment without an upgrade in progress. Read
+`featureCompatibilityVersion.version` with `getParameter` and require
+8.0 on each side of a repeated request for 8.0. The pinned default
+table ends with 7.0 deployments. Treat 8.0 as a profile prerequisite.
+Require [confirmation](https://www.mongodb.com/docs/v8.0/reference/command/setFeatureCompatibilityVersion/)
+on admin, with separate negative cases for omitted and false values.
+Exercise the option for a bounded wait on the primary. The schedule
+contains no upgrade, downgrade or target other than 8.0.
+
+For [outgoing connection cleanup](https://www.mongodb.com/docs/v8.0/reference/command/dropConnections/),
+use only the private listener or an incomplete localhost name.
+Require the command to ignore entries without a port. A string in
+place of the entire array or use outside admin fails. Verify the
+incoming connection remains usable on every path. This profile cannot
+establish that a live remote pool was drained.
+
+Over TLS give each of two temporary users `getParameter` and exactly
+one of the two management actions on the cluster resource. Verify
+identity, access to the appropriate command and code 13 for the other.
+
 ## Node maintenance
 
 The [maintenance model](mongo80/maintenance.py) leaves document and
