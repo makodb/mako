@@ -23,7 +23,7 @@ impl DocumentTransaction<'_> {
                 if row.get_bool("unsplittable") == Ok(true) {
                     return Err(unsharded(format!("Expected collection {ns} to be sharded")));
                 }
-                let mut result = doc! {"chunkSize":max_bytes(&row) as f64/(1024.*1024.),"balancerCompliant":true,"ok":1.0};
+                let mut result = doc! {"chunkSize":max_bytes(&row)/(1024*1024),"balancerCompliant":true,"ok":1.0};
                 if row.get_bool("defragmentCollection") == Ok(true) {
                     result.insert("balancerCompliant", false);
                     result.insert("firstComplianceViolation", "defragmentingChunks");
@@ -66,9 +66,11 @@ impl DocumentTransaction<'_> {
                 ns,
                 size,
                 merge,
+                balance,
                 defrag,
             } => {
-                let advance = size.is_some() || merge.is_some() || defrag == Some(true);
+                let advance =
+                    size.is_some() || merge.is_some() || balance.is_some() || defrag == Some(true);
                 if !advance && defrag.is_none() {
                     return Ok(doc! {"ok":1.0});
                 }
@@ -97,6 +99,9 @@ impl DocumentTransaction<'_> {
                 }
                 if let Some(enabled) = merge {
                     row.insert("enableAutoMerge", enabled);
+                }
+                if let Some(enabled) = balance {
+                    row.insert("noBalance", !enabled);
                 }
                 match defrag {
                     Some(true) => {

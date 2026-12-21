@@ -25,6 +25,7 @@ impl DocumentInput {
     ) -> Result<()> {
         let snapshot = match self {
             Self::ClusterCatalog(stage) => stage.open(tx, db)?,
+            Self::ShardedDistribution => tx.sharded_distribution()?,
             Self::ListCatalog(name) => crate::storage::list_catalog::open(tx, db, name.as_ref())?,
             Self::CollectionStats(kind, collection) => kind.open(tx, db, collection)?,
             _ => return Ok(()),
@@ -54,7 +55,7 @@ impl DocumentInput {
             .unwrap();
         Ok(match self {
             Self::Single(Some(_)) => doc! {"$queue":[{}]},
-            Self::QuerySettings(_) => first.clone(),
+            Self::QuerySettings(_) | Self::ShardedDistribution => first.clone(),
             Self::Single(None) => {
                 if let Ok(options) = first.get_document("$queryStats") {
                     let mut spec = Document::new();

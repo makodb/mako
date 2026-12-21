@@ -9,6 +9,7 @@ pub(crate) enum Change<'a> {
         ns: &'a str,
         size: Option<i64>,
         merge: Option<bool>,
+        balance: Option<bool>,
         defrag: Option<bool>,
     },
     Migrations {
@@ -93,6 +94,7 @@ impl<'a> Change<'a> {
             ns,
             size,
             merge: flag(cmd, name, "enableAutoMerger")?,
+            balance: flag(cmd, name, "enableBalancing")?,
             defrag: flag(cmd, name, "defragmentCollection")?,
         })
     }

@@ -151,6 +151,9 @@ impl Stage {
             "host": registry.host(),
             "localTime": bson::DateTime::now(),
         };
+        if crate::router::active() {
+            row.insert("shard", "config");
+        }
         if let Some(histograms) = self.latency {
             row.insert(
                 "latencyStats",

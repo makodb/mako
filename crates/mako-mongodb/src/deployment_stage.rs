@@ -9,7 +9,57 @@ use crate::{
 use bson::{spec::BinarySubtype, Bson, Document};
 
 const CHANGE: &str = "$changeStream";
+const DISTRIBUTION: &str = "$shardedDataDistribution";
 pub(crate) const SPLIT: &str = "$changeStreamSplitLargeEvent";
+
+fn check_distribution(operand: &Bson) -> Result<()> {
+    if !operand.as_document().is_some_and(Document::is_empty) {
+        return Err(Error::new(
+            6789100,
+            "Location6789100",
+            "The $shardedDataDistribution stage specification must be an empty object",
+        ));
+    }
+    if !crate::router::active() {
+        return Err(Error::new(
+            6789101,
+            "Location6789101",
+            "The $shardedDataDistribution stage can only be run on mongoS",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn distribution<'a>(
+    stages: &'a [Bson],
+    database: &str,
+    collection: bool,
+    strict: bool,
+) -> Result<Option<&'a [Bson]>> {
+    let Some(operand) = stages
+        .first()
+        .and_then(Bson::as_document)
+        .and_then(|s| s.get(DISTRIBUTION))
+    else {
+        return Ok(None);
+    };
+    check_distribution(operand)?;
+    if database != "admin" || collection {
+        return Err(Error::new(
+            73,
+            "InvalidNamespace",
+            "$shardedDataDistribution requires an admin database aggregation",
+        ));
+    }
+    if strict {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            "$shardedDataDistribution is not allowed with 'apiStrict: true'",
+        ));
+    }
+    Ok(Some(&stages[1..]))
+}
 
 pub(crate) fn preliminary(name: &str, operand: &Bson) -> Result<()> {
     match name {
@@ -174,18 +224,12 @@ pub(crate) fn parse(name: &str, operand: &Bson, strict: bool) -> Result<bool> {
             operand.as_document().expect("checked in preliminary parse"),
             strict,
         ),
-        "$shardedDataDistribution" => {
-            if !operand.as_document().is_some_and(Document::is_empty) {
-                return Err(Error::new(
-                    6789100,
-                    "Location6789100",
-                    "The $shardedDataDistribution stage specification must be an empty object",
-                ));
-            }
+        DISTRIBUTION => {
+            check_distribution(operand)?;
             Err(Error::new(
-                6789101,
-                "Location6789101",
-                "The $shardedDataDistribution stage can only be run on mongoS",
+                40602,
+                "Location40602",
+                "$shardedDataDistribution must be the first stage in a database pipeline",
             ))
         }
         SPLIT | "$search" | "$searchMeta" | "$vectorSearch" | "$listSearchIndexes" => {

@@ -203,6 +203,9 @@ impl DocumentTransaction<'_> {
                 "accesses":{"ops":counter.ops,"since":counter.since},
                 "spec":spec,
             };
+            if crate::router::active() {
+                item.insert("shard", "config");
+            }
             if series.is_some() {
                 let key = item.get("key").expect("normalized pattern").clone();
                 item.remove("key");

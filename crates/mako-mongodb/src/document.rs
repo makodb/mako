@@ -160,6 +160,7 @@ struct Cursor {
 enum DocumentInput {
     ListCatalog(Option<crate::storage::list_catalog::Source>),
     ClusterCatalog(crate::storage::catalog_stage::Request),
+    ShardedDistribution,
     CollectionStats(crate::collection_source::Kind, String),
     Snapshot(Box<Snapshot>),
     Single(Option<crate::expression_value::Value>),
@@ -2874,6 +2875,18 @@ impl Context {
                 "$cmd.aggregate",
                 pipeline,
                 DocumentInput::ClusterCatalog(catalog),
+            ))
+        } else if let Some(tail) = crate::deployment_stage::distribution(
+            values,
+            database,
+            collection.is_some(),
+            context.api_strict(),
+        )? {
+            let pipeline = crate::aggregate::Pipeline::parse_external(tail, &context, allow_disk)?;
+            Some((
+                "$cmd.aggregate",
+                pipeline,
+                DocumentInput::ShardedDistribution,
             ))
         } else if let Some((kind, name, pipeline)) = collection_stats {
             if empty_source {
