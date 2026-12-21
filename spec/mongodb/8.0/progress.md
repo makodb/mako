@@ -546,6 +546,22 @@ ObjectId checks and five negative-date checks failed. Ten later steps
 were skipped. Keep the original signed millisecond interpretation
 under review for the raw and C cases, including zero displacement.
 
+### Numeric reductions and standard deviations
+
+Spec `1793e760fb2208ea` passed 553 offline tests. Re-extraction
+verified 1,027 documents and libmongoc. The histories cover six
+expression operators and both population and sample deviations
+in groups and windows. Mako `ef464f05a` uses BSON double zero for
+a single observation in a moving frame. The Rust insertion and
+removal test, formatting and Clippy passed.
+
+Memory passed 15 histories and 41 steps in 0.253 s. Durable passed
+them in 0.305 s. Both returned 3. Independent 8.0.38 validation
+passed 13 histories and 38 steps in 1.151 s and returned 1. The
+raw and monitored cursor checks failed the explicit double type
+for a singleton in a bounded frame. One later step was skipped.
+Preserve this type requirement pending source clarification.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
