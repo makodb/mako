@@ -140,9 +140,21 @@ def deployments(plans):
                 yield profile, [first, plan]
             continue
         if profile == replica.ROUTER:
-            if group[0].name != replica.ROUTER_INIT:
+            setup, *others = group
+            if setup.name != replica.ROUTER_INIT:
                 raise ValueError("missing or out-of-order router setup")
-            yield profile, group
+            shared, private = [], []
+            for plan in others:
+                # Cluster-wide settings and global consistency checks need
+                # a fresh deployment even if an earlier history failed.
+                isolated = any(s.command in ("balancerStart", "balancerStop") or
+                               s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
+                               for s in plan.steps)
+                (private if isolated else shared).append(plan)
+            if shared or not private:
+                yield profile, [setup, *shared]
+            for plan in private:
+                yield profile, [setup, plan]
             continue
         if profile == "replica":
             if group[0].name != replica.BOOTSTRAP:

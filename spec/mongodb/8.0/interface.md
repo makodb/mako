@@ -63,7 +63,37 @@ commands and application data. The [internal catalog schema](https://www.mongodb
 is not a release obligation. Use the C driver's discovered topology
 with a single router seed. Check its admin command events, replies and
 CRUD results. Shard key ranges, additional shards, remote routing,
-distributed transactions, balancing and router recovery remain open.
+distributed transactions, migrations and router recovery remain open.
+
+### Shard key admission and balancing
+
+The [placement model](mongo80/placement.py) adds an optional shard key
+and a collection chunk size to the application catalog. Shard an empty
+collection by installing a supporting index when absent. Require an
+existing supporting index for a populated collection. Uniqueness on a
+ranged key requires a unique index and affects the outcome of later
+inserts. Reject a unique hashed key, zone presplitting with no zones and
+omission of simple collation on a collection with a non-simple default.
+No prior `enableSharding` call is necessary. Names chosen for automatic
+indexes stay opaque. Check the index keys independently of catalog order.
+
+In a settled collection with a single owner and no migration, the
+filtered [distribution stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardedDataDistribution/)
+reports ownership of every live row, positive owned size, no orphans and
+zero orphan bytes. Accept a nonnegative metadata count when requested
+from `$collStats`. Require one shard's index statistics with access and
+time fields. Require empty, exhausted consistency cursors in a fresh
+cluster, database and collection with no known anomalies.
+
+The [histories](mongo80/placement_cases.py) set a per-collection chunk
+size, preserve it through unrelated changes and reset it to the global
+128 MiB default with zero. The `enableBalancing` option is scoped to
+[8.0.10 and later](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/).
+Check admission of the migration switch and persistence of application
+data. On isolated deployments require off and full modes after stopping
+and starting the balancer, allowing either round flag and a nondecreasing
+count during one lifetime. The tests do not establish that any migration
+or merge happened, validate anomalous catalogs or measure lock latency.
 
 ## Single-member replica set
 

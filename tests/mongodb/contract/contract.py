@@ -15,7 +15,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
-from mongo80 import bit_cases, date_cases, projection_cases, routing
+from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, routing
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -466,7 +466,9 @@ def _suites():
     interruptions = [interrupt.interrupted()]
     plans.extend(interruptions)
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
+    placement = list(placement_cases.histories())
     plans.extend(routed)
+    plans.extend(placement)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -573,6 +575,8 @@ def _suites():
     clients.extend(join_clients)
     route_clients = list(stable_client.ordinary(routing.clients()))
     clients.extend(route_clients)
+    placement_clients = list(stable_client.ordinary(placement_cases.clients()))
+    clients.extend(placement_clients)
     validate(clients, rules, "client")
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -582,6 +586,7 @@ def _suites():
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "router": routed + route_clients,
+            "placement": placement + placement_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],

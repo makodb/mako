@@ -201,6 +201,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite def
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users

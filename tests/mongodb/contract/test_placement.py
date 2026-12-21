@@ -1,0 +1,111 @@
+import unittest
+
+import contract
+from mongo80 import placement_cases as cases, replica
+from mongo80.placement import HASH, Placement, RANGE, balancer
+from mongo80.terms import Long, Unsupported, Violation, check
+import run
+
+
+class PlacementTests(unittest.TestCase):
+    def test_automatic_unique_index_enforces_writes(self):
+        plan = next(h for h in cases.admission() if h.name == "place_unique")
+        _, shard, listing, _, duplicate, final = plan.steps
+        self.assertIn("placement.automatic", shard.rules)
+        self.assertEqual(duplicate.expect.fields["writeErrors"][0].fields["code"].value, 11000)
+        self.assertEqual([d["_id"] for d in final.expect.fields["cursor"].fields["firstBatch"]], [1, 2])
+        batch = listing.expect.fields["cursor"].fields["firstBatch"]
+        primary = {"name": "_id_", "key": {"_id": 1}}
+        other = {"name": "arbitrary", "key": {"code": 1}, "unique": True}
+        check(batch, [other, primary], {})
+        for wrong in ({"unique": False}, {"key": HASH}, {"name": ""}):
+            with self.assertRaises(Violation):
+                check(batch, [primary, {**other, **wrong}], {})
+
+    def test_populated_collection_requires_index_before_transition(self):
+        p = Placement("test")
+        p.insert((1, 1))
+        p.shard()
+        self.assertIn("placement.required", p.m.steps[-1].rules)
+        self.assertIsNone(p.key)
+        self.assertEqual(list(p.m.state.catalog.indexes), ["_id_"])
+        with self.assertRaises(Unsupported):
+            p.distribution()
+        p.index()
+        p.shard(unique=True)
+        self.assertIsNone(p.key)
+        p.shard()
+        self.assertEqual(p.key, RANGE)
+        self.assertIn("placement.existing", p.m.steps[-1].rules)
+        with self.assertRaises(Unsupported):
+            p.shard()
+
+    def test_incompatible_options_leave_only_the_primary_index(self):
+        for key, opts, reason in ((HASH, {"unique": True}, "hashed_unique"),
+                                  (HASH, {"presplit": True}, "no_zones"),
+                                  (RANGE, {"presplit": True}, "no_zones")):
+            p = Placement("reject")
+            p.shard(key, **opts)
+            self.assertIn("placement." + reason, p.m.steps[-1].rules)
+            self.assertIsNone(p.key)
+            self.assertEqual(list(p.m.state.catalog.indexes), ["_id_"])
+        p = Placement("fr", collated=True)
+        p.shard()
+        self.assertIn("placement.collation", p.m.steps[-1].rules)
+        p.shard(simple=True)
+        self.assertEqual(p.key, RANGE)
+
+    def test_distribution_requires_exact_ownership_after_delete(self):
+        first = next(cases.admission())
+        reports = [s.expect.fields["cursor"].fields["firstBatch"][0].fields["shards"] for s in first.steps
+                   if "placement.distribution" in s.rules]
+        shard = {"shardName": "config", "numOwnedDocuments": Long(3), "numOrphanedDocs": 0,
+                 "ownedSizeBytes": Long(60), "orphanedSizeBytes": 0}
+        check(reports[0], [shard], {})
+        check(reports[1], [{**shard, "numOwnedDocuments": 1}], {})
+        for bad in ({"numOwnedDocuments": 2}, {"numOrphanedDocs": 1}, {"shardName": "foreign"},
+                    {"ownedSizeBytes": "60"}, {"orphanedSizeBytes": 1}):
+            with self.assertRaises(Violation):
+                check(reports[0], [{**shard, **bad}], {})
+
+    def test_chunk_size_preservation_and_reset(self):
+        p = cases.controls("test")
+        checks = [s.expect for s in p.m.steps if s.command == "balancerCollectionStatus"]
+        self.assertEqual([c.fields["chunkSize"].value for c in checks], [128, 256, 256, 512, 128])
+        with self.assertRaises(Violation):
+            check(checks[-1], {"ok": 1, "chunkSize": 128, "balancerCompliant": True,
+                               "firstComplianceViolation": "chunksImbalance"}, {})
+        with self.assertRaises(Unsupported):
+            p.configure(enableBalancing=1)
+        self.assertEqual(p.size, 128)
+
+    def test_round_counter_monotonicity_does_not_fix_round_timing(self):
+        off, on = balancer().steps[1:4:2]
+        env = {}
+        status = {"ok": 1, "mode": "off", "inBalancerRound": True, "numBalancerRounds": Long(9)}
+        check(off.expect, status, env)
+        with self.assertRaises(Violation):
+            check(on.expect, {**status, "mode": "full", "numBalancerRounds": 8}, env)
+        check(on.expect, {**status, "mode": "full", "inBalancerRound": False}, env)
+
+    def test_private_balancer_and_cluster_wide_consistency_runs(self):
+        plans = run.selected("placement", None)
+        groups = list(run.deployments(plans))
+        self.assertEqual(sum(len(group) - 1 for _, group in groups), len(plans) - 1)
+        for profile, group in groups:
+            self.assertEqual(profile, replica.ROUTER)
+            self.assertEqual(group[0].name, replica.ROUTER_INIT)
+            if any(s.command in ("balancerStart", "balancerStop") or
+                   s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
+                   for h in group for s in h.steps):
+                self.assertEqual(len(group), 2)
+        self.assertCountEqual([h.name for h in plans[1:]], [h.name for h in [*cases.histories(), *cases.clients()]])
+
+    def test_client_commands_keep_database_and_exact_fields(self):
+        calls = {s.command: s for h in contract.compile_plans("placement") if "api" in h.steps[0].request
+                 for s in h.steps}
+        shard = calls["shardCollection"]
+        self.assertEqual(shard.request["database"], "admin")
+        self.assertEqual(shard.request["command"]["key"], RANGE)
+        self.assertEqual(calls["checkMetadataConsistency"].request["database"], "catalog_route_client_sizing")
+        self.assertEqual(calls["setAllowMigrations"].request["command"]["allowMigrations"], True)

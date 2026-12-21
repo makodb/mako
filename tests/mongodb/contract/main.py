@@ -42,7 +42,7 @@ def main():
                                           "object-expressions", "numeric", "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
-                                          "cluster-parameters", "read-limits", "router",
+                                          "cluster-parameters", "read-limits", "router", "placement",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
