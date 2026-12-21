@@ -3008,6 +3008,32 @@ uses a separate stop flag on command failure. Keep `client.split_stop`
 mandatory. The peer rejects the extra request without executing it.
 This finding is confined to the pinned client.
 
+### Wire, discovery and storage checkpoint
+
+Frozen tree `dab41aaff1a7` at `3b736f83d` used contract
+`e7b97096ca902f1d` and harness `103fef1c00f6c68e`. It has 1,570
+distinct histories and 11,402 steps with 1,710 mandatory rules.
+Repeated setup is counted in the individual runs.
+
+| Independent run | Histories passed | Steps passed | Seconds | Result |
+| --- | ---: | ---: | ---: | --- |
+| Memory Mako | 1,647/1,647 | 11,449/11,449 | 306.851 | source review |
+| Durable Mako | 1,701/1,701 | 12,068/12,068 | 317.667 | source review |
+| MongoDB 8.0.38 | 1,582/1,701 | 11,743/12,068 | 489.084 | failed |
+
+No histories were blocked. Memory excluded 44 persistence and
+voting histories. There are 61 mandatory source reviews and 20
+other source questions on persistent runs. Of the 119 failed steps
+in the independent source check, 118 concern 59 mandatory reviews.
+206 subsequent steps were skipped. The remaining failure was
+`voter_sync_primary` step 12. A separate focused run of the
+unchanged clause passed. The [selection parameter](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.maxNumSyncSourceChangesPerHour)
+documents that oplog fetches trigger re-evaluation. The amended
+[temporal rule](interface.md#requesting-the-primary-as-a-sync-source)
+keeps both final postconditions, with a bounded wait on each read.
+The [client-only checks](#c-insert-batches-without-a-server) have
+separate results and contribute no steps to this checkpoint.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
