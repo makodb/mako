@@ -1,0 +1,108 @@
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import contract
+import driver
+from mongo80 import owners, replica, routing
+from mongo80.terms import Long, Violation, check, resolve
+import run
+import targets
+import wire
+
+
+class OwnerTests(unittest.TestCase):
+    config, router, data = 21301, 21302, 21303
+    env = {"member": "localhost:21301", "configConnection": "specRS/localhost:21301",
+           "dataMember": "localhost:21303", "dataConnection": "dataRS/localhost:21303"}
+
+    def test_registration_requires_two_bound_primaries_and_a_clean_negative_transition(self):
+        steps = owners.bootstrap().steps
+        self.assertEqual(steps[:8], routing.bootstrap().steps)
+        start, ready, config, before, old, one, again, add, two, after = steps[8:]
+        spec = resolve(start.request, self.env)["replSetInitiate"]
+        self.assertEqual(spec, {"_id": owners.SET, "members": [{"_id": 0, "host": self.env["dataMember"]}]})
+        self.assertNotEqual(spec["_id"], replica.SET_NAME)
+        self.assertIsNotNone(ready.pending)
+        check(config.expect, {"ok": 1, "config": spec}, dict(self.env))
+        check(before.expect, {"ok": 1, "enabled": False}, dict(self.env))
+        self.assertEqual(again, before)
+        self.assertEqual(old.request, {**add.request, "maxSize": 32})
+        self.assertEqual(resolve(add.request, self.env), {"addShard": self.env["dataConnection"],
+                                                         "name": owners.SHARD, "$db": "admin"})
+        self.assertEqual(one, routing.listing())
+        self.assertEqual(two, owners.listing())
+        with self.assertRaises(Violation):
+            check(old.expect, {"ok": 0, "code": 14, "errmsg": "wrong type"}, {})
+        with self.assertRaises(Violation):
+            check(after.expect, {"ok": 1, "enabled": True, "shardName": "config",
+                                 "configServer": self.env["configConnection"]}, dict(self.env))
+
+    def test_unordered_membership_checks_bijection_roles_and_catalog_exhaustion(self):
+        cfg = {"_id": "config", "host": self.env["configConnection"], "state": 1}
+        shard = {"_id": owners.SHARD, "host": self.env["dataConnection"], "state": Long(1)}
+        for rows in ([cfg, shard], [shard, cfg]):
+            check(owners.listing().expect, {"ok": 1, "shards": rows}, dict(self.env))
+        for rows in ([cfg], [shard, shard], [cfg, shard, cfg], [cfg, {**shard, "state": 0}],
+                     [cfg, {**shard, "maxSize": 0}],
+                     [{**cfg, "host": shard["host"]}, {**shard, "host": cfg["host"]}]):
+            with self.assertRaises(Violation):
+                check(owners.listing().expect, {"ok": 1, "shards": rows}, dict(self.env))
+        cursor = {"ns": "config.shards", "id": Long(0), "firstBatch": [cfg, shard]}
+        pattern = owners.metadata().steps[0].expect
+        check(pattern, {"ok": 1, "cursor": cursor}, dict(self.env))
+        with self.assertRaises(Violation):
+            check(pattern, {"ok": 1, "cursor": {**cursor, "id": Long(7)}}, dict(self.env))
+
+    def test_only_the_named_topology_and_registered_schedule_can_address_a_data_member(self):
+        plan = owners.bootstrap()
+        rules = contract.rulebook()
+        changed = replace(plan.steps[-3], request={"addShard": "other/localhost:1", "$db": "admin"})
+        with self.assertRaisesRegex(ValueError, "invalid two-shard"):
+            contract.validate([replace(plan, steps=(*plan.steps[:-3], changed, *plan.steps[-2:]))], rules)
+        with self.assertRaisesRegex(ValueError, "requires a two-shard"):
+            contract.validate([replace(owners.metadata(), profile=replica.ROUTER)], rules)
+        with self.assertRaisesRegex(ValueError, "two-shard bootstrap"):
+            list(run.deployments([owners.metadata()]))
+        selected = run.selected("owners", owners.client().name)
+        self.assertEqual(selected[0], plan)
+        self.assertIn("directConnection=false", driver.connection_string(self.router, selected[1], None))
+
+    def test_per_process_dispatch_and_failure_blocks_every_dependent_case(self):
+        deployment = Mock(profile=replica.SHARDS, port=self.config, router_port=self.router, data_port=self.data)
+        plan = owners.bootstrap()
+        report = run.empty_counts()
+        with patch.object(wire, "connect", side_effect=nullcontext), patch.object(wire, "exchange") as exchange:
+            run.execute("memory", [plan], deployment, report, None)
+        self.assertEqual([c.args[0] for c in exchange.call_args_list], [self.config] * 4 + [self.router] * 4
+                         + [self.data] * 4 + [self.router, self.router, self.data, self.router, self.router, self.data])
+        self.assertEqual(exchange.call_args.args[3], self.env)
+        with patch.object(wire, "connect"), patch.object(wire, "exchange", side_effect=[None] * 8 +
+                  [Violation("member")]), patch("builtins.print"):
+            run.execute("memory", [plan, owners.metadata(), owners.client()], deployment, report, None)
+        self.assertEqual(report["blocked"], [owners.metadata().name, owners.client().name])
+
+    def test_private_directories_and_cleanup_even_if_second_server_cannot_start(self):
+        closed = []
+
+        @contextmanager
+        def server(target, binary, data, profile, port, *, peer_port, data_member=False):
+            self.assertEqual(profile, replica.SHARDS)
+            if data_member:
+                self.assertEqual((data.name, port, peer_port), ("shard", self.data, self.config))
+                raise RuntimeError("data member did not start")
+            self.assertEqual((data.name, port, peer_port), ("config", None, self.data))
+            try:
+                yield targets.Endpoint(Mock(), self.config, router_port=self.router)
+            finally:
+                closed.append(self.config)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(targets, "server", server), patch.object(
+                targets, "available_port", return_value=self.data):
+            with self.assertRaises(targets.StartupError):
+                with targets.Deployment("memory", Path("member"), Path(tmp), replica.SHARDS):
+                    self.fail("incomplete setup")
+        self.assertEqual(closed, [self.config])

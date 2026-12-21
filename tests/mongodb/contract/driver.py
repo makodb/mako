@@ -89,7 +89,7 @@ def command_timeout(plan):
 def connection_string(port, plan, trust):
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
-    direct = "false" if plan.profile in (replica.ROUTER, replica.VOTERS) else "true"
+    direct = "false" if plan.profile in (*replica.ROUTED, replica.VOTERS) else "true"
     wait = command_timeout(plan)
     if plan.profile == replica.VOTERS:
         if (type(port) is not tuple or len(port) != 3 or len(set(port)) != 3

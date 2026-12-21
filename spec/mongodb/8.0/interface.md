@@ -62,8 +62,37 @@ the data after a failed change to the primary shard. Inspect public
 commands and application data. The [internal catalog schema](https://www.mongodb.com/docs/v8.0/reference/config-database/#restrictions)
 is not a release obligation. Use the C driver's discovered topology
 with a single router seed. Check its admin command events, replies and
-CRUD results. Shard key ranges, additional shards, remote routing,
-distributed transactions, migrations and router recovery remain open.
+CRUD results. The separate profiles below extend this initial model.
+
+### Second shard membership
+
+The [two-shard model](mongo80/owners.py) uses one private config shard
+and one independent single-member data replica set. Both have dedicated
+listeners and stores. Instantiate the two connection strings from the
+runner's own ports before the first request. Only the router, config
+member and data member may receive requests. A failed setup blocks all
+dependent histories.
+
+Let C and D denote the two sets' connection strings. Initially require
+the singleton membership {config ↦ C}. Start a writable primary for D
+with a distinct set name and no user data. Verify its member list.
+[shardingState](https://www.mongodb.com/docs/v8.0/reference/command/shardingState/)
+on that member must report disabled. On the router send
+[addShard](https://www.mongodb.com/docs/v8.0/reference/command/addShard/)
+with the explicit name east and obsolete option maxSize. Require code
+72, unchanged membership and disabled status on D. Remove that option
+and require success. Membership becomes {config ↦ C, east ↦ D}.
+
+Check the [listShards](https://www.mongodb.com/docs/v8.0/reference/command/listShards/)
+array as an unordered multiset of exactly two records. Require each
+name, host and state 1, and forbid maxSize. The new member must report
+enabled, the assigned name and config server C. Repeat the list command
+through a separately discovered C client. Require the command event
+and its application result. A read-only projection on the documented
+[config.shards records](https://www.mongodb.com/docs/v8.0/reference/config-database/#mongodb-data-config.shards)
+also checks that transition in this specific version. This diagnostic
+does not define a public catalog format. The membership checks alone
+give no credit for data placement, migration or fault tolerance.
 
 ### Shard key admission and balancing
 

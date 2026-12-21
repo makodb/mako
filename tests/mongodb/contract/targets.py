@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured, lifecycle, measurements, replica, rotation
+from mongo80 import configured, lifecycle, measurements, owners, replica, rotation
 
 
 def build_mako(memory, offline):
@@ -156,15 +156,40 @@ class Deployment:
         self.stack = ExitStack()
 
     def __enter__(self):
-        self._start()
+        try:
+            self._start()
+        except BaseException:
+            self.stack.close()
+            raise
         return self
 
     def _start(self, replica_port=None):
-        child = server(self.target, self.binary, self.data, self.profile, replica_port)
         try:
-            self.endpoint = self.stack.enter_context(child)
+            if self.profile == replica.SHARDS:
+                self._start_shards(replica_port)
+            else:
+                child = server(self.target, self.binary, self.data, self.profile, replica_port)
+                self.endpoint = self.stack.enter_context(child)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
             raise StartupError("owned process did not start") from error
+
+    def _start_shards(self, replica_port):
+        config_dir, shard_dir = self.data / "config", self.data / "shard"
+        config_dir.mkdir(exist_ok=True)
+        shard_dir.mkdir(exist_ok=True)
+        port = self.data_port if replica_port else available_port()
+        self.endpoint = self.stack.enter_context(server(
+            self.target, self.binary, config_dir, self.profile, replica_port, peer_port=port))
+        if port in (self.port, self.endpoint.router_port):
+            raise RuntimeError("data member needs its own endpoint")
+        self.shard = self.stack.enter_context(server(
+            self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True))
+        if self.data_port != port:
+            raise RuntimeError("unexpected data member endpoint")
+
+    @property
+    def data_port(self):
+        return self.shard.port
 
     def __exit__(self, *exc):
         return self.stack.__exit__(*exc)
@@ -175,7 +200,7 @@ class Deployment:
 
     @property
     def router_port(self):
-        if self.profile != replica.ROUTER:
+        if self.profile not in replica.ROUTED:
             raise ValueError("no router in this profile")
         if self.endpoint.router_port is None:
             if self.target != "mongodb":
@@ -238,7 +263,7 @@ def mongos(binary, data, member):
 
 
 @contextmanager
-def server(target, binary, data, profile, replica_port=None):
+def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False):
     """Each target gets an empty temporary directory, never the user's data."""
     log = data / "startup.log"
     if target == "mongodb":
@@ -250,14 +275,28 @@ def server(target, binary, data, profile, replica_port=None):
         args = [binary, "--bind", f"127.0.0.1:{replica_port or 0}", "--dbpath", data / "mako"]
     elif target == "memory":
         args = [binary]
+        if replica_port:
+            args.extend(["--bind", f"127.0.0.1:{replica_port}"])
     else:
         raise ValueError("unknown target")
+    if profile == replica.SHARDS:
+        if type(peer_port) is not int or not 0 < peer_port < 65536 or (data_member and not replica_port):
+            raise ValueError("expected owned peer listener")
+    elif data_member or peer_port is not None:
+        raise ValueError("second data member outside two-shard profile")
     if profile in replica.SETUPS:
-        args.extend(["--replSet", replica.SET_NAME, "--oplogSize", str(replica.OPLOG_MB)])
+        args.extend(["--replSet", owners.SET if data_member else replica.SET_NAME,
+                     "--oplogSize", str(replica.OPLOG_MB)])
         if profile == replica.SECURE:
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
-        elif profile == replica.ROUTER:
+        elif data_member:
+            args.append("--shardsvr")
+            if target != "mongodb":
+                args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
+        elif profile in replica.ROUTED:
             args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
+            if profile == replica.SHARDS and target != "mongodb":
+                args.extend(["--makoShard", f"{owners.SET}/localhost:{peer_port}"])
         elif profile == replica.STORE:
             from mongo80.session_store import REFRESH_MS
             args.extend(["--setParameter", f"logicalSessionRefreshMillis={REFRESH_MS}"])
@@ -287,7 +326,7 @@ def server(target, binary, data, profile, replica_port=None):
         try:
             try:
                 router = (port_for_mako(proc, "ROUTER")
-                          if profile == replica.ROUTER and target != "mongodb" else None)
+                          if profile in replica.ROUTED and not data_member and target != "mongodb" else None)
                 ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
                 if router == ready:
                     raise RuntimeError("the member and router require distinct listeners")

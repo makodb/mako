@@ -12,13 +12,16 @@ SECURE = "secure-replica"
 SECURE_INIT = SECURE + "-init"
 ROUTER = "router"
 ROUTER_INIT = "router-init"
+SHARDS = "two-shards"
+SHARDS_INIT = SHARDS + "-init"
+ROUTED = {ROUTER, SHARDS}
 STORE = "session-store"
 STORE_INIT = STORE + "-init"
 SAMPLING = "sampling"
 SAMPLING_INIT = SAMPLING + "-init"
 VOTERS = "voters"
 VOTER_INIT = VOTERS + "-init"
-SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, STORE: STORE_INIT,
+SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT}
 REOPEN = {"replica", STORE}
 CERTS = "tls-files"

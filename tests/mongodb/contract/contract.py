@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import owners
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -431,6 +432,15 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid query sampling schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
+        if plan.profile == replica.SHARDS:
+            permitted = (owners.histories() if layer == "wire"
+                         else tuple(stable_client.ordinary([owners.client()])))
+            if plan not in permitted:
+                raise ValueError("invalid two-shard schedule")
+        elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, owners.DataStep)
+                or any(k.startswith("owners.") or k == "client.owners" for k in s.rules)
+                for s in plan.steps)):
+            raise ValueError("second data member requires a two-shard profile")
         if any(s.command in (node_admin.FCV, node_admin.DROP) for s in plan.steps):
             schedules = node_admin.histories() if layer == "wire" else node_admin.clients()
             if plan not in schedules:
@@ -443,7 +453,8 @@ def validate(plans, rules, layer="wire"):
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
             raise ValueError("member addressing outside three-voter profile")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
-            if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated()):
+            if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
+                                               owners.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
@@ -468,15 +479,17 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.VOTERS:
             bound = {ref.name: ref.kind for ref in (*voters.HOSTS, *voters.MEMBERS.values(),
                                                      *voters.MEMBER_IDS.values())}
-        if plan.profile == replica.ROUTER:
+        if plan.profile in replica.ROUTED:
             bound["configConnection"] = Kind.STRING
+        if plan.profile == replica.SHARDS:
+            bound.update({ref.name: ref.kind for ref in (owners.HOST, owners.ADDRESS)})
         identities = set()
         silent = False
         seen_commands = set()
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
-            if getattr(step, "on_member", False) and (
+            if getattr(step, "on_member", False) and plan.profile != replica.SHARDS and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
@@ -903,6 +916,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    owners_wire = owners.histories()
+    plans.extend(owners_wire)
     exhaust_wire = exhaust.histories()
     plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
@@ -1026,6 +1041,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    owners_clients = list(stable_client.ordinary([owners.client()]))
+    clients.extend(owners_clients)
     exhaust_clients = list(exhaust.clients())
     clients.extend(exhaust_clients)
     descriptions_clients = list(descriptions.clients())
@@ -1219,6 +1236,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "owners": [*owners_wire, *owners_clients],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],

@@ -424,6 +424,7 @@
 {"source": "manual/includes/fact-readConcern-most-recent-data-in-node.rst", "lines": 2}
 {"source": "manual/includes/fact-readConcern-option-description.rst", "lines": 22}
 {"source": "manual/includes/fact-readConcern-syntax.rst", "lines": 2}
+{"source": "manual/includes/fact-remove-maxSize-addShard.rst", "lines": 10}
 {"source": "manual/includes/fact-rename-collection-index-builds.rst", "lines": 9}
 {"source": "manual/includes/fact-reshard-block-writes-duration.rst", "lines": 11}
 {"source": "manual/includes/fact-reshard-limitations.rst", "lines": 10}

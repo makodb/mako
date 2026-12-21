@@ -15,7 +15,7 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import certificate_users, descriptions, exhaust, lifecycle, replica, rotation, shard_analysis
+from mongo80 import certificate_users, descriptions, exhaust, lifecycle, owners, replica, rotation, shard_analysis
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -65,9 +65,12 @@ def execute(target, plans, deployment, report, adapter):
         multi = plan.profile == replica.VOTERS
         env = (deployment.bindings() if multi else
                {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {})
-        routed = plan.profile == replica.ROUTER
+        routed = plan.profile in replica.ROUTED
         if routed:
             env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
+        if plan.profile == replica.SHARDS:
+            env[owners.HOST.name] = f"localhost:{deployment.data_port}"
+            env[owners.ADDRESS.name] = f"{owners.SET}/{env[owners.HOST.name]}"
         secure = plan.profile in replica.TLS
         logging = plan.profile in rotation.MODES
         step = plan.steps[0]
@@ -118,6 +121,8 @@ def execute(target, plans, deployment, report, adapter):
                                 connections.clear()
                                 deployment.transition(step)
                             port = deployment.select(step, env)
+                        elif type(step) is owners.DataStep:
+                            port = deployment.data_port
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
                         if port not in connections:
@@ -258,6 +263,11 @@ def deployment_groups(plans):
                 yield profile, [first]
             for plan in cases:
                 yield profile, [first, plan]
+            continue
+        if profile == replica.SHARDS:
+            if group[0] != owners.bootstrap():
+                raise ValueError("missing or out-of-order two-shard bootstrap")
+            yield profile, group
             continue
         if profile == replica.ROUTER:
             setup, *others = group
@@ -435,7 +445,7 @@ def run(args):
         if args.target != "mongodb":
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
-        if any(plan.profile == replica.ROUTER for plan in plans):
+        if any(plan.profile in replica.ROUTED for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
         adapter = None

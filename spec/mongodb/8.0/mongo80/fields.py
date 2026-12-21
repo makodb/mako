@@ -218,7 +218,8 @@ def compatible(label, value):
     if label in ("any", "any type", "bson type"):
         return True
     if value == Ref("member") or (type(value) is Ref and value.kind is Kind.STRING
-                                  and value.name in ("configConnection", "primary", "left", "right")):
+                                  and value.name in ("configConnection", "dataConnection", "dataMember",
+                                                     "primary", "left", "right")):
         # These are typed private endpoints. Validation checks the profile,
         # election schedule and bindings separately.
         return label == "string"
