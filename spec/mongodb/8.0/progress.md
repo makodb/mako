@@ -4466,6 +4466,16 @@ token even if a different router is selected. A private relay supplies
 the declared errors. The selected driver programs make no claim about
 independent router failover or server-side assignment of labels.
 
+### Interrupted cursors, counts and commands
+
+Contract `108e1110a15cda4b` at `eaf54767b` adds 15 published
+[statement errors](interface.md#second-statement-error-and-reselection)
+on reads, count and a generic database insert. The C adapter retains
+the public count reply for this profile. The offline run passed 1,203
+tests. Memory passed 55/55 histories and 694/694 steps. Durable storage
+passed 55/55 and 694/694. MongoDB 8.0.38 passed 55/55 and 694/694.
+Twelve ordinary transaction programs still need bulk API checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
