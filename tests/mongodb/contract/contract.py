@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partitions
+from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -332,9 +332,9 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
-                collection_move.move(restart=True), *interval_moves.histories())
+                collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories())
     return tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
-                                         *partition_batches.clients(), interval_moves.client()]))
+                                         *partition_batches.clients(), interval_moves.client(), partition_growth.client()]))
 
 
 def validate(plans, rules, layer="wire"):
@@ -954,6 +954,8 @@ def _suites():
     plans.extend(split_owners)
     mixed = partition_batches.histories()
     plans.extend(mixed)
+    growth = partition_growth.histories()
+    plans.extend(growth)
     intervals = interval_moves.histories()
     plans.extend(intervals)
     loss = outage.loss()
@@ -1093,6 +1095,8 @@ def _suites():
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
     clients.extend(mixed_clients)
+    grown_client, = stable_client.ordinary([partition_growth.client()])
+    clients.append(grown_client)
     interval_client, = stable_client.ordinary([interval_moves.client()])
     clients.append(interval_client)
     exhaust_clients = list(exhaust.clients())
@@ -1301,6 +1305,7 @@ def _suites():
             "partition-loss": [loss, rejoin],
             "partition-batches": mixed + mixed_clients,
             "intervals": intervals + [interval_client],
+            "partition-growth": growth + [grown_client],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],

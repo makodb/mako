@@ -302,6 +302,32 @@ the applicable insertedCount and the original item errors from
 Check the resulting global order through a cursor. This profile
 excludes retries, transactions and a failure during dispatch.
 
+### Growth after a range move
+
+The [growth histories](mongo80/partition_growth.py) move the interval
+`[0, 1000)` to east and then write to both owners, first east on
+one deployment and first config on another. An acknowledged insert
+extends the logical collection. The amount of data copied at move
+time imposes no bound on later [find](https://www.mongodb.com/docs/v8.0/reference/command/find/)
+results.
+
+For a row-count test add 281 distinct keys on each side. For a
+byte-count test add five 1 MiB ASCII fields per side. After each
+write read back the last document in full and the entire projected
+collection in identifier order. Then sort the union by descending
+rank and ascending identifier, discard the requested prefix, limit
+the survivors and expose only identifiers. Include a bounded
+descending interval across both owners. The final catalog check
+must still see the original UUID and split. A C driver history
+drains 566 rows using batches of 61. These sizes deliberately avoid
+ambiguous exactly-full final batches.
+
+The contract constrains the client-visible order, fields, counts
+and continuation handles. It leaves internal fetch sizes and the
+location of intermediate sort work to the implementation. The
+deployment stays quiescent during each query. These checks make no
+claim about a consistent read during concurrent relocation.
+
 ### One unavailable range owner
 
 The [loss histories](mongo80/outage.py) use the same split. First

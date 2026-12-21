@@ -690,6 +690,8 @@ Run `owners` for placement and `owner-changes` for empty primary moves
 and shard draining. The `collection-move` and `move-recovery` suites
 exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.
+Run `partition-growth` for [distributed reads after additional writes](interface.md#growth-after-a-range-move)
+on both owners, including large payloads and a C driver cursor.
 The [partition-loss](interface.md#one-unavailable-range-owner) suite
 interrupts one private member after a flush. Its persistent case
 restores the same data path and endpoint. The memory profile exercises

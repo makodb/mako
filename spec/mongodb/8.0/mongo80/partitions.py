@@ -96,7 +96,7 @@ def row(key):
     return {"_id": key, "rank": (3 * key) % 7, "label": "item" + str(key)}
 
 
-def prepare(m, *, equality):
+def prepare(m, *, equality, upper=20):
     db, coll = m.database, m.collection
     ns = db + "." + coll
     primary, choose = owners.assignment(db, routing.SHARD)
@@ -105,11 +105,11 @@ def prepare(m, *, equality):
     m.issue({"insert": coll, "documents": [row(k) for k in (20, 0, 11, -7, 10, 1, 4, 19, 35, -1, 21)]})
     m.steps.append(routing.admin("partition.begin", {"shardCollection": ns, "key": {"_id": 1}}, ok()))
     catalog(m, intervals, initial=True)
-    for cut in (20, 0):
+    for cut in (upper, 0):
         intervals.split(cut)
         m.steps.append(routing.admin("chunk.middle", {"split": ns, "middle": {"_id": cut}}, ok()))
     for to in ("unregistered", owners.SHARD):
-        selector, accepted = intervals.move(to, **({"point": 0} if equality else {"bounds": (0, 20)}))
+        selector, accepted = intervals.move(to, **({"point": 0} if equality else {"bounds": (0, upper)}))
         request = {"moveChunk": ns, "to": to, **selector, "_waitForDelete": True}
         rule = "partition.move" if accepted else "migration.target"
         m.steps.append(routing.admin(rule, request, ok() if accepted else fail()))
