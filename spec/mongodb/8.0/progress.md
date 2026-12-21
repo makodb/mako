@@ -636,6 +636,15 @@ does not settle implicit bypass for an unnamed caller. Preserve
 role and successful default bypass with the root role in separate
 authenticated calls. Both questions prevent a clean verdict.
 
+Mako commit `e3d3b8a39` publishes a cached read limit on successful
+configuration commits. It uses the ordinary operation deadline, including
+its interruption points. Mako requires an explicit grant to bypass this
+limit, so the cluster default also applies when access control is off.
+This is a local choice under review. Memory passed 34 histories and 277
+steps in 48.2 seconds. Durable passed the same schedule in 46.9 seconds.
+Both returned status 3. Four focused Rust tests, crate formatting and
+Clippy passed.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories
