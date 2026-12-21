@@ -68,6 +68,7 @@ def main():
                                           "node-admin",
                                           "log-rotation",
                                           "certificates",
+                                          "shutdown",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

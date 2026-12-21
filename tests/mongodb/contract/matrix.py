@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf
+from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf, ProcessExit
 import sources
 
 
@@ -10,6 +10,8 @@ def outcome(pattern):
     """Classify command envelopes. A successful envelope may contain item errors."""
     if pattern is None:
         return "silent"
+    if type(pattern) is ProcessExit:
+        return "exit"
     if isinstance(pattern, OneOf):
         variants = {outcome(choice) for choice in pattern.choices}
         return variants.pop() if len(variants) == 1 else "alternative"
@@ -143,6 +145,7 @@ def markdown(report):
     yield ("Standalone uses defaults. Configured uses explicit startup settings. "
            "Log-rename and log-reopen observe distinct private file destinations. "
            "TLS-files checks private loopback certificate replacement with no users or data. "
+           "Private-shutdown owns one process and its storage directory. "
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "
@@ -173,7 +176,7 @@ def markdown(report):
     yield "## Command obligations"
     yield ""
     yield ("The profile columns count raw requests. **OK** and **Error** count required command outcomes. "
-           "A successful command can include individual write errors. Silent writes and variable outcomes "
+           "A successful command can include individual write errors. Silent writes, clean exits and variable outcomes "
            "appear only in the profile counts. **C events** counts required command-started events separately.")
     yield ""
     yield ("**Options** counts supplied paths over candidate request options in recognized tables. "

@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import certificates, rotation
+from mongo80 import certificates, lifecycle, rotation
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -67,6 +67,7 @@ from mongo80 import concerns, replica, retry, retry_client, session_access, sess
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
+from mongo80.terms import ProcessExit
 import ledger
 import matrix
 import operator_usage
@@ -254,6 +255,9 @@ def driver_events(plan, step, seen, drops):
 
 
 def recovery_boundary(plan, index):
+    if plan.profile == lifecycle.PROFILE and index == 2 and plan == lifecycle.recovery():
+        # The preceding step verifies a clean process exit and flush.
+        return
     # The two process-settings schedules test reset. The unflushed
     # oplog experiment explicitly allows either capacity after restart.
     if plan in (*settings.recovery(), configured.startup(True), oplog.recovery()):
@@ -282,8 +286,13 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
-                                 *replica.SETUPS, *rotation.MODES, replica.CERTS):
+                                 *replica.SETUPS, *rotation.MODES, replica.CERTS, lifecycle.PROFILE):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == lifecycle.PROFILE or any(
+                s.command == "shutdown" or type(s.expect) is ProcessExit for s in plan.steps):
+            allowed = ((*lifecycle.histories(), lifecycle.recovery()) if layer == "wire" else (lifecycle.denied(),))
+            if plan not in allowed:
+                raise ValueError("unexpected private shutdown")
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
             if plan not in (certificates.histories() if layer == "wire" else (certificates.permissions(),)):
                 raise ValueError("unexpected private certificate operation")
@@ -717,6 +726,8 @@ def _suites():
     plans.extend(rotations)
     reloads = certificates.histories()
     plans.extend(reloads)
+    shutdowns = lifecycle.histories()
+    plans.extend(shutdowns)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -740,6 +751,8 @@ def _suites():
     storage.append(decimal_restart)
     grid_restart = gridfs.explicit(grid_vectors, "grid_recovery", reopen=True)
     storage.append(grid_restart)
+    clean_restart = lifecycle.recovery()
+    storage.append(clean_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -773,6 +786,8 @@ def _suites():
     clients.extend(secure_clients)
     cert_clients = [certificates.permissions()]
     clients.extend(cert_clients)
+    shutdown_denied = lifecycle.denied()
+    clients.append(shutdown_denied)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -922,6 +937,7 @@ def _suites():
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
             "certificates": [*reloads, *cert_clients],
+            "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

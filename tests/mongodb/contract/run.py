@@ -14,10 +14,11 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import replica, rotation
-from mongo80.terms import Violation, check
+from mongo80 import lifecycle, replica, rotation
+from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
+import shutdown_target
 import voter_target
 import transport
 import wire
@@ -121,6 +122,8 @@ def execute(target, plans, deployment, report, adapter):
                             matched = None
                         elif plan.profile == replica.CERTS:
                             matched = certificate_target.perform(deployment, connection, index, step, env)
+                        elif type(step.expect) is ProcessExit:
+                            matched = shutdown_target.execute(deployment, connection, index, step, env)
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         else:
@@ -175,7 +178,7 @@ def deployments(plans):
                 if plan not in shared:
                     yield profile, [first, plan]
             continue
-        if profile in ("secure", replica.CERTS) or profile in rotation.MODES:
+        if profile in ("secure", replica.CERTS, lifecycle.PROFILE) or profile in rotation.MODES:
             for plan in group:
                 yield profile, [plan]
             continue

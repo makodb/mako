@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured, replica, rotation
+from mongo80 import configured, lifecycle, replica, rotation
 
 
 def build_mako(memory, offline):
@@ -138,6 +138,7 @@ class Endpoint:
     port: int
     interrupted: bool = False
     router_port: int | None = None
+    stopped: bool = False
 
 
 class StartupError(RuntimeError):
@@ -198,6 +199,12 @@ class Deployment:
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")
         proc = self.endpoint.proc
+        if self.profile == lifecycle.PROFILE:
+            if not self.endpoint.stopped or proc.poll() != 0:
+                raise StartupError("clean restart requires verified termination")
+            self.stack.close()
+            self._start()
+            return
         proc.kill()
         if proc.wait(timeout=15) != -signal.SIGKILL:
             raise RuntimeError("expected controlled interruption of the owned child process")
@@ -271,7 +278,7 @@ def server(target, binary, data, profile, replica_port=None):
         args.append("--noscripting")
     elif profile == "secure":
         args.extend(transport.arguments(data))
-    elif profile != "standalone":
+    elif profile not in ("standalone", lifecycle.PROFILE):
         raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, bufsize=0) as proc:
@@ -291,11 +298,11 @@ def server(target, binary, data, profile, replica_port=None):
                 raise RuntimeError(f"{error}\n{details}") from error
             endpoint = Endpoint(proc, ready, router_port=router)
             yield endpoint
-            if not endpoint.interrupted and proc.poll() is not None:
+            if not endpoint.interrupted and not endpoint.stopped and proc.poll() is not None:
                 raise RuntimeError(f"target exited during run ({proc.returncode})")
         finally:
             proc.stdin.close()
-            if target != "memory":
+            if target != "memory" and proc.poll() is None:
                 proc.terminate()
             try:
                 proc.wait(timeout=15)

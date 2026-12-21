@@ -2445,6 +2445,33 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Clean shutdown
+
+The [lifecycle model](mongo80/lifecycle.py) treats
+[`shutdown`](https://www.mongodb.com/docs/v8.0/reference/command/shutdown/)
+as an operation on a private standalone. Each history owns its
+loopback connection, process and data directory. A command sent to an
+application database must fail and leave the server responsive. An
+authenticated account administrator without the cluster action must
+receive code 13 through the C driver and retain the same identity.
+
+The positive outcome is a closed connection and a verified
+[exit code of zero](https://www.mongodb.com/docs/v8.0/reference/exit-codes/)
+after the request. The command reference does not guarantee a reply
+before process exit. If bytes arrive they must form exactly one
+complete success response for this request. The coverage matrix
+counts this as an exit without a required reply. Neither a network
+error nor a successful reply alone satisfies the rule.
+
+For [clean shutdown](https://www.mongodb.com/docs/v8.0/tutorial/manage-mongodb-processes/),
+write a document with `w: 1`, request normal termination and reopen
+the same store without an external signal. Read the exact document.
+This is a different durability boundary from interruption after a
+journal acknowledgment or explicit flush. Memory excludes this
+restart. Force and timeout options are exercised without concurrent
+work. Quiescence timing, active operations, granted user shutdown,
+replica stepdown and index build recovery remain open.
+
 ## Live TLS certificate replacement
 
 The [certificate model](mongo80/certificates.py) starts with two

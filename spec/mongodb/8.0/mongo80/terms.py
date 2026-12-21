@@ -822,10 +822,17 @@ class SourceReview:
 
 
 @dataclass(frozen=True)
+class ProcessExit:
+    """The owned server must close the stream and exit with the indicated status."""
+    status: int
+    optional_reply: Contains
+
+
+@dataclass(frozen=True)
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains | OneOf | CommandList | ByteCount | None
+    expect: Contains | OneOf | CommandList | ByteCount | ProcessExit | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False
