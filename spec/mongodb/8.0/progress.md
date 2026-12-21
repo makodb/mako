@@ -613,6 +613,16 @@ steps were skipped. Keep `quantile.maximum` and `client.quantile_maximum`
 under review. The manual allows approximation but gives no error bound
 for nonconstant groups. No such bound is inferred from server output.
 
+### Recursive joins
+
+Spec `2238ec6d7be57e66` covers `$graphLookup` over two collections
+and within one collection. It includes cyclic paths, array roots and
+edges, zero and bounded depth, query pruning, invalid limits and a
+monitored C cursor across pages. All 574 offline tests passed. Memory,
+durable and independent 8.0.38 runs each passed 5/5 histories and 37/37
+steps. Traversal order is unconstrained. Dotted paths, spills, sharded
+transactions and collation remain open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
