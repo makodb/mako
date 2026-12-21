@@ -1178,6 +1178,12 @@ In the [New York spring example](https://www.mongodb.com/docs/v8.0/reference/ope
 one local day spans 23 hours. Moving by 24 hours always spans 86,400
 seconds. Scope this rule to the example hours on March 13 and 14, 2021.
 
+For an input of `t` milliseconds use `q = floor(t / 1000)` and
+`r = t - 1000q`. Whole-unit shifts of a second or more change the
+seconds and preserve `r`. At one millisecond before the epoch, adding
+a second must yield 999 milliseconds. Both raw and C driver checks
+remain mandatory during the source review for negative timestamps.
+
 For fixed offsets and UTC, number aligned units in local time.
 Subtract the start index from the end index to count boundaries,
 including a transition across midnight in a single millisecond.

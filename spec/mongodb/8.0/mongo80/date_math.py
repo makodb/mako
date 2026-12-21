@@ -110,6 +110,8 @@ def calculate(op, arg, evaluate, rules):
         require(unit in UNITS, "known unit")
         rules.add("date.amount")
         n = count(evaluate(arg["amount"]))
+        if ms < 0 and ms % 1000 and unit != "millisecond":
+            rules.add("date.pre_epoch")
         return shift(ms, unit, n if op == "$dateAdd" else -n, evaluate(arg.get("timezone", "UTC")), rules)
     if op == "$dateDiff":
         fields(arg, ["startDate", "endDate", "unit"], ["timezone", "startOfWeek"])

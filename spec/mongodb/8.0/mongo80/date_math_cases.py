@@ -1,5 +1,7 @@
 """Calendar and elapsed displacement, boundary counts and anchored bins."""
 
+from dataclasses import replace
+
 from .aggregate_cases import run
 from .array_cases import project
 from .calendar import Civil
@@ -38,7 +40,11 @@ def bins(**options):
 def limits():
     return docs(Civil(2020, 10, 31, 12, 10, 5).instant(), Civil(2021, 3, 31).instant(),
                 Civil(2020, 2, 29, 23, 59, 59, 999).instant(), Civil(2000, 1, 31, 2, 30).instant(),
-                Civil(1999, 12, 31, 23, 59, 59, 999).instant(), Millis(-1), Millis(0))
+                Civil(1999, 12, 31, 23, 59, 59, 999).instant(), Millis(-1000), Millis(0))
+
+
+def before_epoch():
+    return docs(Millis(-1), Millis(-500), Millis(-999), Millis(-1001), Millis(-86400123))
 
 
 def pairs():
@@ -57,7 +63,9 @@ def histories():
     for op, spring in (("$dateAdd", 13), ("$dateSubtract", 14)):
         name = op[1:]
         yield run(name + "_units", limits(), [moves(op), moves(op, timezone="-0530")])
-        yield run(name + "_numbers", [{"_id": i, "v": Millis(-1), "n": n}
+        yield run(name + "_pre_epoch", before_epoch(), [moves(op), moves(op, timezone="+04:45")])
+        yield run(name + "_pre_epoch_zero", before_epoch(), [project(result=move(op, "second", 0))])
+        yield run(name + "_numbers", [{"_id": i, "v": Millis(1), "n": n}
                   for i, n in enumerate((-2, Long(3), 0.0, -2.0, parse("2.000")), 1)],
                   [project(result=move(op, "minute", "$n"))])
         yield run(name + "_fraction", [{"_id": 1, "v": Millis(0), "n": parse("1.50")}],
@@ -99,3 +107,8 @@ def clients():
     c.aggregate(counts(), batchSize=4)
     c.aggregate(counts(timezone="-0330"))
     yield c.finish()
+    c = Client("pre_epoch")
+    c.insert(before_epoch(), many=True)
+    c.aggregate(project(next=move("$dateAdd", "second"), prior=move("$dateSubtract", "minute")), batchSize=3)
+    h = c.finish()
+    yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.pre_epoch"))))

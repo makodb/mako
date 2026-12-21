@@ -10,6 +10,17 @@ from mongo80.terms import Millis, ObjectId, Unsupported, Violation, check
 
 
 class DateMathTests(unittest.TestCase):
+    def test_negative_subseconds_preserve_milliseconds_across_epoch(self):
+        for t in (-86400123, -1001, -999, -500, -1, 0, 1):
+            for n in (-1, 0, 1):
+                for op, amount in (("$dateAdd", n), ("$dateSubtract", -n)):
+                    rules = set()
+                    result = value(move(op, "second", amount), {"v": Millis(t)}, rules)
+                    check(result, Millis(t + n * 1000), {})
+                    self.assertEqual("date.pre_epoch" in rules, t < 0)
+                    with self.assertRaises(Violation):
+                        check(result, Millis(t + (n - 1) * 1000), {})
+
     def test_month_end_adjustments_apply_once(self):
         for a, unit, n, expected in (
             ((2020, 10, 31), "month", 1, (2020, 11, 30)),
