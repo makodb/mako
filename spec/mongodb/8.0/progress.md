@@ -1995,6 +1995,21 @@ The separate durable check used ordinary settings, journaled both
 measurements, verified the catalog and added a third measurement.
 These examples do not establish automatic expiration behavior.
 
+### Time series changes
+
+Commit `a3a82aa02`, contract `55d586dec5fde82b` and harness
+`148e1ab654ab188` extend the time series suite. All 759 offline
+tests passed. Independent 8.0 validation passed 35 histories and 141
+steps in 3.401 s. Memory passed 34 and 134 in 0.813 s, excluding
+the durable restart. Durable passed 35 and 141 in 0.851 s.
+No server change was required.
+
+The checks include increases and decreases in span, an invalid mixed
+change, expiry settings, metadata-only multi updates, prohibited writes,
+matched and modified counts, and selective deletes with repeated public
+identifiers. A driver history checks all survivors after each mutation.
+The expiry settings alone do not establish timed deletion.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
