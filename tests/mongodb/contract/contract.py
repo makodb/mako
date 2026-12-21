@@ -19,19 +19,9 @@ from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, ra
 from mongo80 import refinement
 from mongo80 import redistribution
 from mongo80 import routing_admin
-from mongo80 import text_cases
-from mongo80 import text_transform_cases
-from mongo80 import decimal_cases, pattern_cases
-from mongo80 import conversion_cases
-from mongo80 import binary_cases
-from mongo80 import calendar_cases
-from mongo80 import date_form_cases
-from mongo80 import date_math_cases
-from mongo80 import reduction_cases
-from mongo80 import series_cases
-from mongo80 import gap_cases
-from mongo80 import quantile_cases
-from mongo80 import graph_cases
+from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
+from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
+from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -52,6 +42,27 @@ from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
+
+
+# Each family contributes to the raw aggregate suite, the monitored
+# client suite and a focused suite containing both sets of histories.
+AGGREGATE_FAMILIES = {
+    "object-expressions": object_cases,
+    "numeric": numeric_cases,
+    "graph": graph_cases,
+    "quantiles": quantile_cases,
+    "gaps": gap_cases,
+    "series": series_cases,
+    "reductions": reduction_cases,
+    "date-math": date_math_cases,
+    "date-forms": date_form_cases,
+    "calendar": calendar_cases,
+    "binary": binary_cases,
+    "conversions": conversion_cases,
+    "patterns": pattern_cases,
+    "strings": text_transform_cases,
+    "text-units": text_cases,
+}
 
 
 def contract_id():
@@ -434,36 +445,9 @@ def _suites():
     aggregate.extend(buckets)
     array_exprs = [*array_cases.histories(), *array_cases.set_histories()]
     aggregate.extend(array_exprs)
-    object_exprs = list(object_cases.histories())
-    aggregate.extend(object_exprs)
-    arithmetic = list(numeric_cases.histories())
-    aggregate.extend(arithmetic)
-    graph_cases_wire = list(graph_cases.histories())
-    aggregate.extend(graph_cases_wire)
-    quantile_cases_wire = list(quantile_cases.histories())
-    aggregate.extend(quantile_cases_wire)
-    gap_cases_wire = list(gap_cases.histories())
-    aggregate.extend(gap_cases_wire)
-    series_cases_wire = list(series_cases.histories())
-    aggregate.extend(series_cases_wire)
-    reduction_cases_wire = list(reduction_cases.histories())
-    aggregate.extend(reduction_cases_wire)
-    date_math_cases_wire = list(date_math_cases.histories())
-    aggregate.extend(date_math_cases_wire)
-    date_form_cases_wire = list(date_form_cases.histories())
-    aggregate.extend(date_form_cases_wire)
-    calendar_cases_wire = list(calendar_cases.histories())
-    aggregate.extend(calendar_cases_wire)
-    binary_cases_wire = list(binary_cases.histories())
-    aggregate.extend(binary_cases_wire)
-    conversion_cases_wire = list(conversion_cases.histories())
-    aggregate.extend(conversion_cases_wire)
-    pattern_cases_wire = list(pattern_cases.histories())
-    aggregate.extend(pattern_cases_wire)
-    text_transform_cases_wire = list(text_transform_cases.histories())
-    aggregate.extend(text_transform_cases_wire)
-    text_cases_wire = list(text_cases.histories())
-    aggregate.extend(text_cases_wire)
+    focused = {key: list(module.histories()) for key, module in AGGREGATE_FAMILIES.items()}
+    for raw in focused.values():
+        aggregate.extend(raw)
     bit_expressions = list(bit_cases.expressions())
     aggregate.extend(bit_expressions)
     window_stages = list(window_cases.histories())
@@ -659,36 +643,10 @@ def _suites():
     clients.extend(bucket_clients)
     array_clients = list(stable_client.ordinary([*array_cases.clients(), *array_cases.set_clients()]))
     clients.extend(array_clients)
-    object_clients = list(stable_client.ordinary(object_cases.clients()))
-    clients.extend(object_clients)
-    arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
-    clients.extend(arithmetic_clients)
-    graph_cases_clients = list(stable_client.ordinary(graph_cases.clients()))
-    clients.extend(graph_cases_clients)
-    quantile_cases_clients = list(stable_client.ordinary(quantile_cases.clients()))
-    clients.extend(quantile_cases_clients)
-    gap_cases_clients = list(stable_client.ordinary(gap_cases.clients()))
-    clients.extend(gap_cases_clients)
-    series_cases_clients = list(stable_client.ordinary(series_cases.clients()))
-    clients.extend(series_cases_clients)
-    reduction_cases_clients = list(stable_client.ordinary(reduction_cases.clients()))
-    clients.extend(reduction_cases_clients)
-    date_math_cases_clients = list(stable_client.ordinary(date_math_cases.clients()))
-    clients.extend(date_math_cases_clients)
-    date_form_cases_clients = list(stable_client.ordinary(date_form_cases.clients()))
-    clients.extend(date_form_cases_clients)
-    calendar_cases_clients = list(stable_client.ordinary(calendar_cases.clients()))
-    clients.extend(calendar_cases_clients)
-    binary_cases_clients = list(stable_client.ordinary(binary_cases.clients()))
-    clients.extend(binary_cases_clients)
-    conversion_cases_clients = list(stable_client.ordinary(conversion_cases.clients()))
-    clients.extend(conversion_cases_clients)
-    pattern_cases_clients = list(stable_client.ordinary(pattern_cases.clients()))
-    clients.extend(pattern_cases_clients)
-    text_transform_cases_clients = list(stable_client.ordinary(text_transform_cases.clients()))
-    clients.extend(text_transform_cases_clients)
-    text_cases_clients = list(stable_client.ordinary(text_cases.clients()))
-    clients.extend(text_cases_clients)
+    for key, module in AGGREGATE_FAMILIES.items():
+        monitored = list(stable_client.ordinary(module.clients()))
+        clients.extend(monitored)
+        focused[key].extend(monitored)
     bit_clients = list(stable_client.ordinary(bit_cases.clients()))
     clients.extend(bit_clients)
     window_clients = list(stable_client.ordinary(window_cases.clients()))
@@ -772,22 +730,8 @@ def _suites():
             "facet": facets + facet_clients,
             "buckets": buckets + bucket_clients,
             "array-expressions": array_exprs + array_clients,
-            "object-expressions": object_exprs + object_clients,
-            "numeric": arithmetic + arithmetic_clients,
-            "graph": graph_cases_wire + graph_cases_clients,
-            "quantiles": quantile_cases_wire + quantile_cases_clients,
-            "gaps": gap_cases_wire + gap_cases_clients,
-            "series": series_cases_wire + series_cases_clients,
-            "reductions": reduction_cases_wire + reduction_cases_clients,
-            "date-math": date_math_cases_wire + date_math_cases_clients,
-            "date-forms": date_form_cases_wire + date_form_cases_clients,
-            "calendar": calendar_cases_wire + calendar_cases_clients,
-            "binary": binary_cases_wire + binary_cases_clients,
-            "conversions": conversion_cases_wire + conversion_cases_clients,
-            "patterns": pattern_cases_wire + pattern_cases_clients,
+            **focused,
             "bson-decimal": [decimal_wire, *decimal_clients, decimal_restart],
-            "strings": text_transform_cases_wire + text_transform_cases_clients,
-            "text-units": text_cases_wire + text_cases_clients,
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             "joins": joins + join_clients,
