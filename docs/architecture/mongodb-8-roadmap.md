@@ -115,7 +115,13 @@ replica, a router with one config shard, chunk and zone administration,
 key changes and concurrent writes. The
 [maintenance and three-voter checkpoint](../../spec/mongodb/8.0/progress.md#maintenance-and-three-voter-checkpoint)
 adds driver discovery, an election with a frozen voter and an isolated
-secondary interruption. Remote migrations, rollback and network
+secondary interruption. The
+[files and quorum changes checkpoint](../../spec/mongodb/8.0/progress.md#files-and-quorum-changes-checkpoint)
+adds a live change to an index build quorum, GridFS streams, process
+administration and log rotation. The
+[certificate schedules](../../spec/mongodb/8.0/progress.md#live-certificate-replacement)
+check existing and new TLS connections across reload and repair.
+Remote migrations, rollback and network
 partitions remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,
 regular expressions, Decimal128 and binary conversions. The
