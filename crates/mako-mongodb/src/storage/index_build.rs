@@ -45,6 +45,28 @@ struct Started {
     builds: Vec<Build>,
 }
 
+enum Batch {
+    More,
+    AwaitVotes(Bson),
+    Published(usize),
+}
+
+impl Batch {
+    // Internal placement indexes run inside a transaction and cannot
+    // wait for peer application while holding the storage gate.
+    fn local_completion(self) -> Result<bool> {
+        match self {
+            Self::More => Ok(false),
+            Self::Published(_) => Ok(true),
+            Self::AwaitVotes(_) => Err(Error::new(
+                12587,
+                "BackgroundOperationInProgressForNamespace",
+                "cannot join a voting index build in this operation",
+            )),
+        }
+    }
+}
+
 fn aborted() -> Error {
     Error::new(276, "IndexBuildAborted", "index build was aborted")
 }
@@ -183,8 +205,13 @@ impl Store {
                     Ok(normalized)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let started =
-                tx.start_indexes_from(database, &collection, &normalized, Some(&specs))?;
+            let started = tx.start_indexes_from(
+                database,
+                &collection,
+                &normalized,
+                Some(&specs),
+                quorum.as_ref().filter(|_| self.group().is_some()),
+            )?;
             Ok((collection, started))
         })?;
         let mut reply = self.finish_started_indexes(
@@ -258,17 +285,35 @@ impl Store {
         build: &Build,
     ) -> Result<usize> {
         let mut progress = ScanProgress::new();
+        let mut approved = None;
+        let mut position = None;
         loop {
-            match self.transaction(worker, |tx| {
-                if tx.scan_secondary_batch(database, collection, build, &mut progress)? {
-                    Ok(Some(
-                        tx.metadata(database, collection, false)?
-                            .ok_or_else(aborted)?
-                            .index_count(collection),
-                    ))
-                } else {
-                    Ok(None)
+            let scanned = self.transaction(worker, |tx| {
+                tx.scan_secondary_batch(
+                    database,
+                    collection,
+                    build,
+                    &mut progress,
+                    approved.as_ref(),
+                )
+            });
+            // Waiting under the write gate would prevent a new quorum,
+            // drop or concurrent insert from ever being applied.
+            match scanned.and_then(|step| {
+                match step {
+                    Batch::Published(count) => return Ok(Some(count)),
+                    Batch::More => {
+                        approved = None;
+                        position = None;
+                    }
+                    Batch::AwaitVotes(quorum) => {
+                        let node = self.replica.get().ok_or_else(aborted)?;
+                        approved = node
+                            .index_votes_ready(self, &quorum, &mut position)?
+                            .then_some(quorum);
+                    }
                 }
+                Ok(None)
             }) {
                 Ok(Some(count)) => return Ok(count),
                 Ok(None) => std::thread::yield_now(),
@@ -342,6 +387,76 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn change_index_quorum(
+        &mut self,
+        database: &str,
+        collection: &str,
+        names: &[Vec<u8>],
+        quorum: &Bson,
+    ) -> Result<()> {
+        self.writable(database, collection)?;
+        let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
+            Error::new(
+                26,
+                "NamespaceNotFound",
+                format!("Collection '{database}.{collection}' was not found."),
+            )
+        })?;
+        let missing = || {
+            Error::new(
+                27,
+                "IndexNotFound",
+                format!("No matching index build on collection '{database}.{collection}'"),
+            )
+        };
+        let requested: BTreeSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
+        if requested.is_empty() || requested.len() != names.len() {
+            return Err(missing());
+        }
+        let name = |index: &Index| {
+            index
+                .spec
+                .get_str("name")
+                .ok()
+                .is_some_and(|s| requested.contains(s.as_bytes()))
+        };
+        let uuid = metadata
+            .indexes
+            .iter()
+            .find(|i| name(i))
+            .and_then(|i| i.build.as_ref())
+            .ok_or_else(missing)?
+            .uuid;
+        let mut count = 0;
+        for index in &metadata.indexes {
+            if let Some(build) = index.build.as_ref().filter(|b| b.uuid == uuid) {
+                if !name(index) || build.quorum.is_none() {
+                    return Err(missing());
+                }
+                if build.quorum == Some(Bson::Int32(0)) || *quorum == Bson::Int32(0) {
+                    return Err(Error::bad_value(
+                        "cannot enable or disable voting during an index build",
+                    ));
+                }
+                count += 1;
+            }
+        }
+        if count != requested.len() {
+            return Err(missing());
+        }
+        for index in &mut metadata.indexes {
+            if let Some(build) = index.build.as_mut().filter(|b| b.uuid == uuid) {
+                build.quorum = Some(quorum.clone());
+            }
+        }
+        self.inner.put(
+            self.table,
+            &catalog_key(database, collection)?,
+            &metadata.encode()?,
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn output_catalog(
         &mut self,
         database: &str,
@@ -437,7 +552,10 @@ impl DocumentTransaction<'_> {
         let started = self.start_indexes(db, name, std::slice::from_ref(spec))?;
         for build in started.builds {
             let mut progress = ScanProgress::new();
-            while !self.scan_secondary_batch(db, name, &build, &mut progress)? {
+            while !self
+                .scan_secondary_batch(db, name, &build, &mut progress, None)?
+                .local_completion()?
+            {
                 crate::session_cache::check_interrupt()?;
             }
         }
@@ -482,7 +600,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         specs: &[Document],
     ) -> Result<Started> {
-        self.start_indexes_from(database, collection, specs, None)
+        self.start_indexes_from(database, collection, specs, None, None)
     }
 
     fn start_indexes_from(
@@ -491,6 +609,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         specs: &[Document],
         requested: Option<&[crate::index_spec::CommandSpec]>,
+        quorum: Option<&Bson>,
     ) -> Result<Started> {
         self.writable(database, collection)?;
         let metadata = self.metadata(database, collection, false)?;
@@ -684,7 +803,11 @@ impl DocumentTransaction<'_> {
                     id: ObjectId::new().bytes(),
                     spec: spec.clone(),
                     information: Some(descriptor.clone()),
-                    build: populated.then_some(IndexBuild { uuid, after: None }),
+                    build: populated.then(|| IndexBuild {
+                        uuid,
+                        after: None,
+                        quorum: quorum.cloned(),
+                    }),
                 };
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                     .initialize(!populated)?;
@@ -745,7 +868,8 @@ impl DocumentTransaction<'_> {
         collection: &str,
         build: &Build,
     ) -> Result<bool> {
-        self.scan_secondary_batch(database, collection, build, &mut ScanProgress::new())
+        self.scan_secondary_batch(database, collection, build, &mut ScanProgress::new(), None)?
+            .local_completion()
     }
 
     fn scan_secondary_batch(
@@ -754,7 +878,8 @@ impl DocumentTransaction<'_> {
         collection: &str,
         build: &Build,
         scan: &mut ScanProgress,
-    ) -> Result<bool> {
+        approved: Option<&Bson>,
+    ) -> Result<Batch> {
         let mut metadata = self
             .metadata(database, collection, false)?
             .filter(|metadata| metadata.id == build.collection)
@@ -774,19 +899,23 @@ impl DocumentTransaction<'_> {
             .iter()
             .all(|position| metadata.indexes[*position].build.is_none())
         {
-            return Ok(true);
+            return Ok(Batch::Published(metadata.index_count(collection)));
         }
         let progress = metadata.indexes[positions[0]]
             .build
             .as_ref()
             .ok_or_else(aborted)?;
         let mut after = progress.after.clone();
+        let quorum = progress.quorum.as_ref();
         for position in &positions {
             let progress = metadata.indexes[*position]
                 .build
                 .as_ref()
                 .ok_or_else(aborted)?;
-            if progress.uuid != build.uuid || progress.after != after {
+            if progress.uuid != build.uuid
+                || progress.after != after
+                || progress.quorum.as_ref() != quorum
+            {
                 return Err(Error::new(
                     1,
                     "InternalError",
@@ -800,6 +929,14 @@ impl DocumentTransaction<'_> {
             let Some((record, value)) = next else {
                 if count != 0 {
                     break;
+                }
+                // Recheck the persisted setting under the same gate as
+                // publication. A concurrent threshold change invalidates
+                // an earlier vote check, even for a joined command.
+                if let Some(setting) = quorum {
+                    if setting != &Bson::Int32(0) && approved != Some(setting) {
+                        return Ok(Batch::AwaitVotes(setting.clone()));
+                    }
                 }
                 // Check all unique members before publishing any ready member.
                 // No keys have been written in this transaction, so snapshot
@@ -841,7 +978,7 @@ impl DocumentTransaction<'_> {
                         database.into(),
                         collection.into(),
                     ));
-                return Ok(true);
+                return Ok(Batch::Published(metadata.index_count(collection)));
             };
             let document = decode_document(value)?;
             let mut locator = self.record_locator(&record, true)?.unwrap();
@@ -879,7 +1016,7 @@ impl DocumentTransaction<'_> {
             &catalog_key(database, collection)?,
             &metadata.encode()?,
         )?;
-        Ok(false)
+        Ok(Batch::More)
     }
 
     fn abort_index_build(&mut self, database: &str, collection: &str, build: &Build) -> Result<()> {
@@ -959,6 +1096,65 @@ mod tests {
             },
         )?;
         Ok(rows)
+    }
+
+    #[test]
+    fn live_index_quorum_requires_the_entire_unchanged_group_before_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let initial = Bson::Int32(2);
+        let all = Bson::String("votingMembers".into());
+        let definitions = specs(vec![
+            doc! {"key":{"a":1},"name":"a","unique":true},
+            doc! {"key":{"b":1},"name":"b"},
+        ]);
+        let build = store
+            .transaction(&mut worker, |tx| {
+                tx.insert("build", "rows", &doc! {"_id":1, "a":1, "b":2})?;
+                tx.start_indexes_from("build", "rows", &definitions, None, Some(&initial))
+            })
+            .unwrap()
+            .builds
+            .remove(0);
+        let batch = |worker: &mut Worker, approved: Option<&Bson>| {
+            store
+                .transaction(worker, |tx| {
+                    tx.scan_secondary_batch(
+                        "build",
+                        "rows",
+                        &build,
+                        &mut ScanProgress::new(),
+                        approved,
+                    )
+                })
+                .unwrap()
+        };
+        let change = |worker: &mut Worker, names: &[&str], requested: &Bson| {
+            let names = names
+                .iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect::<Vec<_>>();
+            store.transaction(worker, |tx| {
+                tx.change_index_quorum("build", "rows", &names, requested)
+            })
+        };
+        assert!(matches!(batch(&mut worker, None), Batch::More));
+        for names in [&["a"][..], &["a", "a"], &["a", "b", "other"]] {
+            assert_eq!(change(&mut worker, names, &all).unwrap_err().code, 27);
+        }
+        assert!(change(&mut worker, &["a", "b"], &Bson::Int32(0)).is_err());
+        assert!(matches!(batch(&mut worker, None), Batch::AwaitVotes(q) if q == initial));
+        change(&mut worker, &["b", "a"], &all).unwrap();
+        assert!(matches!(batch(&mut worker, Some(&initial)), Batch::AwaitVotes(q) if q == all));
+        assert!(matches!(
+            batch(&mut worker, Some(&all)),
+            Batch::Published(3)
+        ));
+        assert_eq!(
+            change(&mut worker, &["a", "b"], &initial).unwrap_err().code,
+            27
+        );
     }
 
     #[test]

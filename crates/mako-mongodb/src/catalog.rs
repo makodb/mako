@@ -48,6 +48,9 @@ pub(crate) struct Index {
 pub(crate) struct IndexBuild {
     pub uuid: Uuid,
     pub after: Option<Vec<u8>>,
+    /// Shared by every pending index of a replica-set build. Legacy
+    /// and local build records have no quorum.
+    pub quorum: Option<Bson>,
 }
 
 impl Index {
@@ -64,6 +67,9 @@ impl Index {
         }
         if let Some(build) = &self.build {
             let mut progress = doc! {"uuid": build.uuid};
+            if let Some(quorum) = &build.quorum {
+                progress.insert("quorum", quorum.clone());
+            }
             if let Some(after) = &build.after {
                 progress.insert(
                     "after",
@@ -95,7 +101,17 @@ impl Index {
                     }
                     _ => return None,
                 };
-                Some(IndexBuild { uuid, after })
+                let quorum = match progress.get("quorum") {
+                    None => None,
+                    Some(value @ Bson::Int32(0..=50)) => Some(value.clone()),
+                    Some(value @ Bson::String(name)) if !name.is_empty() => Some(value.clone()),
+                    _ => return None,
+                };
+                Some(IndexBuild {
+                    uuid,
+                    after,
+                    quorum,
+                })
             }
             _ => return None,
         };
@@ -717,6 +733,7 @@ mod tests {
                 build: Some(IndexBuild {
                     uuid: Uuid::new(),
                     after: Some(after.clone()),
+                    quorum: Some(Bson::String("votingMembers".into())),
                 }),
             },
         ];
@@ -746,6 +763,10 @@ mod tests {
             collection.indexes[1].build.as_ref().unwrap().uuid
         );
         assert_eq!(progress.after, Some(after));
+        assert_eq!(
+            progress.quorum.as_ref().and_then(Bson::as_str),
+            Some("votingMembers")
+        );
         assert_eq!(restored.encode().unwrap(), bytes);
     }
 
@@ -763,6 +784,9 @@ mod tests {
             Bson::Boolean(true),
             doc! {"uuid":1}.into(),
             doc! {"uuid":Uuid::new(),"after":1}.into(),
+            doc! {"uuid":Uuid::new(),"quorum":-1}.into(),
+            doc! {"uuid":Uuid::new(),"quorum":true}.into(),
+            doc! {"uuid":Uuid::new(),"quorum":""}.into(),
         ] {
             let mut entry = valid.clone();
             entry.insert("build", value);

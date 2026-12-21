@@ -59,9 +59,9 @@ impl<'a> Quorum<'a> {
     }
 }
 
-fn options(fields: &Fields<'_>) -> Result<bool> {
+fn options(fields: &Fields<'_>) -> Result<(Vec<Vec<u8>>, Bson)> {
     let mut seen = HashSet::new();
-    let mut quorum = false;
+    let mut quorum = None;
     let mut provided = None;
     for field in &fields.0[1..] {
         match field.name.as_str() {
@@ -70,18 +70,23 @@ fn options(fields: &Fields<'_>) -> Result<bool> {
                 let setting = Quorum::parse(&field.value, false)?;
                 field.check_duplicate(&mut seen, "setIndexCommitQuorum")?;
                 setting.validate()?;
-                quorum = true;
+                quorum = Some(match setting {
+                    Quorum::Mode(_) => field.value.as_ref().clone(),
+                    Quorum::Members(value) => Bson::Int32(value as i32),
+                });
             }
             Some("indexNames") => {
                 let names = field.value.as_array().ok_or_else(|| {
                     wrong_type("setIndexCommitQuorum.indexNames", &field.value, "array")
                 })?;
                 field.check_duplicate(&mut seen, "setIndexCommitQuorum")?;
-                let mut any = false;
+                let mut requested = Vec::new();
                 for (i, value) in names.iter().enumerate() {
                     match value {
                         Bson::Null | Bson::Undefined => continue,
-                        Bson::String(_) | Bson::RawString(_) => any = true,
+                        Bson::String(_) | Bson::RawString(_) => {
+                            requested.push(value.as_string_bytes().unwrap().to_vec());
+                        }
                         _ => {
                             return Err(wrong_type(
                                 &format!("setIndexCommitQuorum.indexNames.{i}"),
@@ -91,16 +96,15 @@ fn options(fields: &Fields<'_>) -> Result<bool> {
                         }
                     }
                 }
-                provided = Some(any);
+                provided = Some(requested);
             }
             Some(k) if request_metadata::FIELDS.contains(&k) => continue,
             _ => return Err(unknown("setIndexCommitQuorum", &field.name)),
         }
     }
-    if !quorum {
-        return Err(missing("setIndexCommitQuorum.commitQuorum"));
-    }
-    provided.ok_or_else(|| missing("setIndexCommitQuorum.indexNames"))
+    let quorum = quorum.ok_or_else(|| missing("setIndexCommitQuorum.commitQuorum"))?;
+    let names = provided.ok_or_else(|| missing("setIndexCommitQuorum.indexNames"))?;
+    Ok((names, quorum))
 }
 
 pub(crate) fn execute(
@@ -111,14 +115,14 @@ pub(crate) fn execute(
 ) -> Result<Document> {
     // The typed command reads only the body of the OP_MSG request.
     let request = Request::parse(command, raw, "setIndexCommitQuorum", false)?;
-    let has_names = options(&request.fields)?;
+    let (names, quorum) = options(&request.fields)?;
     let (database, collection) = request.collection()?;
     if request.help_requested()? {
         return Ok(doc! {"help":format!("help for: setIndexCommitQuorum {HELP}"),"ok":1.0});
     }
     crate::operation::set_deadline(request.check_options(false, true)?);
     let namespace = format!("{database}.{collection}");
-    if !has_names {
+    if names.is_empty() {
         return Err(Error::new(27, "IndexNotFound", format!("Cannot set a new commit quorum on an index build in collection '{namespace}' without providing any indexes.")));
     }
     if collection == "system.views" {
@@ -128,21 +132,15 @@ pub(crate) fn execute(
             "Modifications to system.views must take an exclusive lock",
         ));
     }
-    let identity = store.read_transaction(worker, |tx| {
-        tx.collection_read_identity(database, collection)
-    })?;
-    if identity.is_none() {
-        return Err(Error::new(
-            26,
-            "NamespaceNotFound",
-            format!("Collection '{namespace}' was not found."),
-        ));
+    if let Some(node) = store.replica.get() {
+        node.index_quorum(database, Some(&quorum))?;
     }
-    Err(Error::new(
-        27,
-        "IndexNotFound",
-        format!(
-            "Cannot find an index build on collection '{namespace}' with the provided index names"
-        ),
-    ))
+    store.transaction(worker, |tx| {
+        if let Some(node) = store.replica.get() {
+            node.check_writable_term()?;
+            node.check_user_write()?;
+        }
+        tx.change_index_quorum(database, collection, &names, &quorum)
+    })?;
+    Ok(doc! {"ok": 1.0})
 }

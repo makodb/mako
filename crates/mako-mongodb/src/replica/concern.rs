@@ -143,6 +143,58 @@ impl Node {
         Ok(Some(value.clone()))
     }
 
+    /// A replicated scan installs its index keys and progress atomically
+    /// on each voter. A vote therefore requires application through the
+    /// last scan batch. Do one bounded observation outside the write gate.
+    pub(crate) fn index_votes_ready(
+        &self,
+        store: &Store,
+        quorum: &Bson,
+        position: &mut Option<u64>,
+    ) -> Result<bool> {
+        crate::operation::check_wait()?;
+        self.check_writable_term()?;
+        let Some(group) = store.group() else {
+            return Ok(true);
+        };
+        let member = self.concern_config()?;
+        let status = group.status();
+        if !status.is_leader || status.term != member.term as u64 {
+            return Err(Error::new(
+                189,
+                "PrimarySteppedDown",
+                "primary changed during index build",
+            ));
+        }
+        // Pin the prepared prefix. Ongoing unrelated writes must not move
+        // the goal forward while the same scan waits for a new quorum.
+        let target = *position.get_or_insert(status.applied.index);
+        let sample = Duration::from_millis(50);
+        let wait = crate::operation::remaining_time().map_or(sample, |t| t.min(sample));
+        let required = match quorum {
+            Bson::String(name) if name == "votingMembers" => Some(self.voters()),
+            Bson::String(name) if name == "majority" => Some(self.voters() / 2 + 1),
+            Bson::Int32(n) if *n >= 0 => Some(*n as usize),
+            Bson::String(_) => None,
+            _ => return Err(quorum_error("invalid index commit quorum")),
+        };
+        let ready = if let Some(n) = required {
+            n <= 1 || group.peers_applied(target, n - 1, wait)?
+        } else {
+            let pattern = member.pattern(quorum.as_str().unwrap())?;
+            let peers = group.peers(wait)?;
+            member.satisfies(pattern, |i| {
+                i == self.local_index()
+                    || peers
+                        .iter()
+                        .any(|p| usize::from(p.node) == i && p.applied.index >= target)
+            })?
+        };
+        crate::operation::check_wait()?;
+        self.check_writable_term()?;
+        Ok(ready)
+    }
+
     pub(crate) fn effective_write(&self, cmd: &Document) -> Result<Document> {
         self.defaults().write(cmd)
     }
@@ -351,6 +403,7 @@ fn waits_for_write(name: &str, reply: &Document) -> bool {
             | "abortTransaction"
             | "create"
             | "createIndexes"
+            | "setIndexCommitQuorum"
             | "dropIndexes"
             | "drop"
             | "dropDatabase"
