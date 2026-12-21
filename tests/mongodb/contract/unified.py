@@ -197,19 +197,27 @@ def extract(root, docs, examples):
         raise ValueError("driver examples missing from unified inventory")
 
 
-def validate_links(rows, deployed, peers):
+def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
     ordinary = {"standalone": "single", "replica": "replicaset", "session-store": "replicaset"}
+    pending = dict(guards or {})
     for row in rows:
         if "history" not in row:
             continue
         name = row["history"]
-        if not row.get("checked") or row["gate"] != "candidate":
+        if not row.get("checked") or row["gate"] not in ("candidate", "conditional"):
             raise ValueError(f"unaudited unified case for {name}")
         if (name in peers) == (name in deployed):
             raise ValueError(f"missing or ambiguous unified history {name}")
+        if row["gate"] == "conditional":
+            requirements = row.get("fileRequirements", [])
+            if (name not in peers or len(requirements) != 1 or name not in pending
+                    or pending.pop(name) != (row["suite"], row["testIndex"], requirements[0].get("serverParameters"))):
+                raise ValueError(f"unreviewed conditional peer {name}")
         if name in deployed and ordinary.get(deployed[name]) not in row["ordinary"]:
             raise ValueError(f"invalid unified profile for {name}")
+    if pending:
+        raise ValueError("conditional peer without a published source")
 
 
 def summarize(suites, rows):

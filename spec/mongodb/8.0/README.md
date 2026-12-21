@@ -217,7 +217,8 @@ and source checks convey no deployment verdict.
 The `api-programs` suite covers 35 ordinary [versioned CRUD programs](inventory/api_programs.jsonl)
 and two [versioned transactions](inventory/api_transactions.jsonl).
 The four other cases in `versioned_api` require explicit startup
-parameters. Their gates remain recorded separately. See the
+parameters. Their links point to a private peer and retain the
+published conditions in the export. See the
 [Stable API rules](interface.md#stable-api-selection) for the
 distinction between a server version and a declared API version.
 
@@ -297,6 +298,11 @@ The no-server suite selects only the local histories.
 Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
+
+Use `driver-model --offline --suite api` to inspect the initial
+handshake and database command helper. The six ping cases also have
+independent `api-ping` deployment histories. The four guarded source
+cases use only synthetic responses and contribute no deployment credit.
 
 Use `driver-model --offline --suite silent-hints` to inspect
 request flags and sections for unacknowledged operations. Use

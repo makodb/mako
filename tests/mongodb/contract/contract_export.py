@@ -76,8 +76,10 @@ def publish(plan, rules, case=None, exchanges=()):
     data = {"format": FORMAT, "name": plan.name, "history": term(plan),
             "clauses": [clause(rules[k]) for k in sorted(names)]}
     if case is not None:
-        data["driverPeer"] = {"input": term(case), "handshake": term(client_batches.GREETING),
+        data["driverPeer"] = {"input": term(case), "handshake": term(client_batches.greeting(case)),
                               "limits": term(case.hello()), "exchanges": term(exchanges)}
+        if getattr(case, "parameters", None):
+            data["driverPeer"]["sourceParameters"] = term(case.parameters)
     return data
 
 

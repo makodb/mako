@@ -24,7 +24,11 @@ class UnifiedInventoryTests(unittest.TestCase):
         self.assertEqual(checked, {(unified.example_path(r["suite"]), r["testIndex"]): r["assertions"]
                                    for r in sources.rows("examples") if r["status"] == "checked"})
         self.assertEqual(len(checked), summary["checked"])
-        self.assertTrue(all(r["gate"] == "candidate" for r in self.rows if "checked" in r))
+        exceptions = [r for r in self.rows if "checked" in r and r["gate"] != "candidate"]
+        self.assertCountEqual([r["history"] for r in exceptions],
+                              ["api_raw_unknown", "api_raw_missing", "api_test_strict", "api_test_deprecated"])
+        self.assertTrue(all(r["gate"] == "conditional" and r["suite"].startswith("versioned_api/")
+                            and r["fileRequirements"][0]["serverParameters"] for r in exceptions))
         with self.assertRaisesRegex(ValueError, "missing"):
             unified.summarize(self.suites, self.rows[1:])
         with self.assertRaisesRegex(ValueError, "duplicate"):

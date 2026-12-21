@@ -41,7 +41,8 @@ class ClientCodecTests(unittest.TestCase):
             rule = model.trace(common["compression"], api)["handshakes"]
             check(rule, [item, item], {})
             for bad in ([], [{**item, "compression": ["zstd", "snappy"]}],
-                        [item, {**item, "apiVersion": None if api else "1"}]):
+                        [item, {**item, "apiVersion": None if api else "1"}],
+                        [item, {**item, "declaration": {**item["declaration"], "apiStrict": False}}]):
                 with self.assertRaises(Violation):
                     check(rule, bad, {})
         for bad in (old[:-2], legacy({"isMaster": 1}, 0), wire.frame(30, {"ping": 1}),

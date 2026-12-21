@@ -892,6 +892,7 @@ def inventory(offline, write):
 
         batch_inputs = list(vectors(published_bulk))
         api_transactions = list(vectors(published_api))
+        audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
         key_inputs = list(vectors(published_keys))

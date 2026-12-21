@@ -25,7 +25,8 @@ def trace(names, api):
     # and the connection is direct. This behavior is release-specific.
     first = {"opcode": 2013 if api else 2004, "name": "hello" if api else "isMaster",
              "namespace": "admin" if api else "admin.$cmd", "helloOk": True, "backpressure": "2",
-             "compression": list(names), "apiVersion": "1" if api else None}
+             "compression": list(names), "apiVersion": "1" if api else None,
+             "declaration": {"apiVersion": "1"} if api else {}}
     codec = IDS[names[0]] if names else None
     commands = [{"name": command, "codec": codec} for command in ("insert", "find", "getMore")]
     return {"handshakes": Elements(first, minimum=1), "requests": commands}

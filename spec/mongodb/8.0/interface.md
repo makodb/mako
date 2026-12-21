@@ -2825,8 +2825,15 @@ before its first application call. A second setter call fails locally.
 The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/versioned-api.md#L97-L130)
 requires explicit false flags to be transmitted and absent options to stay
 absent on application commands, including every continuation. Command
-monitoring does not expose the initial handshake. Direct validation of
-the declared client's handshake remains open.
+monitoring does not expose the initial handshake. The
+[compression checks](mongo80/client_compression.py) inspect the
+negotiated connection. A [private peer](mongo80/api_peer.py) also
+checks the first request with each of six client configurations.
+For a declaration, require an uncompressed OP_MSG hello on admin.
+The initial message must carry every explicit API option. With no
+declaration, this single-threaded release starts with an OP_QUERY
+legacy handshake and no API options. The peer uses the planned
+response format and checks the next OP_MSG on that connection.
 
 The [published programs](mongo80/api_programs.py) use a fresh client
 for each declaration. The [source audit](../../../tests/mongodb/contract/published_api.py)
@@ -2856,6 +2863,18 @@ transaction. With no custom concern, allow the inherited server
 default on completion, either omitted or an empty document.
 Read after releasing the session. Both extra rows are present
 after commit and absent after abort.
+
+The [database command helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_database_command_simple.rst)
+has six ping histories on a deployment. Four further
+[guarded examples](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/versioned_api)
+run only on a peer. An undeclared client must forward caller-supplied
+API options even if invalid. Combining manual options and a declared
+API is outside the [defined helper behavior](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/versioned-api.md#L138-L143).
+The peer sends a scripted error. Require its code, message, server
+domain and reply document at the C boundary. The injected errors
+do not adjudicate server behavior or the open missing-version
+question. The two test-only commands and API v2 remain private
+inputs without a server command claim.
 
 For a disputed documentary obligation S, split the judgment into P and S.
 Require the ordinary predicate P before evaluating S. Retain the exact

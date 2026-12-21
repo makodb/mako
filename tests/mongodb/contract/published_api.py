@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 
 from examples import implies
-from mongo80 import api_programs
+from mongo80 import api_peer, api_programs
 from mongo80.terms import Ref, TextIncludes
 from unified import eligible
 
@@ -149,3 +149,50 @@ def extract(root):
         yield vector, {"suite": suite, "testIndex": index, "status": "checked",
                        "assertions": ["apiFields", "started", "session", "result"],
                        "history": plan.name, "events": len(steps)}
+
+
+def helper_cases(root):
+    """Check guarded examples against the private peer script only."""
+    folder = root / "src/libmongoc/tests/json/versioned_api"
+    for case in api_peer.CASES:
+        if case.suite is None:
+            continue
+        data = json.loads((folder / (case.suite + ".json")).read_text())
+        test = data["tests"][case.index]
+        file_requirement, = data["runOnRequirements"]
+        if (eligible(data, test)["gate"] != "conditional"
+                or file_requirement["serverParameters"] != case.parameters
+                or any(type(v) is not bool for v in file_requirement["serverParameters"].values())):
+            raise ValueError("unreviewed versioned helper gate")
+        client = {"id": "client", "observeEvents": ["commandStartedEvent"]}
+        if case.config is not None:
+            client["serverApi"] = case.config
+        database = {"id": "database", "client": "client", "databaseName": api_peer.DATABASE}
+        if data["createEntities"] != [{"client": client}, {"database": database}]:
+            raise ValueError("unreviewed generic command entity")
+        operation, = test["operations"]
+        expected = {"commandName": next(iter(case.body)), "command": case.body}
+        if (operation["name"] != "runCommand" or operation["object"] != "database"
+                or operation["arguments"] != expected):
+            raise ValueError("versioned command arguments changed")
+        plan, replies = case.compile()
+        observed = plan.steps[-1].expect.fields
+        event, = observed["events"]
+        group, = test["expectEvents"]
+        published, = group["events"]
+        match = published["commandStartedEvent"]
+        if (group["client"] != "client" or match.get("databaseName", event["database"]) != event["database"]
+                or match.get("commandName", event["name"]) != event["name"]):
+            raise ValueError("unknown command observer")
+        implies(match["command"], event["command"], plan.name + ".command")
+        issue = operation["expectError"]
+        if (set(issue) - {"isError", "isClientError", "errorCodeName", "errorContains"}
+                or issue["isError"] is not True or issue.get("isClientError", False) is not False
+                or observed["success"] is not False or observed["error"].fields["domain"] != "server"):
+            raise ValueError("missing published server error")
+        if "errorCodeName" in issue:
+            implies({"codeName": issue["errorCodeName"]}, observed["reply"], plan.name + ".error")
+        if "errorContains" in issue and issue["errorContains"] not in replies[0]["errmsg"]:
+            raise ValueError("missing helper error fragment")
+        yield {"suite": "versioned_api/" + case.suite, "testIndex": case.index, "status": "checked",
+               "history": plan.name, "events": 1, "assertions": ["apiFields", "started", "error"]}

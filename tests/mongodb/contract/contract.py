@@ -45,7 +45,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
-from mongo80 import api_programs, crud_programs, preferred_output, silent_hints, write_responses
+from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -770,6 +770,7 @@ def validate(plans, rules, layer="wire"):
 
 
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
+                 "api": (api_peer, {"hello", "ping"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (write_responses, {"insert", "delete", "update"}),
@@ -1181,6 +1182,8 @@ def _suites():
     clients.extend(api_clients)
     api_published = published_api_cases()
     clients.extend(api_published)
+    api_pings = list(api_peer.histories())
+    clients.extend(api_pings)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1410,7 +1413,9 @@ def _suites():
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
     validate(clients, rules, "client")
-    unified.validate_links(sources.rows("unified"), {p.name: p.profile for p in plans + clients + storage}, peers)
+    guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
+              for c in api_peer.CASES if c.suite}
+    unified.validate_links(sources.rows("unified"), {p.name: p.profile for p in plans + clients + storage}, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
@@ -1548,6 +1553,7 @@ def _suites():
             "preferred-outputs": preferred,
             "crud-programs": promoted,
             "api-programs": api_published,
+            "api-ping": api_pings,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

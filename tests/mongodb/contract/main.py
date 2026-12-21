@@ -54,6 +54,7 @@ def command_line():
                                           "bulk-errors", "merge-collision", "silent-hints", "preferred-outputs",
                                           "crud-programs",
                                           "api-programs",
+                                          "api-ping",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

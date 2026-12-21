@@ -25,7 +25,8 @@ class ApiPrograms(unittest.TestCase):
         self.assertEqual(len(rows), 41)
         self.assertEqual(len(self.plans), 37)
         self.assertEqual({r["history"] for r in rows if r["gate"] == "candidate"}, {p.name for p in self.plans})
-        self.assertFalse(any("history" in r for r in rows if r["gate"] != "candidate"))
+        peers = contract.driver_cases(contract.rulebook())["cases"]
+        self.assertTrue(all(r["history"] in peers for r in rows if r["gate"] == "conditional"))
         self.assertEqual(sum(len(measured(p).expect.fields["events"]) for p in self.crud), 47)
 
     def test_api_on_all_events_and_missing_flags_forbidden(self):

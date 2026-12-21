@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `121b28a21a19b571`. Regenerate with `coverage --matrix`.
+Snapshot `abb23fea251c9d2a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 9 | 1 | 28 | 0 | 0 | 36 | 16 | 0 |
-| standalone | 1393 | 27 | 5243 | 6 | 1 | 4273 | 2173 | 0 |
+| standalone | 1399 | 27 | 5243 | 6 | 1 | 4284 | 2179 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -253,7 +253,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 1 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 35 | 3 | 0 | — |
+| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 35 | 3 | 6 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 41 | 2 | 15 | 3/3 |
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 30 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -476,15 +476,16 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 0 | 0 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
-| versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 37 | 37 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 285 | 285 |
+| versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 289 | 289 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 65 cases covering 18 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 75 cases covering 20 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
+| api | `mongoc_database_command_simple, mongoc_client_set_server_api` | 10 |
 | bulk-errors | `mongoc_bulkwrite_execute` | 3 |
 | commit | `mongoc_client_session_with_transaction` | 9 |
 | count | `mongoc_collection_estimated_document_count` | 2 |
@@ -509,7 +510,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client.h` | 25 | 20 |
 | `mongoc-collection.h` | 33 | 10 |
 | `mongoc-cursor.h` | 18 | 2 |
-| `mongoc-database.h` | 19 | 7 |
+| `mongoc-database.h` | 20 | 6 |
 | `mongoc-error.h` | 0 | 1 |
 | `mongoc-find-and-modify.h` | 16 | 0 |
 | `mongoc-gridfs-bucket.h` | 8 | 4 |

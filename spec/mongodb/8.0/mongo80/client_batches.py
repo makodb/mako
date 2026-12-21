@@ -13,6 +13,10 @@ GREETING = Contains({"name": "isMaster", "opcode": 2004, "namespace": "admin.$cm
                      "helloOk": True, "apiVersion": None})
 
 
+def greeting(case):
+    return case.greeting() if hasattr(case, "greeting") else GREETING
+
+
 @dataclass(frozen=True)
 class Case:
     name: str

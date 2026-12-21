@@ -16,7 +16,7 @@ import contract_export
 import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
-from mongo80 import silent_hints, write_responses
+from mongo80 import api_peer, silent_hints, write_responses
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -193,8 +193,9 @@ class Peer(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(client_batches.GREETING, client_frames.greeting(first), {}, "greeting")
-            self.request.sendall(reply(first, 1, peer.limits, greeting=True))
+            check(peer.handshake, client_frames.greeting(first), {}, "greeting")
+            legacy = peer.handshake.fields["opcode"] == 2004
+            self.request.sendall(reply(first, 1, peer.limits, greeting=legacy))
             if peer.exhaust:
                 peer.received, peer.pushed = cursor_exchange(self.request, peer.script)
             else:
@@ -204,6 +205,9 @@ class Peer(socketserver.BaseRequestHandler):
                         raise Violation(f"missing {event['name']} request {number - 1}")
                     if peer.transaction:
                         verify_transaction(message, event, peer.limits, peer.bindings)
+                    elif peer.versioned:
+                        verify_command(message, event, peer.limits, peer.bindings,
+                                       ("ping", "testVersion2", "testDeprecationInVersion2"))
                     elif peer.estimate:
                         verify_command(message, event, peer.limits, peer.bindings, ("count",))
                     elif peer.bulk:
@@ -237,6 +241,8 @@ def exercise(binary, case, plan, replies):
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
         peer.exhaust = isinstance(case, client_exhaust.Case)
         peer.transaction = isinstance(case, client_commit.Case)
+        peer.versioned = isinstance(case, api_peer.Case)
+        peer.handshake = client_batches.greeting(case)
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, write_responses.Case)
@@ -267,6 +273,8 @@ def exercise(binary, case, plan, replies):
                 "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
+    if peer.versioned:
+        return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}
     if peer.silent_hint:

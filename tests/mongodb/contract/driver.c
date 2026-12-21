@@ -330,14 +330,29 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         invoke_bulk(client, *session, req, output);
         return;
     }
-    if (!strcmp(api, "mongoc_client_command_simple")) {
+    if (!strcmp(api, "mongoc_client_command_simple") || !strcmp(api, "mongoc_database_command_simple")) {
         bson_t cmd, reply;
         bson_error_t error = {0};
         subdoc(req, "command", &cmd);
-        bool ok = mongoc_client_command_simple(client, text(req, "database"), &cmd, NULL, &reply, &error);
+        const bool database = !strcmp(api, "mongoc_database_command_simple");
+        bool ok;
+        if (database) {
+            mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
+            ok = mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
+            mongoc_database_destroy(db);
+        } else {
+            ok = mongoc_client_command_simple(client, text(req, "database"), &cmd, NULL, &reply, &error);
+        }
         BSON_APPEND_BOOL(output, "success", ok);
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
-        if (!ok) {
+        if (!ok && database) {
+            bson_t issue = BSON_INITIALIZER;
+            BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_SERVER ? "server" : "other");
+            BSON_APPEND_INT32(&issue, "code", (int32_t)error.code);
+            BSON_APPEND_UTF8(&issue, "message", error.message);
+            BSON_APPEND_DOCUMENT(output, "error", &issue);
+            bson_destroy(&issue);
+        } else if (!ok) {
             BSON_APPEND_UTF8(output, "error", error.message);
         }
         bson_destroy(&reply);

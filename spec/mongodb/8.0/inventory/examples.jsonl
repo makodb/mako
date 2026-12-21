@@ -206,6 +206,10 @@
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "versioned_api/transaction-handling", "testIndex": 0, "status": "checked", "assertions": ["apiFields", "started", "session", "result"], "history": "driver-txn_v1_commitTransaction", "events": 3}
 {"suite": "versioned_api/transaction-handling", "testIndex": 1, "status": "checked", "assertions": ["apiFields", "started", "session", "result"], "history": "driver-txn_v1_abortTransaction", "events": 3}
+{"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
+{"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
+{"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}
+{"suite": "versioned_api/test-commands-deprecation-errors", "testIndex": 0, "status": "checked", "history": "api_test_deprecated", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "client-bulkWrite-errors", "testIndex": 0, "history": "driver-bulk_failure_0", "status": "checked", "assertions": ["writeErrors", "partialResult", "finalDocuments"]}
 {"suite": "client-bulkWrite-errors", "testIndex": 1, "history": "driver-bulk_failure_1", "status": "checked", "assertions": ["writeErrors", "partialResult", "finalDocuments"]}
 {"suite": "client-bulkWrite-errors", "testIndex": 2, "history": "driver-bulk_failure_2", "status": "checked", "assertions": ["writeErrors", "partialResult"]}

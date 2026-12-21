@@ -13,6 +13,7 @@ from bsoncodec import Reader
 import loss
 from message_codec import OP_COMPRESSED, OP_MSG, unwrap
 from mongo80.terms import Violation
+from mongo80.stable import API_KEYS
 from mongo80.wire_compression import IDS
 import wire
 
@@ -40,6 +41,7 @@ def greeting(msg):
         raise Violation("expected handshake on new connection")
     return {"opcode": opcode, "name": name, "namespace": namespace if opcode == 2004 else doc.get("$db"),
             "helloOk": doc.get("helloOk"), "apiVersion": doc.get("apiVersion"),
+            "declaration": {key: doc[key] for key in API_KEYS if key in doc},
             "compression": doc.get("compression"), "backpressure": doc.get("backpressure")}
 
 
