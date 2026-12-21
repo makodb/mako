@@ -87,7 +87,8 @@ from mongo80 import collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
-from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
+from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
+from mongo80 import stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -394,10 +395,15 @@ def monitored_cases():
     return [monitored_reads.published(v) for v in sources.rows("monitored_reads")]
 
 
+def causal_cases():
+    return list(stable_client.ordinary(causal_programs.program(row) for row in sources.rows("causal_programs")))
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
     batches = None
+    causal_cases_by_name = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
@@ -412,6 +418,15 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        causal_program = layer == "client" and any(
+            s.request["api"] == "mongoc_database_drop_with_opts" or
+            {"client.causal_program", "client.causal_groups", "client.causal_catalog",
+             "client.causal_wildcard"}.intersection(s.rules) for s in plan.steps)
+        if causal_program:
+            if causal_cases_by_name is None:
+                causal_cases_by_name = {p.name: p for p in causal_cases()}
+            if plan != causal_cases_by_name.get(plan.name):
+                raise ValueError(f"invalid causal program in {plan.name}")
         versioned_program = layer == "client" and any(
             {"client.api_program", "client.api_transaction"}.intersection(s.rules) for s in plan.steps)
         if versioned_program:
@@ -464,7 +479,7 @@ def validate(plans, rules, layer="wire"):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases())}
-            if not versioned_program and batches.get(plan.name) != plan:
+            if not versioned_program and not causal_program and batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
@@ -1325,6 +1340,8 @@ def _suites():
     clients.extend(snapshot_clients)
     causal_clients = list(stable_client.ordinary(causal_client.histories()))
     clients.extend(causal_clients)
+    causal_examples = causal_cases()
+    clients.extend(causal_examples)
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
     split_clients = list(stable_client.ordinary(stream_split.clients()))
     event_clients.extend(split_clients)
@@ -1561,7 +1578,8 @@ def _suites():
             "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
-            "causal": causal_wire + causal_clients,
+            "causal": causal_wire + causal_clients + causal_examples,
+            "causal-programs": causal_examples,
             "streams": events + event_clients,
             "split-events": split_wire + split_clients,
             "image-expiry": expiration,

@@ -877,6 +877,7 @@ def inventory(offline, write):
         import published_monitor
         import published_management
         import published_grid_ids
+        import published_causal
         import published_search
         import published_keys
         import published_hints
@@ -906,6 +907,7 @@ def inventory(offline, write):
         batch_inputs = list(vectors(published_bulk))
         api_transactions = list(vectors(published_api))
         monitored = list(vectors(published_monitor))
+        causal_inputs = list(vectors(published_causal))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))
@@ -944,6 +946,7 @@ def inventory(offline, write):
                    "api_programs": api_inputs,
                    "api_transactions": api_transactions,
                    "monitored_reads": monitored,
+                   "causal_programs": causal_inputs,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

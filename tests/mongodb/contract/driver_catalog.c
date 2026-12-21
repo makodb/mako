@@ -87,6 +87,14 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         *ok = mongoc_collection_drop_index_with_opts(coll, text(req, "index"), opts, error);
     } else if (!strcmp(api, "mongoc_collection_drop_with_opts")) {
         *ok = mongoc_collection_drop_with_opts(coll, opts, error);
+    } else if (!strcmp(api, "mongoc_database_drop_with_opts")) {
+        const char *name = text(req, "database");
+        if (strcmp(name, "contract_causal_disposable") || !bson_has_field(req, "useSession")) {
+            exit(2);
+        }
+        mongoc_database_t *db = mongoc_client_get_database(client, name);
+        *ok = mongoc_database_drop_with_opts(db, opts, error);
+        mongoc_database_destroy(db);
     } else if (!strcmp(api, "mongoc_database_find_collections_with_opts") ||
                !strcmp(api, "mongoc_database_get_collection_names_with_opts") ||
                !strcmp(api, "mongoc_database_aggregate") ||

@@ -1272,6 +1272,29 @@ at least as recent as the session's prior value. Local advances take
 the larger unsigned pair, comparing seconds before increments.
 Synthetic times exercise local calls only.
 
+### Published causal writes
+
+The [18 programs](mongo80/causal_programs.py) use an explicit session
+on one voting member with retries disabled. The first operation has
+no causal time or read concern, including the example starting with an
+insert. Bind the logical session id from the getter. Observe each
+command's operation time and cluster time in its succeeded callback.
+Every following write carries the same id and the immediately preceding
+operation time without a level. A collection bulk advances this rule
+between its insert, update and delete. The
+[client bulk example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/causal_consistency/causal-consistency-clientBulkWrite.json)
+checks one `bulkWrite` on the admin database. After each call, require
+the session getters to expose the final observed clocks.
+
+Apply the [C allowlist](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L1519-L1550)
+to the catalog helpers too. Create the temporary collection or
+database before the setup drop, keeping both inside the private
+deployment. For the optional plural drop-index example, use the
+[singular helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L867-L891)
+with the documented wildcard after building a secondary index.
+The ledger labels this as command coverage only. Generic run-command
+APIs follow separate [causal concern rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/causal-consistency/causal-consistency.md#L252-L267).
+
 The pinned [get_cluster_time return description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_session_get_cluster_time.rst#L21-L24)
 inverts the empty case. The [sessions specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L243-L247),
 [getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L837-L848)

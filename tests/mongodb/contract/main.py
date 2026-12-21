@@ -66,7 +66,7 @@ def command_line():
                                           "refinement",
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "routing-admin",
-                                          "transactions", "callbacks", "retry", "snapshot", "causal", "streams",
+                                          "transactions", "callbacks", "retry", "snapshot", "causal", "causal-programs", "streams",
                                           "split-events",
                                           "bson-decimal", "schema", "text-search",
                                           "map-reduce",

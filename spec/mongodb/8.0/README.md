@@ -121,6 +121,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `source_lines` | Line counts of pinned documents and cited C driver files | Offline checks reject out-of-range citations. Regenerate for a newly cited driver file. Only source verification checks the text. |
 | `gridfs` | Seven upload inputs with byte counts, chunk sizes, metadata and optional legacy checksums | The extractor checks the published chunk sequence for each input |
 | `gridfs_downloads` | Four download failures, starting with the same ten-byte file | Apply the two changes to chunk sizes with separate ordered updates |
+| `causal_programs` | 18 [causal write examples](interface.md#published-causal-writes) covering all ten write commands | Check operation time, session identity and the scope of the wildcard helper |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `syntax` | Command templates, selected nested inputs, flags and pattern cells for pages without standard tables | The manual supplies the positions and names. Reviewed forms describe positive inputs to the checker. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
@@ -651,6 +652,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tra
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite split-events
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
