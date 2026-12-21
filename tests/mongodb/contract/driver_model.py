@@ -16,7 +16,7 @@ import contract_export
 import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
-from mongo80 import api_peer, monitored_concern, private_events, silent_hints, write_responses
+from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -200,7 +200,7 @@ class Peer(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(handshake, client_frames.greeting(first), {}, "greeting")
+            check(handshake, client_frames.greeting(first, metadata=peer.metadata), {}, "greeting")
             legacy = handshake.fields["opcode"] == 2004
             self.request.sendall(reply(first, 1, limits, greeting=legacy))
             if peer.exhaust:
@@ -214,6 +214,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_transaction(message, event, limits, peer.bindings)
                     elif peer.visibility:
                         verify_command(message, event, limits, peer.bindings, private_events.PRIVATE + private_events.HELLO)
+                    elif peer.metadata:
+                        verify_command(message, event, limits, peer.bindings, ("ping",))
                     elif peer.versioned:
                         verify_command(message, event, limits, peer.bindings,
                                        ("ping", "testVersion2", "testDeprecationInVersion2"))
@@ -253,6 +255,7 @@ def exercise(binary, case, plan, replies):
         peer.concern = isinstance(case, monitored_concern.Case)
         peer.session_script = peer.transaction or peer.concern
         peer.versioned = isinstance(case, api_peer.Case)
+        peer.metadata = isinstance(case, client_metadata.Case)
         peer.visibility = isinstance(case, private_events.Case)
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
@@ -273,6 +276,8 @@ def exercise(binary, case, plan, replies):
         finally:
             peer.shutdown()
             server.join()
+        if peer.metadata and select.select([peer], [], [], 0)[0]:
+            raise Violation("additional connection queued during metadata update")
     if peer.errors:
         raise Violation(peer.errors[0])
     if (peer.connections != 1 + int(bool(peer.reconnect))
@@ -292,7 +297,7 @@ def exercise(binary, case, plan, replies):
                 "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
-    if peer.versioned or peer.visibility:
+    if peer.versioned or peer.visibility or peer.metadata:
         return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}

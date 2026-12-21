@@ -9,7 +9,7 @@ import socketserver
 import struct
 import threading
 
-from bsoncodec import Reader
+from bsoncodec import Reader, encode
 import loss
 from message_codec import OP_COMPRESSED, OP_MSG, unwrap
 from mongo80.terms import Violation
@@ -18,7 +18,7 @@ from mongo80.wire_compression import IDS
 import wire
 
 
-def greeting(msg):
+def greeting(msg, *, metadata=False):
     reader = Reader(msg)
     length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if length != len(msg) or previous != 0:
@@ -39,7 +39,17 @@ def greeting(msg):
     name = next(iter(doc), None)
     if name not in ("isMaster", "ismaster", "hello") or doc[name] != 1:
         raise Violation("expected handshake on new connection")
-    return {"opcode": opcode, "name": name, "namespace": namespace if opcode == 2004 else doc.get("$db"),
+    extra = {}
+    if metadata:
+        client = doc.get("client")
+        if type(client) is not dict:
+            raise Violation("missing client metadata")
+        # The caller checks this transient projection on a private peer.
+        extra["clientBytes"] = len(encode(client))
+        extra["client"] = {k: client[k] for k in ("driver", "platform", "application") if k in client}
+        if type(client.get("os")) is dict:
+            extra["client"]["os"] = {"type": client["os"].get("type")}
+    return {**extra, "opcode": opcode, "name": name, "namespace": namespace if opcode == 2004 else doc.get("$db"),
             "helloOk": doc.get("helloOk"), "apiVersion": doc.get("apiVersion"),
             "declaration": {key: doc[key] for key in API_KEYS if key in doc},
             "compression": doc.get("compression"), "backpressure": doc.get("backpressure")}

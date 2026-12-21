@@ -278,6 +278,18 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     if (invoke_session(client, session, settings, req, output)) {
         return;
     }
+    if (!strcmp(api, "mongoc_client_append_metadata")) {
+        const char *version = bson_has_field(req, "version") ? text(req, "version") : NULL;
+        const char *platform = bson_has_field(req, "platform") ? text(req, "platform") : NULL;
+        bool ok = mongoc_client_append_metadata(client, text(req, "name"), version, platform);
+        BSON_APPEND_BOOL(output, "success", ok);
+        return;
+    }
+    if (!strcmp(api, "mongoc_client_set_appname")) {
+        bool ok = mongoc_client_set_appname(client, text(req, "appName"));
+        BSON_APPEND_BOOL(output, "success", ok);
+        return;
+    }
     if (!strcmp(api, "mongoc_client_set_server_api")) {
         configure_api(client, req, output);
         return;

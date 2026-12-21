@@ -2883,6 +2883,32 @@ Require EOF, a fresh handshake and a new connection id before the
 retry. The callbacks for each attempt must identify its connection.
 This checks the client protocol only. No server failpoint is installed.
 
+### Handshake metadata
+
+On a direct, nonpooled client, [append metadata](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_append_metadata.rst)
+affects future connections. The [published sequence](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/mongodb-handshake/metadata-not-propagated.json)
+has two successful pings separated by an append. The [model](mongo80/client_metadata.py)
+requires one initial handshake, both pings on that connection and no
+other application messages. Check both successful callbacks against
+the connection id supplied by the peer. The socket observes connection
+creation and closure. Delivery of connection pool events remains open.
+
+For a new connection, check the driver name and version, OS type,
+supplied platform text, application name and 512-byte bound including
+all BSON overhead in the client subdocument. A name set before connection
+may occupy up to 128 UTF-8 bytes. Reject an attempt to replace it or set
+it after connection. Use the C delimiter ` / ` and reject it inside
+an input field. Reject empty wrapper names.
+
+Apply the [driver rules for metadata updates](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L490-L563)
+to each ordered triple of name, version and platform. A repeated triple
+has no effect. The two positional rules require source review. The
+[C concatenation helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L504-L535)
+can skip an empty version. The [duplicate check](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L711-L731)
+can combine matches from different triples. Keep the required empty
+position and distinct pairing in the contract. Truncation priority,
+environment-dependent metadata and pooled clients remain open.
+
 ## Stable API selection
 
 [API version 1](mongo80/stable.py) is independent of server version 8.0.

@@ -227,6 +227,7 @@
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 11, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_11"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 12, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_12"}
 {"suite": "command_monitoring/unified/writeConcernError", "testIndex": 0, "status": "checked", "history": "monitor_concern_retry", "events": 4, "assertions": ["commandEvents", "writeConcernError"]}
+{"suite": "mongodb-handshake/metadata-not-propagated", "testIndex": 0, "status": "checked", "history": "metadata_not_propagated", "assertions": ["commandResults", "commandEvents", "singleSocket"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}

@@ -4,9 +4,48 @@ from copy import deepcopy
 import json
 
 from examples import implies
-from mongo80 import monitored_concern, monitored_reads, private_events
+from mongo80 import client_metadata, monitored_concern, monitored_reads, private_events
 from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
+
+
+def metadata(root):
+    suite = "mongodb-handshake/metadata-not-propagated"
+    data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+    test, = data["tests"]
+    client, database = data["createEntities"]
+    if ("single" not in eligible(data, test)["ordinary"]
+            or client != {"client": {"id": "client", "useMultipleMongoses": False, "observeEvents": [
+                "commandSucceededEvent", "commandFailedEvent", "connectionClosedEvent", "connectionCreatedEvent"]}}
+            or database != {"database": {"id": "database", "client": "client",
+                                         "databaseName": client_metadata.DATABASE}}):
+        raise ValueError("unreviewed metadata client")
+    plan, _ = client_metadata.PUBLISHED.compile()
+    ops = []
+    succeeded = []
+    for step in plan.steps:
+        if step.request["api"] == client_metadata.APPEND:
+            options = {k: v for k, v in step.request.items() if k != "api"}
+            ops.append({"name": "appendMetadata", "object": "client", "arguments": {"driverInfoOptions": options}})
+        elif step.command:
+            args = {"commandName": step.command, "command": step.request["command"]}
+            implies({"ok": 1}, step.expect.fields["reply"], plan.name)
+            ops.append({"name": "runCommand", "object": "database", "arguments": args, "expectResult": {"ok": 1}})
+            _, done = step.expect.fields["callbacks"]
+            name = done["calls"]["mongoc_apm_command_succeeded_get_command_name"]
+            succeeded.append({"commandSucceededEvent": {"commandName": name}})
+        else:
+            continue
+        if step.expect.fields["success"] is not True:
+            raise ValueError("expected successful metadata step")
+    if (test["operations"] != ops or test["expectEvents"] != [
+            {"client": "client", "eventType": "cmap", "events": [{"connectionCreatedEvent": {}}]},
+            {"client": "client", "eventType": "command", "events": succeeded}]):
+        raise ValueError("changed client metadata assertions")
+    # Only the private socket observes the connection lifecycle. The C
+    # command callbacks do not establish coverage of CMAP event delivery.
+    return {"suite": suite, "testIndex": 0, "status": "checked", "history": plan.name,
+            "assertions": ["commandResults", "commandEvents", "singleSocket"]}
 
 
 def assertion(raw, event, initial, target):

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `14b6f1486ac270f3`. Regenerate with `coverage --matrix`.
+Snapshot `744048d8194aac20`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -467,7 +467,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 | 0 |
-| mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 0 | 0 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 0 | 0 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 0 |
@@ -477,11 +477,11 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 305 | 305 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 306 | 306 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 85 cases covering 23 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 93 cases covering 28 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -492,6 +492,7 @@ The separate `driver-model` check has 85 cases covering 23 rules against a synth
 | count | `mongoc_collection_estimated_document_count` | 2 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |
 | insert_many | `mongoc_collection_insert_many` | 12 |
+| metadata | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 8 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
 | visibility | `mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_database_command_simple` | 9 |
 | write-errors | `mongoc_collection_insert_one, mongoc_collection_update_one, mongoc_collection_delete_one, mongoc_bulk_operation_execute` | 4 |
