@@ -119,6 +119,10 @@ covers bounded window calculations, fill and densification, quartiles
 and cyclic graph traversal. The [schema, text and geospatial checkpoint](../../spec/mongodb/8.0/progress.md#schema-text-and-geospatial-checkpoint)
 adds schema validation and repair, indexed text search, regions and
 distance ordering through C driver cursors and recovery. The
+[sessions and sampling checkpoint](../../spec/mongodb/8.0/progress.md#sessions-and-sampling-checkpoint)
+adds stored session identity, query analyzer permissions, sampled
+requests and expiry, sharded catalog metadata, hosted search
+restrictions and local rank fusion. The
 [operator notice table](../../spec/mongodb/8.0/coverage.md#operator-notices-and-uncited-pages)
 lists uncited pages and explicit scope limits. Recorded source conflicts remain release
 blockers. A row with a successful case still needs
