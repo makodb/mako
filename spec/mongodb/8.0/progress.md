@@ -552,6 +552,14 @@ explicitly give the flag precedence. Preserve this mandatory rule
 pending additional authoritative evidence. Memory failed this rule
 before implementation work. All other lock checks passed on memory.
 
+Mako commit `c262eca2e` implements `backup.all` from `5911d8d3b`.
+Keep the visibility checks in the registry and ignore output predicates
+only when selecting all operations. Each Mako profile passed all seven
+histories and 36 steps with status 3 for source review. A focused Rust
+test covering active and idle clients passed, as did formatting and
+Clippy for the MongoDB crate. The vendored BSON dependency still
+emits six lifetime warnings.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
