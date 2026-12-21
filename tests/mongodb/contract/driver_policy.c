@@ -70,7 +70,7 @@ static const struct {
     {"nearest", MONGOC_READ_NEAREST}
 };
 
-static mongoc_read_mode_t read_mode(const bson_t *req) {
+mongoc_read_mode_t read_mode(const bson_t *req) {
     const char *name = text(req, "mode");
     for (size_t i = 0; i < sizeof modes / sizeof *modes; ++i) {
         if (!strcmp(name, modes[i].name)) {

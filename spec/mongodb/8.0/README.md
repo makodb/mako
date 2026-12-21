@@ -233,6 +233,11 @@ builder](interface.md#reusable-findandmodify-options). This adds
 submission of the same handle across commands and checks the
 resulting data, command options and errors.
 
+Use `run memory --suite session-options` for the [session and
+transaction options](interface.md#c-session-and-transaction-options).
+It includes local getters and replica histories with session setup.
+The no-server suite selects only the local histories.
+
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
 one passing count boundary. The full command also exercises the

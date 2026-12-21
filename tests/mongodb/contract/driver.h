@@ -8,6 +8,8 @@ typedef struct {
     bool initialized;
     mongoc_server_api_t *server_api;
     mongoc_find_and_modify_opts_t *modify;
+    mongoc_transaction_opt_t *txn;
+    mongoc_session_opt_t *session_opts;
     mongoc_read_concern_t *read;
     mongoc_read_prefs_t *prefs;
     mongoc_write_concern_t *write;
@@ -21,6 +23,11 @@ void destroy_settings(settings_slot_t slots[2]);
 bool observe_modify(const char *api, settings_slot_t *slot, const bson_t *req, bson_t *out);
 bool owns_namespaces(const settings_slot_t slots[2]);
 const char *read_mode_name(mongoc_read_mode_t mode);
+mongoc_read_mode_t read_mode(const bson_t *req);
+settings_slot_t *requested_slot(settings_slot_t slots[2], const bson_t *req, const char *key);
+bool observe_session_options(const char *api, settings_slot_t slots[2], settings_slot_t *slot,
+                             const bson_t *req, bson_t *out);
+void transaction_value(mongoc_transaction_opt_t *txn, bson_t *out);
 bool invoke_owner(mongoc_client_t *client, mongoc_uri_t **uri, settings_slot_t slots[2],
                   const bson_t *req, bson_t *out);
 bool observe_policy(const char *api, settings_slot_t *slot, settings_slot_t *copy,
@@ -56,7 +63,7 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
 void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output);
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
-                    const bson_t *req, bson_t *output);
+                    settings_slot_t slots[2], const bson_t *req, bson_t *output);
 bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
                    const bson_t *req, bson_t *output);
 bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,

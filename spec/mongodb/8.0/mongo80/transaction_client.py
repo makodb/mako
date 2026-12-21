@@ -19,9 +19,10 @@ class State(Enum):
 
 
 class TransactionClient(SessionClient):
-    def __init__(self, name):
+    def __init__(self, name, *, start=True):
         super().__init__("txn_" + name)
-        self.start(causalConsistency=False)
+        if start:
+            self.start(causalConsistency=False)
         self.state = State.NONE
         self.number = 0
         self.empty = False

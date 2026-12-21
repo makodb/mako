@@ -229,7 +229,7 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
 static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
                    settings_slot_t settings[2], const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
-    if (invoke_session(client, session, req, output)) {
+    if (invoke_session(client, session, settings, req, output)) {
         return;
     }
     if (!strcmp(api, "mongoc_client_set_server_api")) {

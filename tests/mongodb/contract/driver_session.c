@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static mongoc_client_session_t *start(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+static mongoc_session_opt_t *options(const bson_t *req) {
     mongoc_session_opt_t *opts = mongoc_session_opts_new();
     bson_iter_t it;
     if (bson_iter_init_find(&it, req, "causalConsistency")) {
@@ -12,9 +12,21 @@ static mongoc_client_session_t *start(mongoc_client_t *client, const bson_t *req
     if (bson_iter_init_find(&it, req, "snapshot")) {
         mongoc_session_opts_set_snapshot(opts, bson_iter_bool(&it));
     }
+    return opts;
+}
+
+static mongoc_client_session_t *start(mongoc_client_t *client, settings_slot_t slots[2],
+                                      const bson_t *req, bson_t *output) {
+    bool stored = bson_has_field(req, "sessionSlot");
+    mongoc_session_opt_t *opts = stored ? requested_slot(slots, req, "sessionSlot")->session_opts : options(req);
+    if (!opts) {
+        exit(2);
+    }
     bson_error_t error = {0};
     mongoc_client_session_t *session = mongoc_client_start_session(client, opts, &error);
-    mongoc_session_opts_destroy(opts);
+    if (!stored) {
+        mongoc_session_opts_destroy(opts);
+    }
     if (!session) {
         bson_t issue = BSON_INITIALIZER;
         BSON_APPEND_BOOL(&issue, "sessionFailure", error.domain == MONGOC_ERROR_CLIENT &&
@@ -55,12 +67,23 @@ static bool begin_transaction(mongoc_client_session_t *session, const bson_t *re
     return ok;
 }
 
-static bool transaction(mongoc_client_session_t *session, const char *api, const bson_t *req,
-                        bson_t *output) {
+static bool transaction(mongoc_client_session_t *session, const char *api, settings_slot_t slots[2],
+                        const bson_t *req, bson_t *output) {
     bson_error_t error = {0};
     bool success = true;
     if (!strcmp(api, "mongoc_client_session_start_transaction")) {
-        success = begin_transaction(session, req, &error);
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "transactionSlot")) {
+            success = begin_transaction(session, req, &error);
+        } else if (BSON_ITER_HOLDS_NULL(&it)) {
+            success = mongoc_client_session_start_transaction(session, NULL, &error);
+        } else {
+            mongoc_transaction_opt_t *txn = requested_slot(slots, req, "transactionSlot")->txn;
+            if (!txn) {
+                exit(2);
+            }
+            success = mongoc_client_session_start_transaction(session, txn, &error);
+        }
     } else if (!strcmp(api, "mongoc_client_session_commit_transaction")) {
         bson_t reply;
         success = mongoc_client_session_commit_transaction(session, &reply, &error);
@@ -88,20 +111,43 @@ static bool transaction(mongoc_client_session_t *session, const char *api, const
 }
 
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
-                    const bson_t *req, bson_t *output) {
+                    settings_slot_t slots[2], const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
     if (!strcmp(api, "mongoc_client_start_session")) {
         if (*session) {
             exit(2);
         }
-        *session = start(client, req, output);
+        *session = start(client, slots, req, output);
         BSON_APPEND_BOOL(output, "success", *session != NULL);
         return true;
     }
     if (!*session) {
         return false;
     }
-    if (!strcmp(api, "mongoc_client_session_get_lsid")) {
+    if (!strcmp(api, "mongoc_session_opts_get_transaction_opts")) {
+        transaction_value(mongoc_session_opts_get_transaction_opts(*session), output);
+    } else if (!strcmp(api, "mongoc_client_session_get_client")) {
+        BSON_APPEND_BOOL(output, "sameClient", client == mongoc_client_session_get_client(*session));
+    } else if (!strcmp(api, "mongoc_client_session_get_opts")) {
+        const mongoc_session_opt_t *opts = mongoc_client_session_get_opts(*session);
+        BSON_APPEND_BOOL(output, "snapshot", mongoc_session_opts_get_snapshot(opts));
+        BSON_APPEND_BOOL(output, "causal", mongoc_session_opts_get_causal_consistency(opts));
+    } else if (!strcmp(api, "mongoc_client_session_get_dirty")) {
+        BSON_APPEND_BOOL(output, "value", mongoc_client_session_get_dirty(*session));
+    } else if (!strcmp(api, "mongoc_client_session_get_server_id")) {
+        BSON_APPEND_INT64(output, "value", mongoc_client_session_get_server_id(*session));
+    } else if (!strcmp(api, "mongoc_client_session_append")) {
+        bson_t view, opts;
+        subdoc(req, "input", &view);
+        bson_copy_to(&view, &opts);
+        bson_destroy(&view);
+        bson_error_t error = {0};
+        bool ok = mongoc_client_session_append(*session, &opts, &error);
+        BSON_APPEND_BOOL(output, "success", ok);
+        BSON_APPEND_DOCUMENT(output, "value", &opts);
+        bson_destroy(&opts);
+        return true;
+    } else if (!strcmp(api, "mongoc_client_session_get_lsid")) {
         BSON_APPEND_DOCUMENT(output, "lsid", mongoc_client_session_get_lsid(*session));
     } else if (!strcmp(api, "mongoc_client_session_get_operation_time")) {
         uint32_t timestamp, increment;
@@ -148,7 +194,7 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
         mongoc_client_session_destroy(*session);
         *session = NULL;
     } else {
-        return transaction(*session, api, req, output);
+        return transaction(*session, api, slots, req, output);
     }
     BSON_APPEND_BOOL(output, "success", true);
     return true;

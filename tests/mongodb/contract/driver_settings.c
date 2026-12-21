@@ -99,7 +99,10 @@ bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2], const bs
     const char *api = text(req, "api");
     settings_slot_t *slot = &slots[bson_iter_int32(&it)];
     bool ok;
-    if (!strncmp(api, "mongoc_find_and_modify_opts_", strlen("mongoc_find_and_modify_opts_"))) {
+    if (!strncmp(api, "mongoc_transaction_opts_", strlen("mongoc_transaction_opts_")) ||
+        !strncmp(api, "mongoc_session_opts_", strlen("mongoc_session_opts_"))) {
+        ok = observe_session_options(api, slots, slot, req, out);
+    } else if (!strncmp(api, "mongoc_find_and_modify_opts_", strlen("mongoc_find_and_modify_opts_"))) {
         ok = observe_modify(api + strlen("mongoc_find_and_modify_opts_"), slot, req, out);
     } else if (!strncmp(api, "mongoc_optional_", strlen("mongoc_optional_"))) {
         ok = optional(api, slot, &slots[1], req, out);
@@ -123,6 +126,8 @@ void destroy_settings(settings_slot_t slots[2]) {
         mongoc_database_destroy(slots[i].database);
         mongoc_server_api_destroy(slots[i].server_api);
         mongoc_find_and_modify_opts_destroy(slots[i].modify);
+        mongoc_session_opts_destroy(slots[i].session_opts);
+        mongoc_transaction_opts_destroy(slots[i].txn);
         mongoc_read_prefs_destroy(slots[i].prefs);
         mongoc_read_concern_destroy(slots[i].read);
         mongoc_write_concern_destroy(slots[i].write);

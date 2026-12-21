@@ -41,7 +41,7 @@ from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
-from mongo80 import descriptions, client_settings, client_owners, client_modify
+from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -361,9 +361,11 @@ def validate(plans, rules, layer="wire"):
             if plan not in boundaries.histories():
                 raise ValueError(f"invalid capacity history in {plan.name}")
         if layer == "client" and (type(plan) is client_settings.Settings or
-                                  any({"settingsSlot", "modifySlot", "owner"}.intersection(s.request)
+                                  any({"settingsSlot", "modifySlot", "owner", "sessionSlot",
+                                       "transactionSlot"}.intersection(s.request)
                                       for s in plan.steps)):
-            if plan not in client_settings.histories() + client_owners.histories() + client_modify.histories():
+            if plan not in (client_settings.histories() + client_owners.histories() +
+                            client_modify.histories() + client_txn_opts.histories()):
                 raise ValueError(f"invalid settings lifetime in {plan.name}")
         if layer == "client" and (type(plan) is descriptions.View
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
@@ -1093,7 +1095,8 @@ def _suites():
     descriptions_clients = list(descriptions.clients())
     clients.extend(descriptions_clients)
     modify_options = client_modify.histories()
-    settings_clients = client_settings.histories() + client_owners.histories() + modify_options
+    session_options = client_txn_opts.histories()
+    settings_clients = client_settings.histories() + client_owners.histories() + modify_options + session_options
     clients.extend(settings_clients)
     compression_clients = client_compression.histories()
     clients.extend(compression_clients)
@@ -1297,6 +1300,7 @@ def _suites():
             "descriptions": [*descriptions_wire, *descriptions_clients],
             "driver-settings": settings_clients,
             "modify-options": modify_options,
+            "session-options": session_options,
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,

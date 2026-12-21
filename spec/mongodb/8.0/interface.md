@@ -1473,6 +1473,41 @@ image](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/)
 and a subsequent read of all survivors. Duplicate extra names, time
 limit overflow on the wire and conflicting flags are outside this rule.
 
+### C session and transaction options
+
+The [option histories](mongo80/client_txn_opts.py) cover local values
+and explicit sessions on the replica profile. Use the [C implementation](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client-session.c#L269-L554)
+for ownership and getters. Use the [transaction specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md)
+for effective settings and their application to commands.
+
+1. A fresh transaction option has three null policy pointers and a
+   zero commit limit. Test a signed 64-bit limit above 32 bits locally.
+   Setter inputs and clones have independent lifetimes. A getter for
+   default options borrows from its session option. Inspect through
+   an owned clone before changing or destroying that clone.
+2. Let `C` be the caller's optional causal flag and `S` the snapshot
+   flag, initially false. The getter returns `C` if set, otherwise
+   `!S`. Snapshot time has separate presence and two unsigned words.
+   A zero time is distinct from absence. Starting with both modes
+   enabled or supplying a time without snapshot must yield a session
+   error. Retain a supplied time on the live snapshot session after
+   its source is changed and freed. No snapshot read at an arbitrary
+   historical time is implied.
+3. Install transaction options by copying each supplied policy and
+   nonzero limit. Test repeated installation with just a read concern.
+   At start, use the client's policies, then the session defaults, then
+   explicit transaction overrides in the same field order. Defaults
+   selected on a previous transaction cannot leak an override into
+   the next one.
+4. Check the creating client, flags and absence of pinning or dirty
+   state. Repeat the local append to existing options and require a
+   stable int64 session handle. Only the logical session UUID binds
+   wire traffic. The transaction getter returns null before start and
+   after completion. During a transaction it gives an owned snapshot.
+   Check that changing this snapshot preserves the next observation.
+   Monitor first-statement concern, commit limits and acknowledgment
+   across two commits and an abort. Read back the survivors.
+
 ### Scope and concern precedence
 
 The [ownership model](mongo80/client_owners.py) tracks the read
