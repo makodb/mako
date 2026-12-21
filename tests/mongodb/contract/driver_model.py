@@ -12,6 +12,7 @@ import time
 import bsoncodec
 import client_frames
 import contract
+import contract_export
 import driver
 import loss
 from mongo80 import client_batches, client_exhaust
@@ -207,10 +208,11 @@ def run(args):
         compiled = [(c, *c.compile()) for c in model.CASES if not args.case or c.name == args.case]
     if not compiled:
         raise ValueError("unknown driver-model case")
+    hashes = contract_export.verify(compiled)
     reviews = contract.mandatory_reviews([plan for _, plan, _ in compiled], contract.rulebook())
     report = {"target": "driver-model", "suite": args.suite, "specSHA256": version,
               "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
-              "mandatoryReviews": reviews, "cases": {}, "failures": []}
+              "historySHA256": hashes, "mandatoryReviews": reviews, "cases": {}, "failures": []}
     with tempfile.TemporaryDirectory() as directory:
         binary = driver.compile_adapter(directory, args.offline)
         report["driverSHA256"] = targets.binary_id(binary)

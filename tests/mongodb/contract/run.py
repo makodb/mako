@@ -12,6 +12,7 @@ from typing import NamedTuple
 import uuid
 
 import contract
+import contract_export
 import certificate_target
 import driver
 import log_target
@@ -455,11 +456,15 @@ def run(args):
             raise ValueError("recovery and three-voter histories require a persistent target")
     groups = list(deployments(plans))
     scheduled = [plan for _, group in groups for plan in group]
+    hashes = contract_export.verify((None, plan, ()) for plan in plans)
+    if {id(h) for h in plans} != {id(h) for h in scheduled}:
+        raise ValueError("scheduler changed the verified selection")
     mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
     report = {
         "target": args.target, "suite": args.suite,
         "specSHA256": version, "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
+        "historySHA256": hashes,
         "additionalReplicaBootstraps": len(scheduled) - len(plans),
         "inapplicable": excluded,
         "mandatoryReviews": mandatory_reviews,

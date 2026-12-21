@@ -74,6 +74,14 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Working cadence
 
+Inspect the [compiled contract](../../spec/mongodb/8.0/README.md#inspect-a-contract-before-execution)
+with `export --case NAME`. Each named history has a digest covering
+symbolic inputs, result predicates, source citations and review
+status. Check in a reviewed manifest with generator changes. Verify
+the same selected histories before executing any target. A synthetic
+peer remains a separate driver check. Reports cannot supply inputs
+to the generator or replace a locked history.
+
 Take the smallest high-value missing obligation, starting with connection
 and data integrity. Read its sources, add the rule and a rejecting example,
 then run the offline gate. Exercise memory first. Promote passing slices to

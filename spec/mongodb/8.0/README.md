@@ -11,6 +11,63 @@ check verifies their consistency and runs rejecting examples. Use
 [profile matrix](coverage.md) for a snapshot. Coverage
 reports describe the model independently of any endpoint verdict.
 
+## Inspect a contract before execution
+
+Use the one-way exporter without a server, driver build, or result
+directory. For example, from the repository root run
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --case driver-modify-command
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --case ordered_first
+```
+
+The first history uses stored C options. The second includes a
+synthetic peer and a write error. Every export includes the exact
+symbolic inputs and expected predicates, the relevant clauses, their
+review status and their pinned line references. Endpoint findings
+stay out of the exported predicates. No runner imports the JSON.
+Deployment setup is a separate named history, so use the runner for
+profile selection, isolation and prerequisite ordering.
+
+`mongodb-8.0-history-v1` is a single ASCII JSON line with sorted object
+keys, compact separators and a final line feed. The SHA-256 includes
+that line feed. The [manifest](histories.sha256) has one row per name
+including synthetic peer cases. A report's `historySHA256` gives the
+verified rows for its selection, once per name even when independent
+deployments repeat a setup. The contract and harness digests still
+identify the source files, including predicate implementations and
+the adapter. A matching history digest alone cannot attest to those.
+
+* `$type` names the record under [mongo80](mongo80), with all its
+  fields. `$enum` names an enum member. In particular, a
+  `terms.FreshPassword` record carries no credential. A reference
+  keeps its symbolic binding until a checker processes that history.
+* A `$fields` array preserves document order and distinguishes data
+  keys from representation tags. Arrays keep their order. `$tuple`
+  preserves a tuple. `$set` and `$frozenset` sort by canonical bytes.
+* `$long` preserves BSON int64, `$integer` other model integers outside
+  int32, both as decimal strings. `$doubleBits` is big-endian IEEE 754
+  binary64 in hex. `$bytes` uses base64. Ordinary strings, booleans,
+  int32 and null use JSON primitives. Unknown term types stop export.
+
+After editing a source-derived rule or generator, review the affected
+case exports and the changes in the manifest. Rebuild into a temporary
+file to avoid replacing a valid manifest if generation fails.
+
+```sh
+next=$(mktemp)
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --manifest >"$next" &&
+  cp "$next" spec/mongodb/8.0/histories.sha256
+rm -f "$next"
+git diff -- spec/mongodb/8.0/histories.sha256
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
+```
+
+The offline check requires the full name set and all digests to
+match. Before starting an endpoint or a synthetic peer, the runner
+verifies the selected in-memory histories again. Commit the reviewed
+contract before addressing any implementation gap.
+
 ## Evidence
 
 [`origins.json`](origins.json) pins three upstream revisions. Follow the

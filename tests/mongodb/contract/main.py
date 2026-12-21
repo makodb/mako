@@ -7,6 +7,7 @@ import unittest
 
 import sources
 import contract
+import contract_export
 
 
 def check():
@@ -22,6 +23,10 @@ def command_line():
     parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("check", help="check the specification offline (default)")
+    export = actions.add_parser("export", help="publish symbolic histories without a target")
+    selection = export.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--case", help="canonical JSON for one named history")
+    selection.add_argument("--manifest", action="store_true", help="SHA-256 of each canonical history")
     coverage = actions.add_parser("coverage", help="report the source inventory and open work")
     views = coverage.add_mutually_exclusive_group()
     views.add_argument("--details", action="store_true")
@@ -120,6 +125,11 @@ def main():
     args = command_line().parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
+    elif args.action == "export":
+        if args.manifest:
+            sys.stdout.write(contract_export.manifest(contract_export.hashes(contract_export.models())))
+        else:
+            sys.stdout.buffer.write(contract_export.line(contract_export.selected(args.case)))
     elif args.action == "coverage":
         report = contract.coverage(args.details or args.matrix or args.operator is not None
                                    or args.function is not None, args.command)
