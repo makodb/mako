@@ -3398,6 +3398,18 @@ and overridden transaction concerns, two commits and one abort.
 They leave network faults and pinning under routing for separate
 histories.
 
+### Application transaction callbacks
+
+At `0122373b5`, contract `deb7ffe843eb3249`, 966 offline tests
+passed. There are 1,267 pinned documents plus the C release.
+The callback entry point brings the C call inventory to 238 of
+769 declarations. Each `callbacks` run passed ten histories and 76
+steps independently on Mako memory, Mako durable and MongoDB 8.0.38.
+One history sets up the replica. Nine call programs cover manual
+completion, returned errors, bounded application retries and checking
+the resulting documents. They leave server-reported commit errors and
+the actual retry time limit for other checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
