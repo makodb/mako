@@ -48,7 +48,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, private_events
 from mongo80 import implicit_reads
-from mongo80 import commit_programs
+from mongo80 import commit_programs, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -416,6 +416,11 @@ def commit_cases():
     return list(stable_client.ordinary(programs))
 
 
+def transaction_write_cases():
+    programs = (transaction_writes.compile_program(item)[0] for item in sources.rows("transaction_writes"))
+    return list(stable_client.ordinary(programs))
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -431,10 +436,12 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "client" and any(
-                {"client.commit_program", "client.commit_causal", "client.commit_unsatisfied"}.intersection(s.rules)
+                {"client.commit_program", "client.commit_causal", "client.commit_unsatisfied",
+                 "client.txn_bulk_first", "client.txn_bulk_concern", "client.txn_shared_number",
+                 "client.txn_write_program"}.intersection(s.rules) or type(plan) is transaction_writes.WriteHistory
                 or "inspectCommitLabels" in s.request or "commitLabels" in s.expect.fields for s in plan.steps):
             if commits is None:
-                commits = {p.name: p for p in commit_cases()}
+                commits = {p.name: p for p in [*commit_cases(), *transaction_write_cases()]}
             if plan != commits.get(plan.name):
                 raise ValueError(f"invalid commit program in {plan.name}")
         snapshot_error = layer == "client" and any(snapshot_errors.RULE in s.rules
@@ -1387,6 +1394,8 @@ def _suites():
     clients.extend(txn_clients)
     commit_examples = commit_cases()
     clients.extend(commit_examples)
+    txn_write_examples = transaction_write_cases()
+    clients.extend(txn_write_examples)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
     clients.extend(retry_clients)
     snapshot_clients = list(stable_client.ordinary(snapshot_client.histories()))
@@ -1630,8 +1639,10 @@ def _suites():
             "interrupt": interruptions,
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
-            "sessions": session_wire + session_clients, "transactions": txn + txn_clients + commit_examples,
+            "sessions": session_wire + session_clients,
+            "transactions": txn + txn_clients + commit_examples + txn_write_examples,
             "commit-programs": commit_examples,
+            "transaction-writes": txn_write_examples,
             "callbacks": callbacks,
             "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,

@@ -21,8 +21,8 @@ def replace_event(step, command, *rules):
 
 
 class Commits(TransactionClient):
-    def __init__(self, index, retry_writes):
-        super().__init__("commit_program_" + str(index), start=False)
+    def __init__(self, index, retry_writes, *, prefix="commit_program"):
+        super().__init__(prefix + "_" + str(index), start=False)
         self.retry_writes = retry_writes
         self.offsets = []
         self.clock = None

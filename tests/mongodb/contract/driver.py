@@ -10,6 +10,7 @@ import build_driver
 import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
+from mongo80 import transaction_writes
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -105,6 +106,10 @@ def connection_string(port, plan, trust):
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
+    if type(plan) is transaction_writes.WriteHistory and plan.majority:
+        if plan.profile != "replica":
+            raise ValueError("invalid transaction client profile")
+        uri += "&w=majority"
     if isinstance(plan, preferred_output.Preferred):
         if (plan.read_level, plan.write) != ("local", 1) or plan.profile not in ("replica", replica.STORE):
             raise ValueError("invalid aggregate concern profile")

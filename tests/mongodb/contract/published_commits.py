@@ -75,7 +75,7 @@ def audit_events(owner, source, test, plan, observed):
     if "expectEvents" not in test:
         return []
     group, = test["expectEvents"]
-    if set(group) != {"client", "events"} or group["client"] != "client" + owner[-1]:
+    if set(group) != {"client", "events"} or group["client"] != owner.replace("session", "client", 1):
         raise ValueError("unrecognized transaction observer")
     session, = (s.expect.fields["lsid"]["id"] for s in plan.steps if "client.session_id" in s.rules)
     entries = [(step, e) for step in observed for e in step.expect.fields["events"]]
@@ -93,8 +93,15 @@ def audit_events(owner, source, test, plan, observed):
             if published["insert"] != source["collectionName"]:
                 raise ValueError("unexpected transaction collection")
             published["insert"] = step.request["collection"]
+        if name == "bulkWrite":
+            item, = published["nsInfo"]
+            target, = cmd.fields["nsInfo"]
+            if (item["ns"] != source["databaseName"] + "." + source["collectionName"]
+                    or target["ns"] != "contract." + plan.steps[-1].request["collection"]):
+                raise ValueError("unrecognized transaction bulk namespace")
+            item["ns"] = target["ns"]
         number = published["txnNumber"]
-        if set(number) == {"$numberLong"}:
+        if type(number) is dict and set(number) == {"$numberLong"}:
             actual = cmd.fields["txnNumber"]
             if type(actual) is not Long or str(actual) != number["$numberLong"]:
                 raise ValueError("unexpected transaction number or integer width")

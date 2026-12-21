@@ -38,6 +38,13 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] in ("transactions/unified/client-bulkWrite.json", "transactions/unified/retryable-writes.json"):
+        if event:
+            return evidence("commandEvents")
+        if kind == "error" and subject == "clientBulkWrite":
+            return evidence("concernConflict")
+        if kind in ("success", "result", "outcome"):
+            return evidence({"success": "operationStatus", "result": "writeResults", "outcome": "finalDocuments"}[kind])
     if row["suite"] == "transactions/unified/commit.json":
         if event:
             return evidence("commandEvents")

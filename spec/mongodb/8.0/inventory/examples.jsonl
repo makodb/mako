@@ -271,6 +271,10 @@
 {"suite": "transactions/unified/commit", "testIndex": 7, "status": "checked", "history": "driver-txn_commit_program_7", "assertions": ["operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/commit", "testIndex": 8, "status": "checked", "history": "driver-txn_commit_program_8", "assertions": ["operationStatus", "insertResult", "invalidState", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/commit", "testIndex": 9, "status": "checked", "history": "driver-txn_commit_program_9", "assertions": ["operationStatus", "insertResult", "invalidState", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/client-bulkWrite", "testIndex": 0, "history": "driver-txn_writes_client-bulkWrite_0", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/client-bulkWrite", "testIndex": 1, "history": "driver-txn_writes_client-bulkWrite_1", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/client-bulkWrite", "testIndex": 2, "history": "driver-txn_writes_client-bulkWrite_2", "status": "checked", "assertions": ["operationStatus", "concernConflict"]}
+{"suite": "transactions/unified/retryable-writes", "testIndex": 0, "history": "driver-txn_writes_retryable-writes_0", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}

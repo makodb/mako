@@ -123,8 +123,9 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
         mongoc_write_concern_t *concern = mongoc_write_concern_new();
         if (BSON_ITER_HOLDS_UTF8(&level) && !strcmp(bson_iter_utf8(&level, NULL), "majority")) {
             mongoc_write_concern_set_wmajority(concern, 0);
-        } else if (BSON_ITER_HOLDS_INT32(&level) && bson_iter_int32(&level) == 0) {
-            mongoc_write_concern_set_w(concern, 0);
+        } else if (BSON_ITER_HOLDS_INT32(&level) &&
+                   (bson_iter_int32(&level) == 0 || bson_iter_int32(&level) == 1)) {
+            mongoc_write_concern_set_w(concern, bson_iter_int32(&level));
         } else {
             exit(2);
         }

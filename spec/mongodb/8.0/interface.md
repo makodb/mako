@@ -1427,6 +1427,27 @@ the inserted document in an independent read. The [transaction rules](https://gi
 exclude the unknown-result label for an impossible acknowledgement.
 The published test also excludes the transient transaction label.
 
+### Bulk and retryable writes on the same session
+
+The [transaction write model](mongo80/transaction_writes.py) uses the
+three [client bulk schedules](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/unified/client-bulkWrite.json)
+and the first [retryable insert schedule](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/unified/retryable-writes.json).
+Seed documents on a separate session. The bulk starts the transaction
+on the wire. Translate its single published namespace, run the ordered
+models in sequence and retain each original operation index. For the
+verbose case require all individual results and five summary counts.
+For a client with majority write concern and a transaction set to one
+acknowledgement, omit the statement write concern and apply the override
+to commit. Supplying write concern directly on the bulk fails locally,
+leaves the session starting and permits an empty abort.
+
+An explicit session shares its transaction number counter with retryable
+inserts. The first transaction commits at 1, the next ordinary insert
+uses 2, the next transaction aborts at 3 and the final batch uses 4.
+Only the transaction statements carry transaction control flags. Abort
+discards the uncommitted insert while retaining the counter and causal
+time. Verify visible documents after closing the session.
+
 ## Retryable writes
 
 On the replica profile, the [retry transition](mongo80/retry.py) assigns
