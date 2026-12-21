@@ -3,70 +3,12 @@ use super::*;
 use crate::collection_validation_options::Options;
 
 pub(crate) const EXTRA_FIELDS: &[&str] = &[
-    "storageEngine",
-    "indexOptionDefaults",
     "changeStreamPreAndPostImages",
     "recordIdsReplicated",
     "temp",
 ];
 
-fn engine(doc: &Document) -> Result<()> {
-    for (key, value) in doc {
-        let options = value.as_document().ok_or_else(|| {
-            Error::bad_value(format!(
-                "'storageEngine.{key}' has to be an embedded document."
-            ))
-        })?;
-        if key != "wiredTiger" {
-            return Err(invalid(format!(
-                "{key} is not a registered storage engine for this server"
-            )));
-        }
-        for (key, value) in options {
-            if key != "configString" {
-                return Err(invalid(format!("'{key}' is not a supported option.")));
-            }
-            if value.as_str().is_none() {
-                return Err(Error::new(
-                    14,
-                    "TypeMismatch",
-                    "'configString' must be a string.",
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn storage(field: &str, value: &Bson, metadata: &mut Document) -> Result<()> {
-    let path = format!("create.{field}");
-    let data = value
-        .as_document()
-        .ok_or_else(|| wrong_type(&path, value, "object"))?;
-    if field == "indexOptionDefaults" {
-        for (key, value) in data {
-            if key != "storageEngine" {
-                return Err(unknown(&path, key));
-            }
-            engine(value.as_document().ok_or_else(|| {
-                wrong_type("create.indexOptionDefaults.storageEngine", value, "object")
-            })?)?;
-        }
-    } else {
-        engine(data)?;
-    }
-    if !data.is_empty() {
-        metadata.insert(field, data);
-    }
-    Ok(())
-}
-
-pub(crate) fn field(
-    key: &bson::FieldName,
-    value: &Bson,
-    strict: bool,
-    options: &mut Options,
-) -> Result<bool> {
+pub(crate) fn field(key: &bson::FieldName, value: &Bson, strict: bool) -> Result<bool> {
     let Some(name) = key.as_str() else {
         return Ok(false);
     };
@@ -112,7 +54,7 @@ pub(crate) fn field(
                 return Err(missing("create.changeStreamPreAndPostImages.enabled"));
             }
         }
-        _ => storage(name, value, &mut options.storage)?,
+        _ => return Ok(false),
     }
     if strict {
         return Err(Error::new(

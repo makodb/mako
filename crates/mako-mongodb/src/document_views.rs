@@ -25,6 +25,8 @@ impl Context {
             "max",
             "autoIndexId",
             "idIndex",
+            "storageEngine",
+            "indexOptionDefaults",
             "clusteredIndex",
             "expireAfterSeconds",
             "collation",
@@ -55,9 +57,31 @@ impl Context {
         let mut routed_collation = None;
         let strict = command.get_bool("apiStrict").unwrap_or(false);
         for (field, value) in command {
-            if series.is_some()
-                && crate::timeseries::create::field(field, value, strict, &mut validation)?
-            {
+            if series.is_some() && crate::timeseries::create::field(field, value, strict)? {
+                continue;
+            }
+            if let Some(name @ ("storageEngine" | "indexOptionDefaults")) = field.as_str() {
+                if matches!(value, Bson::Null | Bson::Undefined) {
+                    continue;
+                }
+                crate::storage_options::collection(
+                    name,
+                    value,
+                    &mut validation.storage,
+                    series.is_some(),
+                )?;
+                if strict {
+                    return Err(Error::new(
+                        323,
+                        "APIStrictError",
+                        format!("BSON field 'create.{name}' is not allowed with apiStrict:true."),
+                    ));
+                }
+                if options.source.is_some() {
+                    return Err(crate::index_modify::invalid(format!(
+                        "option not supported on a view: {name}"
+                    )));
+                }
                 continue;
             }
             if crate::router::active() && field == "clusteredIndex" {

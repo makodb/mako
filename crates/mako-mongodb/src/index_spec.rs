@@ -728,6 +728,10 @@ fn normalize_base_in(input: &Document, context: &Document) -> Result<Document> {
                 }
             }
             Some("collation") => ordering::check(input, value)?,
+            Some("storageEngine") => {
+                crate::storage_options::index(value)?;
+                options.insert(field, value.clone());
+            }
             Some("partialFilterExpression") => {
                 let parsed = value
                     .as_document()
@@ -815,6 +819,7 @@ fn normalize_base_in(input: &Document, context: &Document) -> Result<Document> {
         "hidden",
         "partialFilterExpression",
         "wildcardProjection",
+        "storageEngine",
         "sparse",
         "prepareUnique",
     ] {

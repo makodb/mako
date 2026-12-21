@@ -415,16 +415,18 @@ impl Collection {
                 parsed.series = Some(series);
             }
             for (field, value) in information {
-                if parsed.series.is_some() {
-                    match field.as_str() {
-                        Some("timeseries") => continue,
-                        Some(name @ ("storageEngine" | "indexOptionDefaults")) => {
-                            crate::timeseries::create::storage(name, value, &mut parsed.storage)
-                                .map_err(|_| invalid())?;
-                            continue;
-                        }
-                        _ => (),
-                    }
+                if parsed.series.is_some() && field == "timeseries" {
+                    continue;
+                }
+                if let Some(name @ ("storageEngine" | "indexOptionDefaults")) = field.as_str() {
+                    crate::storage_options::collection(
+                        name,
+                        value,
+                        &mut parsed.storage,
+                        parsed.series.is_some(),
+                    )
+                    .map_err(|_| invalid())?;
+                    continue;
                 }
                 if field == "temp"
                     && value.as_bool() == Some(true)

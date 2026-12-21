@@ -129,6 +129,7 @@ mod sort;
 mod split_vector;
 pub mod startup;
 pub mod storage;
+mod storage_options;
 mod text_search;
 mod timeseries;
 mod tls;
