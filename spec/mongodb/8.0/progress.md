@@ -4226,6 +4226,14 @@ ordering and retry exclusions. The harness controls the request or
 acknowledgment at a private connection boundary. Internal commit interruption
 and the failpoint configuration operation remain outside this claim.
 
+**Retryable collection groups.** With 1,155 offline tests passing,
+tree `f9467e8fb084` froze `685e7b43f008dd4b`. MongoDB 8.0.38 passed
+48 histories and 360 steps of `write-retries`. Mako memory passed 48
+histories and 360 steps. Mako durable passed 48 histories and 360 steps.
+The 15 new programs cover grouped collection operations, response labels
+and ordered prefix results. Internal statement timing and discrimination
+between identical errors remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
