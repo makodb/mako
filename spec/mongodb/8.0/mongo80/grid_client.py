@@ -25,11 +25,14 @@ def record(file):
 
 
 class Bucket:
-    def __init__(self, name, *, default_chunk=False):
+    def collections(self, name):
         self.calls = []
         self.name = name
         self.files, self.chunks = name + ".files", name + ".chunks"
         self.indexed = False
+
+    def __init__(self, name, *, default_chunk=False):
+        self.collections(name)
         opts = {"bucketName": name}
         if not default_chunk:
             opts["chunkSizeBytes"] = 8

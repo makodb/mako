@@ -38,6 +38,15 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"].startswith("retryable_reads/unified/gridfs-download"):
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject in ("failPoint", "createEntities"):
+            return evidence("interceptFind" if subject == "failPoint" else "retryDisabled", partial=True)
+        if kind in ("error", "result"):
+            named = subject == "downloadByName"
+            suffix = "Error" if kind == "error" else "Bytes"
+            return evidence(("composed" if named else "download") + suffix, partial=named)
     if (row["suite"] == "transactions/unified/do-not-retry-read-in-transaction.json"
             or row["suite"] == "transactions/unified/retryable-writes.json" and row["testIndex"] == 1):
         if kind == "success" and subject == "failPoint":

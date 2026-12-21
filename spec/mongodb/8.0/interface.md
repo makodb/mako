@@ -3503,6 +3503,34 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+### Metadata retries and file revisions
+
+The [download model](mongo80/grid_retries.py) covers the pinned
+[download cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_reads/unified/gridfs-download.json)
+and the series with eleven [retryable error codes](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/retryable-reads.md#L40-L58).
+Seed the file and chunk collections on the selected deployment. A private
+relay may close the first connection or answer the first metadata find
+with a specified error. With retries enabled, one eligible failure leads
+to a second identical metadata query. A second failure or a failure with
+retries disabled ends the download without reading chunks. Require the
+socket error or server code, the exact number of faults applied and the
+complete ordered list of started events. A successful download returns
+the stored byte followed by end of file.
+
+The ID path uses the C bucket and stream APIs. The [pinned runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L52-L55)
+skips the optional by-name helper. Exercise the equivalent lookup on
+the public GridFS file handle with `mongoc_gridfs_find_one_with_opts`,
+check the selected id, then read with `mongoc_gridfs_file_readv`.
+Record the by-name result as partial. Client construction with retries
+disabled and fault installation also have partial credit. The client
+options and transport effects are tested independently of the unified
+runner and server failpoint administration.
+
+Four additional schedules use three files with the same name inserted
+out of date order. For [revision](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L825-L831)
+`r >= 0` sort by upload time ascending and skip `r`. For `r < 0` sort
+descending and skip `-r - 1`. Select one file. Exercise 0, 1, -1 and -2.
+
 ### Literal GridFS identifiers
 
 The [GridFS query rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L382-L396)

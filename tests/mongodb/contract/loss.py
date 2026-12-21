@@ -35,6 +35,26 @@ def command(msg):
 
 
 class Connection(socketserver.BaseRequestHandler):
+    def intercept(self, request):
+        """Return close, replied, or forward. Supply no data from the endpoint."""
+        server = self.server
+        with server.lock:
+            if server.find_faults:
+                if len(server.applied) == len(server.find_faults):
+                    return "forward"
+                fault = server.find_faults[len(server.applied)]
+                server.applied.append(fault)
+            else:
+                if server.closed_request is not None:
+                    return "forward"
+                server.closed_request = server.command
+                return "close"
+        if fault == "close":
+            return "close"
+        response = wire.frame(93, {"ok": 0, "code": fault, "errmsg": "injected read failure"})
+        self.request.sendall(response[:8] + request[4:8] + response[12:])
+        return "replied"
+
     def handle(self):
         server = self.server
         self.request.settimeout(10)
@@ -43,10 +63,11 @@ class Connection(socketserver.BaseRequestHandler):
                 while (request := frame(self.request)) is not None:
                     name = command(request)
                     if server.before and name == server.command:
-                        with server.lock:
-                            if server.closed_request is None:
-                                server.closed_request = name
-                                return
+                        result = self.intercept(request)
+                        if result == "close":
+                            return
+                        if result == "replied":
+                            continue
                     upstream.sendall(request)
                     if name and request[16] & 2:
                         continue
@@ -67,12 +88,17 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def discard_first(port, name, *, before=False):
+def discard_first(port, name, *, before=False, find_faults=()):
+    if find_faults and (name != "find" or not before or len(find_faults) > 2
+                        or any(f != "close" and (type(f) is not int or not 0 < f < 2**31) for f in find_faults)):
+        raise ValueError("invalid find fault sequence")
     # No endpoint is taken from a client command or an environment variable.
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
         server.command = name
         server.before = before
+        server.find_faults = tuple(find_faults)
+        server.applied = []
         server.closed_request = None
         server.lock = threading.Lock()
         server.errors = []

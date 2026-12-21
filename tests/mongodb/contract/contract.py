@@ -30,7 +30,7 @@ from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
-from mongo80 import gridfs
+from mongo80 import gridfs, grid_retries
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -428,6 +428,7 @@ def validate(plans, rules, layer="wire"):
     causal_cases_by_name = None
     snapshots = None
     commits = None
+    downloads = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -580,6 +581,16 @@ def validate(plans, rules, layer="wire"):
             allowed = certificate_users.histories() if layer == "wire" else certificate_users.clients()
             if plan not in allowed:
                 raise ValueError("unexpected certificate identity or deployment")
+        if layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
+                                     or "findFaults" in s.request or "findFaultsApplied" in s.expect.fields
+                                     or s.request["api"] == "mongoc_client_get_gridfs"
+                                     or s.request["api"].startswith("mongoc_gridfs_")
+                                     and not s.request["api"].startswith("mongoc_gridfs_bucket_")
+                                     for s in plan.steps):
+            if downloads is None:
+                downloads = {p.name: p for p in grid_retries.histories()}
+            if plan != downloads.get(plan.name):
+                raise ValueError(f"invalid GridFS lookup program in {plan.name}")
         if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
             if plan not in stable_client.ordinary(grid_ids.histories()):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
@@ -1279,6 +1290,8 @@ def _suites():
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
+    retry_downloads = list(grid_retries.histories())
+    clients.extend(retry_downloads)
     admin_clients = list(node_admin.clients())
     clients.extend(admin_clients)
     rotation_clients = list(stable_client.ordinary([rotation.client()]))
@@ -1566,7 +1579,8 @@ def _suites():
             "live-quorum": [voters.bootstrap(), *building],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
-            "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart],
+            "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart, *retry_downloads],
+            "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],

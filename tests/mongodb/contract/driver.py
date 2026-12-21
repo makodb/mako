@@ -10,7 +10,7 @@ import build_driver
 import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
-from mongo80 import transaction_faults, transaction_writes
+from mongo80 import grid_retries, transaction_faults, transaction_writes
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -48,6 +48,15 @@ def observe(binary, port, plan):
         with client_frames.observe(port) as relay:
             observations = invoke(binary, relay.server_address[1], plan)
         observations[-1]["transport"] = {"handshakes": relay.handshakes, "requests": relay.requests}
+        return observations
+    if any("findFaults" in s.request for s in plan.steps):
+        if plan not in grid_retries.histories():
+            raise ValueError("invalid GridFS fault schedule")
+        (index, faults), = ((i, s.request["findFaults"]) for i, s in enumerate(plan.steps)
+                            if "findFaults" in s.request)
+        with loss.discard_first(port, "find", before=True, find_faults=faults) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        observations[index]["findFaultsApplied"] = relay.applied
         return observations
     if any("closeRequest" in s.request for s in plan.steps):
         if plan not in transaction_faults.histories():

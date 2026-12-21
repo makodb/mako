@@ -62,6 +62,8 @@ void destroy_descriptions(description_state_t *state);
 typedef struct {
     mongoc_gridfs_bucket_t *bucket;
     mongoc_stream_t *stream;
+    mongoc_gridfs_t *legacy;
+    mongoc_gridfs_file_t *file;
     bool upload;
 } grid_state_t;
 

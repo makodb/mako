@@ -5,6 +5,14 @@
 #include <string.h>
 
 void destroy_grid(grid_state_t *grid) {
+    if (grid->file) {
+        mongoc_gridfs_file_destroy(grid->file);
+        grid->file = NULL;
+    }
+    if (grid->legacy) {
+        mongoc_gridfs_destroy(grid->legacy);
+        grid->legacy = NULL;
+    }
     if (grid->stream) {
         mongoc_stream_destroy(grid->stream);
         grid->stream = NULL;
@@ -37,12 +45,70 @@ static void grid_error(bson_t *output, const bson_error_t *err) {
     BSON_APPEND_UTF8(&issue, "kind", kind);
     BSON_APPEND_UTF8(&issue, "message", err->message);
     BSON_APPEND_INT64(&issue, "code", err->code);
+    BSON_APPEND_BOOL(&issue, "streamSocket", err->domain == MONGOC_ERROR_STREAM &&
+                     err->code == MONGOC_ERROR_STREAM_SOCKET);
+    BSON_APPEND_BOOL(&issue, "server", err->domain == MONGOC_ERROR_SERVER);
     BSON_APPEND_DOCUMENT(output, "error", &issue);
     bson_destroy(&issue);
 }
 
+static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    bson_error_t err = {0};
+    bool ok = false;
+    if (!strcmp(api, "mongoc_client_get_gridfs") && !grid->legacy && !grid->bucket) {
+        grid->legacy = mongoc_client_get_gridfs(client, "contract", text(req, "prefix"), &err);
+        ok = grid->legacy != NULL;
+    } else if (!grid->legacy) {
+        ok = false;
+    } else if (!strcmp(api, "mongoc_gridfs_destroy") && !grid->file) {
+        destroy_grid(grid);
+        ok = true;
+    } else if (!strcmp(api, "mongoc_gridfs_find_one_with_opts") && !grid->file) {
+        bson_t filter, opts;
+        subdoc(req, "filter", &filter);
+        subdoc(req, "opts", &opts);
+        grid->file = mongoc_gridfs_find_one_with_opts(grid->legacy, &filter, &opts, &err);
+        ok = grid->file != NULL;
+        bson_destroy(&opts);
+        bson_destroy(&filter);
+    } else if (!grid->file) {
+        ok = false;
+    } else if (!strcmp(api, "mongoc_gridfs_file_get_id")) {
+        ok = BSON_APPEND_VALUE(output, "id", mongoc_gridfs_file_get_id(grid->file));
+    } else if (!strcmp(api, "mongoc_gridfs_file_readv")) {
+        uint8_t buf[256];
+        mongoc_iovec_t iov = {0};
+        iov.iov_base = buf;
+        iov.iov_len = sizeof buf;
+        ssize_t count = mongoc_gridfs_file_readv(grid->file, &iov, 1, 1, 0);
+        BSON_APPEND_INT64(output, "count", count);
+        ok = count >= 0 && (size_t)count <= sizeof buf;
+        if (ok) {
+            BSON_APPEND_BINARY(output, "data", BSON_SUBTYPE_BINARY, buf, (uint32_t)count);
+        }
+    } else if (!strcmp(api, "mongoc_gridfs_file_error")) {
+        BSON_APPEND_BOOL(output, "hasError", mongoc_gridfs_file_error(grid->file, &err));
+        ok = true;
+    } else if (!strcmp(api, "mongoc_gridfs_file_destroy")) {
+        mongoc_gridfs_file_destroy(grid->file);
+        grid->file = NULL;
+        ok = true;
+    }
+    BSON_APPEND_BOOL(output, "success", ok);
+    if (err.code) {
+        grid_error(output, &err);
+    }
+}
+
 bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_client_get_gridfs") ||
+        (!strncmp(api, "mongoc_gridfs_", sizeof("mongoc_gridfs_") - 1) &&
+         strncmp(api, "mongoc_gridfs_bucket_", sizeof("mongoc_gridfs_bucket_") - 1))) {
+        invoke_grid_file(client, grid, req, output);
+        return true;
+    }
     if (strncmp(api, "mongoc_gridfs_bucket_", sizeof("mongoc_gridfs_bucket_") - 1) &&
         strncmp(api, "mongoc_stream_", sizeof("mongoc_stream_") - 1)) {
         return false;

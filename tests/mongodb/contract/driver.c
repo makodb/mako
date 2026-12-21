@@ -622,7 +622,8 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
         if (actor->copy && !actor->session && !actor->alternate && !actor->stream && !actor->cursors.original &&
-            !actor->cursors.copy && !actor->grid.bucket && !bulk_handles_open(&actor->bulk) && !actor->collection_bulk &&
+            !actor->cursors.copy && !actor->grid.bucket && !actor->grid.legacy &&
+            !bulk_handles_open(&actor->bulk) && !actor->collection_bulk &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
             if (next && monitor_client(next, monitor)) {
@@ -688,7 +689,7 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->alternate || actor->stream || actor->cursors.original || actor->cursors.copy ||
-                actor->grid.bucket || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
+                actor->grid.bucket || actor->grid.legacy || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
                 owns_namespaces(actor->settings)) {
                 return 2;
             }

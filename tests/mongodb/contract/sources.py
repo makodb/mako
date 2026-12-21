@@ -877,6 +877,7 @@ def inventory(offline, write):
         import published_monitor
         import published_management
         import published_grid_ids
+        import published_grid_retries
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -930,6 +931,7 @@ def inventory(offline, write):
         search = list(search_index_rows(root))
         audited.extend(published_search.link(search))
         audited.extend(published_grid_ids.extract(root, docs))
+        audited.extend(published_grid_retries.extract(root))
         audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
