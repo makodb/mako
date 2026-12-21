@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import contract
 import log_target
@@ -71,6 +72,15 @@ class RotationTests(unittest.TestCase):
             active.symlink_to(folder / logs.ARCHIVE)
             with self.assertRaises(Violation):
                 log_target.capture(target)
+
+    def test_readiness_requires_a_completed_application_request(self):
+        target = type("Private", (), {"profile": logs.RENAME, "port": 12345})
+        with patch("log_target.wire.connect") as connect, patch("log_target.wire.exchange") as exchange:
+            exchange.side_effect = Violation("not ready")
+            with self.assertRaisesRegex(Violation, "not ready"):
+                log_target.ready(target)
+            connect.assert_called_once_with(target.port)
+            exchange.assert_called_once_with(connect.return_value.__enter__.return_value, 1, logs.readiness(), {})
 
     def test_isolated_and_fixed_plans(self):
         groups = list(run.deployments(run.selected("log-rotation", None)))

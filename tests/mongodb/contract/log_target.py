@@ -4,8 +4,19 @@ import os
 import stat
 import time
 
+import wire
+
 from mongo80 import rotation
 from mongo80.terms import Violation
+
+
+def ready(deployment):
+    # A bound TCP port can accept a connection while startup is still
+    # initializing the log. Require application readiness on every target.
+    if deployment.profile not in rotation.MODES:
+        raise ValueError("unexpected log deployment")
+    with wire.connect(deployment.port) as connection:
+        wire.exchange(connection, 1, rotation.readiness(), {})
 
 
 def capture(deployment):

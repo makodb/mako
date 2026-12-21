@@ -2447,7 +2447,9 @@ questions](progress.md#standard-views) for cursor and sorting limits.
 
 ## Rotating a private server log
 
-Use a fresh standalone with its own file and append enabled. The
+Use a fresh standalone with its own file and append enabled. Require
+a completed admin ping as a setup condition before observing files.
+This extra startup check earns no command coverage. The
 [command](https://www.mongodb.com/docs/v8.0/reference/command/logRotate/)
 on the admin database accepts `server` for the server log. A separate
 libmongoc call uses the integer selector `1` for all enabled logs.

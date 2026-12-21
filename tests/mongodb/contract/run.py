@@ -61,6 +61,8 @@ def execute(target, plans, deployment, report, adapter):
         step = plan.steps[0]
         index = 0
         try:
+            if logging:
+                log_target.ready(deployment)
             if "api" in step.request:
                 if logging:
                     before = log_target.prepare(deployment, step)

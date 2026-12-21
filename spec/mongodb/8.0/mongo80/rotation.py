@@ -15,6 +15,10 @@ ARCHIVE = ACTIVE + ".previous"
 COMMENT = "private rotation checkpoint"
 
 
+def readiness():
+    return admin("server.ping", {"ping": 1}, ok())
+
+
 @dataclass(frozen=True)
 class Log:
     identity: tuple[int, int]
