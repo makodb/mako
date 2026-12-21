@@ -268,6 +268,22 @@ impl Spec {
         })
     }
 
+    pub fn validate_auto_initializer(&self) -> Result<()> {
+        if self.scripts.is_some()
+            && self
+                .initializer
+                .as_ref()
+                .is_some_and(|init| !init.is_constant())
+        {
+            return Err(Error::new(
+                2,
+                "BadValue",
+                "$bucketAuto requires constant $accumulator initArgs",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn requires_classic(&self) -> bool {
         self.reduce.is_some()
             || self.scripts.is_some()

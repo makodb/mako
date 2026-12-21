@@ -198,6 +198,7 @@ impl BucketAuto {
             if let Some(init) = &mut spec.initializer {
                 *init = init.clone().optimize()?;
             }
+            spec.validate_auto_initializer()?;
             if let Some(sort) = &spec.sort {
                 sort.validate()?;
             }
@@ -338,6 +339,32 @@ impl BucketAuto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_bucket_script_init_requires_constants() {
+        let _scope = crate::javascript::Scope::enter(true);
+        let check = |init: Bson| {
+            let mut stage = BucketAuto::parse(
+                &Bson::Document(doc! {
+                    "groupBy": "$g", "buckets": 2,
+                    "output": {"total": {"$accumulator": {
+                        "init": "function(k){return k;}", "initArgs": [init],
+                        "accumulate": "function(s,x){return s+x;}", "accumulateArgs": ["$v"],
+                        "merge": "function(a,b){return a+b;}", "lang": "js"
+                    }}}
+                }),
+                &Context::default(),
+                false,
+            )?;
+            stage.optimize()
+        };
+        for expr in [Bson::from("$g"), Bson::Document(doc! {"$add": ["$g", 1]})] {
+            assert_eq!(check(expr).unwrap_err().code, 2);
+        }
+        check(Bson::Int32(1)).unwrap();
+        check(Bson::Document(doc! {"$literal": "$g"})).unwrap();
+        check(Bson::Document(doc! {"$add": [1,2]})).unwrap();
+    }
 
     #[test]
     fn sorted_runs_keep_input_order_for_automatic_buckets() {
