@@ -2176,6 +2176,17 @@ steps. The documentation leaves the ordering of same-owner no-op
 recognition and option validation unclear. Keep the rule under
 mandatory review.
 
+### Search index selectors and array paths
+
+The manual describes the fields of individual search index models
+under dotted table labels. `71e86f7e6` keeps the labels and binds them
+to array element paths. The ID form for updates and drops and both
+invalid selector combinations supplement the 13 extracted driver
+cases. The checks enforce omission on the wire. All 797 offline
+tests passed. Memory, durable and independent 8.0.38 runs each passed
+31 histories and 109 steps including setup. The self-managed replica
+profile provides only rejection evidence for the hosted commands.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
