@@ -2158,6 +2158,24 @@ passed 15/15 histories and 91/91 steps in 0.423 s. Durable passed
 15/15 and 91/91 in 0.326 s. Both retain status 3. Inspection of a
 clean collection does not establish repair of damaged storage.
 
+### Routed batches and migration options
+
+Contract `a5454f5cf91b0eca` at `345d884e7` covers the three states
+of partial read permission, including C find and getMore events,
+and rejected chunk and range moves with migration flags. The
+single-shard histories check subsequent merges, splits, ownership
+and contents. Shard loss and transfers to another shard are open.
+
+Mako `9fb15a00a` checks the migration concern requirement and
+accepts the default with throttling. The parser unit test, formatting,
+Clippy and 795 offline checks passed. Memory and durable profiles
+each passed 9 histories and 98 steps with a source review verdict.
+Independent MongoDB 8.0.38 validation passed 8 histories and 92
+steps. The failure at `migration.throttle` skipped five subsequent
+steps. The documentation leaves the ordering of same-owner no-op
+recognition and option validation unclear. Keep the rule under
+mandatory review.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
