@@ -83,7 +83,8 @@ def observe(connection, number, step, env):
 
 
 def exchange(connection, number, step, env):
-    deadline = time.monotonic() + 30 if step.pending else None
+    expiry = "expiry.await" in step.rules
+    deadline = time.monotonic() + (120 if expiry else 30) if step.pending else None
     while True:
         value = observe(connection, number, step, env)
         if step.expect is None:
@@ -101,12 +102,14 @@ def exchange(connection, number, step, env):
             except Violation:
                 raise error from None
             if time.monotonic() >= deadline:
+                if expiry:
+                    raise TimeoutError("no completed pre-image purge within the test window")
                 if step.command == "getMore":
                     raise TimeoutError("no matching change event within 30 seconds")
                 if step.command == "currentOp":
                     raise TimeoutError("no active insert in the private namespace within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
-            time.sleep(0.05)
+            time.sleep(0.5 if expiry else 0.05)
     if step.review:
         try:
             check(step.review.expect, value, {})

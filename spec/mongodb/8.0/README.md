@@ -203,6 +203,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ses
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite write-block
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-parameters
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite read-limits
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite image-expiry
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
@@ -305,6 +306,13 @@ control fails the history and leaves the timeout untested. Check the
 recorded step before diagnosing the deadline. The TLS cases run both
 an ordinary reader and a user with default timeout bypass. No client
 clock or socket timeout can satisfy a server timeout rule.
+
+The [image-expiry suite](mongo80/expiry.py) sets a four-second image
+lifetime on an isolated voter. It observes an actual purge through
+collection counts, change streams and server metrics. The adapter
+allows up to 120 seconds for a background pass. Exceeding that window
+means the adapter failed to establish the purge precondition. No
+specific deletion schedule is required by the specification.
 
 Every backup lock history runs on its own private standalone process.
 The `locks` suite checks administrative lock counts, bounded writes,

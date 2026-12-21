@@ -31,7 +31,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
-from mongo80 import cluster_parameters, oplog, read_limits, transaction_client, transactions, write_block
+from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
@@ -247,10 +247,13 @@ def validate(plans, rules, layer="wire"):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and "interrupt.observe" not in step.rules
-                        and (step.pending or "stream.await" in step.rules)):
+                        and (step.pending or {"stream.await", "expiry.await"}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if "stream.await" in step.rules:
+                    if "expiry.await" in step.rules:
+                        if not wait or step != expiry.storage(pending=True) or plan != expiry.observe():
+                            raise ValueError(f"invalid image expiry wait in {plan.name}")
+                    elif "stream.await" in step.rules:
                         if (not wait or step.command != "getMore" or not step.pending
                                 or type(step.request["getMore"]) is not Ref
                                 or step.pending != streams.empty_batch(step.request)):
@@ -386,6 +389,8 @@ def _suites():
     causal_wire = list(causal.histories())
     events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories(),
               *stream_images.histories(), *stream_expanded.histories()]
+    expiration = list(expiry.histories())
+    events.extend(expiration)
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     output_levels = list(merge_cases.concern_histories())
     rs.extend(output_levels)
@@ -563,6 +568,7 @@ def _suites():
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,
             "streams": events + event_clients,
+            "image-expiry": expiration,
             "diagnostics": diagnostic + diag_clients,
             "profiling": profiler + profile_clients,
             "explain": explained + plan_clients,

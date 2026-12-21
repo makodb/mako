@@ -645,6 +645,14 @@ steps in 48.2 seconds. Durable passed the same schedule in 46.9 seconds.
 Both returned status 3. Four focused Rust tests, crate formatting and
 Clippy passed.
 
+### Change stream image expiration
+
+Spec `792c1fdf04b5df93` adds two private histories covering the
+retention setting, a real background purge and re-reading the delete.
+All 408 offline tests and the source gate passed. Independent MongoDB
+8.0.38 validation passed 41 steps in four scheduled histories. The
+observed duration does not define a cleanup interval.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories

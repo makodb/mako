@@ -148,7 +148,7 @@ The authenticated C history permits each principal only its assigned
 command. After both cross-permission attempts the reader must still see
 the original setting.
 
-These checks address the parameter catalog. Image reclamation, parameter
+These checks address the parameter catalog. Parameter
 propagation, sharded deployments, role defaults and audit configuration
 need separate rules and observations.
 
@@ -396,6 +396,25 @@ replacement and a deletion before reading the first event. A required
 pre-image missing at delete time fails delivery. Account for the
 cursor during cleanup, allowing the error itself to close it. These
 short histories exclude expiration and truncation of retained history.
+
+The [image expiry history](mongo80/expiry.py) sets a positive four-second
+lifetime, records one delete and reads its exact pre-image. Bind the
+token, logical time and UTC wall time. Require one document in
+`config.system.preimages` via [collStats](https://www.mongodb.com/docs/v8.0/reference/command/collStats/).
+Observe the collection until that count reaches zero. Only one image
+may be pending. On completion require the server clock to be at least
+four seconds past the delete event's wall time. This checks the
+observation times and cannot establish the exact instant of deletion.
+
+Open another stream from the original operation time. Require the
+same delete with the same token, logical time, wall time and key.
+The pre-image is now null with `whenAvailable`. Require an error
+with `required`. On the isolated voter check the configured seconds,
+one deleted document, positive deleted bytes and completed passes
+in [serverStatus](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#changestreampreimages).
+Reset the setting to `"off"` and verify it. Storage pressure, oplog
+truncation, transaction images and simultaneous cleanup on multiple
+members remain open.
 
 For the [published C driver image cases](mongo80/stream_image_client.py),
 select each option separately on each capture setting. Only the exact

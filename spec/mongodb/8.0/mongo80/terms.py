@@ -153,6 +153,17 @@ class CollectionOf:
 
 
 @dataclass(frozen=True)
+class WallDelay:
+    """Minimum elapsed time between two dates on the same member."""
+    initial: Ref
+    milliseconds: int
+
+    def __post_init__(self):
+        require(type(self.initial) is Ref and self.initial.kind is Kind.WALL_TIME
+                and type(self.milliseconds) is int and self.milliseconds > 0, "positive wall time interval")
+
+
+@dataclass(frozen=True)
 class PendingSnapshot:
     """A read-only wait target one minute beyond a member's current snapshot."""
     base: Ref
@@ -358,6 +369,11 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is WallDelay:
+        initial = resolve(pattern.initial, env)
+        if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:
+            return
+        raise Violation(f"{path} did not reach the minimum retention interval")
     if type(pattern) is ConfigVersion:
         pattern = Number(resolve(pattern, env), True)
     if type(pattern) in (Ref, CollectionOf):

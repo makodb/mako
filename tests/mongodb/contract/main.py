@@ -43,7 +43,8 @@ def main():
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits",
-                                          "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
+                                          "transactions", "retry", "snapshot", "causal", "streams",
+                                          "image-expiry", "settings", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")
