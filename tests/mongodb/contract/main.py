@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "status-options",
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a2ad35f9d8f7e7ce`. Regenerate with `coverage --matrix`.
+Snapshot `95fc52f72b04b3b6`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 135 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,13 +22,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 |
-| replica | 266 | 4 | 1531 | 9 | 675 | 400 | 2 |
+| replica | 267 | 4 | 1539 | 9 | 675 | 400 | 2 |
 | router | 101 | 0 | 850 | 0 | 151 | 157 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 |
-| standalone | 1068 | 27 | 5066 | 1 | 1447 | 1328 | 0 |
+| standalone | 1070 | 27 | 5073 | 1 | 1454 | 1335 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
 | voters | 8 | 1 | 81 | 0 | 3 | 3 | 0 |
 
@@ -118,11 +118,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1531 | 850 | 33 | 30 | 2 | 24 | 5066 | 22 | 81 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 81 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 431 | 159 | 4 | 0 | 0 | 0 | 2192 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1531 | 850 | 33 | 30 | 2 | 24 | 5066 | 22 | 81 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 81 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -142,11 +142,10 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 
 ### Inputs outside field tables
 
-Of the pages without a field table, 38 have a reviewed request template and 3 lack one. The remaining 3 were removed. Separate syntax checks cover 97 of 104 selected paths. Missing inputs account for 7 paths. Unresolved source readings account for 0. The counts include each command argument. Nested fields count separately. A matching input establishes its form only.
+Of the pages without a field table, 38 have a reviewed request template and 3 lack one. The remaining 3 were removed. Separate syntax checks cover 104 of 104 selected paths. Missing inputs account for 0 paths. Unresolved source readings account for 0. The counts include each command argument. Nested fields count separately. A matching input establishes its form only.
 
 - `applyOps` remains outside this ledger (internal, no entry grammar).
 - `authenticate` remains outside this ledger (authentication helper).
-- `serverStatus` lacks an input for `repl`, `metrics`, `locks`, `metrics.query`, `metrics.query.multiPlanner`, `metrics.query.multiPlanner.histograms`, `none`.
 - `whatsmyuri` remains outside this ledger (no input template).
 
 ### Administration Commands
@@ -242,7 +241,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 1 | 1 | — |
 | `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 13 | 3 | 0 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 41 | 2 | 15 | 3/3 |
-| `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 1 | — |
+| `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 30 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `top` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 7 | 0 | 0 | — |
 | `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 9 | 6 | 2 | 5/5 |

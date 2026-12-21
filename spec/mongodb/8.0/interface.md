@@ -3441,6 +3441,29 @@ or increase. All other observed counts and times remain fixed. These
 histories use single-document writes and single-batch reads in an
 isolated process. They exclude background traffic to the measured collections.
 
+### Status sections on a data-bearing server
+
+The [section selection examples](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/)
+use one request at a time. Preserve the running process identifier,
+process label, host and version across the sequence. Require usable
+uptime and date types. Product labels and the precise service field
+encoding remain outside the claim. Mako reports its own identity.
+
+Ordinary responses include lock and metric documents. A standalone
+omits replica details. A writable single member identifies its actual
+host, set and primary. Check simultaneous exclusion of these sections.
+From 8.0.22 the `none` option disables optional sections before
+individual inclusions. Check the empty selection, locks alone and
+replica details alone. Require restoration of defaults afterward.
+
+The nested metric projection removes the planner histograms and
+preserves six nonnegative int64 counters. In ordinary replies check
+the six named histograms, each with at least two buckets beginning
+at zero and int64 counts and lower bounds. Exact bin boundaries,
+planner algorithms, counter increments and other diagnostic sections
+need separate evidence. The C command API repeats the standalone
+sequence and checks each request document.
+
 ### Explaining an operation
 
 The [explain model](mongo80/explain.py) takes a seeded collection S

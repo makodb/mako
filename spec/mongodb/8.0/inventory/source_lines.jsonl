@@ -432,6 +432,7 @@
 {"source": "manual/includes/fact-runtime-parameter.rst", "lines": 4}
 {"source": "manual/includes/fact-runtime-startup-parameter.rst", "lines": 9}
 {"source": "manual/includes/fact-scoreDetails-output-format.rst", "lines": 4}
+{"source": "manual/includes/fact-serverstatus-excl-fields-w-none.rst", "lines": 4}
 {"source": "manual/includes/fact-session-timeout.rst", "lines": 6}
 {"source": "manual/includes/fact-set-global-write-concern-before-reconfig.rst", "lines": 6}
 {"source": "manual/includes/fact-shard-ranges-inclusive-exclusive.rst", "lines": 2}

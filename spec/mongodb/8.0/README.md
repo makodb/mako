@@ -306,6 +306,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sha
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite restricted-admin --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-conversion --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite identity-options --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite status-options --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
