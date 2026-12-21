@@ -4188,6 +4188,18 @@ validation passed 21/21 and 75/75 in 1.668 s. The seven added cases
 cover ten modeled and eight partial assertions. The wildcard call
 uses a single-index method because the optional helper is absent.
 
+### Immediate compaction restart
+
+Snapshot `92e7c08ec0f9b372` at `f4459e69b` distinguishes a
+reconfiguration immediately following a stop from a fresh enable or
+a process restart. The success requirement is unchanged. All 1,139
+offline tests passed. Memory passed 11/11 histories and 129/129 steps
+in 1.732 s. Durable passed 12/12 and 147/147 in 1.088 s. MongoDB 8.0.38
+validation passed 11/12 and 145/147 in 10.773 s. The immediate restart
+succeeded in this run. Repeating an identical configuration failed
+the rejection requirement and one follow-up was skipped. Both
+`maint.same` and `maint.restart` remain mandatory for source review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
