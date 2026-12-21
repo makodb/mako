@@ -99,6 +99,8 @@ class Background:
             step = admin("maint.busy", request, fail())
         else:
             step = admin("maint.once" if once else "maint.start", request, ok())
+            if not once and self.model.steps and "maint.stop" in self.model.steps[-1].rules:
+                step = replace(step, rules=(*step.rules, "maint.restart"))
             self.active = not once
         self.model.steps.append(step)
 

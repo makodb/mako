@@ -59,6 +59,21 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(state.active)
         state.finish()
 
+    def test_immediate_restart_retains_the_unconditional_success_check(self):
+        self.assertIn("mandatoryReview", contract.rulebook()["maint.restart"])
+        for reopen in (False, True):
+            history = m.background(reopen=reopen)
+            restarts = [s for s in history.steps if "maint.restart" in s.rules]
+            restart, = restarts
+            self.assertIn("maint.stop", history.steps[history.steps.index(restart) - 1].rules)
+            self.assertIn("maint.start", restart.rules)
+            self.assertNotIn("maint.reset", restart.rules)
+            self.assertIsNone(restart.pending)
+            self.assertIsNone(restart.review)
+            check(restart.expect, {"ok": 1}, {})
+            with self.assertRaises(Violation):
+                check(restart.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
+
     def test_background_tasks_are_process_local(self):
         plans = run.selected("maintenance", None)
         private = [g for profile, g in run.deployments(plans) if profile == "standalone"

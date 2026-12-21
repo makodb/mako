@@ -4443,7 +4443,13 @@ Rebuilding is a standalone operation. A router rejects all three.
 The [background controller](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/)
 starts disabled. Starting continuous operation sets the active state.
 Reject a second enable while active. Stop or restart clears the state.
-The identical-settings case remains under mandatory review. A one-pass
+Two questions remain under mandatory review. One concerns another
+enable with identical settings. The other is the transition from
+stopping to disabled. The [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
+permits changing options once disabled. It does not say when an
+acknowledged stop reaches that state. The contract still requires the
+immediate restart to succeed. No delay or retry can mask an error.
+A one-pass
 request has no fixed completion time. Its history ends without another
 configuration request. Use a private process for every background case.
 Check the distinction between the cluster action for background work
