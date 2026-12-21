@@ -2010,6 +2010,17 @@ matched and modified counts, and selective deletes with repeated public
 identifiers. A driver history checks all survivors after each mutation.
 The expiry settings alone do not establish timed deletion.
 
+### Observed TTL removal
+
+Commit `5dfefb174`, contract `4142f566abf2965d` and harness
+`9803d729a645875` check the [background cycle](interface.md#background-ttl-removal).
+All 763 offline tests passed with 1,204 documents and libmongoc 2.6.1.
+The single 19-step history passed in 60.624 s on memory, in
+60.548 s on durable storage and in 61.164 s in the independent
+8.0 validation. All retained controls survived. No server change
+was required. These timings describe the observed runs only. They
+establish no removal latency guarantee.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
