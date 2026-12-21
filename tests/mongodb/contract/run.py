@@ -98,7 +98,7 @@ def deployments(plans):
             primary, *rest = group
             shared, private = [], []
             for plan in rest:
-                isolated = any(step.command == "setDefaultRWConcern" for step in plan.steps)
+                isolated = any(step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
                 (private if isolated else shared).append(plan)
             if shared or not private:
                 yield profile, [primary, *shared]

@@ -131,6 +131,13 @@ class NamespaceIn:
 
 
 @dataclass(frozen=True)
+class ConfigVersion:
+    """A positive int32 revision derived from the selected replica member."""
+    initial: Ref
+    offset: int = 0
+
+
+@dataclass(frozen=True)
 class CollectionOf:
     namespace: Ref
     database: str
@@ -262,6 +269,12 @@ class Violation(AssertionError):
 
 
 def resolve(value, bindings):
+    if type(value) is ConfigVersion:
+        base = resolve(value.initial, bindings)
+        if (not Kind.POSITIVE.accepts(base) or type(value.offset) is not int
+                or value.offset < 0 or base + value.offset >= 2**31):
+            raise Violation("invalid replica configuration revision")
+        return int(base) + value.offset
     if type(value) is CollectionOf:
         ns = resolve(value.namespace, bindings)
         if not NamespaceIn(value.database).accepts(ns):
@@ -279,6 +292,8 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is ConfigVersion:
+        pattern = Number(resolve(pattern, env), True)
     if type(pattern) in (Ref, CollectionOf):
         pattern = resolve(pattern, env)
     if type(pattern) is TimeFloor:

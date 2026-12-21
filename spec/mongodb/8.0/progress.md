@@ -470,6 +470,22 @@ Open work includes replicated concerns, causal waits,
 session ownership with authentication, transaction failures, broader
 change streams, security and deployments with multiple members or a router.
 
+### Replica configuration and primary state
+
+At `ca24ef1a534f2eae` all 269 offline tests and re-extraction of 695
+documents and libmongoc passed. Each of the three independent runs
+passed 14 topology histories and 71 steps. These include six isolated
+deployments. There are four new command witnesses. Only
+`replSetReconfig` has success cases in this group of four. The others
+check restrictions on a lone primary.
+
+The early model conflated writability with configuration commitment.
+The [two conditions for commitment](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetConfig/#output)
+also require majority commitment of the prior writes. The revised
+model establishes this condition with a majority write in each
+configuration. Offline counterexamples reject an absent or mistyped
+flag and a false flag once both conditions are established.
+
 ### Global concern defaults
 
 At `b776a7259d2a8e89` all 263 offline tests passed. The source gate

@@ -176,6 +176,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sta
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite defaults
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -222,8 +223,9 @@ and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.
 
-Every history changing cluster-wide concerns runs on a private replica
-set. The verdict includes all setup attempts and steps in its totals and
+Each history changing cluster-wide concerns or membership settings or
+requesting a role or sync-source change runs on a private replica set.
+The verdict includes all setup attempts and steps in its totals and
 records repeated setup histories as `additionalReplicaBootstraps`. The
 coverage inventory counts each generated history once.
 

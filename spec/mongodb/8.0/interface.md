@@ -52,6 +52,27 @@ primary with the declared set, host list and session timeout before
 checking the configuration and [PRIMARY state](https://www.mongodb.com/docs/v8.0/reference/replica-states/).
 Only the complete setup permits further histories in this profile.
 
+### Replica configuration and primary state
+
+The [topology model](mongo80/topology.py) binds the initial positive
+configuration version for this deployment. A tag change preserves the
+member address, id, vote and priority and requests the next integer
+revision. Verify it through the configuration, member status and hello.
+For the [commitment flag](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetConfig/#output)
+distinguish readiness for writes from commitment. Require a boolean
+when first requested. After a successful majority write on the sole
+member under a known revision, require true. Repeat this write under
+each newly installed revision before asserting commitment. A rejected
+change preserves the last revision and sole member's identity.
+
+Check the [one-voter counts and operation times](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetStatus/).
+With no secondary, the primary has no upstream. The majority read point
+cannot exceed the last committed operation timestamp. Reject an attempt
+to sync from self, a maintenance toggle on the primary and an unforced
+step-down without an electable replacement. Check writability and member
+state after each refusal. Secondary success cases, forced changes,
+rollback, elections between members and timing guarantees remain open.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

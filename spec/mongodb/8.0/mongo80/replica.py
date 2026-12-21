@@ -1,10 +1,28 @@
 """A new local one-voter set, bootstrapped from the deployment's own port."""
 
-from .terms import Contains, History, Number, Ref, Step, ok
+from .client import Call, ClientHistory
+from .terms import Contains, History, Number, Ref, Step, ok, require
 
 SET_NAME = "specRS"
 BOOTSTRAP = "replica-init"
 MEMBER = Ref("member")
+PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
+                    "replSetSyncFrom"}
+
+
+def simple_admin(name, rule, steps):
+    calls = []
+    for s in steps:
+        cmd = dict(s.request)
+        db = cmd.pop("$db")
+        require(db == "admin" and not s.review and not s.pending, "ordinary direct admin command")
+        request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
+        absent = tuple(f for f in ("readConcern", "writeConcern") if f not in cmd)
+        direct = {**cmd, "$readPreference": {"mode": "primaryPreferred"}}
+        event = {"name": s.command, "database": db, "command": Contains(direct, absent)}
+        result = Contains({"events": [event], "success": True, "reply": s.expect}, ("error",))
+        calls.append(Call(("client.monitor", rule), s.command, request, result))
+    return ClientHistory("driver-" + name, tuple(calls), "replica")
 
 
 def bootstrap():

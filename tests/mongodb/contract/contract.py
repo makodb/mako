@@ -27,7 +27,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults
+from mongo80 import defaults, topology
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -321,6 +321,8 @@ def _suites():
     rs.append(index_quorum)
     global_defaults = list(defaults.histories())
     rs.extend(global_defaults)
+    members = list(topology.histories())
+    rs.extend(members)
     diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
@@ -350,6 +352,8 @@ def _suites():
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
     clients.extend(default_clients)
+    topology_clients = list(stable_client.ordinary(topology.clients()))
+    clients.extend(topology_clients)
     session_clients = list(stable_client.ordinary(session_client.histories()))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -396,6 +400,7 @@ def _suites():
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             "replica": rs + [c for c in clients if c.profile == "replica"],
             "defaults": global_defaults + default_clients,
+            "topology": members + topology_clients,
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

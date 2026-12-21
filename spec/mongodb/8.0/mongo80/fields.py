@@ -127,6 +127,9 @@ def compatible(label, value):
     """Check supported positive forms only. Unrecognized labels require review."""
     if label in ("any", "any type"):
         return True
+    if value == Ref("member"):
+        # The replica deployment supplies this address before the first command.
+        return label == "string"
     if label == "int, string, document":
         return type(value) in (int, Long, str, dict)
     if label in ("string", "namespace"):

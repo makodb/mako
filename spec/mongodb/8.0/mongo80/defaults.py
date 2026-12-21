@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from .client import Call, ClientHistory
+from .replica import simple_admin
 from .histories import read_all
 from .model import Model
 from .query import fields
@@ -174,14 +174,4 @@ def clients():
     d = configured("client")
     d.set(read={"level": "local"})
     d.get(comment="after")
-    calls = []
-    for s in d.model.steps:
-        cmd = dict(s.request)
-        db = cmd.pop("$db")
-        request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
-        absent = tuple(f for f in ("readConcern", "writeConcern") if f not in cmd)
-        direct = {**cmd, "$readPreference": {"mode": "primaryPreferred"}}
-        event = {"name": s.command, "database": db, "command": Contains(direct, absent)}
-        result = Contains({"events": [event], "success": True, "reply": s.expect}, ("error",))
-        calls.append(Call(("client.monitor", "client.defaults"), s.command, request, result))
-    yield ClientHistory("driver-defaults", tuple(calls), "replica")
+    yield simple_admin("defaults", "client.defaults", d.model.steps)

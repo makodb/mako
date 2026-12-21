@@ -1,9 +1,10 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `fcc1cd51ceaafe4a`. Regenerate with `coverage --matrix`.
+Snapshot `ca24ef1a534f2eae`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 52 have a required successful reply, 106 lack a raw example and 3 were removed.
+Of 161 command pages, 55 have a required successful reply, 100 lack a raw example and 3 were removed.
+Another 3 have only rejections and 0 have other checks without required success.
 No command is certified complete.
 
 ## Deployment profiles
@@ -13,27 +14,31 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | Profile | Histories | With recovery | OP_MSG steps | C calls | Required C events | Optional C events |
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
-| replica | 104 | 0 | 698 | 561 | 292 | 2 |
-| standalone | 286 | 7 | 1559 | 512 | 355 | 0 |
+| replica | 117 | 0 | 789 | 569 | 300 | 2 |
+| standalone | 330 | 10 | 1907 | 548 | 396 | 0 |
 
 ### Source questions
 
 - `api.required` has 4 checks under review. The named InvalidOptions error did not pass the independent 8.0 source check. Keep the documented identity under review and enforce rejection and state preservation separately.
+- `defaults.omission` has 5 checks under review. The getter describes absent fields, while the 8.0 reset example displays the implicit level after removing a global read default. The omission condition did not validate independently. Keep the condition separate from origin and value checks until the distinction is resolved.
 - `diagnostic.host_scope` has 1 check under review. The hostInfo page directs the caller to admin without defining enforcement. Mandatory rejection outside admin failed independent 8.0 validation. Preserve the probe pending explicit evidence of server behavior.
 - `merge.inert_accept` has 1 check under review. The stage manual lists keepExisting and discard separately without specifying whether this combination is admissible. The independent MongoDB 8.0.38 check did not validate acceptance. Retain the prediction until authoritative documentation defines the pairing.
 - `metadata.sparse` has 2 checks under review. The pinned 8.0 command manual excludes sparse but the independent strict creation check did not validate rejection. The separate strict hint rule remains mandatory.
+- `view.natural` has 1 check under review. The prohibition in the views extract is not included in the published list of view restrictions. Its rejection claim did not validate independently. Retain that predicate pending confirmation of its applicability.
+- `view.single_accept` has 1 check under review. The view note guarantees no open cursor. It does not explicitly state the admission conditions for this combination without a limit. The independent acceptance check failed. The driver findOne shape has an explicit limit.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
+- `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
 
 ### Wire rules
 
 | Rule | configured | replica | standalone |
 |---|---|---|---|
-| `wire.body` | 30 | 698 | 1559 |
-| `wire.bson` | 3 | 234 | 777 |
+| `wire.body` | 30 | 789 | 1907 |
+| `wire.bson` | 3 | 247 | 906 |
 | `wire.checksum` | 0 | 0 | 1 |
-| `wire.frame` | 30 | 698 | 1559 |
+| `wire.frame` | 30 | 789 | 1907 |
 | `wire.optional` | 0 | 0 | 1 |
-| `wire.sequence` | 0 | 13 | 45 |
+| `wire.sequence` | 0 | 13 | 48 |
 | `wire.silence` | 0 | 0 | 8 |
 
 ## Command obligations
@@ -48,37 +53,37 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|
 | `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `cloneCollectionAsCapped` | partial | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 11 | 11 | 21 | 1 | 12 | — |
+| `collMod` | partial | 0 | 11 | 26 | 29 | 8 | 12 | — |
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 15 | 29 | 43 | 1 | 3 | 10/22 |
-| `createIndexes` | partial | 0 | 9 | 55 | 60 | 3 | 6 | 10/24 |
+| `create` | partial | 0 | 15 | 51 | 58 | 8 | 5 | 12/22 |
+| `createIndexes` | partial | 0 | 9 | 70 | 67 | 11 | 8 | 12/24 |
 | `currentOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `drop` | partial | 0 | 8 | 3 | 11 | 0 | 1 | 2/2 |
+| `drop` | partial | 0 | 8 | 6 | 14 | 0 | 1 | 2/2 |
 | `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `dropDatabase` | partial | 0 | 2 | 2 | 4 | 0 | 0 | 2/2 |
 | `dropIndexes` | partial | 0 | 4 | 7 | 11 | 0 | 1 | 3/3 |
 | `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 0 | 5 | 5 | 0 | 0 | 1/3 |
+| `fsync` | partial | 0 | 0 | 8 | 8 | 0 | 0 | 1/3 |
 | `fsyncUnlock` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getDefaultRWConcern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `getDefaultRWConcern` | partial | 0 | 27 | 0 | 27 | 0 | 3 | 2/2 |
 | `getParameter` | partial | 20 | 0 | 37 | 56 | 1 | 0 | 2/2 |
 | `killCursors` | partial | 0 | 29 | 5 | 34 | 0 | 18 | 2/2 |
 | `killOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `listCollections` | partial | 0 | 18 | 28 | 46 | 0 | 9 | 4/4 |
+| `listCollections` | partial | 0 | 18 | 67 | 85 | 0 | 9 | 4/4 |
 | `listDatabases` | partial | 0 | 1 | 5 | 6 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 6 | 43 | 49 | 0 | 5 | 2/2 |
+| `listIndexes` | partial | 0 | 6 | 66 | 72 | 0 | 7 | 2/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `renameCollection` | partial | 0 | 1 | 1 | 2 | 0 | 0 | 2/4 |
+| `renameCollection` | partial | 0 | 1 | 2 | 2 | 1 | 0 | 2/4 |
 | `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `setAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `setClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `setDefaultRWConcern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `setDefaultRWConcern` | partial | 0 | 14 | 0 | 9 | 5 | 2 | 4/4 |
 | `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 | `setParameter` | partial | 6 | 0 | 20 | 22 | 4 | 0 | — |
@@ -90,9 +95,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 53 | 63 | 97 | 18 | 58 | 11/12 |
-| `count` | partial | 0 | 1 | 8 | 8 | 1 | 0 | 8/8 |
-| `distinct` | partial | 0 | 9 | 10 | 18 | 1 | 0 | 7/7 |
+| `aggregate` | partial | 0 | 53 | 110 | 127 | 35 | 67 | 12/12 |
+| `count` | partial | 0 | 1 | 13 | 13 | 1 | 0 | 8/8 |
+| `distinct` | partial | 0 | 9 | 18 | 26 | 1 | 0 | 7/7 |
 | `mapReduce` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
 ### Atlas Search
@@ -127,7 +132,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `dataSize` | partial | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
 | `dbHash` | partial | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
 | `dbStats` | partial | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
-| `explain` | partial | 0 | 0 | 49 | 48 | 1 | 4 | 2/2 |
+| `explain` | partial | 0 | 0 | 61 | 57 | 4 | 6 | 2/2 |
 | `getCmdLineOpts` | partial | 0 | 0 | 1 | 1 | 0 | 1 | — |
 | `getLog` | partial | 0 | 0 | 8 | 7 | 1 | 0 | — |
 | `hostInfo` | partial | 0 | 0 | 3 | 2 | 0 | 1 | — |
@@ -147,7 +152,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 122 | 40 | 152 | 10 | 114 | 4/4 |
+| `getMore` | partial | 0 | 122 | 44 | 156 | 10 | 119 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -163,11 +168,11 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 18 | 19 | 0 | 24 | 20/21 |
-| `delete` | partial | 0 | 21 | 65 | 84 | 0 | 33 | 10/10 |
-| `find` | partial | 3 | 121 | 524 | 635 | 13 | 151 | 21/22 |
-| `findAndModify` | partial | 0 | 9 | 19 | 25 | 3 | 9 | 15/15 |
-| `insert` | partial | 1 | 115 | 278 | 386 | 4 | 125 | 6/6 |
-| `update` | partial | 0 | 30 | 146 | 173 | 1 | 52 | 16/16 |
+| `delete` | partial | 0 | 21 | 68 | 86 | 0 | 33 | 10/10 |
+| `find` | partial | 3 | 125 | 609 | 716 | 19 | 159 | 21/22 |
+| `findAndModify` | partial | 0 | 9 | 22 | 25 | 6 | 9 | 15/15 |
+| `insert` | partial | 1 | 124 | 329 | 445 | 4 | 135 | 6/6 |
+| `update` | partial | 0 | 30 | 155 | 181 | 1 | 53 | 16/16 |
 
 ### Replication Commands
 
@@ -175,17 +180,17 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `applyOps` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `hello` | partial | 0 | 1 | 2 | 3 | 0 | 0 | — |
+| `hello` | partial | 0 | 10 | 2 | 12 | 0 | 0 | — |
 | `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetGetConfig` | partial | 0 | 1 | 0 | 1 | 0 | 0 | 0/2 |
-| `replSetGetStatus` | partial | 0 | 1 | 0 | 1 | 0 | 0 | — |
+| `replSetGetConfig` | partial | 0 | 13 | 0 | 13 | 0 | 2 | 2/2 |
+| `replSetGetStatus` | partial | 0 | 9 | 0 | 9 | 0 | 1 | — |
 | `replSetInitiate` | partial | 0 | 1 | 0 | 1 | 0 | 0 | — |
-| `replSetMaintenance` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetReconfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `replSetMaintenance` | rejection only | 0 | 2 | 0 | 0 | 2 | 0 | — |
+| `replSetReconfig` | partial | 0 | 4 | 0 | 2 | 2 | 0 | 2/2 |
 | `replSetResizeOplog` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `replSetStepDown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `replSetSyncFrom` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `replSetStepDown` | rejection only | 0 | 1 | 0 | 0 | 1 | 0 | 2/2 |
+| `replSetSyncFrom` | rejection only | 0 | 1 | 0 | 0 | 1 | 0 | — |
 
 ### Role Management Commands
 
@@ -279,7 +284,7 @@ A citation can support a related rule. It does not establish complete operator s
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 40 | 168 |
+| aggregation | 45 | 163 |
 | projection | 0 | 3 |
 | query | 20 | 18 |
 | update | 21 | 1 |
@@ -300,7 +305,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client.h` | 8 | 37 |
 | `mongoc-collection.h` | 19 | 24 |
 | `mongoc-cursor.h` | 12 | 8 |
-| `mongoc-database.h` | 5 | 21 |
+| `mongoc-database.h` | 6 | 20 |
 | `mongoc-error.h` | 0 | 1 |
 | `mongoc-gridfs-bucket.h` | 0 | 12 |
 | `mongoc-gridfs-file-list.h` | 0 | 3 |
