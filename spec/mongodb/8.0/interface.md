@@ -1614,6 +1614,24 @@ relative levels, inherited limits and the size of an unordered tag
 intersection. String representations of control values, shadowing,
 dotted array paths and collations remain open.
 
+### Random selection
+
+For [`$sample`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/)
+on at most 100 distinct input documents, accept any permutation
+of any subset of the stated positive size. Require unmodified
+documents. Each input ID can occur only once. The [selection
+predicate](mongo80/sampling.py) uses the population after any
+preceding filter. For
+[`$sampleRate`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sampleRate/)
+in a match stage, require no members at probability zero and all
+members at one. At any interior probability every subset is possible.
+Reject nonpositive sizes and rates outside the closed unit interval.
+
+The [histories](mongo80/sampling_cases.py) use terminal stages in
+a single batch. Distribution quality, successive independent draws,
+oversized requests, multi-batch samples, random cursors and sharded
+sampling remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

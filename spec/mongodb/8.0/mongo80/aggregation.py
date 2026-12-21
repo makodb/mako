@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import buckets, collation, gaps, graph, joins, redaction, text_transform, windows
+from . import buckets, collation, gaps, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -105,6 +105,9 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             require(name in ("$match", "$sort", "$count") and not (type(arg) is dict and "$expr" in arg)
                     or name == "$project" and text_transform.literal_projection(arg),
                     "collated pipeline profile")
+        if name == "$sample" or name == "$match" and type(arg) is dict and "$sampleRate" in arg:
+            require(position + 1 == len(stages), "sample must be terminal")
+            return sampling.choose(name, arg, rows, rules)
         if name == "$match" and type(arg) is dict and "$expr" in arg:
             fields(arg, ["$expr"])
             rules.add("stage.expression")

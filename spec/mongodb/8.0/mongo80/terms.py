@@ -360,6 +360,21 @@ class Bag:
 
 
 @dataclass(frozen=True)
+class Sample:
+    """Unordered subset of documents with unique int32 IDs, optionally of fixed size."""
+    population: list
+    count: int | None
+
+    def __post_init__(self):
+        rows = self.population
+        require(type(rows) is list and len(rows) <= 100 and
+                all(type(row) is dict and type(row.get("_id")) is int for row in rows)
+                and len({row["_id"] for row in rows}) == len(rows), "distinct small-population IDs")
+        require(self.count is None or type(self.count) is int and 0 <= self.count <= len(rows),
+                "sample size within population")
+
+
+@dataclass(frozen=True)
 class NamedParameters:
     """A unique row per requested name. A wildcard permits other names."""
     selected: dict
@@ -639,6 +654,19 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path}[{i}] unrequested parameter")
         if not seen.issuperset(pattern.selected):
             raise Violation(f"{path} missing parameters {sorted(pattern.selected.keys() - seen)}")
+        return
+    elif type(pattern) is Sample and type(value) is list:
+        if pattern.count is not None and len(value) != pattern.count:
+            raise Violation(f"{path} expected {pattern.count} sampled documents")
+        available = {row["_id"]: row for row in pattern.population}
+        for index, doc in enumerate(value):
+            key = doc.get("_id") if type(doc) is dict else None
+            if type(key) is not int or key not in available:
+                raise Violation(f"{path}[{index}] invalid or repeated sample ID")
+            trial = dict(env)
+            _match(available.pop(key), doc, trial, f"{path}[{index}]")
+            if trial != env:
+                raise Violation(f"{path} sample cannot bind a handle")
         return
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)

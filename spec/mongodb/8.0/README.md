@@ -227,6 +227,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gap
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite quantiles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite graph
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite redaction
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sampling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

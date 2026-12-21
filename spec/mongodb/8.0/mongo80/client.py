@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from .histories import seed
-from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, require
+from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, Sample, require
 from . import aggregation, catalog, collation, query, reads, writes
 
 
@@ -201,6 +201,7 @@ class Client:
         rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode, sources=sources)
         commands = [command]
         if size := opts.get("batchSize"):
+            require(type(rows) is not Sample, "single default batch for sampled rows")
             length = len(rows.members) if type(rows) is Bag else len(rows)
             require(not length or length % size, "undetermined final getMore")
             command["cursor"]["batchSize"] = size
