@@ -767,6 +767,18 @@ histories, 67/67 steps, with status 0 on memory, durable and independent
 8.0.38. This moves three command pages to rejection only. Hosted index
 lifecycle and query execution remain untested.
 
+### Hashed index keys
+
+Spec `25786a93fcf8735c` verifies the published int64 string example,
+both ordinary and collated pipelines, and equal keys for the four
+documented numeric inputs. A typed binding expresses equality within
+one reply. It makes no prediction for arbitrary keys. Four histories
+and eight steps passed separately on memory, durable and 8.0.38,
+including a libmongoc cursor. An initial run reused the input collection
+across histories and stopped at a duplicate seed. Commit `0e14ebbe2`
+separated their namespaces and added an offline regression. All 646
+offline tests passed and extraction covered 1,125 documents.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
