@@ -1,6 +1,6 @@
-//! Router command visibility and metadata, from the MongoDB 8.0.38
-//! mongos listCommands response. Membership here alone never advertises
-//! a handler. The listing intersects this set with implemented commands.
+//! Router visibility and metadata. The original list predates the contract.
+//! Apply reviewed scope rules here so admission and listing agree.
+//! The listing intersects this set with implemented commands.
 use bson::{doc, Document};
 
 pub(super) const ROUTER_NAMES: &[&str] = &[
@@ -106,7 +106,6 @@ pub(super) const ROUTER_NAMES: &[&str] = &[
     "listIndexes",
     "listSearchIndexes",
     "listShards",
-    "lockInfo",
     "logRotate",
     "logout",
     "mapReduce",
@@ -243,7 +242,7 @@ pub(super) fn help(name: &str) -> Option<&'static str> {
         "balancerCollectionStatus" | "configureCollectionBalancing" => "command to check whether the chunks of a given collection are in a quiesced state or there are any which need to be moved because of (1) draining shards, (2) zone violation or (3) imbalance between shards",
         "balancerStart" | "balancerStatus" | "balancerStop" => "Starts or stops the sharding balancer.",
         "changePrimary" | "movePrimary" => "Reassigns the primary shard holding all un-sharded collections in the database",
-        "checkMetadataConsistency" | "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "lockInfo" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
+        "checkMetadataConsistency" | "collMod" | "collStats" | "compact" | "convertToCapped" | "coordinateCommitTransaction" | "count" | "create" | "dataSize" | "dbStats" | "drop" | "dropDatabase" | "dropIndexes" | "findAndModify" | "isdbgrid" | "listCollections" | "listDatabases" | "listIndexes" | "renameCollection" | "setAllowMigrations" | "splitVector" | "validate" | "validateDBMetadata" => "no help defined",
         "cleanupReshardCollection" => "Abort and cleanup any in-progress resharding operations for this collection.",
         "clearJumboFlag" => "clears the jumbo flag of the chunk that contains the key\n   { clearJumboFlag : 'alleyinsider.blog.posts' , find : { ts : 1 } }\n",
         "commitReshardCollection" => "Allow a resharding operation in progress to commit as soon as possible. This may mean a longer critical interval during which writes are blocked.",
@@ -396,4 +395,20 @@ pub(crate) fn listing() -> Document {
         commands.insert(name, entry);
     }
     doc! {"commands":commands,"ok":1.0}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_lock_diagnostic_belongs_to_members() {
+        assert!(!recognized("lockInfo"));
+        let catalog = listing();
+        let commands = catalog.get_document("commands").unwrap();
+        assert!(!commands.contains_key("lockInfo"));
+        assert!(commands.contains_key("fsync"));
+        assert!(recognized("fsync"));
+        assert!(recognized("fsyncUnlock"));
+    }
 }

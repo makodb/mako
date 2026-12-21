@@ -289,6 +289,27 @@ impl Store {
 }
 
 fn lock_request(client: Document, shared: bool) -> Document {
-    doc! {"mode":if shared {"S"} else {"IX"}, "enqueueAtFront":shared,"compatibleFirst":shared,
-    "debugInfo":"","clientInfo":client}
+    // Backup requests do not convert an existing grant into another mode.
+    doc! {
+        "mode": if shared {"S"} else {"IX"},
+        "convertMode": "NONE",
+        "enqueueAtFront": shared,
+        "compatibleFirst": shared,
+        "debugInfo": "",
+        "clientInfo": client,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_lock_diagnostic_reports_nonconverting_requests() {
+        for (shared, mode) in [(true, "S"), (false, "IX")] {
+            let row = lock_request(doc! {"opid": 1}, shared);
+            assert_eq!(row.get_str("mode"), Ok(mode));
+            assert_eq!(row.get_str("convertMode"), Ok("NONE"));
+        }
+    }
 }
