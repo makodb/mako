@@ -2,6 +2,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+from mongo80 import replica, session_store
 from mongo80.session_client import SessionClient
 from mongo80.sessions import Sessions, UNUSED
 from mongo80.terms import Binary, Kind, Long, Ref, Unsupported, Violation, check, resolve
@@ -152,11 +153,19 @@ class SessionTests(unittest.TestCase):
             s.command in ("killAllSessions", "killAllSessionsByPattern") for p in group for s in p.steps)]
         self.assertEqual(6, len(isolated))
         for setup, case in isolated:
-            self.assertEqual("replica-init", setup.name)
+            if case.name == "sessions-uid":
+                self.assertEqual(setup, session_store.bootstrap())
+                self.assertEqual(case.profile, replica.STORE)
+                self.assertTrue(any(s.pending and "session.sync" in s.rules for s in setup.steps))
+            else:
+                self.assertEqual("replica-init", setup.name)
             self.assertNotEqual(setup.name, case.name)
 
     def test_cached_owner_is_typed_and_shared(self):
         plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-uid")
+        self.assertEqual(run.selected("sessions", plan.name), [session_store.bootstrap(), plan])
+        with self.assertRaisesRegex(ValueError, "session store schedule"):
+            contract.validate([replace(plan, profile="replica")], contract.rulebook())
         first, second, third = [s for s in plan.steps if "session.cached" in s.rules]
         env = {"session" + str(i): Binary(UNUSED.data[:15] + bytes([i]), 4) for i in (1, 2, 3)}
         owner = Binary(b"a" * 32, 0)
@@ -166,6 +175,9 @@ class SessionTests(unittest.TestCase):
             return {"ok": 1, "cursor": {"id": Long(0), "ns": "admin.$cmd.aggregate", "firstBatch": batch}}
 
         check(first.expect, row("session1", owner), env)
+        with self.assertRaises(Violation):
+            check(second.expect, {"ok": 1, "cursor": {"id": Long(0), "ns": "admin.$cmd.aggregate",
+                                                     "firstBatch": []}}, env)
         with self.assertRaises(Violation):
             check(second.expect, row("session2", Binary(b"b" * 32, 0)), env)
         check(second.expect, row("session2", owner), env)

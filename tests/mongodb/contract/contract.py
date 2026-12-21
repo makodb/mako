@@ -675,9 +675,11 @@ def validate(plans, rules, layer="wire"):
                 "client.preferred_output" in s.rules or "ownerPreference" in s.request for s in plan.steps):
             if layer != "client" or plan not in preferred_outputs():
                 raise ValueError("invalid aggregate preference program")
-        elif not versioned_program and (plan.profile == replica.STORE
+        elif not versioned_program and (plan.profile == replica.STORE or plan.name == "sessions-uid"
+                                        or any("session.cached" in s.rules for s in plan.steps)
                                         or any("client.session_source" in s.rules for s in plan.steps)):
-            allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True))
+            allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True),
+                        *(p for p in sessions.histories() if p.profile == replica.STORE))
                        if layer == "wire" else stable_client.ordinary(
                            estimated.session_case(v) for v in sources.rows("published_reads")
                            if v["suite"] == "db-aggregate"))
@@ -1068,7 +1070,8 @@ def _suites():
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
     session_wire = list(sessions.histories())
-    store_wire = [session_store.bootstrap(), session_store.synced()]
+    store_wire = [session_store.bootstrap(), session_store.synced(),
+                  *(p for p in session_wire if p.profile == replica.STORE)]
     store_limits = list(session_store.restrictions())
     store_restart = session_store.synced(True)
     txn = list(transactions.histories())
@@ -1081,7 +1084,8 @@ def _suites():
     split_wire = list(stream_split.histories())
     events.extend(split_wire)
     events.extend(expiration)
-    rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
+    rs = [replica.bootstrap(), *(p for p in session_wire if p.profile == "replica"),
+          *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     quorum_wire = list(index_quorum.histories())
     rs.extend(quorum_wire)
     output_levels = list(merge_cases.concern_histories())

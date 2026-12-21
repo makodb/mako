@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from . import replica
 from .histories import seed
 from .model import Model
 from .terms import Binary, Bind, Contains, Kind, Long, NamespaceIn, Number, Ref, Step, fail, ok, require
@@ -186,7 +187,9 @@ def histories():
             m.issue({"getMore": handle, "collection": c}, owner)
         m.issue({"find": c, "sort": {"_id": 1}}, owners[2])
         m.manage("endSessions", *owners)
-        yield m.finish()
+        history = m.finish()
+        # Local listings need a fresh cache epoch, established by STORE_INIT.
+        yield replace(history, profile=replica.STORE) if name == "uid" else history
 
 
 def clients():

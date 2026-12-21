@@ -1112,9 +1112,14 @@ the intersection of the active set with the union of named identifiers.
 Remove precisely the live cursors whose owners are selected and leave
 unrelated continuations intact. The C client uses the simple command
 helper with explicit UUID and empty lists. Each termination history
-gets a private member. In a separate case,
+gets a private member. Before the owner lookup, the private session-store
+setup observes a completed synchronization of a probe session into
+`config.system.sessions`. Only then create the three sessions and their
+cursors within the new cache interval. An election by itself gives no
+information about the next cache sync. The
 [$listLocalSessions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listLocalSessions/#output)
-with a match on each UUID binds one shared, binary owner. Pass only
+stage with a match on each UUID binds one shared, binary owner. Require
+one nonempty result for each lookup without polling. Pass only
 this opaque owner as a uid pattern. Every owned cursor must close.
 
 In the authenticated [session cases](mongo80/session_access.py),
