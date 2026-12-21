@@ -2461,6 +2461,21 @@ clones and concurrent use remain outside the ownership profile.
 The preceding fast memory check of `884ebe5e844c44b1` passed
 1,698 histories and 13,469 steps with source review still open.
 
+### Individual C client bulk calls
+
+`1edea951d` freezes contract `128acfd20e92eb3f`. All 987 offline
+checks passed. The 1,662 deployment histories now require 1,833
+rules and 14,166 steps. Calls cover 310 of the 769 reachable C
+declarations. All 68 functions declared in `mongoc-bulkwrite.h`
+have named examples. The six new programs model immediate append
+errors, detached and empty calls, a mixed session write and three
+duplicate-key outcomes. Local execution passed 676 calls across
+12 histories with no connection. The `bulk-handles` suite passed
+seven histories including setup and 252 steps on each independent
+target, Mako memory, Mako durable and MongoDB 8.0.38. The contract
+still excludes splitting the submitted command, unacknowledged
+execution and concern failures for these handle lifetimes.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
