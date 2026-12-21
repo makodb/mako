@@ -37,8 +37,8 @@ def whole_words():
     return docs("blue paint", "blueberry", "blue paint with blue paintbrush", "first blue", "BluE blue")
 
 
-def substitute():
-    return project(word={"$replaceOne": {"input": "$s", "find": Regex(r"\bblue\b"), "replacement": "navy"}})
+def substitute(op="$replaceOne", pattern=Regex(r"\bblue\b")):
+    return project(word={op: {"input": "$s", "find": pattern, "replacement": "navy"}})
 
 
 def histories():
@@ -53,6 +53,9 @@ def histories():
                {"_id": 2, "s": "ab\nc", "pattern": "AB.C", "flags": "is"},
                {"_id": 3, "s": "ONE\ntwo", "pattern": "^two", "flags": "m"}]
     yield run("regex_dynamic", dynamic, [search("$pattern", options="$flags")])
+    flags = [{"_id": 1, "s": "Blue", "flags": "i"}, {"_id": 2, "s": "red\nblue", "flags": "m"}]
+    yield run("regex_external", flags, [search(Regex("^blue"), options="i")])
+    yield run("regex_flag_field", flags, [search(Regex("^blue"), options="$flags")])
     m = base("regex", french(), docs("cafe", "Cafe", "café", "cafe\u0301", "cafécafe"))
     m.issue({"aggregate": m.collection, "cursor": {}, "pipeline": search("cafe")})
     m.issue({"aggregate": m.collection, "cursor": {}, "pipeline": search("café"), "collation": french()})
@@ -66,6 +69,10 @@ def histories():
         m.issue({"find": m.collection, "sort": {"_id": 1}, "filter": {"s": selector}})
     yield m.finish()
     yield run("regex_replace", whole_words(), [substitute()])
+    varying = {"$cond": ["$choose", Regex(r"\bblue\b"), Regex(r"\bgreen\b")]}
+    words = [{"_id": 1, "s": "green blue", "choose": True}, {"_id": 2, "s": "green blue", "choose": False}]
+    yield run("regex_replace_field", words, [substitute(pattern=varying)])
+    yield run("regex_replace_all", whole_words(), [substitute("$replaceAll")])
 
 
 def clients():

@@ -76,6 +76,14 @@ class PatternTests(unittest.TestCase):
         with self.assertRaises(Unsupported):
             search("x" * 257, "x")
 
+    def test_bson_pattern_can_use_exactly_one_flag_source(self):
+        for flags in ("i", "m", "im"):
+            subject = "Blue\nblue"
+            self.assertEqual(search(subject, Regex("^blue", flags)),
+                             search(subject, Regex("^blue"), options=flags))
+            with self.assertRaises(Unsupported):
+                search(subject, Regex("^blue", flags), options="")
+
     def test_predicates_and_bson_membership(self):
         for selector, expected in zip(cases.selectors(), ([1, 2, 3, 4], [1, 2], [5], [2, 3, 4], [1, 2, 3, 4])):
             match = predicate({"s": selector}, set())
@@ -88,5 +96,9 @@ class PatternTests(unittest.TestCase):
         expr = cases.substitute()[-1]["$project"]["word"]
         self.assertEqual(value(expr, {"s": "blueberry blue blue"}, set()), "blueberry navy blue")
         self.assertEqual(value(expr, {"s": "Blue  blue"}, set()), "Blue  navy")
-        with self.assertRaises(Unsupported):
+        with self.assertRaisesRegex(ExpressionFailure, "text.replace_all_pattern"):
             value({"$replaceAll": expr["$replaceOne"]}, {"s": "blue"}, set())
+        dynamic = {"$cond": ["$choose", Regex(r"\bblue\b"), Regex(r"\bgreen\b")]}
+        expr = cases.substitute(pattern=dynamic)[-1]["$project"]["word"]
+        self.assertEqual(value(expr, {"s": "green blue", "choose": True}, set()), "green navy")
+        self.assertEqual(value(expr, {"s": "green blue", "choose": False}, set()), "navy blue")

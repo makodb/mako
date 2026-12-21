@@ -64,7 +64,11 @@ def replace(op, arg, evaluate, rules):
     fields(arg, keys)
     text, pattern, replacement = values = tuple(evaluate(arg[k]) for k in keys)
     require(replacement is not MISSING, "explicit replacement")
-    if op == "$replaceOne" and type(pattern) is Regex:
+    if type(pattern) is Regex:
+        if op == "$replaceAll":
+            require(type(text) is str and type(replacement) is str, "isolated pattern error")
+            rules.add("wire.regex")
+            raise ExpressionFailure("text.replace_all_pattern")
         return patterns.replace_word(text, pattern, replacement, rules)
     if any(item is None or item is MISSING for item in values):
         require(all(item is None or item is MISSING or type(item) is str for item in values),

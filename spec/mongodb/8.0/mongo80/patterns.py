@@ -121,8 +121,11 @@ def calculate(op, arg, evaluate, rules):
     if type(pattern) is Regex:
         rules.add("wire.regex")
         require(set(pattern.options) <= set("im") and type(flags) is str, "i and m on a BSON pattern")
+        require(not (pattern.options and "options" in arg and not flags), "explicitly empty duplicate option source")
         if pattern.options and flags:
             raise ExpressionFailure("regex.conflict")
+        if flags:
+            rules.add("regex.external")
         pattern, flags = pattern.pattern, pattern.options or flags
     matches = list(scan(text, pattern, flags))
     rules.add("regex.literal")

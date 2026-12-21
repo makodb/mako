@@ -1119,12 +1119,16 @@ the test returns false. Match independently of collation. Options
 admit ASCII case folding, per-line anchors, dot matching newlines and
 ASCII extended patterns with whitespace and line comments. Reject
 simultaneous flags on a BSON pattern and in expression options.
+With an unflagged BSON pattern, evaluate any supplied options expression
+against each row.
 On the wire, preserve tag 11 and both terminated strings. The C
 histories require the same types in command-started events.
 
 The [whole-word replacement example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceOne/)
 has a separate rule for a BSON boundary pattern over space-separated
-ASCII words. More general regex replacements, zero-length matches,
+ASCII words. Check constant and conditional patterns independently.
+The all-occurrences operator requires a string or null search value
+and rejects a BSON pattern. More general regex replacements, zero-length matches,
 arbitrary PCRE2 patterns and Unicode case folding remain open.
 
 ### Array expressions
