@@ -109,7 +109,10 @@ with the release audit. The [routing and redistribution checkpoint](../../spec/m
 includes process recovery, authenticated clients on a private single-member
 replica, a router with one config shard, chunk and zone administration,
 key changes and concurrent writes. Remote migrations and multiple voting
-members remain open. A row with a successful case still needs
+members remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
+adds signed epoch and unsigned ObjectId boundaries, date operations,
+regular expressions, Decimal128 and binary conversions. Recorded source
+conflicts remain release blockers. A row with a successful case still needs
 option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
 

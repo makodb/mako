@@ -1612,6 +1612,33 @@ rules are under review, including the zone prerequisite. Fourteen
 additional questions cover 40 checks on persistent targets.
 Durations exclude builds and the offline gate.
 
+### Text, BSON and calendar checkpoint
+
+Spec `7b05dae977c602d9` contains 943 unique histories, 7,387 steps
+and 1,168 mandatory rules. All 549 offline tests passed. Re-extraction
+verified 1,025 documents and libmongoc 2.6.1. The matrix identifies
+118 command pages with a required success, 11 with rejections alone,
+one with other checks, 28 without raw histories and three removed.
+Inputs exercise 351 of 437 candidate options, 80 of 92 argument rows
+and 64 C entry points. Rules cite 246 of 320 operator pages.
+The frozen tree `cfced0fd22be` from `732c180db` used harness
+`e2360a11259393f`. The timing includes deployment startup and excludes
+builds and the offline gate.
+
+| Target | Histories passed | Mandatory steps passed | Time | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 1,037/1,037 | 7,738/7,738 | 300.278 s | source review |
+| Mako durable | 1,060/1,060 | 7,961/7,961 | 300.245 s | source review |
+| MongoDB 8.0.38 source check | 992/1,060 | 7,758/7,961 | 682.048 s | failed 32 mandatory rules |
+
+Memory excluded 19 recovery histories and added 113 setup histories.
+Persistent targets added 117 setups. The independent run failed 68
+assertions under registered source reviews and skipped 135 subsequent
+steps. No deployment was blocked. The zone prerequisite remains under
+review despite passing. Together these account for 33 mandatory reviews.
+Seventeen separate source questions cover 43 checks on persistent
+targets. These numbers precede the statistical reductions work.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
