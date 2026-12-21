@@ -3047,6 +3047,15 @@ connection, a precondition for retaining a temporary override.
 review and retains both required observations. All 890 offline
 checks passed, including invalid and nonconverging status sequences.
 
+### Stable API settings and optional booleans
+
+Contract `b5a0b29bcd46bf88` adds 15 modeled C entry points for an
+inventory of 112. The [settings suite](interface.md#c-settings-and-owned-handles)
+passed all three histories and 59 steps on each target. It includes
+invalid names, an explicit false flag, independent copies, release
+before first use and two monitored commands. All 894 offline checks,
+source re-extraction and compilation of the C adapter passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
