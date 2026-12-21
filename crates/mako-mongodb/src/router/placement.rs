@@ -152,16 +152,19 @@ impl<'a> Placement<'a> {
             {
                 return Err(options("bounds can only have exactly 2 elements"));
             }
-            if throttle == Some(true)
-                && cmd
-                    .get_document("writeConcern")
-                    .map_or(true, Document::is_empty)
-            {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    "write concern object cannot be empty",
-                ));
+            if let Ok(concern) = cmd.get_document("writeConcern") {
+                if throttle != Some(true) {
+                    return Err(options(
+                        "moveChunk writeConcern requires _secondaryThrottle to be true",
+                    ));
+                }
+                if concern.is_empty() {
+                    return Err(Error::new(
+                        9,
+                        "FailedToParse",
+                        "write concern object cannot be empty",
+                    ));
+                }
             }
             Ok(Self::Chunk { ns, to })
         } else {
@@ -364,4 +367,25 @@ fn target(map: &ChunkMap, query: Option<&Document>, cmd: &Document) -> Result<us
         ));
     }
     Ok(i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_concern_requires_throttling_but_has_a_default() {
+        for throttle in [None, Some(false), Some(true)] {
+            let mut cmd = doc! {"moveChunk":"db.items", "find":{"code":4}, "to":"config"};
+            if let Some(flag) = throttle {
+                cmd.insert("_secondaryThrottle", flag);
+            }
+            assert!(Placement::parse(&cmd, "moveChunk", "moveChunk").is_ok());
+            cmd.insert("writeConcern", doc! {"w":2});
+            assert_eq!(
+                Placement::parse(&cmd, "moveChunk", "moveChunk").is_ok(),
+                throttle == Some(true)
+            );
+        }
+    }
 }
