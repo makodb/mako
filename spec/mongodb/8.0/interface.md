@@ -2445,6 +2445,42 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Live TLS certificate replacement
+
+The [certificate model](mongo80/certificates.py) starts with two
+distinct local certificates issued by a temporary authority for the
+same loopback address. Both must validate under that authority. A
+private standalone requires TLS and accepts connections without client
+certificates. This deployment has no users, client credentials or
+application data. Only the fixed file histories can use it. Trust the
+locally generated public leaves as inputs. Never save a server reply,
+private key, account credential or log as an expected value.
+
+The [8.0 command](https://www.mongodb.com/docs/v8.0/reference/command/rotateCertificates/)
+reloads the configured path. Send all rotation requests over the
+initial socket. Every probe checks a verified peer certificate and
+the standalone hello predicate. A fresh probe opens a separate
+connection with a new TLS context and the same authority.
+
+| Input at the configured path | Required status | Initial connection | Fresh connection |
+|---|---|---|---|
+| Missing file | Failure with detail | Original leaf | Original leaf |
+| Empty bundle | Failure with detail | Original leaf | Original leaf |
+| Valid replacement, also after either failure | Success | Original leaf | Replacement leaf |
+
+The optional message has its own success case and must appear in new
+server log bytes. Require one of the Boolean statuses in the command
+manual or the numeric statuses 1 and 0 in the [driver event rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#succeeded-or-failed).
+The [C driver](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-rpc.c#L172-L185)
+interprets the status as a Boolean. Other truthy values do not qualify.
+
+In a separate TLS deployment with authorization enabled, create two
+disposable SCRAM users and require the cluster action
+`rotateCertificates` for an in-place reload. The identity with only
+`logRotate` must receive code 13. Concurrent reloads, different trust
+anchors, revocation, expiry, encrypted bundles, audit output and full
+certificate metadata logging remain open.
+
 ## Rotating a private server log
 
 Use a fresh standalone with its own file and append enabled. Require

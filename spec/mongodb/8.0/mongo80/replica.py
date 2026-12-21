@@ -21,7 +21,8 @@ VOTER_INIT = VOTERS + "-init"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, STORE: STORE_INIT,
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT}
 REOPEN = {"replica", STORE}
-TLS = {"secure", SECURE}
+CERTS = "tls-files"
+TLS = {"secure", SECURE, CERTS}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",

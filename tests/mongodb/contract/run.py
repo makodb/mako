@@ -11,6 +11,7 @@ import time
 import uuid
 
 import contract
+import certificate_target
 import driver
 import log_target
 from mongo80 import replica, rotation
@@ -118,6 +119,8 @@ def execute(target, plans, deployment, report, adapter):
                         if step.start_before:
                             check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
+                        elif plan.profile == replica.CERTS:
+                            matched = certificate_target.perform(deployment, connection, index, step, env)
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         else:
@@ -172,7 +175,7 @@ def deployments(plans):
                 if plan not in shared:
                     yield profile, [first, plan]
             continue
-        if profile == "secure" or profile in rotation.MODES:
+        if profile in ("secure", replica.CERTS) or profile in rotation.MODES:
             for plan in group:
                 yield profile, [plan]
             continue

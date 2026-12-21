@@ -17,9 +17,9 @@ def outcome(pattern):
         return "ok"
     if isinstance(pattern, Contains):
         ok = pattern.fields.get("ok")
-        if ok == Number(1):
+        if ok is True or ok == Number(1):
             return "ok"
-        if ok == Number(0):
+        if ok is False or ok == Number(0):
             return "error"
     raise ValueError("unclassified command reply predicate")
 
@@ -142,6 +142,7 @@ def markdown(report):
     yield ""
     yield ("Standalone uses defaults. Configured uses explicit startup settings. "
            "Log-rename and log-reopen observe distinct private file destinations. "
+           "TLS-files checks private loopback certificate replacement with no users or data. "
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "

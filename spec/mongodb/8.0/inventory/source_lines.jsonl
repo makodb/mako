@@ -136,6 +136,7 @@
 {"source": "manual/geospatial-queries.txt", "lines": 417}
 {"source": "manual/includes/5.0-cluster-wide-write-concern.rst", "lines": 3}
 {"source": "manual/includes/5.0-default-wc.rst", "lines": 73}
+{"source": "manual/includes/access-rotate-certificates.rst", "lines": 4}
 {"source": "manual/includes/accumulators/bottom-definition.rst", "lines": 2}
 {"source": "manual/includes/addToSet-behavior.rst", "lines": 7}
 {"source": "manual/includes/agg-expression-bson-order-return-behavior.rst", "lines": 3}

@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import rotation
+from mongo80 import certificates, rotation
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -282,8 +282,11 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
-                                 *replica.SETUPS, *rotation.MODES):
+                                 *replica.SETUPS, *rotation.MODES, replica.CERTS):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
+            if plan not in (certificates.histories() if layer == "wire" else (certificates.permissions(),)):
+                raise ValueError("unexpected private certificate operation")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
             allowed = (rotation.histories() if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
@@ -712,6 +715,8 @@ def _suites():
     plans.extend(admin_actions)
     rotations = rotation.histories()
     plans.extend(rotations)
+    reloads = certificates.histories()
+    plans.extend(reloads)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -766,6 +771,8 @@ def _suites():
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
     clients.extend(secure_clients)
+    cert_clients = [certificates.permissions()]
+    clients.extend(cert_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -914,6 +921,7 @@ def _suites():
             "gridfs": [legacy_file, *file_clients, grid_restart],
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
+            "certificates": [*reloads, *cert_clients],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

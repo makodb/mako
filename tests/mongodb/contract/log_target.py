@@ -6,7 +6,7 @@ import time
 
 import wire
 
-from mongo80 import rotation
+from mongo80 import replica, rotation
 from mongo80.terms import Violation
 
 
@@ -20,7 +20,7 @@ def ready(deployment):
 
 
 def capture(deployment):
-    if deployment.profile not in rotation.MODES:
+    if deployment.profile not in rotation.MODES and deployment.profile != replica.CERTS:
         raise ValueError("log observation requires a private logging deployment")
     logs = {}
     remaining = 16 * 1024 * 1024

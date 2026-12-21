@@ -258,8 +258,11 @@ def server(target, binary, data, profile, replica_port=None):
             from mongo80.observed_queries import SETTINGS
             for key, value in SETTINGS.items():
                 args.extend(["--setParameter", f"{key}={value}"])
-    elif profile in rotation.MODES:
-        args.extend(["--logRotate", rotation.MODES[profile]])
+    elif profile in rotation.MODES or profile == replica.CERTS:
+        if profile == replica.CERTS:
+            args.extend(transport.arguments(data, replacement=True))
+        else:
+            args.extend(["--logRotate", rotation.MODES[profile]])
         if target != "mongodb":
             args.extend(["--logpath", data / rotation.ACTIVE, "--logappend"])
     elif profile == "configured":
@@ -280,6 +283,8 @@ def server(target, binary, data, profile, replica_port=None):
                 if router == ready:
                     raise RuntimeError("the member and router require distinct listeners")
             except RuntimeError as error:
+                if profile in replica.TLS:
+                    raise RuntimeError("private TLS deployment failed to start") from None
                 details = log.read_text()[-1500:]
                 if (data / "mongod.log").exists():
                     details += (data / "mongod.log").read_text()[-1500:]
