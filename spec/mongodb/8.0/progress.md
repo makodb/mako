@@ -1893,6 +1893,23 @@ file command separate from ordinary uploads. Multi-batch file cursors,
 large streams, generated file IDs, revisions and sharded buckets
 remain open.
 
+### Version and outgoing connections
+
+The [node rules](interface.md#version-and-outgoing-connections) in
+`df7b56fa8` check confirmation of the current feature version and
+local outgoing connection requests. Contract `a41ee5f6756277ad`,
+harness `522d9184b921a79`, passed 725 offline tests with 1,169
+source documents. Independent 8.0 validation passed 10 histories
+and 64 steps in 9.579 s.
+
+Both Mako profiles initially stopped at step 18 of
+`driver-admin_permissions`. A principal with the cluster grant for
+`dropConnections` could not use it. Commit `41773f3c2` checks
+the named cluster action. Each Mako profile then passed 10 histories
+and 64 steps. Memory took 1.438 s. Durable took 0.624 s.
+No history changes the feature version or establishes that a live
+outgoing connection was closed. Upgrade and downgrade remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
