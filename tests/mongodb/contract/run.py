@@ -143,7 +143,7 @@ def deployments(plans):
                 yield profile, [primary, plan]
             continue
         shared = []
-        private = {"setParameter", "validateDBMetadata", "createUser", "usersInfo", "updateUser",
+        private = {"setParameter", "setClusterParameter", "validateDBMetadata", "createUser", "usersInfo", "updateUser",
                    "fsyncUnlock", "currentOp", "profile"}
         for plan in group:
             if any(s.command in private for s in plan.steps):

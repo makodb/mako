@@ -590,6 +590,22 @@ flush. The persistence prediction without a flush did not match.
 No source interpretation follows from a crash outcome. The suite
 returns status 3 until both questions are resolved.
 
+### Cluster parameters
+
+Spec `62e02b1937b6caee` models timeout and image retention settings
+on a single primary, including authenticated clients, a private restart
+and two standalone controls. All 394 offline tests passed and source
+verification covered 904 documents and libmongoc. The wire test verifies
+that a two-parameter request sends both fields inside the setter.
+
+Independent 8.0.38 validation passed 13 of 16 scheduled histories and
+81 of 85 steps. Both standalone identity checks passed. Both standalone
+setter rejections and the two-parameter rejection failed. A subsequent
+read did not run. The [setter reference](https://www.mongodb.com/docs/v8.0/reference/command/setClusterParameter/#behavior)
+is explicit about both constraints. Keep `cluster.standalone` and
+`cluster.single` mandatory and open for review. Before implementation,
+the memory target passed 11 of 14 histories and 71 of 75 steps.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories

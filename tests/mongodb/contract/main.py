@@ -42,6 +42,7 @@ def main():
                                           "object-expressions", "numeric", "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
+                                          "cluster-parameters",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

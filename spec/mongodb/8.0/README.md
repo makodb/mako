@@ -201,6 +201,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite use
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite session-access
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite write-block
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-parameters
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
@@ -290,6 +291,12 @@ set per command history and an authenticated TLS set per C history.
 It tests write admission for ordinary and bypass accounts and requires
 reads of the collection after every attempted write. An unresolved
 release cannot leave another history blocked.
+
+The [cluster-parameters suite](mongo80/cluster_parameters.py) covers
+selection, updates and persistence of two cluster settings. Each
+writer gets a fresh replica. The C driver checks both selectors and
+permissions. A durable run also reads both values after a flush and
+process restart.
 
 Every backup lock history runs on its own private standalone process.
 The `locks` suite checks administrative lock counts, bounded writes,

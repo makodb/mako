@@ -120,6 +120,38 @@ is attempted again by the caller and takes effect once. These cases
 do not address multi-member coordination, transactions crossing the
 barrier, background work or full DDL and pipeline coverage.
 
+### Cluster parameters
+
+The [catalog](mongo80/cluster_parameters.py) maps two names to independent
+values. On a fresh private replica,
+[`defaultMaxTimeMS.readOperations`](https://www.mongodb.com/docs/v8.0/reference/cluster-parameters/defaultMaxTimeMS/)
+is zero and
+[`changeStreamOptions.preAndPostImages.expireAfterSeconds`](https://www.mongodb.com/docs/v8.0/reference/cluster-parameters/changeStreamOptions/)
+is `"off"`. The generated domains use integer milliseconds up to
+60,000 and positive integer seconds up to 3,600 or `"off"`. These
+are test bounds.
+
+An authorized [setter](https://www.mongodb.com/docs/v8.0/reference/command/setClusterParameter/)
+on the primary changes a single named setting. Require rejection on a
+standalone, outside admin, for a duration string such as `"100 seconds"`
+or for two changes at once. Each rejection preserves both values.
+After a successful change and an explicit flush, restart the replica,
+wait for a primary on a new connection and verify both values.
+
+The [getter](https://www.mongodb.com/docs/v8.0/reference/command/getClusterParameter/)
+reads cached values on this member. For a name or an array of distinct
+names, require exactly one entry per requested name. A wildcard includes
+both modeled settings and allows other distinct settings. Order is free.
+Apply the documented BSON long and timestamp requirements to the timeout
+after it is changed. Require integer seconds for a numeric image lifetime.
+The authenticated C history permits each principal only its assigned
+command. After both cross-permission attempts the reader must still see
+the original setting.
+
+The current checks address the parameter catalog. Actual query deadlines,
+image reclamation, parameter propagation, sharded deployments, role defaults
+and audit configuration need separate rules and observations.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

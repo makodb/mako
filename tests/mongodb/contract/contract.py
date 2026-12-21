@@ -31,7 +31,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
-from mongo80 import oplog, transaction_client, transactions, write_block
+from mongo80 import cluster_parameters, oplog, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
@@ -230,7 +230,7 @@ def validate(plans, rules, layer="wire"):
             if layer == "wire":
                 replica_restart = step.reopen_before and plan.profile == "replica"
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
-                                                     oplog.recovery(flush=True)):
+                                                     oplog.recovery(flush=True), cluster_parameters.recovery()):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 if step.preserve and not replica_restart and (not step.reopen_before or step.command != "usersInfo"
                                       or not set(step.preserve) <= identities):
@@ -399,6 +399,10 @@ def _suites():
     log_restarts = [oplog.recovery(), oplog.recovery(flush=True)]
     blocks = list(write_block.histories())
     rs.extend(blocks)
+    parameters = list(cluster_parameters.histories())
+    rs.extend(parameters)
+    parameter_restart = cluster_parameters.recovery()
+    parameter_local = list(cluster_parameters.standalones())
     shapes = list(query_settings.histories())
     rs.extend(shapes)
     shape_local = query_settings.unsupported()
@@ -421,6 +425,7 @@ def _suites():
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     plans.extend(crud_wire)
     plans.append(shape_local)
+    plans.extend(parameter_local)
     roles = list(role_cases.histories())
     plans.extend(roles)
     role_restart = role_cases.permissions(reopen=True)
@@ -444,6 +449,7 @@ def _suites():
     storage.append(cache_reopen)
     storage.append(shape_restart)
     storage.extend(log_restarts)
+    storage.append(parameter_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -468,6 +474,8 @@ def _suites():
     clients.extend(owner_clients)
     block_clients = list(write_block.clients())
     clients.extend(block_clients)
+    parameter_clients = [*stable_client.ordinary(cluster_parameters.clients()), cluster_parameters.permissions()]
+    clients.extend(parameter_clients)
     barrier_clients = list(stable_client.ordinary(locks.clients()))
     clients.extend(barrier_clients)
     cache_clients = list(stable_client.ordinary(plan_cache.clients()))
@@ -530,7 +538,9 @@ def _suites():
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + [shape_restart, *log_restarts] + [c for c in clients if c.profile == "replica"],
+            "replica": rs + [shape_restart, *log_restarts, parameter_restart]
+                       + [c for c in clients if c.profile == "replica"],
+            "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],
             "defaults": global_defaults + default_clients,
             "topology": members + topology_clients,
             "oplog": log_admin + log_clients + log_restarts,

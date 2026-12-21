@@ -284,6 +284,19 @@ class Bag:
 
 
 @dataclass(frozen=True)
+class NamedParameters:
+    """A unique row per requested name. A wildcard permits other names."""
+    selected: dict
+    wildcard: bool = False
+
+    def __post_init__(self):
+        require(type(self.selected) is dict and self.selected and type(self.wildcard) is bool
+                and all(type(key) is str and key and key != "*" and type(value) is Contains
+                        and "_id" not in value.fields for key, value in self.selected.items()),
+                "nonempty parameter projection by name")
+
+
+@dataclass(frozen=True)
 class CatalogPage:
     """A slice of an unspecified permutation of uniquely named entries."""
     label: str
@@ -496,6 +509,20 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path} catalog entries must be ground")
             seen.add(position)
         env[key] = tuple(sorted(seen))
+        return
+    elif type(pattern) is NamedParameters and type(value) is list:
+        seen = set()
+        for i, row in enumerate(value):
+            name = row.get("_id") if type(row) is dict else None
+            if type(name) is not str or not name or name in seen:
+                raise Violation(f"{path}[{i}] invalid or repeated parameter name")
+            seen.add(name)
+            if name in pattern.selected:
+                _match(pattern.selected[name], row, env, f"{path}[{i}]")
+            elif not pattern.wildcard:
+                raise Violation(f"{path}[{i}] unrequested parameter")
+        if not seen.issuperset(pattern.selected):
+            raise Violation(f"{path} missing parameters {sorted(pattern.selected.keys() - seen)}")
         return
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)
