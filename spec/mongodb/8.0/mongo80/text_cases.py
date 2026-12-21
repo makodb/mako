@@ -75,7 +75,9 @@ def histories():
         offset={"$indexOfBytes": ["$v", "a"]}, char={"$indexOfCP": ["$v", "a"]})])
     yield run("ascii_legacy", [{"_id": 1, "v": "parts-18"}], [project(
         part={"$substr": ["$v", 1, 4]}, tail={"$substr": ["$v", 3, -1]},
-        none={"$substr": ["$v", -1, 2]}, same={"$substrBytes": ["$v", 1, 4]})])
+        same={"$substrBytes": ["$v", 1, 4]})])
+    yield run("ascii_negative_start", [{"_id": 1, "v": "parts-18"}],
+              [project(none={"$substr": ["$v", -1, 2]})])
     for i, op in enumerate(("$strLenBytes", "$strLenCP")):
         for j, row in enumerate(strings[:2]):
             yield run(f"length_missing_{i}_{j}", [row], [project(x={op: "$v"})])
@@ -86,6 +88,8 @@ def histories():
         for start, count in ((2, 3), (0, 2), (3, 1), (4, 1), (1, 4))])
     for op in ("$substrBytes", "$substrCP"):
         yield run("invalid_" + op[1:], [{"_id": 1, "v": 12}], [project(x={op: ["$v", 0, 1]})])
+        yield run("invalid_structured_" + op[1:], [{"_id": 1, "v": [], "w": {"x": 1}}],
+                  [project(x={op: [path, 0, 1]}) for path in ("$v", "$w")])
     for op in ("$indexOfBytes", "$indexOfCP"):
         bad = [["$v", None], ["$v", 12], [20, "x"], ["$v", "e", 0, -2]]
         if op == "$indexOfCP":

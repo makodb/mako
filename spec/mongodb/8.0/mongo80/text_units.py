@@ -41,19 +41,20 @@ def unary(op, value, rules):
     return len(value.encode("utf-8")) if op == "$strLenBytes" else len(value)
 
 
-def substring(op, value, start, count):
+def substring(op, value, start, count, rules):
     from .expressions import ExpressionFailure, MISSING
 
     if op == "$substr":
         require(type(value) is str and value.isascii(), "legacy ASCII substring")
         if start < 0:
+            rules.add("text.legacy_start")
             return ""
         return value[start:] if count < 0 else value[start:start + count]
     require(start >= 0 and count >= 0, "nonnegative substring position and count")
     if value is MISSING or value is None:
         return ""
     if type(value) is not str:
-        raise ExpressionFailure("text.substring_type")
+        raise ExpressionFailure("text.structured" if type(value) in (list, dict) else "text.substring_type")
     if op == "$substrCP":
         return value[start:start + count]
     data = value.encode("utf-8")
@@ -100,6 +101,6 @@ def calculate(op, arg, evaluate, rules):
     if op in SLICE:
         require(len(arg) == 3, "substring, start and length")
         value, start, count = map(evaluate, arg)
-        return substring(op, value, offset(start), offset(count))
+        return substring(op, value, offset(start), offset(count), rules)
     require(2 <= len(arg) <= 4, "haystack, needle and optional bounds")
     return search(op, *map(evaluate, arg))

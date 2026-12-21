@@ -92,6 +92,17 @@ class TextUnitTests(unittest.TestCase):
         with self.assertRaises(Unsupported):
             value({"$indexOfBytes": ["abc", "b", -1]}, {}, set())
 
+    def test_negative_start_and_input_rejections_are_independent(self):
+        rules = set()
+        self.assertEqual(value({"$substr": ["abc", -1, 1]}, {}, rules), "")
+        self.assertIn("text.legacy_start", rules)
+        for name in ("$substrBytes", "$substrCP"):
+            for operand in (10, Long(1), True, 1.5, {}, []):
+                with self.assertRaises(ExpressionFailure):
+                    value({name: ["$x", 0, 1]}, {"x": operand}, set())
+            with self.assertRaises(Unsupported):
+                value({name: ["abc", -1, 1]}, {}, set())
+
     def test_c_projection_preserves_boundaries_across_getmore(self):
         history, _ = text_cases.clients()
         length_call = history.steps[1]
