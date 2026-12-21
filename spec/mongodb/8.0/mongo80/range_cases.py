@@ -1,0 +1,143 @@
+"""Routed command witnesses for zone registration, splitting and merging."""
+
+from dataclasses import replace
+
+from . import replica
+from .client import simple_commands
+from .histories import read_all
+from .placement import HASH, WIRE, Placement
+from .ranges import Chunks, Zones, bounds, point
+from .routing import SHARD, admin
+from .terms import Long, Step, fail
+
+
+def finish(p):
+    p.distribution()
+    read_all(p.m)
+    return p.finish()
+
+
+def membership(label):
+    z = Zones(label)
+    z.insert((1, 4), (2, 5), (3, 10), (4, 20))
+    z.listing()
+    z.add("North")
+    z.add("South")
+    z.update(5, 10, "North")
+    z.update(10, 20, "South")
+    z.update(20, 30, "North")
+    z.distribution()
+    z.update(5, 10, None)
+    z.update(20, 30, None)
+    z.listing()
+    z.remove("North")
+    z.update(10, 20, None)
+    z.remove("South")
+    return finish(z)
+
+
+def rejection():
+    z = Zones("conflicts")
+    z.add("North")
+    z.add("South")
+    z.update(5, 10, "Missing")
+    z.update(5, 10, "North")
+    for low, high, name in ((1, 6, "South"), (9, 12, "North"), (6, 9, "South"), (3, 20, "South")):
+        z.update(low, high, name)
+    z.update(5, 9, None)
+    z.remove("North")
+    z.update(6, 10, None)
+    z.remove("North")
+    z.remove("South")
+    z.update(5, 10, None)
+    z.listing()
+    z.remove("North")
+    z.insert((1, 7))
+    return finish(z)
+
+
+def splits(label, negative):
+    p = Chunks(label)
+    if negative:
+        p.median(5)
+    for cut in (0, 20, 10, 30):
+        p.split(cut)
+    p.insert((1, -1), (2, 0), (3, 5), (4, 10), (5, 18), (6, 20), (7, 30))
+    if negative:
+        p.merge(1, 20)
+        p.merge(0, 19)
+    p.merge(0, 20)
+    if negative:
+        p.merge(10, 30)
+    p.split(10)
+    p.merge(0, 30)
+    if negative:
+        p.merge(0, 20)
+    return finish(p)
+
+
+def histories():
+    yield membership("membership")
+    yield rejection()
+    yield splits("manual", True)
+    p = Chunks("median")
+    p.split(0)
+    p.split(50)
+    p.split(70)
+    p.insert((1, 5), (2, 10), (3, 15), (4, 20), (5, 25), (6, 57), (7, 62))
+    p.median(10)
+    # The median must become an actual boundary for a subsequent merge.
+    p.merge(15, 70)
+    p.merge(0, 70)
+    yield finish(p)
+
+    p = Chunks("invalid")
+    for options in ({}, {"find": point(1), "middle": point(5)},
+                    {"middle": point(5), "bounds": bounds(0, 10)}):
+        p.m.steps.append(admin("chunk.selector", {"split": p.ns, **options}, fail()))
+    p.split(0)
+    p.split(10)
+    p.clear_invalid(0, 10, also_find=True)
+    p.clear_invalid(0, 9)
+    p.split(5)
+    p.merge(0, 10)
+    yield finish(p)
+
+    p = Placement("chunks_hashed")
+    p.shard(HASH)
+    p.insert((1, 4), (2, 5), (3, 19))
+    wrong = [{"code": Long(7)}, {"code": Long(13)}]
+    p.m.steps.append(admin("chunk.bounds", {"split": p.ns, "bounds": wrong}, fail()))
+    p.m.steps.append(admin("chunk.clear_hashed", {"clearJumboFlag": p.ns, "find": point(4)}, fail()))
+    yield finish(p)
+
+    p = Chunks("single")
+    p.insert((1, 4), (2, 5))
+    p.merge_all()
+    p.merge_all(4)
+    yield finish(p)
+
+    for command in ("addShardToZone", "removeShardFromZone"):
+        z = Zones("scope_" + command)
+        if command == "removeShardFromZone":
+            z.add("South")
+        request = {command: SHARD, "zone": "South", "$db": z.db}
+        z.m.steps.append(Step((*WIRE, "zone.admin"), request, fail()))
+        z.listing()
+        yield z.finish()
+
+    p = Chunks("scope")
+    p.split(0)
+    p.split(10)
+    p.split(20)
+    for command in ({"split": p.ns, "middle": point(5)}, {"mergeChunks": p.ns, "bounds": bounds(0, 20)}):
+        p.m.steps.append(Step((*WIRE, "chunk.admin"), {**command, "$db": p.db}, fail()))
+    p.merge(5, 20)
+    p.merge(0, 20)
+    yield finish(p)
+
+
+def clients():
+    for h in (membership("client"), splits("client", False)):
+        plan = simple_commands(h.name, "client.ranges", h.steps)
+        yield replace(plan, profile=replica.ROUTER)

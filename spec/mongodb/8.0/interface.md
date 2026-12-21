@@ -112,6 +112,34 @@ and starting the balancer, allowing either round flag and a nondecreasing
 count during one lifetime. The tests do not establish that any migration
 or merge happened, validate anomalous catalogs or measure lock latency.
 
+### Zoned and manual ranges
+
+Use a fresh deployment for each [zone membership or balancer
+change](mongo80/range_cases.py). A registered zone belongs to the
+config shard and can own any number of disjoint intervals. Each interval
+is `[low, high)` over a single ascending integer key. A candidate
+`[a, b)` overlaps exactly when `a < high` and `low < b`. A null zone
+[removes only an exact pair](https://www.mongodb.com/docs/v8.0/reference/command/updateZoneKeyRange/).
+When no pair matches, leave the reply status open and test preservation
+by trying to remove the last shard association. Keep the association
+until every referenced range is gone. Confirm membership using
+`listShards` and data ownership through a filtered distribution query.
+
+The [chunk model](mongo80/ranges.py) starts without interior boundaries
+on a fresh empty ranged collection. Stop the balancer, which also stops
+automatic merging. Split at an explicit point or at the median of an
+odd number of distinct equally sized records within the selected chunk.
+On merging a contiguous run, retain the endpoints and discard all
+interior boundaries. Probe their presence through later merges. A failed
+request must leave data unchanged. The C command path covers successful
+membership changes, exact removal, splitting, merging and final reads.
+
+Only the no-neighbor case of `mergeAllChunksOnShard` is included.
+The [mergeability conditions](https://www.mongodb.com/docs/v8.0/reference/command/mergeAllChunksOnShard/)
+also depend on migration history. Actual eligible coalescing, positive
+jumbo clearing, compound keys, reassignment, zone setup before sharding,
+multiple localities and automatic migration remain open.
+
 ## Single-member replica set
 
 The [replica profile](mongo80/replica.py) starts with an unconfigured

@@ -37,6 +37,7 @@ REFINEMENTS = {
     ("bulkWrite", 243, "comment", "string"): ("any", "bulk.comment"),
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
     ("profile", 145, "filter", "object"): ("object or unset", "profile.unset"),
+    ("updateZoneKeyRange", 102, "zone", "string"): ("string or null", "zone.unbind"),
 }
 
 # The index extracts a single literal name from simple table cells. Bind
@@ -153,6 +154,8 @@ def compatible(label, value):
         return type(value) is dict
     if label == "unset":
         return value == "unset"
+    if label == "null":
+        return value is None
     if label == "double":
         return type(value) is float
     if label in ("boolean", "bool"):

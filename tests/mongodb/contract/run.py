@@ -147,7 +147,8 @@ def deployments(plans):
             for plan in others:
                 # Cluster-wide settings and global consistency checks need
                 # a fresh deployment even if an earlier history failed.
-                isolated = any(s.command in ("balancerStart", "balancerStop") or
+                isolated = any(s.command in ("balancerStart", "balancerStop", "addShardToZone",
+                                             "removeShardFromZone", "updateZoneKeyRange") or
                                s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
                                for s in plan.steps)
                 (private if isolated else shared).append(plan)
