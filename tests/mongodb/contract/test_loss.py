@@ -69,7 +69,7 @@ class LossTests(unittest.TestCase):
 
     def test_discard_exactly_once_and_forward_other_commands(self):
         server = SimpleNamespace(lock=Lock(), port=1, command="insert", discarded=None, errors=[],
-                                 before=False, concern=None, skip=0)
+                                 before=False, concern=None, skip=0, attempts=None)
 
         def send(request, reply):
             downstream = MagicMock()
