@@ -47,6 +47,7 @@ def main():
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "routing-admin",
                                           "transactions", "retry", "snapshot", "causal", "streams",
+                                          "date-math",
                                           "date-forms",
                                           "calendar",
                                           "binary",

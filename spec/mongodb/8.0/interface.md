@@ -1166,6 +1166,31 @@ null inputs use a separate fallback. Keep unmodeled layouts outside
 the grammar even when a fallback is provided. Other named zones and
 historical transitions need independent rules.
 
+### Date arithmetic and boundaries
+
+The [arithmetic model](mongo80/date_math.py) converts a date, timestamp
+or ObjectId to epoch milliseconds. Addition and subtraction move by
+a signed whole number of units. Limit the magnitude to 10,000 here.
+Test integrality of decimals with an exact ratio. For a month, quarter
+or year, displace the local month index in one operation and clamp the
+day to the destination month's length. Preserve the local clock.
+In the [New York spring example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateAdd/),
+one local day spans 23 hours. Moving by 24 hours always spans 86,400
+seconds. Scope this rule to the example hours on March 13 and 14, 2021.
+
+For fixed offsets and UTC, number aligned units in local time.
+Subtract the start index from the end index to count boundaries,
+including a transition across midnight in a single millisecond.
+For a [truncation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateTrunc/)
+of width `b`, take index `b * floor(index / b)` and return its
+starting instant. Index zero begins on January 1, 2000 for non-week
+units. For weeks use the first selected weekday on or after that date.
+An omitted weekday defaults to Sunday. A supplied expression resolving
+to missing or null gives a null result for weeks. Ignore it for other
+truncations. Multi-unit bins are scoped to UTC and positive integer
+sizes up to 1,000. Milliseconds appear in differences and displacements.
+The truncation unit list stops at seconds.
+
 ### UTF-8 strings and BSON lengths
 
 The [text model](mongo80/text_units.py) treats a valid string as a
