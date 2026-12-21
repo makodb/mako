@@ -204,7 +204,7 @@ impl Node {
         if peers.is_some() != store.group().is_some()
             || peers
                 .as_ref()
-                .is_some_and(|p| p.hosts[p.local as usize] != address.to_string())
+                .is_some_and(|p| p.client_address(p.local) != Some(address))
         {
             return Err(invalid_state());
         }

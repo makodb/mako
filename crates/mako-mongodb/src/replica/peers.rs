@@ -35,7 +35,6 @@ impl Peers {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn client_address(&self, id: u16) -> Option<SocketAddr> {
         Self::client_endpoint(self.hosts.get(usize::from(id))?).ok()
     }
@@ -169,7 +168,6 @@ mod tests {
         let peers = Peers::parse(mapping, bind, Some(44)).unwrap();
         assert_eq!(peers.local, 1);
         assert_eq!(peers.hosts, ["localhost:2001", "localhost:2002"]);
-        #[cfg(target_os = "linux")]
         assert_eq!(peers.client_address(1), Some(bind.parse().unwrap()));
         for invalid in [
             mapping.replace("localhost:2001", "127.0.0.1:2002"),
