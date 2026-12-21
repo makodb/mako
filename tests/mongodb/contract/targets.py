@@ -176,7 +176,7 @@ def server(target, binary, data, profile, replica_port=None):
     else:
         raise ValueError("unknown target")
     if profile in replica.SETUPS:
-        args.extend(["--replSet", replica.SET_NAME, "--oplogSize", "64"])
+        args.extend(["--replSet", replica.SET_NAME, "--oplogSize", str(replica.OPLOG_MB)])
         if profile == replica.SECURE:
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
     elif profile == "configured":

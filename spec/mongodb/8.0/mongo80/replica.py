@@ -6,6 +6,7 @@ from .client import Call, ClientHistory
 from .terms import Contains, History, Number, Ref, Step, ok, require
 
 SET_NAME = "specRS"
+OPLOG_MB = 64
 BOOTSTRAP = "replica-init"
 SECURE = "secure-replica"
 SECURE_INIT = SECURE + "-init"
@@ -14,7 +15,7 @@ TLS = {"secure", SECURE}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
-                    "killAllSessions", "killAllSessionsByPattern"}
+                    "killAllSessions", "killAllSessionsByPattern", "appendOplogNote", "replSetResizeOplog"}
 
 
 def simple_admin(name, rule, steps):

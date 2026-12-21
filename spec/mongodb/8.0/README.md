@@ -195,6 +195,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite con
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite defaults
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
@@ -296,6 +297,12 @@ inside that history. The runner accepts no externally supplied ID.
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent
 targets. A memory verdict records these histories as inapplicable.
+
+The [oplog suite](mongo80/oplog.py) uses a separate one-member set
+for each history. It appends uniquely marked no-ops, checks capacity
+and retention controls and interrupts the owned process with and
+without an explicit flush. The resize changes a logical limit. The
+histories write only small test documents.
 
 Each standalone history containing setParameter or validateDBMetadata
 runs in its own process and temporary directory. This keeps runtime

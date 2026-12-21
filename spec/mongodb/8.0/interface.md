@@ -72,6 +72,34 @@ step-down without an electable replacement. Check writability and member
 state after each refusal. Secondary success cases, forced changes,
 rollback, elections between members and timing guarantees remain open.
 
+### Oplog notes and limits
+
+The [oplog model](mongo80/oplog.py) uses an empty private set with
+an explicit initial capacity of 64 MiB. For each [oplog note](https://www.mongodb.com/docs/v8.0/reference/command/appendOplogNote/),
+the marker is initially absent. On success find one no-op with the
+exact payload, an empty namespace, a term, wall time and a unique,
+increasing timestamp. Verify the application data after both notes.
+A rejected request on a non-admin database leaves no entry.
+
+Use scaled and unscaled `collStats` on `local.oplog.rs` to check the
+configured cap. This says nothing about physical disk space or
+truncation past the majority commit point. After setting a positive
+minimum retention, require the corresponding `serverStatus` field.
+Reject negative retention and requests below the stated minimum size
+without changing the corresponding setting.
+
+Two questions remain. The [command](https://www.mongodb.com/docs/v8.0/reference/command/replSetResizeOplog/)
+calls 990 MB the minimum. The [procedure](https://www.mongodb.com/docs/v8.0/tutorial/change-oplog-size/)
+requires a larger value. Bind a successful reply to a subsequent
+990 MiB capacity and a rejection to an unchanged capacity. Also,
+the [startup option](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--oplogSize)
+and command pages give conflicting persistence guidance. After an
+interruption and restart using the original options, check for either
+the startup capacity or the new capacity and retain the persistence
+prediction separately. Repeat with an explicit flush. A controlled
+interruption does not establish orderly shutdown behavior. Retention
+under disk pressure, actual truncation and replication lag remain open.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

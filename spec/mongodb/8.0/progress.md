@@ -576,6 +576,20 @@ model establishes this condition with a majority write in each
 configuration. Offline counterexamples reject an absent or mistyped
 flag and a false flag once both conditions are established.
 
+### Oplog administration
+
+At `7358d4537f79c7af`, 383 offline tests and source verification
+from 897 documents and libmongoc passed. The [oplog suite](interface.md#oplog-notes-and-limits)
+includes two provisional source questions. Memory passed 12 histories
+and 59 mandatory steps. Durable Mako passed 16 histories and 76 steps.
+The 990 MiB probe and both durable persistence probes matched.
+
+The independent MongoDB 8.0.38 check passed all 76 mandatory steps.
+The 990 MiB prediction matched, as did persistence after an explicit
+flush. The persistence prediction without a flush did not match.
+No source interpretation follows from a crash outcome. The suite
+returns status 3 until both questions are resolved.
+
 ### Session selectors
 
 Spec `7093cadf9ed5537b` adds local session inventory and the two

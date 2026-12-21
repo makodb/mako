@@ -31,7 +31,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
-from mongo80 import transaction_client, transactions
+from mongo80 import oplog, transaction_client, transactions
 from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
@@ -229,8 +229,8 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
                 replica_restart = step.reopen_before and plan.profile == "replica"
-                if replica_restart and (step != query_settings.recovery_wait(bool(step.preserve))
-                                        or plan != query_settings.recovery()):
+                if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
+                                                     oplog.recovery(flush=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 if step.preserve and not replica_restart and (not step.reopen_before or step.command != "usersInfo"
                                       or not set(step.preserve) <= identities):
@@ -394,6 +394,9 @@ def _suites():
     rs.extend(global_defaults)
     members = list(topology.histories())
     rs.extend(members)
+    log_admin = list(oplog.histories())
+    rs.extend(log_admin)
+    log_restarts = [oplog.recovery(), oplog.recovery(flush=True)]
     shapes = list(query_settings.histories())
     rs.extend(shapes)
     shape_local = query_settings.unsupported()
@@ -438,6 +441,7 @@ def _suites():
     storage.append(user_restart)
     storage.append(cache_reopen)
     storage.append(shape_restart)
+    storage.extend(log_restarts)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -450,6 +454,8 @@ def _suites():
     clients.extend(default_clients)
     topology_clients = list(stable_client.ordinary(topology.clients()))
     clients.extend(topology_clients)
+    log_clients = list(stable_client.ordinary(oplog.clients()))
+    clients.extend(log_clients)
     role_clients = list(stable_client.ordinary(role_cases.clients()))
     clients.extend(role_clients)
     user_clients = list(user_cases.clients())
@@ -520,9 +526,10 @@ def _suites():
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + [shape_restart] + [c for c in clients if c.profile == "replica"],
+            "replica": rs + [shape_restart, *log_restarts] + [c for c in clients if c.profile == "replica"],
             "defaults": global_defaults + default_clients,
             "topology": members + topology_clients,
+            "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
