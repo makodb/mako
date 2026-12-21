@@ -562,6 +562,22 @@ raw and monitored cursor checks failed the explicit double type
 for a singleton in a bounded frame. One later step was skipped.
 Preserve this type requirement pending source clarification.
 
+### Paired observations and ordered series
+
+Spec `c2c0adb399446d83` passed 559 offline tests. Re-extraction
+verified 1,032 documents and libmongoc. The initial exact-ratio
+calculation missed rounding in hourly derivatives. The manual's third
+published speed distinguishes division by milliseconds followed by
+unit scaling from scaling the denominator first. Source extraction
+now checks all three worked rates and the model follows their order
+of operations. No production change was needed.
+
+Memory passed 19 histories and 58 steps in 0.345 s. Durable passed
+them in 0.373 s. Independent 8.0.38 validation passed them in 1.173 s.
+Each returned 3. The separate null prediction for one population
+covariance observation was unsatisfied in each run. Keep the conflict
+between the shared note and worked example open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
