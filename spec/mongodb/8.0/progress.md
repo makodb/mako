@@ -2541,6 +2541,26 @@ permitted for the projection. This change required no Mako edit.
 The estimate rules concern quiescent data. Orphans, abnormal
 shutdown estimates and additional deployment profiles remain open.
 
+### Literal stored keys
+
+Contract `4f9939578f6a9372` adds 44 source programs and a
+path-versus-key projection. The eleven suites also have fifteen
+other-version tests. No older history digest changed. Both
+compilations produced 1,771 digests. Re-extraction verified
+1,271 documents and libmongoc 2.6.1. The offline suite passed
+1,013 tests. The compiled inventory has 1,739 deployment
+histories, 15,022 steps and 1,851 rules.
+
+- The memory profile passed 45 histories and 344 steps.
+- The durable profile passed 45 histories and 344 steps.
+- MongoDB 8.0.38 passed 45 histories and 344 steps.
+
+Each report has a source-review verdict. The restriction on
+dotted subfields in identifiers conflicts with the C example.
+Keep `client.id_dotted` open irrespective of the execution
+results. These cases cover the documented bounded names,
+one embedded identifier at a time and complete readbacks.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.

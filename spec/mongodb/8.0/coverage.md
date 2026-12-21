@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `60240393230ba177`. Regenerate with `coverage --matrix`.
+Snapshot `4f9939578f6a9372`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 5 | 1 | 28 | 0 | 0 | 10 | 4 | 0 |
-| standalone | 1162 | 27 | 5234 | 6 | 1 | 3192 | 1492 | 0 |
+| standalone | 1207 | 27 | 5234 | 6 | 1 | 3536 | 1611 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -65,6 +65,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `client.block_release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `client.chunk_size` remains mandatory during review. The field definition explicitly requires an integer and the examples use BSON Long. This type failed the independent 8.0.38 check. Retain the integer requirement pending authoritative clarification.
 - `client.fusion` remains mandatory during review. The 8.0 reference permits explicitly sorted local input pipelines. Independent 8.0.38 validation encountered a feature gate. Keep the local success requirement pending clarification of deployment availability.
+- `client.id_dotted` remains mandatory during review. The 8.0 field-name restrictions prohibit periods under _id. The C driver's insertOne program explicitly requires success for this input. Keep it isolated pending an authoritative clarification.
 - `client.logout_denied` remains mandatory during review. The first specification assumed a successful reply on a repeated anonymous logout. Independent 8.0.38 validation rejected that prediction. The method promises no state change. Apply the general authentication rule after the first account exists, but seek a command-specific source for the response to a repeated logout.
 - `client.occupied` remains mandatory during review. The manual specifies generation of missing positions. Independent 8.0.38 validation failed preservation of occupied positions one step after the global minimum. Keep the uniqueness requirement pending clarification.
 - `client.oid_unsigned` remains mandatory during review. The C source tests explicitly include the 2038 and 2106 dates. The high-bit calendar conversion did not validate independently on 8.0.38. Keep the aggregate cursor check under the same review as calendar.unsigned.
@@ -209,7 +210,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 131 | 80 | 11 | 0 | 0 | 10 | 872 | 0 | 31 | 0 | 756 | 375 | 353 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 131 | 80 | 11 | 0 | 0 | 10 | 872 | 0 | 31 | 0 | 756 | 375 | 354 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 20 | 0 | 42 | 1 | 12 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 15 | 0 | 52 | 4 | 6 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 11 | 10 | 6 | 15/15 |
@@ -283,10 +284,10 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 0 | 19 | 2 | 30 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 71 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 586 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 35 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 470 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 110 | 16/16 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 630 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 42 | 15/15 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 515 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 132 | 16/16 |
 
 ### Replication Commands
 
@@ -462,7 +463,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 135 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 179 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
@@ -476,7 +477,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 180 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 224 |
 
 ## C driver entry points
 
