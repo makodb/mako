@@ -877,6 +877,30 @@ separate questions are `api.required`, `cache.version`,
 `defaults.omission`, `diagnostic.host_scope`, `merge.inert_accept`,
 `metadata.sparse`, `view.natural` and `view.single_accept`.
 
+### Command scope and session selector checkpoint
+
+Spec `5277278ff092aa09` has 497 unique histories, 4,357 steps and
+678 mandatory rules. Of 161 pages, 83 have a required successful
+command response, three have only rejections, 72 lack a raw history
+and three describe removals. The [matrix](coverage.md) separates
+those counts from 16 explicit notices about scope and deprecation.
+The source gate verified 757 documents and libmongoc 2.6.1. All
+322 offline tests passed. Cases exercise 63 C APIs and 297 option
+paths, and cite 91 of 271 operator pages.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 505/505 | 4,261/4,261 | 24.7 s | source review |
+| Mako durable | 521/521 | 4,453/4,453 | 22.5 s | source review |
+| MongoDB 8.0.38 source check | 514/521 | 4,435/4,453 | 119.8 s | failed five mandatory rules |
+
+Memory excluded 15 recovery histories and added 23 replica setups.
+Durable runs added 24 setups. Times exclude builds and the offline
+gate. The independent source check failed `session.pattern` and
+`client.session_pattern` once each in addition to the five failures
+recorded at the previous checkpoint. Eleven later steps did not run.
+The eight separate documentary questions remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

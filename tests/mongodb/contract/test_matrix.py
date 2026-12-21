@@ -54,6 +54,19 @@ class MatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             matrix.outcome(Contains({}))
 
+    def test_source_scope_is_independent_of_witness_status(self):
+        for name, status, label in (("unsetSharding", "removed", "internal"),
+                                    ("currentOp", "partial", "deprecated 6.2"),
+                                    ("dropSearchIndex", "open", "Atlas only"),
+                                    ("lockInfo", "open", "internal")):
+            entry = self.data["commands"][name]
+            self.assertEqual(entry["status"], status)
+            self.assertIn(label, entry["notices"])
+            self.assertEqual(self.report["fields"][name]["notices"], entry["notices"])
+            link, = matrix.notice_links(entry["notices"])
+            self.assertIn("[" + label + "](https://github.com/mongodb/docs/blob/", link)
+            self.assertTrue(link.endswith(entry["notices"][label][-1].removeprefix("manual/") + ")"))
+
     def test_summary_renders_every_command_exactly_once(self):
         output = "\n".join(matrix.markdown(self.report))
         self.assertIn(self.report["specSHA256"][:16], output)

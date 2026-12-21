@@ -142,6 +142,47 @@ def field_tables(page):
     return tables
 
 
+def command_notices(docs, path):
+    """Recognize explicit whole-command notices. Preserve their line evidence."""
+    page = docs[path]
+    name = Path(path).stem
+    result = {}
+
+    def evidence(source, pattern):
+        match = re.search(pattern, docs[source], re.M)
+        if not match:
+            raise ValueError(f"missing command notice in {source}")
+        return f"{source}#L{docs[source].count(chr(10), 0, match.start()) + 1}"
+
+    internal = rf":dbcommand:`{re.escape(name)}`(?: command)? is an internal\s+command\b"
+    if re.search(internal, page):
+        result["internal"] = [evidence(path, internal)]
+    # Require a directive attached to the command. Later output sections
+    # can deprecate individual fields while the command remains current.
+    deprecated = rf"^\.\. dbcommand:: {re.escape(name)}\s+\.\. deprecated:: (\d+\.\d+)\s*$"
+    match = re.search(deprecated, page, re.M)
+    if match:
+        result["deprecated " + match[1]] = [evidence(path, r"^ +\.\. deprecated:: " + re.escape(match[1]))]
+    if "This command is deprecated" in page:
+        result["deprecated"] = [evidence(path, r"This command is deprecated")]
+    includes = {
+        "atlas-search-commands/atlas-only-db-command.rst":
+            ("Atlas only", r"This command can only be run on a deployment hosted on\s+:atlas:`MongoDB Atlas"),
+        "deprecated-get-set-auditconfig.rst":
+            ("deprecated 7.1", r"Deprecated in version 7\.1"),
+        "fact-use-aggregation-not-map-reduce.rst":
+            ("deprecated 5.0", r"Starting in MongoDB 5\.0, [^\n]+ is\s+deprecated"),
+    }
+    for filename, (label, pattern) in includes.items():
+        directive = r"^ *\.\. include:: /includes/" + re.escape(filename) + r" *$"
+        if re.search(directive, page, re.M):
+            source = "manual/includes/" + filename
+            if source not in docs:
+                raise ValueError(f"unlocked command notice in {path}")
+            result[label] = [evidence(path, directive), evidence(source, pattern)]
+    return result
+
+
 def command_rows(docs):
     index = command_index(docs)
     for path, page in sorted(docs.items()):
@@ -153,7 +194,9 @@ def command_rows(docs):
             raise ValueError(f"command page mismatch in {path}")
         category = index.pop(name, None)
         removal = re.search(r"^\s*\*?Removed in MongoDB (\d+\.\d+)\.", page[:1800], re.M)
+        notices = command_notices(docs, path)
         yield {"command": name, "line": line, "index": category,
+               **({"notices": notices} if notices else {}),
                "removed": removal[1] if removal else None, "tables": field_tables(page)}
     if index:
         raise ValueError(f"missing command pages {sorted(index)}")

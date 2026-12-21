@@ -25,6 +25,34 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(by_role[("pipeline", "$listLocalSessions")]["v1"])
         self.assertIn("limitations", by_role[("dbcommand", "find")]["note"])
 
+    def test_command_notices_keep_cross_references_and_scope(self):
+        notices = {row["command"]: row["notices"] for row in sources.rows("commands") if row.get("notices")}
+        self.assertEqual({name for name, labels in notices.items() if "internal" in labels},
+                         {"applyOps", "whatsmyuri", "lockInfo", "unsetSharding"})
+        self.assertEqual({name for name, labels in notices.items() if "Atlas only" in labels},
+                         {"createSearchIndexes", "dropSearchIndex", "updateSearchIndex"})
+        locked = sources.manifest()
+        for name, labels in notices.items():
+            for refs in labels.values():
+                self.assertTrue(refs[0].startswith("manual/reference/command/" + name + ".txt#L"))
+                for ref in refs:
+                    path, line = ref.split("#L")
+                    self.assertIn(path, locked)
+                    self.assertGreater(int(line), 0)
+        self.assertEqual(len(notices["mapReduce"]["deprecated 5.0"]), 2)
+        self.assertEqual(len(notices["createSearchIndexes"]["Atlas only"]), 2)
+        self.assertNotIn("hello", notices)
+        self.assertNotIn("serverStatus", notices)
+
+    def test_missing_or_changed_included_notice_fails_extraction(self):
+        path = "manual/reference/command/test.txt"
+        docs = {path: ".. include:: /includes/deprecated-get-set-auditconfig.rst"}
+        with self.assertRaisesRegex(ValueError, "unlocked command notice"):
+            sources.command_notices(docs, path)
+        docs["manual/includes/deprecated-get-set-auditconfig.rst"] = "changed"
+        with self.assertRaisesRegex(ValueError, "missing command notice"):
+            sources.command_notices(docs, path)
+
     def test_includes_and_unlisted_pages(self):
         commands = {row["command"]: row for row in sources.rows("commands")}
         self.assertEqual(commands["commitTransaction"]["index"], "Session Commands")

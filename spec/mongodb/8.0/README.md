@@ -23,6 +23,11 @@ revision to review it.
   index to every page in `reference/command/`. This retains `getMore` even
   though it lacks an index row. `getLastError`, `shardConnPoolStats` and
   `unsetSharding` have removal notices. Historical pages remain visible.
+  The extractor also follows command-level internal, Atlas-only and
+  deprecation notices. `coverage --command NAME` gives the pinned
+  location of the notice and any referenced include. The matrix links
+  to the notice independently of the command's witness status. An
+  environment list that mentions Atlas does not establish exclusivity.
 - The [driver specifications](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source)
   define driver protocols. The [8.0 wire version](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/wireversion-featurelist/wireversion-featurelist.md)
   must agree with `WIRE_VERSION_8_0` in

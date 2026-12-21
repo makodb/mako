@@ -1,11 +1,13 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `9f7c768c2476b9a5`. Regenerate with `coverage --matrix`.
+Snapshot `5277278ff092aa09`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 79 have a required successful reply, 76 lack a raw example and 3 were removed.
+Of 161 command pages, 83 have a required successful reply, 72 lack a raw example and 3 were removed.
 Another 3 have only rejections and 0 have other checks without required success.
 No command is certified complete.
+
+The pinned manual marks 3 commands as Atlas only, 4 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
 
 ## Deployment profiles
 
@@ -14,9 +16,9 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | Profile | Histories | With recovery | OP_MSG steps | C calls | Required C events | Optional C events |
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
-| replica | 117 | 0 | 789 | 569 | 300 | 2 |
+| replica | 132 | 1 | 920 | 576 | 307 | 2 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
-| standalone | 360 | 13 | 2200 | 597 | 445 | 0 |
+| standalone | 361 | 13 | 2202 | 597 | 445 | 0 |
 
 ### Source questions
 
@@ -30,16 +32,18 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `view.single_accept` has 1 check under review. The view note guarantees no open cursor. It does not explicitly state the admission conditions for this combination without a limit. The independent acceptance check failed. The driver findOne shape has an explicit limit.
 - `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
+- `client.session_pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
+- `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 
 ### Wire rules
 
 | Rule | configured | replica | secure | standalone |
 |---|---|---|---|---|
-| `wire.body` | 30 | 789 | 1 | 2200 |
-| `wire.bson` | 3 | 247 | 0 | 929 |
+| `wire.body` | 30 | 920 | 1 | 2202 |
+| `wire.bson` | 3 | 279 | 0 | 929 |
 | `wire.checksum` | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 789 | 1 | 2200 |
+| `wire.frame` | 30 | 920 | 1 | 2202 |
 | `wire.optional` | 0 | 0 | 0 | 1 |
 | `wire.sequence` | 0 | 13 | 0 | 48 |
 | `wire.silence` | 0 | 0 | 0 | 8 |
@@ -62,16 +66,16 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
 | `create` | partial | 0 | 15 | 0 | 51 | 58 | 8 | 5 | 12/22 |
-| `createIndexes` | partial | 0 | 9 | 0 | 77 | 74 | 11 | 9 | 12/24 |
-| `currentOp` | partial | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
+| `createIndexes` | partial | 0 | 17 | 0 | 77 | 82 | 11 | 9 | 12/24 |
+| `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 8 | 0 | 6 | 14 | 0 | 1 | 2/2 |
 | `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `dropDatabase` | partial | 0 | 2 | 0 | 2 | 4 | 0 | 0 | 2/2 |
 | `dropIndexes` | partial | 0 | 4 | 0 | 7 | 11 | 0 | 1 | 3/3 |
-| `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 0 | 0 | 19 | 19 | 0 | 2 | 3/3 |
+| `filemd5` | open, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `fsync` | partial | 0 | 2 | 0 | 19 | 21 | 0 | 2 | 3/3 |
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 8 | 8 | 0 | 2 | — |
-| `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getDefaultRWConcern` | partial | 0 | 27 | 0 | 0 | 27 | 0 | 3 | 2/2 |
 | `getParameter` | partial | 20 | 0 | 0 | 37 | 56 | 1 | 0 | 2/2 |
@@ -81,17 +85,17 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `listDatabases` | partial | 0 | 1 | 0 | 5 | 6 | 0 | 4 | 4/4 |
 | `listIndexes` | partial | 0 | 6 | 0 | 67 | 73 | 0 | 7 | 2/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `reIndex` | open, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `removeQuerySettings` | partial | 0 | 8 | 0 | 1 | 8 | 1 | 1 | — |
 | `renameCollection` | partial | 0 | 1 | 0 | 2 | 2 | 1 | 0 | 2/4 |
 | `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `setAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `setAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `setClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `setDefaultRWConcern` | partial | 0 | 14 | 0 | 0 | 9 | 5 | 2 | 4/4 |
 | `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 | `setParameter` | partial | 6 | 0 | 0 | 20 | 22 | 4 | 0 | — |
-| `setQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
+| `setQuerySettings` | partial | 0 | 10 | 0 | 1 | 9 | 2 | 1 | 7/7 |
 | `setUserWriteBlockMode` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
@@ -99,18 +103,18 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 53 | 0 | 129 | 142 | 39 | 67 | 12/12 |
+| `aggregate` | partial | 0 | 82 | 0 | 129 | 170 | 40 | 69 | 12/12 |
 | `count` | partial | 0 | 1 | 0 | 13 | 13 | 1 | 0 | 8/8 |
-| `distinct` | partial | 0 | 9 | 0 | 18 | 26 | 1 | 0 | 7/7 |
-| `mapReduce` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
+| `distinct` | partial | 0 | 11 | 0 | 18 | 27 | 2 | 0 | 7/7 |
+| `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
 ### Atlas Search
 
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
-| `createSearchIndexes` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `dropSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `updateSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| `createSearchIndexes` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `dropSearchIndex` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `updateSearchIndex` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
 ### Auditing Commands
 
@@ -123,25 +127,25 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
 | `authenticate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `logout` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `logout` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/logout.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Diagnostic Commands
 
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
 | `buildInfo` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `collStats` | partial | 0 | 0 | 0 | 18 | 18 | 0 | 0 | 1/1 |
+| `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 0 | 0 | 18 | 18 | 0 | 0 | 1/1 |
 | `connPoolStats` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `connectionStatus` | partial | 0 | 0 | 0 | 4 | 4 | 0 | 11 | 1/1 |
 | `dataSize` | partial | 0 | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
 | `dbHash` | partial | 0 | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
 | `dbStats` | partial | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
-| `explain` | partial | 0 | 0 | 0 | 67 | 63 | 4 | 6 | 2/2 |
+| `explain` | partial | 0 | 3 | 0 | 67 | 66 | 4 | 6 | 2/2 |
 | `getCmdLineOpts` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
 | `getLog` | partial | 0 | 0 | 0 | 8 | 7 | 1 | 0 | — |
 | `hostInfo` | partial | 0 | 0 | 0 | 3 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `lockInfo` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `lockInfo` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `ping` | partial | 0 | 0 | 0 | 9 | 6 | 3 | 0 | — |
 | `profile` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 | `serverStatus` | partial | 0 | 9 | 0 | 0 | 9 | 0 | 0 | — |
@@ -149,14 +153,14 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `top` | partial | 0 | 0 | 0 | 7 | 7 | 0 | 0 | — |
 | `validate` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 1/5 |
 | `validateDBMetadata` | partial | 0 | 0 | 0 | 11 | 11 | 0 | 2 | 3/3 |
-| `whatsmyuri` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `whatsmyuri` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/whatsmyuri.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Outside the command index
 
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 122 | 0 | 44 | 156 | 10 | 119 | 4/4 |
+| `getMore` | partial | 0 | 134 | 0 | 44 | 157 | 21 | 119 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -173,9 +177,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 21 | 0 | 68 | 86 | 0 | 33 | 10/10 |
-| `find` | partial | 3 | 125 | 0 | 622 | 729 | 19 | 165 | 21/22 |
+| `find` | partial | 3 | 148 | 0 | 622 | 748 | 23 | 165 | 21/22 |
 | `findAndModify` | partial | 0 | 9 | 0 | 22 | 25 | 6 | 9 | 15/15 |
-| `insert` | partial | 1 | 124 | 0 | 342 | 455 | 4 | 140 | 6/6 |
+| `insert` | partial | 1 | 136 | 0 | 342 | 467 | 4 | 140 | 6/6 |
 | `update` | partial | 0 | 30 | 0 | 155 | 181 | 1 | 53 | 16/16 |
 
 ### Replication Commands
@@ -183,8 +187,8 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `applyOps` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `hello` | partial | 0 | 10 | 1 | 2 | 13 | 0 | 0 | — |
+| `applyOps` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `hello` | partial | 0 | 12 | 1 | 2 | 15 | 0 | 0 | — |
 | `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 13 | 0 | 0 | 13 | 0 | 2 | 2/2 |
@@ -217,12 +221,12 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|
 | `abortTransaction` | partial | 0 | 3 | 0 | 0 | 3 | 0 | 1 | — |
 | `commitTransaction` | partial | 0 | 19 | 0 | 0 | 17 | 2 | 7 | — |
-| `endSessions` | partial | 0 | 32 | 0 | 0 | 32 | 0 | 0 | — |
-| `killAllSessions` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `killAllSessionsByPattern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `endSessions` | partial | 0 | 36 | 0 | 0 | 36 | 0 | 0 | — |
+| `killAllSessions` | partial | 0 | 1 | 0 | 0 | 1 | 0 | 1 | — |
+| `killAllSessionsByPattern` | partial | 0 | 3 | 0 | 0 | 3 | 0 | 2 | — |
 | `killSessions` | partial | 0 | 2 | 0 | 0 | 2 | 0 | 0 | — |
 | `refreshSessions` | partial | 0 | 2 | 0 | 0 | 2 | 0 | 0 | — |
-| `startSession` | partial | 0 | 41 | 0 | 0 | 41 | 0 | 0 | — |
+| `startSession` | partial | 0 | 53 | 0 | 0 | 53 | 0 | 0 | — |
 
 ### Sharding Commands
 
@@ -239,7 +243,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `balancerStatus` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `balancerStop` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `checkMetadataConsistency` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `cleanupOrphaned` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `cleanupOrphaned` | open, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `clearJumboFlag` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `commitReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -266,7 +270,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `split` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 | `transitionFromDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `transitionToDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `unsetSharding` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `unshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `updateZoneKeyRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
@@ -288,7 +292,7 @@ A citation can support a related rule. It does not establish complete operator s
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 47 | 161 |
+| aggregation | 50 | 158 |
 | projection | 0 | 3 |
 | query | 20 | 18 |
 | update | 21 | 1 |

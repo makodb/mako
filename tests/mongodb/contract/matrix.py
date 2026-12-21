@@ -49,6 +49,7 @@ def collect(plans, fields):
         rows[name] = {
             "declaration": f"manual/reference/command/{name}.txt#L{row['line']}",
             "index": row["index"], "removed": row["removed"], "listedInV1": name in stable,
+            "notices": row.get("notices", {}),
             "wire": Counter(), "events": Counter(), "optionalEvents": Counter(),
             "outcomes": Counter(), "recoverySteps": 0, "sourceReviews": Counter(),
             "tableCount": len(row["tables"]),
@@ -106,6 +107,12 @@ def table(header, rows):
     yield ""
 
 
+def notice_links(notices):
+    origin = sources.ORIGINS["manual"]
+    base = f"https://github.com/{origin['repository']}/blob/{origin['revision']}/{origin['root']}/"
+    return [f"[{label}]({base}{refs[-1].removeprefix('manual/')})" for label, refs in notices.items()]
+
+
 def markdown(report):
     """Generate a standalone, deterministic snapshot for the versioned guide."""
     data = report["matrix"]
@@ -123,6 +130,12 @@ def markdown(report):
         yield (f"Another {stats['rejection only']} have only rejections and "
                f"{stats['no required success']} have other checks without required success.")
     yield "No command is certified complete."
+    yield ""
+    labels = Counter(label.split()[0] for row in rows.values() for label in row["notices"])
+    yield (f"The pinned manual marks {labels['Atlas']} commands as Atlas only, "
+           f"{labels['internal']} as internal and {labels['deprecated']} as deprecated. "
+           "These notices can overlap removal and coverage status. Each notice links to its source. "
+           "An unlabeled row still needs a scope review.")
     yield ""
     yield "## Deployment profiles"
     yield ""
@@ -170,6 +183,7 @@ def markdown(report):
             shown = len(item["suppliedOptions"])
             count = shown + len(item["openOptions"])
             status = "removed in " + item["removed"] if item["removed"] else item["status"]
+            status = ", ".join([status, *notice_links(item["notices"])])
             entries.append([f"`{name}`", status, *(item["wire"][p] for p in profiles),
                             item["outcomes"]["ok"], item["outcomes"]["error"],
                             sum(item["events"].values()), f"{shown}/{count}" if count else "—"])

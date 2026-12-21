@@ -59,7 +59,8 @@ def options(plans, only=None):
         if not records:
             totals["withoutFieldTable"] += 1
         if only is None or name == only:
-            commands[name] = {"removed": command["removed"], "rawOperations": len(requests[name]),
+            commands[name] = {"removed": command["removed"], "notices": command.get("notices", {}),
+                              "rawOperations": len(requests[name]),
                               "fields": records}
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:
         raise ValueError("reviewed table locations changed")
