@@ -13,9 +13,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args().collect();
     args.extend(["--dbpath".into(), ":memory:".into()]);
     let startup = Startup::parse(args)?.ok_or("expected server arguments")?;
+    let router = startup.router.map(TcpListener::bind).transpose()?;
+    let store = if router.is_some() {
+        Store::in_memory_config()?
+    } else {
+        Store::in_memory()?
+    };
     let config = Config {
         engine: Some(Engine::for_listener(
-            Store::in_memory()?,
+            store,
             startup,
             listener.local_addr()?,
         )?),
@@ -27,7 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = io::stdin().read_line(&mut String::new());
         signal.store(true, Ordering::Release);
     });
+    if let Some(listener) = &router {
+        println!("MAKO_MONGODB_ROUTER={}", listener.local_addr()?);
+    }
     println!("MAKO_MONGODB_LISTEN={}", listener.local_addr()?);
-    server::serve(listener, config, shutdown)?;
+    server::serve_with_router(listener, router, config, shutdown)?;
     Ok(())
 }

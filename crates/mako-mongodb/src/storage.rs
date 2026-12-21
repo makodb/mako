@@ -243,8 +243,9 @@ impl Store {
         Self::from_backend(database, table, Placement::Unified)
     }
 
-    #[cfg(test)]
-    pub(crate) fn in_memory_config() -> Result<Arc<Self>> {
+    /// Volatile config server backing for contract tests of the embedded router.
+    #[cfg(any(test, feature = "test-memory"))]
+    pub fn in_memory_config() -> Result<Arc<Self>> {
         let (database, table) = Database::in_memory();
         Self::from_backend(database, table, Placement::ConfigServer)
     }
