@@ -80,6 +80,12 @@ inventory after each slice. Leave a failing rule visible with its ID, profile
 and reason if the current slice cannot close it. No accuracy percentage can be
 inferred from the number of passing examples.
 
+For iteration, run `check`, a focused `run memory --suite <family>`
+and `run memory --suite fast`. The last command defers restart histories,
+read-limit workloads and the background purge wait. Exercise those
+directly when touching the relevant rules. Keep the default full runs
+on each applicable target for checkpoints.
+
 Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
 runnable commands, covered domains, exclusions and the next open work.
 Use the [profile matrix](../../spec/mongodb/8.0/coverage.md) to choose

@@ -545,7 +545,13 @@ def _suites():
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
     validate(clients, rules, "client")
+    # Focused iteration uses the same steps and predicates as the full run.
+    # Keep clock-dependent read workloads, background purges and restarts
+    # in their own suites and in the default gate.
+    deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe())}
+    fast = [h for h in plans + clients if h.name not in deferred]
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
+            "fast": fast,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],

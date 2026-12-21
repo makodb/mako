@@ -163,7 +163,9 @@ No external endpoint, expected-output file or other report can be supplied.
 The controller tears down the process and data directory when the run ends.
 
 ```sh
-# The fast path uses the production listener and command engine.
+# Iterate on a focused case, then run the broader development checks.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite fast
+# Run all memory cases, including the timed workloads and background cleanup.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case cursor-lifetime
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
@@ -227,6 +229,12 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite st
 # Independently check the published obligations against the pinned 8.0 binary.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 ```
+
+The `fast` suite runs the production listener, command engine and C
+adapter. It keeps the full plan in order, excluding only recovery,
+the read-limits suite and the wait for background pre-image deletion.
+It still checks the cleanup metrics. Use a focused suite for changes
+in a deferred area. Run the default suite for checkpoint evidence.
 
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo

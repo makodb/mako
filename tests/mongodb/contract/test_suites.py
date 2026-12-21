@@ -4,6 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
+from mongo80 import expiry
 from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, object_cases, window_cases
 
 
@@ -21,6 +22,13 @@ class SuiteTests(unittest.TestCase):
                     self.assertEqual(h, full[h.name], h.name)
         expected = Counter(h.name for label in ("wire", "client", "storage") for h in suites[label])
         self.assertEqual(expected, Counter(full.keys()))
+
+    def test_fast_keeps_every_other_history_in_full_run_order(self):
+        omitted = {h.name for h in contract.compile_plans("storage") + contract.compile_plans("read-limits")}
+        omitted.add(expiry.observe().name)
+        expected = [h for h in contract.compile_plans("all") if h.name not in omitted]
+        self.assertEqual(contract.compile_plans("fast"), expected)
+        self.assertIn(expiry.metrics(), expected)
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):
         families = {"facet": facet_cases, "buckets": bucket_cases, "joins": join_cases,
