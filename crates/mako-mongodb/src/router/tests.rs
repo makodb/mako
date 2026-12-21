@@ -331,6 +331,52 @@ fn first_batch(ctx: &mut Context, db: &str, coll: &str, filter: Document) -> Vec
 }
 
 #[test]
+fn cluster_catalog_reads_current_routing_metadata() {
+    let mut router = config_shard();
+    let ns = "shop.events";
+    let catalog = |ctx: &mut Context| {
+        ok(
+            ctx,
+            doc! {"aggregate":1,"pipeline":[
+                {"$listClusterCatalog":{"shards":true,"balancingConfiguration":true}},
+                {"$match":{"ns":ns}}
+            ],"cursor":{},"$db":"shop"},
+        )
+        .get_document("cursor")
+        .unwrap()
+        .get_array("firstBatch")
+        .unwrap()[0]
+            .as_document()
+            .unwrap()
+            .clone()
+    };
+    ok(&mut router, doc! {"create":"events","$db":"shop"});
+    let before = catalog(&mut router);
+    assert_eq!(before.get_bool("sharded"), Ok(false));
+    assert!(!before.contains_key("chunkSize"));
+    ok(&mut router, doc! {"shardCollection":ns,"key":{"account":1}});
+    ok(&mut router, doc! {"split":ns,"middle":{"account":2}});
+    ok(
+        &mut router,
+        doc! {"configureCollectionBalancing":ns,"enableBalancing":false,"chunkSize":256},
+    );
+    let after = catalog(&mut router);
+    assert_eq!(after["info"], before["info"]);
+    assert_eq!(after.get_bool("sharded"), Ok(true));
+    assert_eq!(after.get_document("shardKey"), Ok(&doc! {"account":1}));
+    assert_eq!(after.get_array("shards").unwrap(), &[Bson::from("config")]);
+    assert_eq!(after.get_bool("balancingEnabled"), Ok(false));
+    assert_eq!(after.get_bool("autoMergingEnabled"), Ok(true));
+    assert_eq!(after.get_i64("chunkSize"), Ok(256));
+    ok(&mut router, doc! {"drop":"events","$db":"shop"});
+    ok(&mut router, doc! {"create":"events","$db":"shop"});
+    let recreated = catalog(&mut router);
+    assert_ne!(recreated["info"], after["info"]);
+    assert!(!recreated.contains_key("shardKey"));
+    assert!(!recreated.contains_key("balancingEnabled"));
+}
+
+#[test]
 fn sharding_preserves_previous_state_on_index_failure() {
     let mut router = config_shard();
     let key = doc! {"account":1};

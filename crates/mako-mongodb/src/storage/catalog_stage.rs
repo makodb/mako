@@ -1,5 +1,5 @@
-//! Standalone database aggregation over the same catalog records used by
-//! listCollections. An admin request spans the active databases in one read.
+//! Join collection and routing metadata in one read transaction, including
+//! when an admin request spans multiple databases.
 use super::*;
 use crate::{collection_stats::parse_flag, ddl_request::unknown};
 
@@ -10,6 +10,7 @@ pub(crate) const EXPANDED: &str = "$_internalListCollections";
 pub(crate) struct Request {
     shards: bool,
     tracked: bool,
+    balancing: bool,
 }
 
 impl Request {
@@ -40,10 +41,7 @@ impl Request {
             match key.as_str() {
                 Some("shards") => request.shards = parse_flag(key, value)?,
                 Some("tracked") => request.tracked = parse_flag(key, value)?,
-                // Balancing fields are only emitted for sharded collections.
-                Some("balancingConfiguration") => {
-                    parse_flag(key, value)?;
-                }
+                Some("balancingConfiguration") => request.balancing = parse_flag(key, value)?,
                 _ => return Err(unknown(NAME, key)),
             }
         }
@@ -82,6 +80,7 @@ impl Request {
         writer: &mut SnapshotWriter,
         database: &str,
         mut information: Document,
+        placement: Option<&Document>,
     ) -> Result<()> {
         let name = information
             .get_str("name")
@@ -89,12 +88,25 @@ impl Request {
         let mut row = doc! {"ns":format!("{database}.{name}"), "db":database};
         information.remove("name");
         row.extend(information);
-        row.insert("sharded", false);
+        let sharded = placement.filter(|p| p.get_bool("unsplittable") != Ok(true));
+        row.insert("sharded", sharded.is_some());
         if self.tracked {
-            row.insert("tracked", false);
+            row.insert("tracked", placement.is_some());
         }
         if self.shards {
-            row.insert("shards", Bson::Array(Vec::new()));
+            // All tracked ranges of the embedded router share the config shard.
+            let owners = placement
+                .map(|_| Bson::from("config"))
+                .into_iter()
+                .collect();
+            row.insert("shards", Bson::Array(owners));
+        }
+        if let Some(p) = sharded {
+            let key = p.get_document("key").map_err(|_| routing::invalid())?;
+            row.insert("shardKey", key.clone());
+            if self.balancing {
+                row.extend(routing::catalog_balancing(p));
+            }
         }
         writer.push(&row)
     }
@@ -105,12 +117,25 @@ impl Request {
         writer: &mut SnapshotWriter,
         database: &str,
     ) -> Result<()> {
-        tx.visit_collections(database, |_, name, metadata| {
-            self.push(writer, database, metadata.information(name))
+        let _binary = crate::collation::Collation::default().enter();
+        tx.visit_collections(database, |tx, name, metadata| {
+            let placement = tx.routing_entry(database, name)?;
+            if placement
+                .as_ref()
+                .is_some_and(|p| p.get("uuid") != Some(&Bson::from(metadata.uuid)))
+            {
+                return Err(routing::invalid());
+            }
+            self.push(
+                writer,
+                database,
+                metadata.information(name),
+                placement.as_ref(),
+            )
         })?;
         for view in tx.view_definitions(database)?.values() {
             crate::session_cache::check_interrupt()?;
-            self.push(writer, database, tx.view_information(database, view)?)?;
+            self.push(writer, database, tx.view_information(database, view)?, None)?;
         }
         Ok(())
     }

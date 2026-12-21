@@ -11,6 +11,17 @@ fn max_bytes(row: &Document) -> i64 {
         .unwrap_or(128 * 1024 * 1024)
 }
 
+pub(in crate::storage) fn catalog_balancing(row: &Document) -> Document {
+    let enabled = row.get_bool("noBalance") != Ok(true);
+    let migrations = row.get_bool("permitMigrations") != Ok(false);
+    doc! {
+        "balancingEnabled": enabled && migrations,
+        "balancingEnabledReason": {"enableBalancing": enabled, "allowMigrations": migrations},
+        "autoMergingEnabled": row.get_bool("enableAutoMerge") != Ok(false),
+        "chunkSize": max_bytes(row) / (1024 * 1024)
+    }
+}
+
 impl DocumentTransaction<'_> {
     pub(crate) fn collection_balancing(&mut self, change: &Change<'_>) -> Result<Document> {
         let _binary = crate::collation::Collation::default().enter();

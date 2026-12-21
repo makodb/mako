@@ -3,6 +3,7 @@
 use super::*;
 use bson::{Timestamp, Uuid};
 mod balancing;
+pub(super) use balancing::catalog_balancing;
 mod chunks;
 mod consistency;
 mod distribution;
