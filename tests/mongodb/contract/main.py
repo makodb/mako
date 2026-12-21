@@ -69,6 +69,7 @@ def main():
                                           "log-rotation",
                                           "certificates",
                                           "shutdown",
+                                          "audit",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

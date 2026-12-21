@@ -258,6 +258,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite nod
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log-rotation --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite certificates --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shutdown --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped

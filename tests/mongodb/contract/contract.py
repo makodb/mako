@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import certificates, lifecycle, rotation
+from mongo80 import audit, certificates, lifecycle, rotation
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -296,6 +296,10 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
             if plan not in (certificates.histories() if layer == "wire" else (certificates.permissions(),)):
                 raise ValueError("unexpected private certificate operation")
+        if any(s.command in ("getAuditConfig", "setAuditConfig", "logApplicationMessage") for s in plan.steps):
+            allowed = (audit.configuration(), audit.no_role()) if layer == "wire" else (audit.denied(),)
+            if plan not in allowed:
+                raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
             allowed = (rotation.histories() if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
@@ -728,6 +732,8 @@ def _suites():
     plans.extend(reloads)
     shutdowns = lifecycle.histories()
     plans.extend(shutdowns)
+    audits = [audit.configuration(), audit.no_role()]
+    plans.extend(audits)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -788,6 +794,8 @@ def _suites():
     clients.extend(cert_clients)
     shutdown_denied = lifecycle.denied()
     clients.append(shutdown_denied)
+    audit_denied = audit.denied()
+    clients.append(audit_denied)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -938,6 +946,7 @@ def _suites():
             "log-rotation": [*rotations, *rotation_clients],
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
+            "audit": [*audits, audit_denied],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

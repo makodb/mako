@@ -2445,6 +2445,28 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Audit prerequisites
+
+The [configuration checks](mongo80/audit.py) use a self-managed
+standalone without an audit destination. The general compatibility
+notices list Community and Enterprise. The
+[auditing guide](https://www.mongodb.com/docs/v8.0/core/auditing/)
+describes the self-managed facility for Enterprise. Both
+[`getAuditConfig`](https://www.mongodb.com/docs/v8.0/reference/command/getAuditConfig/)
+and [`setAuditConfig`](https://www.mongodb.com/docs/v8.0/reference/command/setAuditConfig/)
+require auditing to be enabled. Require a rejection before, during and
+after an attempt to set the documented collection event filter.
+Both commands were deprecated in 7.1 in favor of `auditConfig`.
+
+[`logApplicationMessage`](https://www.mongodb.com/docs/v8.0/reference/command/logApplicationMessage/)
+requires the cluster administrator role or an inheriting role under
+authorization. Check a fresh unauthenticated TLS connection and a
+separate authenticated C client holding only the user administration
+role. Require an error message and continued service. An unavailable
+command can mask a role check. These are rejection cases only.
+Enabled auditing, access enforcement with the feature installed,
+runtime configuration changes and event delivery remain open.
+
 ## Clean shutdown
 
 The [lifecycle model](mongo80/lifecycle.py) treats
