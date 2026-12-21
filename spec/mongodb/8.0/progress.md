@@ -2359,6 +2359,29 @@ Partial recovery from loss during a cursor read remains open.
 Recovery after an explicit flush covers committed placement and
 the available owner's new write. No active handoff is interrupted.
 
+### Mixed-owner write batches
+
+The [mixed histories](mongo80/partition_batches.py) in `7757b9ba3`
+exercise ordered prefixes, continuation in unordered mode, original
+error positions, two upserts, matched no-ops and deletes across owners.
+Two C histories check a single monitored insert_many and cursor reads.
+The initial Mako run rejected mixed inserts and failed both client
+count checks. Implementation `b9d928d60` groups ordered runs and
+maps errors and upserts back to the original batch positions.
+All 945 offline checks and 21 focused Rust tests passed.
+
+| Independent run of contract `3dd4ebd72148c51b` | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory | 10 / 10 | 201 / 201 | 0.478 |
+| Mako durable | 10 / 10 | 201 / 201 | 0.392 |
+| MongoDB 8.0.38 | 10 / 10 | 201 / 201 | 4.268 |
+
+These profiles passed without source questions. The supported Mako
+path requires acknowledged, nontransactional requests of at most
+256 statements with explicit integer identifiers. Retryable batches,
+concurrent handoff, failures during dispatch and the cross-namespace
+bulkWrite command across owners remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
