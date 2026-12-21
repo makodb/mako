@@ -1415,7 +1415,12 @@ require one of those two results and track the null interpretation
 separately.
 
 For the derivative require an explicit frame. Divide the change in
-height by the change in coordinate between its endpoints. For the
+height by the change in coordinate between its endpoints. With time
+coordinates, use IEEE 754 double division by elapsed milliseconds,
+then multiply by the requested unit in milliseconds. Re-extraction
+checks all three [published hourly rates](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/derivative/).
+The third distinguishes this order from first converting the
+interval to hours. Preserve the exact final double. For the
 integral, sum interval widths times the mean of the two endpoint
 heights, with the whole partition as the default frame. An output
 time unit requires date coordinates. For exponential smoothing seed
@@ -1428,9 +1433,9 @@ values. Leave leading and trailing nulls in place. Carry-forward
 uses only preceding values and resets at each partition. Both can
 populate new fields from the same unmodified input. The
 [histories](mongo80/series_cases.py) use a single ascending key,
-exactly representable values, complete derivative endpoints and
-short sequences. Decimal inputs, nonfinite observations, irregular
-interpolation, tie handling and inexact calculations remain open.
+complete derivative endpoints and short sequences. Decimal inputs,
+nonfinite observations, irregular interpolation, tie handling and
+other inexact calculations remain open.
 
 ### Selecting values from arrays, groups and windows
 

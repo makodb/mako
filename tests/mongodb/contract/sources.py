@@ -344,6 +344,23 @@ def oid_examples(root):
                "objectId": item[1], "utc": item[2], "milliseconds": epoch}
 
 
+def derivative_examples(docs):
+    from mongo80 import calendar, series
+
+    path = "manual/reference/mql/window-functions/derivative.txt"
+    text = docs[path]
+    inputs = re.findall(r'truckID: "1", timeStamp: new Date\( "([^"]+)" \), miles: ([\d.]+)', text)
+    results = re.findall(r'"truckID" : "1",\s+"timeStamp" : ISODate\("([^"]+)"\), '
+                         r'"miles" : ([\d.]+),\s+"truckAverageSpeed" : ([\d.]+)', text)
+    if len(inputs) != 4 or len(results) != 3 or 'unit: "hour"' not in text:
+        raise ValueError("review the derivative example")
+    for (t0, a), (t1, b), (stamp, height, speed) in zip(inputs[:-1], inputs[1:], results, strict=True):
+        elapsed = calendar.parse_text(t1).value - calendar.parse_text(t0).value
+        if (stamp, height) != (t1, b) or series.slope(float(a), float(b), elapsed, 3600000) != float(speed):
+            raise ValueError("hourly derivative does not satisfy the published example")
+        yield {"start": float(a), "end": float(b), "milliseconds": elapsed, "hourly": float(speed)}
+
+
 def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -367,7 +384,7 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
-                   "oid_times": oid_examples(root)}
+                   "oid_times": oid_examples(root), "derivative": derivative_examples(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():
@@ -435,5 +452,6 @@ def summary():
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
+        "hourlyDerivativeExamples": len(rows("derivative")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
     }

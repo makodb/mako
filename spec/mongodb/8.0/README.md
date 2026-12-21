@@ -67,6 +67,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
+| `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior

@@ -53,6 +53,17 @@ def average():
                          {"x": 1}))
 
 
+def rides():
+    observations = (1295.1, 1295.63, 1296.25, 1296.76)
+    return [{"_id": 2 * part + i, "part": part, "at": Millis(30000 * (part + i)), "v": v}
+            for part in range(3) for i, v in enumerate(observations[part:part + 2])]
+
+
+def speeds():
+    return ordered(stage({"mph": {"$derivative": {"input": "$v", "unit": "hour"},
+                                  "window": {"documents": [-1, 1]}}}, {"at": 1}))
+
+
 def gaps():
     return [{"_id": i, "part": part, "x": x, "at": Millis(1000 * x), **({} if v == "absent" else {"v": v})}
             for i, (part, x, v) in enumerate([
@@ -70,6 +81,7 @@ def histories():
     yield singleton()
     yield run("series_curves", samples(), [curve("x"), curve("at", unit="minute")])
     yield run("series_hour", samples(900000), [curve("at", unit="hour")])
+    yield run("series_speed", rides(), [speeds()])
     yield run("series_smooth", samples(), [average()])
     yield run("series_skip", [{"_id": i, "part": 1, "x": i, **({} if i == 3 else {"v": x})}
               for i, x in enumerate((4, None, "n", 0, 8), 1)], [average()])
@@ -89,6 +101,7 @@ def histories():
 
 def clients():
     for name, data, pipelines in (("covariance", pair_data(), [covariance()]),
+                                  ("ride_speed", rides(), [speeds()]),
                                   ("curve", samples(), [curve("x"), curve("at", unit="minute"), average()]),
                                   ("fill", gaps(), [fill("at"), fill("x")])):
         c = Client(name)

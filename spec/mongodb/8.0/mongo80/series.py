@@ -72,6 +72,14 @@ def covariance(op, pairs):
     return ratio(numerator, n * (n - int(sample)))
 
 
+def slope(first, last, distance, scale):
+    # The third published truck speed distinguishes these operations
+    # from dividing by an interval already converted into hours.
+    require(distance > 0 and all(type(x) in NUMBERS and abs(x) < 2**20 for x in (first, last)),
+            "bounded, finite slope")
+    return (last - first) / distance * scale
+
+
 def measure(op, arg, rows, coordinate, rules, scope):
     from .windows import InvalidWindow
 
@@ -87,10 +95,11 @@ def measure(op, arg, rows, coordinate, rules, scope):
         keys = [k.value for k in keys]
     else:
         keys = [small(k) for k in keys]
-    heights = [small(value(arg["input"], r, rules, scope)) for r in rows]
     if op == "$derivative":
         require(len(rows) >= 2, "two distinct endpoints")
-        return Number(ratio((heights[-1] - heights[0]) * scale, keys[-1] - keys[0]))
+        first, last = (value(arg["input"], r, rules, scope) for r in (rows[0], rows[-1]))
+        return Number(slope(first, last, keys[-1] - keys[0], scale))
+    heights = [small(value(arg["input"], r, rules, scope)) for r in rows]
     area = sum((x1 - x0) * (y0 + y1) for x0, x1, y0, y1 in zip(keys, keys[1:], heights, heights[1:]))
     return Number(ratio(area, 2 * scale))
 
