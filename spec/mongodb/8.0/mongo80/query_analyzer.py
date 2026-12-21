@@ -132,3 +132,51 @@ def histories():
 def clients():
     p = changes("driver", replica.ROUTER)
     yield replace(simple_commands(p.name, "client.sampler", p.steps), profile=replica.ROUTER)
+
+
+def permissions():
+    from .client import ClientHistory
+    from .secure import Access, SHA256
+    from .terms import FreshPassword
+
+    app = Access(replica=True)
+    app.bootstrap()
+    s = Sampling("secure")
+    db = s.m.database
+    grants = {"owner": ("dbAdmin", db), "observer": ("clusterMonitor", "admin"),
+              "operator": ("clusterManager", "admin"), "elsewhere": ("dbAdmin", db + "_other")}
+    for name, (role, database) in grants.items():
+        app.send("client.sampler_roles", "admin", {"createUser": name, "pwd": FreshPassword(),
+                 "mechanisms": [SHA256], "roles": [{"db": database, "role": role}]}, ok())
+
+    def login(name):
+        role, database = grants[name]
+        app.login("admin", name)
+        info = {"authenticatedUsers": [{"user": name, "db": "admin"}],
+                "authenticatedUserRoles": [{"role": role, "db": database}]}
+        app.send("client.secure_identity", "admin", {"connectionStatus": 1}, ok(authInfo=Contains(info)))
+
+    def configure(options):
+        granted = grants[app.principal] in (("dbAdmin", db), ("clusterManager", "admin"))
+        if granted:
+            s.configure(options)
+        reply = s.m.steps[-1].expect if granted else fail(13)
+        app.send("client.sampler_access", "admin", {COMMAND: s.ns, **options}, reply, allowed=granted)
+
+    login("owner")
+    app.send("client.sampler_roles", db, {"create": s.m.collection}, s.m.steps[0].expect)
+    s.empty("namespace")
+    cmd = dict(s.m.steps[-1].request)
+    cmd.pop("$db")
+    app.send("client.sampler_list", "admin", cmd, fail(13), allowed=False)
+    configure(full(4.0))
+    login("observer")
+    app.send("client.sampler_list", "admin", cmd, cursor([], NamespaceIn("admin")))
+    configure(full(9.0))
+    login("elsewhere")
+    configure(full(10.0))
+    login("operator")
+    configure(full(1.0))
+    login("owner")
+    configure(OFF)
+    return ClientHistory("driver-sampling-access", tuple(app.calls), replica.SECURE)

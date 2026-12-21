@@ -69,7 +69,20 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_history_set_and_driver_coverage(self):
         all_plans = contract.compile_plans("query-analyzer")
-        self.assertEqual({p.profile for p in all_plans}, {"replica", "standalone", "router"})
-        client, = [p for p in all_plans if p.name.startswith("driver-")]
+        self.assertEqual({p.profile for p in all_plans}, {"replica", "standalone", "router", "secure-replica"})
+        client, = [p for p in all_plans if p.name.startswith("driver-sampler_")]
         self.assertEqual(client.profile, "router")
         self.assertEqual(sum(s.command == qa.COMMAND for s in client.steps), 4)
+
+    def test_monitor_can_read_but_only_administrators_can_change_this_namespace(self):
+        plan = qa.permissions()
+        changes = [s for s in plan.steps if s.command == qa.COMMAND]
+        self.assertEqual([s.expect.fields["success"] for s in changes], [True, False, False, True, True])
+        self.assertEqual([s.expect.fields["success"] for s in plan.steps if s.command == "aggregate"],
+                         [False, True])
+        reply = changes[3].expect.fields["reply"]
+        expected = {"ok": 1, "oldConfiguration": qa.full(4), "newConfiguration": qa.full(1)}
+        check(reply, expected, {})
+        for invalid in (9, 10):
+            with self.assertRaises(Violation):
+                check(reply, {**expected, "oldConfiguration": qa.full(invalid)}, {})

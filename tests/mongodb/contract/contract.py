@@ -713,6 +713,7 @@ def _suites():
     cluster_clients = list(stable_client.ordinary(cluster_catalog.clients()))
     clients.extend(cluster_clients)
     analyzer_clients = list(stable_client.ordinary(query_analyzer.clients()))
+    analyzer_clients.append(query_analyzer.permissions())
     clients.extend(analyzer_clients)
     filtered_clients = list(stable_client.ordinary(index_conditions.clients()))
     clients.extend(filtered_clients)
