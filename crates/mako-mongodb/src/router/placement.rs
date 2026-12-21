@@ -12,7 +12,7 @@ use std::time::Instant;
 pub(super) enum Placement<'a> {
     Chunk { ns: &'a str, to: &'a str },
     Range { ns: &'a str, to: &'a str },
-    Collection { ns: &'a str },
+    Collection { ns: &'a str, to: &'a str },
     Remove { shard: &'a str },
 }
 
@@ -94,8 +94,8 @@ impl<'a> Placement<'a> {
                     "maxTimeMS",
                 ],
             )?;
-            required(cmd, name, "toShard")?;
             return Ok(Self::Collection {
+                to: required(cmd, name, "toShard")?,
                 ns: namespace(cmd, name, key)?,
             });
         }
@@ -181,6 +181,11 @@ impl<'a> Placement<'a> {
     ) -> Result<Document> {
         let start = Instant::now();
         let _binary = crate::collation::Collation::default().enter();
+        if let Self::Collection { ns, to } = *self {
+            if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
+                return peer.move_collection(node, store, worker, ns, to);
+            }
+        }
         if let Self::Remove { shard } = *self {
             if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
                 let data = store.read_transaction(worker, |tx| {
@@ -224,7 +229,7 @@ impl<'a> Placement<'a> {
                     ),
                 ))
             }
-            Self::Collection { ns } => {
+            Self::Collection { ns, .. } => {
                 ddl_target(tx, ns)?;
                 Err(Error::new(
                     20,

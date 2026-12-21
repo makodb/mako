@@ -407,6 +407,13 @@ impl<'a> Command<'a> {
     }
 
     pub fn execute(&self, node: &Node, store: &Store, worker: &mut Worker) -> Result<Document> {
+        if self.name == "abortMoveCollection" {
+            if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
+                if peer.abort_move(self.ns)? {
+                    return Ok(doc! {"ok":1.0});
+                }
+            }
+        }
         if self.name != "unshardCollection" {
             return node.replacements.control(store, worker, self.name, self.ns);
         }

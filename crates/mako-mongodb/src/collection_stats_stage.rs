@@ -153,6 +153,13 @@ impl Stage {
         };
         if crate::router::active() {
             row.insert("shard", "config");
+        } else if let Some(node) = store.replica.get() {
+            if let Some(peer) = node.shard_peer.as_ref().filter(|p| p.config) {
+                let membership = peer.membership(node)?;
+                if let Ok(owner) = membership.get_str("shardName") {
+                    row.insert("shard", owner);
+                }
+            }
         }
         if let Some(histograms) = self.latency {
             row.insert(

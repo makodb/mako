@@ -281,13 +281,23 @@ impl DocumentTransaction<'_> {
         points: &[Document],
         final_increment: u32,
     ) -> Result<()> {
+        self.install_owner(row, points, final_increment, "config")
+    }
+
+    pub(super) fn install_owner(
+        &mut self,
+        row: &Document,
+        points: &[Document],
+        final_increment: u32,
+        owner: &str,
+    ) -> Result<()> {
         let at = row.get_timestamp("timestamp").map_err(|_| invalid())?;
         let uuid = row.get("uuid").ok_or_else(invalid)?;
-        self.record_placement(
+        self.record_owner(
             row.get_str("_id").map_err(|_| invalid())?,
             Some(uuid),
             at,
-            true,
+            Some(owner),
         )?;
         self.internal_write(|tx| {
             tx.insert("config", "collections", row)?;
@@ -297,8 +307,8 @@ impl DocumentTransaction<'_> {
                     increment = increment.checked_add(final_increment).ok_or_else(invalid)?;
                 }
                 let chunk = doc! {"_id":ObjectId::new(),"uuid":uuid,"min":&pair[0],"max":&pair[1],
-                "shard":"config","lastmod":Timestamp{time:1,increment},"onCurrentShardSince":at,
-                "history":[{"validAfter":at,"shard":"config"}]};
+                "shard":owner,"lastmod":Timestamp{time:1,increment},"onCurrentShardSince":at,
+                "history":[{"validAfter":at,"shard":owner}]};
                 tx.insert("config", "chunks", &chunk)?;
             }
             Ok(())
@@ -326,6 +336,11 @@ impl DocumentTransaction<'_> {
             return Ok(());
         };
         replacement::idle(&row)?;
+        if self.foreign_collection(&row)?.is_some() {
+            return Err(Error::unsupported(
+                "Cannot retire a remote placement locally",
+            ));
+        }
         self.record_removal(&row)?;
         self.remove_placement(&row, true)
     }

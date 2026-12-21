@@ -8,6 +8,7 @@ mod chunks;
 mod consistency;
 mod distribution;
 mod history;
+pub(crate) mod movement;
 mod owners;
 mod refine;
 pub(crate) mod replacement;

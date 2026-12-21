@@ -1,0 +1,264 @@
+//! A move waits without holding the placement gate or a storage
+//! transaction. Cancellation and the start of publication are serialized.
+use super::*;
+use crate::storage::routing::movement::{Copy, Source};
+use bson::Uuid;
+use std::sync::{Condvar, MutexGuard};
+
+#[derive(Default)]
+pub(super) struct Transfer {
+    job: Mutex<Option<Job>>,
+    changed: Condvar,
+}
+
+struct Job {
+    id: Uuid,
+    ns: String,
+    cancelled: bool,
+    publishing: bool,
+}
+
+struct Registration<'a>(&'a Transfer);
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.job.lock().unwrap_or_else(|e| e.into_inner());
+        *state = None;
+        self.0.changed.notify_all();
+    }
+}
+
+impl Transfer {
+    fn lock(&self) -> Result<MutexGuard<'_, Option<Job>>> {
+        self.job.lock().map_err(|_| conflict())
+    }
+
+    pub(super) fn active(&self) -> Result<bool> {
+        Ok(self.lock()?.is_some())
+    }
+
+    fn register(&self, ns: &str) -> Result<Registration<'_>> {
+        let mut guard = self.lock()?;
+        if guard.is_some() {
+            return Err(conflict());
+        }
+        *guard = Some(Job {
+            id: Uuid::new(),
+            ns: ns.into(),
+            cancelled: false,
+            publishing: false,
+        });
+        Ok(Registration(self))
+    }
+
+    fn pause<'a>(
+        &self,
+        state: MutexGuard<'a, Option<Job>>,
+        wait: Duration,
+    ) -> Result<MutexGuard<'a, Option<Job>>> {
+        operation::check_wait()?;
+        Ok(self
+            .changed
+            .wait_timeout(state, wait.min(Duration::from_millis(25)))
+            .map_err(|_| conflict())?
+            .0)
+    }
+
+    fn wait(&self, deadline: Instant) -> Result<()> {
+        let mut guard = self.lock()?;
+        loop {
+            if guard.as_ref().ok_or_else(conflict)?.cancelled {
+                return Err(aborted());
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return Ok(());
+            };
+            guard = self.pause(guard, left)?;
+        }
+    }
+
+    fn start_publish(&self) -> Result<()> {
+        let mut guard = self.lock()?;
+        let job = guard.as_mut().ok_or_else(conflict)?;
+        if job.cancelled {
+            return Err(aborted());
+        }
+        job.publishing = true;
+        Ok(())
+    }
+}
+
+fn aborted() -> Error {
+    Error::new(341, "ReshardCollectionAborted", "Collection move aborted")
+}
+
+impl Peer {
+    pub(in crate::router) fn abort_move(&self, ns: &str) -> Result<bool> {
+        let mut guard = self.transfer.lock()?;
+        let Some(job) = guard.as_mut().filter(|j| j.ns == ns) else {
+            return Ok(false);
+        };
+        if job.publishing {
+            return Err(conflict());
+        }
+        let id = job.id;
+        job.cancelled = true;
+        self.transfer.changed.notify_all();
+        while guard.as_ref().is_some_and(|j| j.id == id) {
+            guard = self.transfer.pause(guard, Duration::from_millis(25))?;
+        }
+        Ok(true)
+    }
+
+    pub(in crate::router) fn move_collection(
+        &self,
+        node: &Node,
+        store: &Store,
+        worker: &mut Worker,
+        ns: &str,
+        to: &str,
+    ) -> Result<Document> {
+        let local = node.config_address()?.0;
+        let (_registration, source, uuid) = {
+            let _gate = self.changes.try_write().map_err(|_| conflict())?;
+            let registration = self.transfer.register(ns)?;
+            let (source, uuid) = store.read_transaction(worker, |tx| {
+                let (db, coll) = placement::ddl_target(tx, ns)?;
+                let source = Source {
+                    db,
+                    coll,
+                    peer: &self.address,
+                    owner: to,
+                };
+                let uuid = tx.move_source(&source)?;
+                tx.copy_source(&source, uuid)?;
+                Ok((source, uuid))
+            })?;
+            self.connect(&local)?.vacant(&source)?;
+            (registration, source, uuid)
+        };
+        let delay = Duration::from_millis(node.limits.reshard_millis().max(300_000) as u64);
+        self.transfer.wait(Instant::now() + delay)?;
+
+        // Include the edits made during the move. Never wait for the
+        // peer with a local read or write transaction still open.
+        let _gate = loop {
+            operation::check_wait()?;
+            match self.changes.try_write() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::WouldBlock) => self
+                    .transfer
+                    .wait(Instant::now() + Duration::from_millis(10))?,
+                Err(_) => return Err(conflict()),
+            }
+        };
+        self.transfer.start_publish()?;
+        node.check_user_write()?;
+        let copy = store.read_transaction(worker, |tx| tx.copy_source(&source, uuid))?;
+        let recipient = self.connect(&local)?.replicate(&source, &copy)?;
+        node.check_user_write()?;
+        store.transaction(worker, |tx| tx.publish_copy(&source, &copy, recipient))?;
+        Ok(doc! {"ok":1.0})
+    }
+}
+
+impl Session {
+    fn identity(&mut self, db: &str, coll: &str) -> Result<Option<Uuid>> {
+        let reply =
+            self.checked(&doc! {"listCollections":1,"filter":{"name":coll},"cursor":{},"$db":db})?;
+        let rows = first_batch(&reply)?;
+        match rows {
+            [] => Ok(None),
+            [Bson::Document(spec)]
+                if spec.get_str("name") == Ok(coll) && spec.get_str("type") == Ok("collection") =>
+            {
+                let uuid = spec
+                    .get_document("info")
+                    .map_err(|_| invalid())?
+                    .get("uuid")
+                    .ok_or_else(invalid)?;
+                Ok(Some(Uuid::from_bytes(crate::session::uuid(
+                    "info.uuid",
+                    uuid,
+                )?)))
+            }
+            _ => Err(invalid()),
+        }
+    }
+
+    fn vacant(&mut self, s: &Source<'_>) -> Result<()> {
+        if self.identity(s.db, s.coll)?.is_some() {
+            return Err(Error::new(
+                48,
+                "NamespaceExists",
+                "Destination already exists",
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_rows(&mut self, db: &str, coll: &str, copy: &Copy) -> Result<()> {
+        let reply = self.checked(&doc! {"find":coll,"batchSize":257,"$db":db})?;
+        let actual = first_batch(&reply)?;
+        if actual.len() != copy.rows.len() {
+            return Err(invalid());
+        }
+        for (doc, expected) in actual.iter().zip(&copy.rows) {
+            if codec::encode(doc.as_document().ok_or_else(invalid)?)? != *expected {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    fn replicate(&mut self, s: &Source<'_>, copy: &Copy) -> Result<Uuid> {
+        self.vacant(s)?;
+        let db = s.db;
+        let stage = format!("makoTransfer_{}", Uuid::new());
+        self.checked(&doc! {"create":&stage,"$db":db})?;
+        let uuid = self.identity(db, &stage)?.ok_or_else(invalid)?;
+        let result = (|| {
+            if !copy.rows.is_empty() {
+                let rows = copy
+                    .rows
+                    .iter()
+                    .map(|row| codec::decode(row).map(Bson::Document))
+                    .collect::<Result<Vec<_>>>()?;
+                let reply =
+                    self.checked(&doc! {"insert":&stage,"documents":rows,"ordered":true,"$db":db})?;
+                if reply.contains_key("writeErrors")
+                    || reply.contains_key("writeConcernError")
+                    || reply
+                        .get_i32("n")
+                        .map(i64::from)
+                        .or_else(|_| reply.get_i64("n"))
+                        != Ok(copy.rows.len() as i64)
+                {
+                    return Err(failed("Incomplete collection copy"));
+                }
+            }
+            self.verify_rows(db, &stage, copy)?;
+            self.checked(&doc!{"renameCollection":format!("{db}.{stage}"),"to":format!("{db}.{}",s.coll),"dropTarget":false,"$db":"admin"})?;
+            self.checked(&doc! {"fsync":1,"$db":"admin"})?;
+            if self.identity(db, s.coll)? != Some(uuid) {
+                return Err(invalid());
+            }
+            self.verify_rows(db, s.coll, copy)?;
+            Ok(uuid)
+        })();
+        // Only the unique staging namespace belongs to this attempt.
+        // An uncertain published destination is left for explicit recovery.
+        if result.is_err() && matches!(self.identity(db,&stage),Ok(Some(id)) if id==uuid) {
+            let _ = self.checked(&doc! {"drop":stage,"$db":db});
+        }
+        result
+    }
+}
+
+fn first_batch(reply: &Document) -> Result<&[Bson]> {
+    let cursor = reply.get_document("cursor").map_err(|_| invalid())?;
+    if cursor.get_i64("id") != Ok(0) {
+        return Err(invalid());
+    }
+    Ok(cursor.get_array("firstBatch").map_err(|_| invalid())?)
+}

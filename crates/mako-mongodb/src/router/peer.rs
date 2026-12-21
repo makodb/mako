@@ -7,11 +7,14 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
+mod transfer;
+
 pub(crate) struct Peer {
     pub(crate) config: bool,
     pub(crate) address: String,
     socket: SocketAddr,
     changes: RwLock<()>,
+    transfer: transfer::Transfer,
 }
 
 pub(crate) enum Admission<'a> {
@@ -25,27 +28,62 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
     let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config && active()) else {
         return Ok(None);
     };
-    let conflict = || {
-        Error::new(
-            117,
-            "ConflictingOperationInProgress",
-            "Shard placement is busy",
-        )
+    // A move acquires the gate briefly at admission and publication.
+    // Its initiator and its cancellation must never hold a reader slot.
+    let name = canonical(name);
+    if matches!(
+        name,
+        "moveCollection" | "abortMoveCollection" | "hello" | "isMaster"
+    ) {
+        return Ok(None);
+    }
+    let guard = if matches!(
+        name,
+        "movePrimary" | "changePrimary" | "addShard" | "removeShard"
+    ) {
+        Admission::Change {
+            _guard: peer.changes.try_write().map_err(|_| conflict())?,
+        }
+    } else {
+        Admission::Command {
+            _guard: peer.changes.try_read().map_err(|_| conflict())?,
+        }
     };
-    Ok(Some(
-        if matches!(
-            canonical(name),
-            "movePrimary" | "changePrimary" | "addShard" | "removeShard"
-        ) {
-            Admission::Change {
-                _guard: peer.changes.try_write().map_err(|_| conflict())?,
-            }
-        } else {
-            Admission::Command {
-                _guard: peer.changes.try_read().map_err(|_| conflict())?,
-            }
-        },
-    ))
+    if matches!(
+        name,
+        "movePrimary"
+            | "changePrimary"
+            | "addShard"
+            | "removeShard"
+            | "transitionToDedicatedConfigServer"
+            | "transitionFromDedicatedConfigServer"
+            | "reshardCollection"
+            | "unshardCollection"
+            | "shardCollection"
+            | "renameCollection"
+            | "drop"
+            | "dropDatabase"
+            | "collMod"
+            | "createIndexes"
+            | "dropIndexes"
+            | "moveChunk"
+            | "moveRange"
+            | "convertToCapped"
+            | "refineCollectionShardKey"
+            | "untrackUnshardedCollection"
+    ) && peer.transfer.active()?
+    {
+        return Err(conflict());
+    }
+    Ok(Some(guard))
+}
+
+fn conflict() -> Error {
+    Error::new(
+        117,
+        "ConflictingOperationInProgress",
+        "Shard placement is busy",
+    )
 }
 
 fn failed(message: &'static str) -> Error {
@@ -85,6 +123,7 @@ impl Peer {
             address: address.to_owned(),
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             changes: RwLock::new(()),
+            transfer: transfer::Transfer::default(),
         })
     }
 
@@ -172,7 +211,7 @@ impl Peer {
         Ok(())
     }
 
-    pub(super) fn membership(&self, node: &Node) -> Result<Document> {
+    pub(crate) fn membership(&self, node: &Node) -> Result<Document> {
         if !node.writable_primary() {
             return Ok(doc! {"ok":1.0,"enabled":false});
         }
@@ -330,9 +369,23 @@ pub(crate) fn route(
     if matches!(db, "admin" | "config" | "local") {
         return Ok(None);
     }
-    let Some((_, address)) = store.read_transaction(worker, |tx| tx.remote_database(db))? else {
+    let coll = command
+        .get_str(if name == "getMore" {
+            "collection"
+        } else {
+            name
+        })
+        .ok();
+    let Some((address, placed)) =
+        store.read_transaction(worker, |tx| tx.remote_target(db, coll))?
+    else {
         return Ok(None);
     };
+    if placed && matches!(canonical(name), "drop" | "create") {
+        return Err(Error::unsupported(
+            "Cannot change a remote collection's placement locally",
+        ));
+    }
     let peer = node
         .shard_peer
         .as_ref()
