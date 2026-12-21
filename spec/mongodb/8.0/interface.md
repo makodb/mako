@@ -1653,6 +1653,26 @@ a single batch. Distribution quality, successive independent draws,
 oversized requests, multi-batch samples, random cursors and sharded
 sampling remain open.
 
+### Reciprocal rank fusion
+
+Evaluate each named selection on the same original rows. Require an
+explicit sort for each local branch. Branches may match, sort, skip and
+limit. Number rows in each resulting sequence from 1. For document d sum
+`weight / (60 + rank(d))` over branches where d occurs. A missing weight
+defaults to 1. Combine by original integer identifier and emit each
+document once in descending score order. Preserve every input field.
+
+In the bounded model, scale weights to integers in half units and use
+the least common multiple of 61 through 60 + collection size to accumulate
+exact integer numerators. Require strict separation before predicting a
+total order. Check explicitly rounded scores only when separated from a
+rounding boundary. Require requested details to stay in metadata until
+materialized. Check document presence and leave the diagnostic format
+open per the manual's warning. The included Node example uses
+`searchScoreDetails` for search inputs. The local selection profile uses
+the named `scoreDetails` field. Search integration, arbitrary weights,
+ties and explain expansion remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

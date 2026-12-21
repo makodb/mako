@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from . import buckets, collation, fulltext, gaps, geo_near, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
+from . import fusion
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
 from .reshape import transform
@@ -94,6 +95,9 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
     require(type(stages) is list, "pipeline must be an array")
     require(not prohibited_facet(stages), "prohibited facet branch")
     require(not joins.violation(stages), "unsupported source or subpipeline")
+    if stages and type(stages[0]) is dict and "$rankFusion" in stages[0]:
+        require(not (mode or let or scope), "simple local fusion")
+        return fusion.apply(rows, stages, rules, pipeline)
     if geo_near.has_stage(stages):
         require(not (mode or let or scope), "simple proximity pipeline")
         rows = geo_near.pipeline(rows, indexes, stages, rules)
