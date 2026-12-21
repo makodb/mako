@@ -17,6 +17,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
+from mongo80 import implicit_reads
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -210,7 +211,9 @@ class Peer(socketserver.BaseRequestHandler):
                     message = loss.frame(self.request)
                     if message is None:
                         raise Violation(f"missing {event['name']} request {number - 1}")
-                    if peer.session_script:
+                    if peer.implicit_read:
+                        verify_command(message, event, limits, peer.bindings, ("find", "endSessions"))
+                    elif peer.session_script:
                         verify_transaction(message, event, limits, peer.bindings)
                     elif peer.visibility:
                         verify_command(message, event, limits, peer.bindings, private_events.PRIVATE + private_events.HELLO)
@@ -253,7 +256,8 @@ def exercise(binary, case, plan, replies):
         peer.exhaust = isinstance(case, client_exhaust.Case)
         peer.transaction = isinstance(case, client_commit.Case)
         peer.concern = isinstance(case, monitored_concern.Case)
-        peer.session_script = peer.transaction or peer.concern
+        peer.implicit_read = isinstance(case, implicit_reads.Case)
+        peer.session_script = peer.transaction or peer.concern or peer.implicit_read
         peer.versioned = isinstance(case, api_peer.Case)
         peer.metadata = isinstance(case, client_metadata.Case)
         peer.visibility = isinstance(case, private_events.Case)
@@ -286,7 +290,7 @@ def exercise(binary, case, plan, replies):
     bindings = {}
     for step, value in zip(plan.steps, observations, strict=True):
         check(step.expect, value, bindings, step.request["api"])
-    if peer.concern:
+    if peer.concern or peer.implicit_read:
         if peer.bindings != {"logical": bindings["logical"]}:
             raise Violation("retry session differs from the command callback")
         return {"requests": peer.received, "connections": peer.connections, "attempts": len(events)}

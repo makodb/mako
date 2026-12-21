@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5b2dba081a91f087`. Regenerate with `coverage --matrix`.
+Snapshot `44d567493d3a57b3`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -469,15 +469,15 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 4 | 0 | 0 |
 | mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 0 | 0 |
-| retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 0 | 0 |
+| retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 2 | 2 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 0 | 0 |
 | server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 0 | 0 |
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 25 | 25 |
+| sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 377 | 377 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 382 | 382 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 5 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -487,16 +487,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 174 | 13 | 1146 | 936 | 0 |
-| result | 921 | 247 | 9 | 252 | 413 | 0 |
+| success | 2269 | 174 | 18 | 1141 | 936 | 0 |
+| result | 921 | 252 | 9 | 247 | 413 | 0 |
 | error | 698 | 84 | 1 | 261 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 341 | 4 | 334 | 522 | 0 |
-| events | 2953 | 469 | 4 | 1030 | 1450 | 0 |
+| eventGroups | 1201 | 346 | 4 | 329 | 522 | 0 |
+| events | 2953 | 479 | 4 | 1020 | 1450 | 0 |
 | expectLogMessages | 50 | 0 | 0 | 44 | 6 | 0 |
 | messages | 144 | 0 | 0 | 123 | 21 | 0 |
 | outcome | 467 | 158 | 1 | 164 | 144 | 0 |
-| Total | 8705 | 1473 | 32 | 3354 | 3844 | 2 |
+| Total | 8705 | 1493 | 37 | 3329 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -514,19 +514,19 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | load_balancers | 492 | 0 | 0 | 2 | 489 | 1 |
 | mongodb-handshake | 8 | 6 | 2 | 0 | 0 | 0 |
 | read_write_concern | 70 | 0 | 0 | 60 | 10 | 0 |
-| retryable_reads | 618 | 0 | 0 | 202 | 416 | 0 |
+| retryable_reads | 618 | 8 | 2 | 192 | 416 | 0 |
 | retryable_writes | 497 | 0 | 0 | 220 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 0 | 0 | 431 | 103 | 0 |
 | server_selection | 64 | 0 | 0 | 59 | 5 | 0 |
-| sessions | 191 | 165 | 8 | 15 | 3 | 0 |
+| sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 0 | 0 | 683 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 1473 | 32 | 3354 | 3844 | 2 |
+| Total | 8705 | 1493 | 37 | 3329 | 3844 | 2 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 93 cases covering 29 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 98 cases covering 31 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -536,6 +536,7 @@ The separate `driver-model` check has 93 cases covering 29 rules against a synth
 | concern-events | `mongoc_collection_insert_one, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 1 |
 | count | `mongoc_collection_estimated_document_count` | 2 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |
+| implicit-reads | `mongoc_collection_find_with_opts` | 5 |
 | insert_many | `mongoc_collection_insert_many` | 12 |
 | metadata | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 8 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |

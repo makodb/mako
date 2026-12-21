@@ -47,6 +47,7 @@ from mongo80 import descriptions, client_settings, client_owners, client_modify,
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, private_events
+from mongo80 import implicit_reads
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -841,6 +842,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "metadata": (client_metadata, {"hello", "ping"}),
                  "visibility": (private_events, {"authenticate", "createUser", "updateUser", "hello"}),
                  "concern-events": (monitored_concern, {"insert", "endSessions"}),
+                 "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (write_responses, {"insert", "delete", "update"}),

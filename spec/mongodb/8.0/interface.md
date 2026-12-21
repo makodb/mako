@@ -1450,6 +1450,23 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Implicit retry sessions
+
+The [scripted finds](mongo80/implicit_reads.py) use one private replica
+peer. Its first reply includes a logical operation time and a
+[retryable error](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/retryable-reads.md#L31-L60).
+For shutdown code 11600 require a second handshake. For 134 and 262
+the script uses the same connection. Require the cursor's session
+identifier on both attempts and at cleanup. This is a property of
+the [C cursor implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L837-L857).
+
+Keep implicit sessions noncausal. Without a configured level, both
+find requests omit the concern. With snapshot or linearizable concern,
+send that level without a causal time even after the failed attempt.
+Deliver exactly the matching second batch in the order supplied by
+the peer. The peer supplies the error directly, leaving installation
+of a server failpoint outside the observation.
+
 ## Values and predicates
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a

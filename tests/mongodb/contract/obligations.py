@@ -38,6 +38,15 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] in ("sessions/unified/implicit-sessions-default-causal-consistency.json",
+                        "retryable_reads/unified/exceededTimeLimit.json",
+                        "retryable_reads/unified/readConcernMajorityNotAvailableYet.json"):
+        if kind == "success" and subject == "failPoint":
+            return evidence("peerError", partial=True)
+        if kind == "result" and subject == "find":
+            return evidence("rows")
+        if event:
+            return evidence("commandEvents")
     if row["suite"] in ("sessions/unified/snapshot-sessions-not-supported-server-error.json",
                         "sessions/unified/snapshot-sessions-unsupported-ops.json"):
         if kind == "error":

@@ -880,6 +880,7 @@ def inventory(offline, write):
         import published_causal
         import published_snapshot
         import published_snapshot_errors
+        import published_implicit
         import published_search
         import published_keys
         import published_hints
@@ -912,6 +913,7 @@ def inventory(offline, write):
         causal_inputs = list(vectors(published_causal))
         snapshot_inputs = list(vectors(published_snapshot))
         snapshot_errors = list(vectors(published_snapshot_errors))
+        audited.extend(published_implicit.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))

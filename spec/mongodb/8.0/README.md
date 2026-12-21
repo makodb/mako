@@ -369,6 +369,11 @@ examples and `driver-model --offline --suite concern-events` for the
 acknowledgement error and retry. The remaining six source examples
 require earlier server versions.
 
+Use `driver-model --offline --suite implicit-reads` for
+[implicit retry sessions](interface.md#implicit-retry-sessions).
+These five programs check two distinct read error codes and three
+read concern settings during a shutdown error.
+
 Use `driver-model --offline --suite metadata` for
 [handshake metadata](interface.md#handshake-metadata). This includes
 the published two-ping case and open source conflicts about late names,

@@ -256,6 +256,11 @@
 {"suite": "sessions/unified/snapshot-sessions-unsupported-ops", "testIndex": 6, "status": "checked", "history": "driver-snapshot_reject_listCollections", "assertions": ["serverError", "commandEvents"]}
 {"suite": "sessions/unified/snapshot-sessions-unsupported-ops", "testIndex": 7, "status": "checked", "history": "driver-snapshot_reject_listIndexes", "assertions": ["serverError", "commandEvents"]}
 {"suite": "sessions/unified/snapshot-sessions-unsupported-ops", "testIndex": 8, "status": "checked", "history": "driver-snapshot_reject_runCommand", "assertions": ["serverError", "commandEvents"]}
+{"suite": "sessions/unified/implicit-sessions-default-causal-consistency", "testIndex": 0, "status": "checked", "history": "implicit_retry_default", "assertions": ["peerError", "commandEvents", "rows"]}
+{"suite": "sessions/unified/implicit-sessions-default-causal-consistency", "testIndex": 1, "status": "checked", "history": "implicit_retry_snapshot", "assertions": ["peerError", "commandEvents", "rows"]}
+{"suite": "sessions/unified/implicit-sessions-default-causal-consistency", "testIndex": 2, "status": "checked", "history": "implicit_retry_linearizable", "assertions": ["peerError", "commandEvents", "rows"]}
+{"suite": "retryable_reads/unified/exceededTimeLimit", "testIndex": 0, "status": "checked", "history": "implicit_retry_262", "assertions": ["peerError", "commandEvents", "rows"]}
+{"suite": "retryable_reads/unified/readConcernMajorityNotAvailableYet", "testIndex": 0, "status": "checked", "history": "implicit_retry_134", "assertions": ["peerError", "commandEvents", "rows"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}
