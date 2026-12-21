@@ -1,0 +1,314 @@
+{"role": "expression", "symbol": "$abs", "references": ["manual/includes/extracts-agg-operators.yaml#L80"], "page": "aggregation/abs.txt"}
+{"role": "expression", "symbol": "$acos", "references": ["manual/includes/extracts-agg-operators.yaml#L25"], "page": "aggregation/acos.txt"}
+{"role": "expression", "symbol": "$acosh", "references": ["manual/includes/extracts-agg-operators.yaml#L41"], "page": "aggregation/acosh.txt"}
+{"role": "expression", "symbol": "$add", "references": ["manual/includes/extracts-agg-operators.yaml#L522", "manual/includes/extracts-agg-operators.yaml#L83"], "page": "aggregation/add.txt"}
+{"role": "expression", "symbol": "$allElementsTrue", "references": ["manual/includes/extracts-agg-operators.yaml#L611"], "page": "aggregation/allElementsTrue.txt"}
+{"role": "expression", "symbol": "$and", "references": ["manual/includes/extracts-agg-operators.yaml#L326"], "page": "aggregation/and.txt"}
+{"role": "expression", "symbol": "$anyElementTrue", "references": ["manual/includes/extracts-agg-operators.yaml#L617"], "page": "aggregation/anyElementTrue.txt"}
+{"role": "expression", "symbol": "$arrayElemAt", "references": ["manual/includes/extracts-agg-operators.yaml#L163"], "page": "aggregation/arrayElemAt.txt"}
+{"role": "expression", "symbol": "$arrayToObject", "references": ["manual/includes/extracts-agg-operators.yaml#L167"], "page": "aggregation/arrayToObject.txt"}
+{"role": "expression", "symbol": "$asin", "references": ["manual/includes/extracts-agg-operators.yaml#L22"], "page": "aggregation/asin.txt"}
+{"role": "expression", "symbol": "$asinh", "references": ["manual/includes/extracts-agg-operators.yaml#L37"], "page": "aggregation/asinh.txt"}
+{"role": "expression", "symbol": "$atan", "references": ["manual/includes/extracts-agg-operators.yaml#L28"], "page": "aggregation/atan.txt"}
+{"role": "expression", "symbol": "$atan2", "references": ["manual/includes/extracts-agg-operators.yaml#L32"], "page": "aggregation/atan2.txt"}
+{"role": "expression", "symbol": "$atanh", "references": ["manual/includes/extracts-agg-operators.yaml#L45"], "page": "aggregation/atanh.txt"}
+{"role": "expression", "symbol": "$avg", "references": ["manual/includes/agg-operators-accumulators-project.rst#L8"], "page": "expression/avg.txt"}
+{"role": "expression", "symbol": "$binarySize", "references": ["manual/includes/extracts-agg-operators.yaml#L386"], "page": "aggregation/binarySize.txt"}
+{"role": "expression", "symbol": "$bitAnd", "references": ["manual/includes/bitwise-operators.rst#L8"], "page": "aggregation/bitAnd.txt"}
+{"role": "expression", "symbol": "$bitNot", "references": ["manual/includes/bitwise-operators.rst#L14"], "page": "aggregation/bitNot.txt"}
+{"role": "expression", "symbol": "$bitOr", "references": ["manual/includes/bitwise-operators.rst#L20"], "page": "aggregation/bitOr.txt"}
+{"role": "expression", "symbol": "$bitXor", "references": ["manual/includes/bitwise-operators.rst#L26"], "page": "aggregation/bitXor.txt"}
+{"role": "expression", "symbol": "$bsonSize", "references": ["manual/includes/extracts-agg-operators.yaml#L390"], "page": "aggregation/bsonSize.txt"}
+{"role": "expression", "symbol": "$ceil", "references": ["manual/includes/extracts-agg-operators.yaml#L91"], "page": "aggregation/ceil.txt"}
+{"role": "expression", "symbol": "$cmp", "references": ["manual/includes/extracts-agg-operators.yaml#L280"], "page": "aggregation/cmp.txt"}
+{"role": "expression", "symbol": "$concat", "references": ["manual/includes/extracts-agg-operators.yaml#L661", "manual/includes/extracts-agg-operators.yaml#L665", "manual/includes/extracts-agg-operators.yaml#L675"], "page": "aggregation/concat.txt"}
+{"role": "expression", "symbol": "$concatArrays", "references": ["manual/includes/extracts-agg-operators.yaml#L171"], "page": "expression/concatArrays.txt"}
+{"role": "expression", "symbol": "$cond", "references": ["manual/includes/extracts-agg-operators.yaml#L352"], "page": "aggregation/cond.txt"}
+{"role": "expression", "symbol": "$convert", "references": ["manual/includes/extracts-agg-operators.yaml#L904"], "page": "aggregation/convert.txt"}
+{"role": "expression", "symbol": "$cos", "references": ["manual/includes/extracts-agg-operators.yaml#L16"], "page": "aggregation/cos.txt"}
+{"role": "expression", "symbol": "$cosh", "references": ["manual/includes/extracts-agg-operators.yaml#L53"], "page": "aggregation/cosh.txt"}
+{"role": "expression", "symbol": "$dateAdd", "references": ["manual/includes/extracts-agg-operators.yaml#L408"], "page": "aggregation/dateAdd.txt"}
+{"role": "expression", "symbol": "$dateDiff", "references": ["manual/includes/extracts-agg-operators.yaml#L412"], "page": "aggregation/dateDiff.txt"}
+{"role": "expression", "symbol": "$dateFromParts", "references": ["manual/includes/extracts-agg-operators.yaml#L416"], "page": "aggregation/dateFromParts.txt"}
+{"role": "expression", "symbol": "$dateFromString", "references": ["manual/includes/extracts-agg-operators.yaml#L421", "manual/includes/extracts-agg-operators.yaml#L679"], "page": "aggregation/dateFromString.txt"}
+{"role": "expression", "symbol": "$dateSubtract", "references": ["manual/includes/extracts-agg-operators.yaml#L425"], "page": "aggregation/dateSubtract.txt"}
+{"role": "expression", "symbol": "$dateToParts", "references": ["manual/includes/extracts-agg-operators.yaml#L429"], "page": "aggregation/dateToParts.txt"}
+{"role": "expression", "symbol": "$dateToString", "references": ["manual/includes/extracts-agg-operators.yaml#L433", "manual/includes/extracts-agg-operators.yaml#L684"], "page": "aggregation/dateToString.txt"}
+{"role": "expression", "symbol": "$dateTrunc", "references": ["manual/includes/extracts-agg-operators.yaml#L437"], "page": "aggregation/dateTrunc.txt"}
+{"role": "expression", "symbol": "$dayOfMonth", "references": ["manual/includes/extracts-agg-operators.yaml#L441"], "page": "aggregation/dayOfMonth.txt"}
+{"role": "expression", "symbol": "$dayOfWeek", "references": ["manual/includes/extracts-agg-operators.yaml#L446"], "page": "aggregation/dayOfWeek.txt"}
+{"role": "expression", "symbol": "$dayOfYear", "references": ["manual/includes/extracts-agg-operators.yaml#L451"], "page": "aggregation/dayOfYear.txt"}
+{"role": "expression", "symbol": "$degreesToRadians", "references": ["manual/includes/extracts-agg-operators.yaml#L61"], "page": "aggregation/degreesToRadians.txt"}
+{"role": "expression", "symbol": "$divide", "references": ["manual/includes/extracts-agg-operators.yaml#L94"], "page": "aggregation/divide.txt"}
+{"role": "expression", "symbol": "$eq", "references": ["manual/includes/extracts-agg-operators.yaml#L286"], "page": "aggregation/eq.txt"}
+{"role": "expression", "symbol": "$exp", "references": ["manual/includes/extracts-agg-operators.yaml#L99"], "page": "aggregation/exp.txt"}
+{"role": "expression", "symbol": "$filter", "references": ["manual/includes/extracts-agg-operators.yaml#L175"], "page": "aggregation/filter.txt"}
+{"role": "expression", "symbol": "$first", "references": ["manual/includes/extracts-agg-operators.yaml#L180"], "page": "expression/first.txt"}
+{"role": "expression", "symbol": "$firstN", "references": ["manual/includes/extracts-agg-operators.yaml#L1008", "manual/includes/extracts-agg-operators.yaml#L185"], "page": "expression/firstN.txt"}
+{"role": "expression", "symbol": "$floor", "references": ["manual/includes/extracts-agg-operators.yaml#L102"], "page": "aggregation/floor.txt"}
+{"role": "expression", "symbol": "$function", "references": ["manual/includes/extracts-agg-operators.yaml#L889"], "page": "aggregation/function.txt"}
+{"role": "expression", "symbol": "$getField", "references": ["manual/includes/extracts-agg-operators.yaml#L549", "manual/includes/extracts-agg-operators.yaml#L551"], "page": "aggregation/getField.txt"}
+{"role": "expression", "symbol": "$gt", "references": ["manual/includes/extracts-agg-operators.yaml#L290", "manual/reference/mql/query-predicates/comparison.txt#L28"], "page": "aggregation/gt.txt"}
+{"role": "expression", "symbol": "$gte", "references": ["manual/includes/extracts-agg-operators.yaml#L295", "manual/reference/mql/query-predicates/comparison.txt#L29"], "page": "aggregation/gte.txt"}
+{"role": "expression", "symbol": "$hour", "references": ["manual/includes/extracts-agg-operators.yaml#L456"], "page": "aggregation/hour.txt"}
+{"role": "expression", "symbol": "$ifNull", "references": ["manual/includes/extracts-agg-operators.yaml#L359"], "page": "aggregation/ifNull.txt"}
+{"role": "expression", "symbol": "$in", "references": ["manual/includes/extracts-agg-operators.yaml#L190"], "page": "aggregation/in.txt"}
+{"role": "expression", "symbol": "$indexOfArray", "references": ["manual/includes/extracts-agg-operators.yaml#L195"], "page": "aggregation/indexOfArray.txt"}
+{"role": "expression", "symbol": "$indexOfBytes", "references": ["manual/includes/extracts-agg-operators.yaml#L688"], "page": "aggregation/indexOfBytes.txt"}
+{"role": "expression", "symbol": "$indexOfCP", "references": ["manual/includes/extracts-agg-operators.yaml#L694"], "page": "aggregation/indexOfCP.txt"}
+{"role": "expression", "symbol": "$isArray", "references": ["manual/includes/extracts-agg-operators.yaml#L201"], "page": "aggregation/isArray.txt"}
+{"role": "expression", "symbol": "$isNumber", "references": ["manual/includes/extracts-agg-operators.yaml#L908"], "page": "aggregation/isNumber.txt"}
+{"role": "expression", "symbol": "$isoDayOfWeek", "references": ["manual/includes/extracts-agg-operators.yaml#L460"], "page": "aggregation/isoDayOfWeek.txt"}
+{"role": "expression", "symbol": "$isoWeek", "references": ["manual/includes/extracts-agg-operators.yaml#L465"], "page": "aggregation/isoWeek.txt"}
+{"role": "expression", "symbol": "$isoWeekYear", "references": ["manual/includes/extracts-agg-operators.yaml#L472"], "page": "aggregation/isoWeekYear.txt"}
+{"role": "expression", "symbol": "$last", "references": ["manual/includes/extracts-agg-operators.yaml#L205"], "page": "expression/last.txt"}
+{"role": "expression", "symbol": "$lastN", "references": ["manual/includes/extracts-agg-operators.yaml#L210"], "page": "expression/lastN.txt"}
+{"role": "expression", "symbol": "$let", "references": ["manual/includes/extracts-agg-operators.yaml#L846"], "page": "aggregation/let.txt"}
+{"role": "expression", "symbol": "$literal", "references": ["manual/includes/extracts-agg-operators.yaml#L865", "manual/includes/extracts-agg-operators.yaml#L869"], "page": "aggregation/literal.txt"}
+{"role": "expression", "symbol": "$ln", "references": ["manual/includes/extracts-agg-operators.yaml#L107"], "page": "aggregation/ln.txt"}
+{"role": "expression", "symbol": "$log", "references": ["manual/includes/extracts-agg-operators.yaml#L110"], "page": "aggregation/log.txt"}
+{"role": "expression", "symbol": "$log10", "references": ["manual/includes/extracts-agg-operators.yaml#L113"], "page": "aggregation/log10.txt"}
+{"role": "expression", "symbol": "$lt", "references": ["manual/includes/extracts-agg-operators.yaml#L300", "manual/reference/mql/query-predicates/comparison.txt#L29"], "page": "aggregation/lt.txt"}
+{"role": "expression", "symbol": "$lte", "references": ["manual/includes/extracts-agg-operators.yaml#L304", "manual/reference/mql/query-predicates/comparison.txt#L29"], "page": "aggregation/lte.txt"}
+{"role": "expression", "symbol": "$ltrim", "references": ["manual/includes/extracts-agg-operators.yaml#L700"], "page": "aggregation/ltrim.txt"}
+{"role": "expression", "symbol": "$map", "references": ["manual/includes/extracts-agg-operators.yaml#L215"], "page": "aggregation/map.txt"}
+{"role": "expression", "symbol": "$max", "references": ["manual/includes/agg-operators-accumulators-project.rst#L11"], "page": "expression/max.txt"}
+{"role": "expression", "symbol": "$maxN", "references": ["manual/includes/extracts-agg-operators.yaml#L1028", "manual/includes/extracts-agg-operators.yaml#L221"], "page": "expression/maxN.txt"}
+{"role": "expression", "symbol": "$median", "references": ["manual/includes/agg-operators-accumulators-project.rst#L14"], "page": "expression/median.txt"}
+{"role": "expression", "symbol": "$mergeObjects", "references": ["manual/includes/extracts-agg-operators.yaml#L580"], "page": "expression/mergeObjects.txt"}
+{"role": "expression", "symbol": "$meta", "references": ["manual/includes/extracts-agg-operators.yaml#L804", "manual/reference/mql/projection.txt#L33"], "page": "aggregation/meta.txt"}
+{"role": "expression", "symbol": "$millisecond", "references": ["manual/includes/extracts-agg-operators.yaml#L478"], "page": "aggregation/millisecond.txt"}
+{"role": "expression", "symbol": "$min", "references": ["manual/includes/agg-operators-accumulators-project.rst#L20"], "page": "expression/min.txt"}
+{"role": "expression", "symbol": "$minN", "references": ["manual/includes/extracts-agg-operators.yaml#L1048", "manual/includes/extracts-agg-operators.yaml#L226"], "page": "expression/minN.txt"}
+{"role": "expression", "symbol": "$minute", "references": ["manual/includes/extracts-agg-operators.yaml#L483"], "page": "aggregation/minute.txt"}
+{"role": "expression", "symbol": "$mod", "references": ["manual/includes/extracts-agg-operators.yaml#L116"], "page": "aggregation/mod.txt"}
+{"role": "expression", "symbol": "$month", "references": ["manual/includes/extracts-agg-operators.yaml#L487"], "page": "aggregation/month.txt"}
+{"role": "expression", "symbol": "$multiply", "references": ["manual/includes/extracts-agg-operators.yaml#L121"], "page": "aggregation/multiply.txt"}
+{"role": "expression", "symbol": "$ne", "references": ["manual/includes/extracts-agg-operators.yaml#L309"], "page": "aggregation/ne.txt"}
+{"role": "expression", "symbol": "$not", "references": ["manual/includes/extracts-agg-operators.yaml#L331"], "page": "aggregation/not.txt"}
+{"role": "expression", "symbol": "$objectToArray", "references": ["manual/includes/extracts-agg-operators.yaml#L231", "manual/includes/extracts-agg-operators.yaml#L584"], "page": "aggregation/objectToArray.txt"}
+{"role": "expression", "symbol": "$or", "references": ["manual/includes/extracts-agg-operators.yaml#L336"], "page": "aggregation/or.txt"}
+{"role": "expression", "symbol": "$percentile", "references": ["manual/includes/agg-operators-accumulators-project.rst#L23"], "page": "expression/percentile.txt"}
+{"role": "expression", "symbol": "$pow", "references": ["manual/includes/extracts-agg-operators.yaml#L126"], "page": "aggregation/pow.txt"}
+{"role": "expression", "symbol": "$radiansToDegrees", "references": ["manual/includes/extracts-agg-operators.yaml#L64"], "page": "aggregation/radiansToDegrees.txt"}
+{"role": "expression", "symbol": "$rand", "references": ["manual/includes/extracts-agg-operators.yaml#L555"], "page": "aggregation/rand.txt"}
+{"role": "expression", "symbol": "$range", "references": ["manual/includes/extracts-agg-operators.yaml#L236"], "page": "aggregation/range.txt"}
+{"role": "expression", "symbol": "$reduce", "references": ["manual/includes/extracts-agg-operators.yaml#L241"], "page": "aggregation/reduce.txt"}
+{"role": "expression", "symbol": "$regexFind", "references": ["manual/includes/extracts-agg-operators.yaml#L705"], "page": "aggregation/regexFind.txt"}
+{"role": "expression", "symbol": "$regexFindAll", "references": ["manual/includes/extracts-agg-operators.yaml#L710"], "page": "aggregation/regexFindAll.txt"}
+{"role": "expression", "symbol": "$regexMatch", "references": ["manual/includes/extracts-agg-operators.yaml#L715"], "page": "aggregation/regexMatch.txt"}
+{"role": "expression", "symbol": "$replaceAll", "references": ["manual/includes/extracts-agg-operators.yaml#L725"], "page": "aggregation/replaceAll.txt"}
+{"role": "expression", "symbol": "$replaceOne", "references": ["manual/includes/extracts-agg-operators.yaml#L720"], "page": "aggregation/replaceOne.txt"}
+{"role": "expression", "symbol": "$reverseArray", "references": ["manual/includes/extracts-agg-operators.yaml#L246"], "page": "aggregation/reverseArray.txt"}
+{"role": "expression", "symbol": "$round", "references": ["manual/includes/extracts-agg-operators.yaml#L129"], "page": "aggregation/round.txt"}
+{"role": "expression", "symbol": "$rtrim", "references": ["manual/includes/extracts-agg-operators.yaml#L729"], "page": "aggregation/rtrim.txt"}
+{"role": "expression", "symbol": "$sampleRate", "references": ["manual/includes/extracts-agg-operators.yaml#L558"], "page": "aggregation/sampleRate.txt"}
+{"role": "expression", "symbol": "$second", "references": ["manual/includes/extracts-agg-operators.yaml#L492"], "page": "aggregation/second.txt"}
+{"role": "expression", "symbol": "$setDifference", "references": ["manual/includes/extracts-agg-operators.yaml#L623"], "page": "aggregation/setDifference.txt"}
+{"role": "expression", "symbol": "$setEquals", "references": ["manual/includes/extracts-agg-operators.yaml#L633"], "page": "aggregation/setEquals.txt"}
+{"role": "expression", "symbol": "$setField", "references": ["manual/includes/extracts-agg-operators.yaml#L589", "manual/includes/extracts-agg-operators.yaml#L592"], "page": "aggregation/setField.txt"}
+{"role": "expression", "symbol": "$setIntersection", "references": ["manual/includes/extracts-agg-operators.yaml#L638"], "page": "aggregation/setIntersection.txt"}
+{"role": "expression", "symbol": "$setIsSubset", "references": ["manual/includes/extracts-agg-operators.yaml#L643"], "page": "aggregation/setIsSubset.txt"}
+{"role": "expression", "symbol": "$setUnion", "references": ["manual/includes/extracts-agg-operators.yaml#L651"], "page": "expression/setUnion.txt"}
+{"role": "expression", "symbol": "$sin", "references": ["manual/includes/extracts-agg-operators.yaml#L13"], "page": "aggregation/sin.txt"}
+{"role": "expression", "symbol": "$sinh", "references": ["manual/includes/extracts-agg-operators.yaml#L49"], "page": "aggregation/sinh.txt"}
+{"role": "expression", "symbol": "$size", "references": ["manual/includes/extracts-agg-operators.yaml#L250"], "page": "aggregation/size.txt"}
+{"role": "expression", "symbol": "$slice", "references": ["manual/includes/extracts-agg-operators.yaml#L255"], "page": "aggregation/slice.txt"}
+{"role": "expression", "symbol": "$sortArray", "references": ["manual/includes/extracts-agg-operators.yaml#L259"], "page": "aggregation/sortArray.txt"}
+{"role": "expression", "symbol": "$split", "references": ["manual/includes/extracts-agg-operators.yaml#L734"], "page": "aggregation/split.txt"}
+{"role": "expression", "symbol": "$sqrt", "references": ["manual/includes/extracts-agg-operators.yaml#L133"], "page": "aggregation/sqrt.txt"}
+{"role": "expression", "symbol": "$stdDevPop", "references": ["manual/includes/agg-operators-accumulators-project.rst#L29"], "page": "expression/stdDevPop.txt"}
+{"role": "expression", "symbol": "$strLenBytes", "references": ["manual/includes/extracts-agg-operators.yaml#L740"], "page": "aggregation/strLenBytes.txt"}
+{"role": "expression", "symbol": "$strLenCP", "references": ["manual/includes/extracts-agg-operators.yaml#L744"], "page": "aggregation/strLenCP.txt"}
+{"role": "expression", "symbol": "$strcasecmp", "references": ["manual/includes/extracts-agg-operators.yaml#L749"], "page": "aggregation/strcasecmp.txt"}
+{"role": "expression", "symbol": "$substr", "references": ["manual/includes/extracts-agg-operators.yaml#L756"], "page": "aggregation/substr.txt"}
+{"role": "expression", "symbol": "$substrBytes", "references": ["manual/includes/extracts-agg-operators.yaml#L758", "manual/includes/extracts-agg-operators.yaml#L761"], "page": "aggregation/substrBytes.txt"}
+{"role": "expression", "symbol": "$substrCP", "references": ["manual/includes/extracts-agg-operators.yaml#L759", "manual/includes/extracts-agg-operators.yaml#L767"], "page": "aggregation/substrCP.txt"}
+{"role": "expression", "symbol": "$subtract", "references": ["manual/includes/extracts-agg-operators.yaml#L137", "manual/includes/extracts-agg-operators.yaml#L529"], "page": "aggregation/subtract.txt"}
+{"role": "expression", "symbol": "$switch", "references": ["manual/includes/extracts-agg-operators.yaml#L368"], "page": "aggregation/switch.txt"}
+{"role": "expression", "symbol": "$tan", "references": ["manual/includes/extracts-agg-operators.yaml#L19"], "page": "aggregation/tan.txt"}
+{"role": "expression", "symbol": "$tanh", "references": ["manual/includes/extracts-agg-operators.yaml#L57"], "page": "aggregation/tanh.txt"}
+{"role": "expression", "symbol": "$toBool", "references": ["manual/includes/extracts-agg-operators.yaml#L919"], "page": "aggregation/toBool.txt"}
+{"role": "expression", "symbol": "$toDate", "references": ["manual/includes/extracts-agg-operators.yaml#L497", "manual/includes/extracts-agg-operators.yaml#L923"], "page": "aggregation/toDate.txt"}
+{"role": "expression", "symbol": "$toDecimal", "references": ["manual/includes/extracts-agg-operators.yaml#L927"], "page": "aggregation/toDecimal.txt"}
+{"role": "expression", "symbol": "$toDouble", "references": ["manual/includes/extracts-agg-operators.yaml#L931"], "page": "aggregation/toDouble.txt"}
+{"role": "expression", "symbol": "$toHashedIndexKey", "references": ["manual/includes/extracts-agg-operators.yaml#L564"], "page": "aggregation/toHashedIndexKey.txt"}
+{"role": "expression", "symbol": "$toInt", "references": ["manual/includes/extracts-agg-operators.yaml#L935"], "page": "aggregation/toInt.txt"}
+{"role": "expression", "symbol": "$toLong", "references": ["manual/includes/extracts-agg-operators.yaml#L939"], "page": "aggregation/toLong.txt"}
+{"role": "expression", "symbol": "$toLower", "references": ["manual/includes/extracts-agg-operators.yaml#L775"], "page": "aggregation/toLower.txt"}
+{"role": "expression", "symbol": "$toObjectId", "references": ["manual/includes/extracts-agg-operators.yaml#L943"], "page": "aggregation/toObjectId.txt"}
+{"role": "expression", "symbol": "$toString", "references": ["manual/includes/extracts-agg-operators.yaml#L780", "manual/includes/extracts-agg-operators.yaml#L947"], "page": "aggregation/toString.txt"}
+{"role": "expression", "symbol": "$toUUID", "references": ["manual/includes/extracts-agg-operators.yaml#L955"], "page": "aggregation/toUUID.txt"}
+{"role": "expression", "symbol": "$toUpper", "references": ["manual/includes/extracts-agg-operators.yaml#L789"], "page": "aggregation/toUpper.txt"}
+{"role": "expression", "symbol": "$trim", "references": ["manual/includes/extracts-agg-operators.yaml#L784"], "page": "aggregation/trim.txt"}
+{"role": "expression", "symbol": "$trunc", "references": ["manual/includes/extracts-agg-operators.yaml#L148"], "page": "aggregation/trunc.txt"}
+{"role": "expression", "symbol": "$tsIncrement", "references": ["manual/includes/extracts-agg-operators.yaml#L823"], "page": "aggregation/tsIncrement.txt"}
+{"role": "expression", "symbol": "$tsSecond", "references": ["manual/includes/extracts-agg-operators.yaml#L829"], "page": "aggregation/tsSecond.txt"}
+{"role": "expression", "symbol": "$type", "references": ["manual/includes/extracts-agg-operators.yaml#L951"], "page": "aggregation/type.txt"}
+{"role": "expression", "symbol": "$week", "references": ["manual/includes/extracts-agg-operators.yaml#L501"], "page": "aggregation/week.txt"}
+{"role": "expression", "symbol": "$year", "references": ["manual/includes/extracts-agg-operators.yaml#L507"], "page": "aggregation/year.txt"}
+{"role": "expression", "symbol": "$zip", "references": ["manual/includes/extracts-agg-operators.yaml#L263"], "page": "aggregation/zip.txt"}
+{"role": "group", "symbol": "$accumulator", "references": ["manual/includes/extracts-agg-operators.yaml#L885", "manual/includes/extracts-agg-operators.yaml#L971"], "page": "aggregation/accumulator.txt"}
+{"role": "group", "symbol": "$addToSet", "references": ["manual/includes/extracts-agg-operators.yaml#L975"], "page": "aggregation/addToSet.txt"}
+{"role": "group", "symbol": "$avg", "references": ["manual/includes/extracts-agg-operators.yaml#L980"], "page": "aggregation/avg.txt"}
+{"role": "group", "symbol": "$bottom", "references": ["manual/includes/extracts-agg-operators.yaml#L984"], "page": "aggregation/bottom.txt"}
+{"role": "group", "symbol": "$bottomN", "references": ["manual/includes/extracts-agg-operators.yaml#L988"], "page": "aggregation/bottomN.txt"}
+{"role": "group", "symbol": "$count", "references": ["manual/includes/extracts-agg-operators.yaml#L993", "manual/includes/extracts-agg-stages.yaml#L44"], "page": "aggregation/count-accumulator.txt"}
+{"role": "group", "symbol": "$first", "references": ["manual/includes/extracts-agg-operators.yaml#L183", "manual/includes/extracts-agg-operators.yaml#L999"], "page": "aggregation/first.txt"}
+{"role": "group", "symbol": "$firstN", "references": ["manual/includes/extracts-agg-operators.yaml#L1004", "manual/includes/extracts-agg-operators.yaml#L188"], "page": "aggregation/firstN.txt"}
+{"role": "group", "symbol": "$last", "references": ["manual/includes/extracts-agg-operators.yaml#L1010", "manual/includes/extracts-agg-operators.yaml#L207"], "page": "aggregation/last.txt"}
+{"role": "group", "symbol": "$lastN", "references": ["manual/includes/extracts-agg-operators.yaml#L1015", "manual/includes/extracts-agg-operators.yaml#L213"], "page": "aggregation/lastN.txt"}
+{"role": "group", "symbol": "$max", "references": ["manual/includes/extracts-agg-operators.yaml#L1020"], "page": "aggregation/max.txt"}
+{"role": "group", "symbol": "$maxN", "references": ["manual/includes/extracts-agg-operators.yaml#L1024", "manual/includes/extracts-agg-operators.yaml#L224"], "page": "aggregation/maxN.txt"}
+{"role": "group", "symbol": "$median", "references": ["manual/includes/extracts-agg-operators.yaml#L1030"], "page": "aggregation/median.txt"}
+{"role": "group", "symbol": "$mergeObjects", "references": ["manual/includes/extracts-agg-operators.yaml#L1035"], "page": "aggregation/mergeObjects.txt"}
+{"role": "group", "symbol": "$min", "references": ["manual/includes/extracts-agg-operators.yaml#L1040"], "page": "aggregation/min.txt"}
+{"role": "group", "symbol": "$minN", "references": ["manual/includes/extracts-agg-operators.yaml#L1044", "manual/includes/extracts-agg-operators.yaml#L229"], "page": "aggregation/minN.txt"}
+{"role": "group", "symbol": "$percentile", "references": ["manual/includes/extracts-agg-operators.yaml#L1050"], "page": "aggregation/percentile.txt"}
+{"role": "group", "symbol": "$push", "references": ["manual/includes/extracts-agg-operators.yaml#L1055"], "page": "aggregation/push.txt"}
+{"role": "group", "symbol": "$stdDevPop", "references": ["manual/includes/extracts-agg-operators.yaml#L1060"], "page": "aggregation/stdDevPop.txt"}
+{"role": "group", "symbol": "$stdDevSamp", "references": ["manual/includes/extracts-agg-operators.yaml#L1065"], "page": "aggregation/stdDevSamp.txt"}
+{"role": "group", "symbol": "$sum", "references": ["manual/includes/extracts-agg-operators.yaml#L1070"], "page": "aggregation/sum.txt"}
+{"role": "group", "symbol": "$top", "references": ["manual/includes/extracts-agg-operators.yaml#L1074"], "page": "aggregation/top.txt"}
+{"role": "group", "symbol": "$topN", "references": ["manual/includes/extracts-agg-operators.yaml#L1079"], "page": "aggregation/topN.txt"}
+{"role": "pipeline", "symbol": "$addFields", "references": ["manual/includes/extracts-agg-stages.yaml#L16", "manual/includes/extracts-agg-stages.yaml#L174", "manual/includes/extracts-agg-stages.yaml#L19", "manual/includes/extracts-agg-stages.yaml#L24", "manual/includes/list-update-agg-stages.rst#L1", "manual/reference/mql/expressions.txt#L26"], "page": "aggregation/addFields.txt"}
+{"role": "pipeline", "symbol": "$bucket", "references": ["manual/includes/extracts-agg-stages.yaml#L26"], "page": "aggregation/bucket.txt"}
+{"role": "pipeline", "symbol": "$bucketAuto", "references": ["manual/includes/extracts-agg-stages.yaml#L31"], "page": "aggregation/bucketAuto.txt"}
+{"role": "pipeline", "symbol": "$changeStream", "references": ["manual/includes/extracts-agg-stages.yaml#L236", "manual/reference/mql/aggregation-stages.txt#L29"], "page": "aggregation/changeStream.txt"}
+{"role": "pipeline", "symbol": "$changeStreamSplitLargeEvent", "references": ["manual/includes/extracts-agg-stages.yaml#L242", "manual/reference/mql/aggregation-stages.txt#L30"], "page": "aggregation/changeStreamSplitLargeEvent.txt"}
+{"role": "pipeline", "symbol": "$collStats", "references": ["manual/includes/extracts-agg-stages.yaml#L296"], "page": "aggregation/collStats.txt"}
+{"role": "pipeline", "symbol": "$count", "references": ["manual/includes/extracts-agg-operators.yaml#L997", "manual/includes/extracts-agg-stages.yaml#L39"], "page": "aggregation/count.txt"}
+{"role": "pipeline", "symbol": "$currentOp", "references": ["manual/includes/extracts-agg-stages.yaml#L300"], "page": "aggregation/currentOp.txt"}
+{"role": "pipeline", "symbol": "$densify", "references": ["manual/includes/extracts-agg-stages.yaml#L46"], "page": "aggregation/densify.txt"}
+{"role": "pipeline", "symbol": "$documents", "references": ["manual/includes/extracts-agg-stages.yaml#L50"], "page": "aggregation/documents.txt"}
+{"role": "pipeline", "symbol": "$facet", "references": ["manual/includes/extracts-agg-stages.yaml#L54"], "page": "aggregation/facet.txt"}
+{"role": "pipeline", "symbol": "$fill", "references": ["manual/includes/extracts-agg-stages.yaml#L62"], "page": "aggregation/fill.txt"}
+{"role": "pipeline", "symbol": "$geoNear", "references": ["manual/includes/extracts-agg-stages.yaml#L66", "manual/reference/mql/aggregation-stages.txt#L29"], "page": "aggregation/geoNear.txt"}
+{"role": "pipeline", "symbol": "$graphLookup", "references": ["manual/includes/extracts-agg-stages.yaml#L70"], "page": "aggregation/graphLookup.txt"}
+{"role": "pipeline", "symbol": "$group", "references": ["manual/includes/extracts-agg-stages.yaml#L76", "manual/reference/mql/expressions.txt#L26"], "page": "aggregation/group.txt"}
+{"role": "pipeline", "symbol": "$indexStats", "references": ["manual/includes/extracts-agg-stages.yaml#L308"], "page": "aggregation/indexStats.txt"}
+{"role": "pipeline", "symbol": "$limit", "references": ["manual/includes/extracts-agg-stages.yaml#L85"], "page": "aggregation/limit.txt"}
+{"role": "pipeline", "symbol": "$listClusterCatalog", "references": ["manual/includes/extracts-agg-stages.yaml#L313"], "page": "aggregation/listClusterCatalog.txt"}
+{"role": "pipeline", "symbol": "$listLocalSessions", "references": ["manual/includes/extracts-agg-stages.yaml#L318"], "page": "aggregation/listLocalSessions.txt"}
+{"role": "pipeline", "symbol": "$listSampledQueries", "references": ["manual/includes/extracts-agg-stages.yaml#L328"], "page": "aggregation/listSampledQueries.txt"}
+{"role": "pipeline", "symbol": "$listSearchIndexes", "references": ["manual/includes/extracts-agg-stages.yaml#L333"], "page": "aggregation/listSearchIndexes.txt"}
+{"role": "pipeline", "symbol": "$listSessions", "references": ["manual/includes/extracts-agg-stages.yaml#L337"], "page": "aggregation/listSessions.txt"}
+{"role": "pipeline", "symbol": "$lookup", "references": ["manual/includes/extracts-agg-stages.yaml#L92"], "page": "aggregation/lookup.txt"}
+{"role": "pipeline", "symbol": "$match", "references": ["manual/includes/extracts-agg-stages.yaml#L102", "manual/includes/extracts-agg-stages.yaml#L135", "manual/includes/extracts-agg-stages.yaml#L98"], "page": "aggregation/match.txt"}
+{"role": "pipeline", "symbol": "$merge", "references": ["manual/includes/extracts-agg-stages.yaml#L106", "manual/includes/extracts-agg-stages.yaml#L113", "manual/reference/mql/aggregation-stages.txt#L28"], "page": "aggregation/merge.txt"}
+{"role": "pipeline", "symbol": "$out", "references": ["manual/includes/extracts-agg-stages.yaml#L116", "manual/includes/extracts-agg-stages.yaml#L119", "manual/reference/mql/aggregation-stages.txt#L28"], "page": "aggregation/out.txt"}
+{"role": "pipeline", "symbol": "$planCacheStats", "references": ["manual/includes/extracts-agg-stages.yaml#L342"], "page": "aggregation/planCacheStats.txt"}
+{"role": "pipeline", "symbol": "$project", "references": ["manual/includes/extracts-agg-stages.yaml#L122", "manual/includes/extracts-agg-stages.yaml#L135", "manual/includes/extracts-agg-stages.yaml#L169", "manual/includes/extracts-agg-stages.yaml#L19", "manual/includes/extracts-agg-stages.yaml#L213", "manual/includes/list-update-agg-stages.rst#L3", "manual/reference/mql/expressions.txt#L25"], "page": "aggregation/project.txt"}
+{"role": "pipeline", "symbol": "$querySettings", "references": ["manual/includes/extracts-agg-stages.yaml#L347"], "page": "aggregation/querySettings.txt"}
+{"role": "pipeline", "symbol": "$queryStats", "references": ["manual/includes/extracts-agg-stages.yaml#L354"], "page": "aggregation/queryStats.txt"}
+{"role": "pipeline", "symbol": "$rankFusion", "references": ["manual/includes/extracts-agg-stages.yaml#L246"], "page": "aggregation/rankFusion.txt"}
+{"role": "pipeline", "symbol": "$redact", "references": ["manual/includes/extracts-agg-stages.yaml#L130"], "page": "aggregation/redact.txt"}
+{"role": "pipeline", "symbol": "$replaceRoot", "references": ["manual/includes/extracts-agg-stages.yaml#L139", "manual/includes/extracts-agg-stages.yaml#L148", "manual/includes/extracts-agg-stages.yaml#L159", "manual/includes/list-update-agg-stages.rst#L5"], "page": "aggregation/replaceRoot.txt"}
+{"role": "pipeline", "symbol": "$replaceWith", "references": ["manual/includes/extracts-agg-stages.yaml#L147", "manual/includes/extracts-agg-stages.yaml#L150", "manual/includes/extracts-agg-stages.yaml#L158", "manual/includes/list-update-agg-stages.rst#L5"], "page": "aggregation/replaceWith.txt"}
+{"role": "pipeline", "symbol": "$sample", "references": ["manual/includes/extracts-agg-stages.yaml#L161"], "page": "aggregation/sample.txt"}
+{"role": "pipeline", "symbol": "$search", "references": ["manual/includes/extracts-agg-stages.yaml#L253"], "page": null}
+{"role": "pipeline", "symbol": "$searchMeta", "references": ["manual/includes/extracts-agg-stages.yaml#L262"], "page": null}
+{"role": "pipeline", "symbol": "$set", "references": ["manual/includes/extracts-agg-stages.yaml#L166", "manual/includes/extracts-agg-stages.yaml#L169", "manual/includes/extracts-agg-stages.yaml#L174", "manual/includes/extracts-agg-stages.yaml#L24", "manual/includes/list-update-agg-stages.rst#L1"], "page": "aggregation/set.txt"}
+{"role": "pipeline", "symbol": "$setWindowFields", "references": ["manual/includes/extracts-agg-stages.yaml#L176", "manual/reference/mql/expressions.txt#L161", "manual/reference/mql/window-functions.txt#L10"], "page": "aggregation/setWindowFields.txt"}
+{"role": "pipeline", "symbol": "$shardedDataDistribution", "references": ["manual/includes/extracts-agg-stages.yaml#L364"], "page": "aggregation/shardedDataDistribution.txt"}
+{"role": "pipeline", "symbol": "$skip", "references": ["manual/includes/extracts-agg-stages.yaml#L183"], "page": "aggregation/skip.txt"}
+{"role": "pipeline", "symbol": "$sort", "references": ["manual/includes/extracts-agg-stages.yaml#L191"], "page": "aggregation/sort.txt"}
+{"role": "pipeline", "symbol": "$sortByCount", "references": ["manual/includes/extracts-agg-stages.yaml#L197"], "page": "aggregation/sortByCount.txt"}
+{"role": "pipeline", "symbol": "$unionWith", "references": ["manual/includes/extracts-agg-stages.yaml#L203"], "page": "aggregation/unionWith.txt"}
+{"role": "pipeline", "symbol": "$unset", "references": ["manual/includes/extracts-agg-stages.yaml#L128", "manual/includes/extracts-agg-stages.yaml#L209", "manual/includes/extracts-agg-stages.yaml#L213", "manual/includes/list-update-agg-stages.rst#L3"], "page": "aggregation/unset.txt"}
+{"role": "pipeline", "symbol": "$unwind", "references": ["manual/includes/extracts-agg-stages.yaml#L216"], "page": "aggregation/unwind.txt"}
+{"role": "pipeline", "symbol": "$vectorSearch", "references": ["manual/includes/extracts-agg-stages.yaml#L271"], "page": null}
+{"role": "projection", "symbol": "$", "references": ["manual/reference/mql/projection.txt#L27"], "page": "projection/positional.txt"}
+{"role": "projection", "symbol": "$elemMatch", "references": ["manual/reference/mql/projection.txt#L30", "manual/reference/mql/projection.txt#L31"], "page": "projection/elemMatch.txt"}
+{"role": "projection", "symbol": "$slice", "references": ["manual/reference/mql/projection.txt#L36"], "page": "projection/slice.txt"}
+{"role": "query", "symbol": "$all", "references": ["manual/reference/mql/query-predicates.txt#L65", "manual/reference/mql/query-predicates/arrays.txt#L27"], "page": "query/all.txt"}
+{"role": "query", "symbol": "$and", "references": ["manual/reference/mql/query-predicates.txt#L68", "manual/reference/mql/query-predicates/logical.txt#L27"], "page": "query/and.txt"}
+{"role": "query", "symbol": "$bitsAllClear", "references": ["manual/reference/mql/query-predicates.txt#L71", "manual/reference/mql/query-predicates/bitwise.txt#L26"], "page": "query/bitsAllClear.txt"}
+{"role": "query", "symbol": "$bitsAllSet", "references": ["manual/reference/mql/query-predicates.txt#L75", "manual/reference/mql/query-predicates/bitwise.txt#L30"], "page": "query/bitsAllSet.txt"}
+{"role": "query", "symbol": "$bitsAnyClear", "references": ["manual/reference/mql/query-predicates.txt#L79", "manual/reference/mql/query-predicates/bitwise.txt#L34"], "page": "query/bitsAnyClear.txt"}
+{"role": "query", "symbol": "$bitsAnySet", "references": ["manual/reference/mql/query-predicates.txt#L83", "manual/reference/mql/query-predicates/bitwise.txt#L38"], "page": "query/bitsAnySet.txt"}
+{"role": "query", "symbol": "$box", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L40", "manual/reference/mql/query-predicates/geospatial.txt#L44"], "page": "query/box.txt"}
+{"role": "query", "symbol": "$center", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L46", "manual/reference/mql/query-predicates/geospatial.txt#L50"], "page": "query/center.txt"}
+{"role": "query", "symbol": "$centerSphere", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L52", "manual/reference/mql/query-predicates/geospatial.txt#L57"], "page": "query/centerSphere.txt"}
+{"role": "query", "symbol": "$elemMatch", "references": ["manual/reference/mql/query-predicates.txt#L87", "manual/reference/mql/query-predicates/arrays.txt#L31"], "page": "query/elemMatch.txt"}
+{"role": "query", "symbol": "$eq", "references": ["manual/reference/mql/query-predicates.txt#L90", "manual/reference/mql/query-predicates/comparison.txt#L41"], "page": "query/eq.txt"}
+{"role": "query", "symbol": "$exists", "references": ["manual/reference/mql/query-predicates.txt#L93", "manual/reference/mql/query-predicates/data-type.txt#L27"], "page": "query/exists.txt"}
+{"role": "query", "symbol": "$expr", "references": ["manual/reference/mql/expressions.txt#L28", "manual/reference/mql/query-predicates.txt#L96", "manual/reference/mql/query-predicates/misc.txt#L27"], "page": "query/expr.txt"}
+{"role": "query", "symbol": "$geoIntersects", "references": ["manual/reference/mql/query-predicates.txt#L99"], "page": "query/geoIntersects.txt"}
+{"role": "query", "symbol": "$geoWithin", "references": ["manual/reference/mql/query-predicates.txt#L103", "manual/reference/mql/query-predicates/geospatial.txt#L43", "manual/reference/mql/query-predicates/geospatial.txt#L49", "manual/reference/mql/query-predicates/geospatial.txt#L55", "manual/reference/mql/query-predicates/geospatial.txt#L78"], "page": "query/geoWithin.txt"}
+{"role": "query", "symbol": "$geometry", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L59"], "page": "query/geometry.txt"}
+{"role": "query", "symbol": "$gt", "references": ["manual/reference/mql/query-predicates.txt#L108", "manual/reference/mql/query-predicates/comparison.txt#L20", "manual/reference/mql/query-predicates/comparison.txt#L44", "manual/reference/mql/query-predicates/type-bracketing.txt#L24", "manual/reference/mql/query-predicates/type-bracketing.txt#L66"], "page": "query/gt.txt"}
+{"role": "query", "symbol": "$gte", "references": ["manual/reference/mql/query-predicates.txt#L111", "manual/reference/mql/query-predicates/comparison.txt#L20", "manual/reference/mql/query-predicates/comparison.txt#L47", "manual/reference/mql/query-predicates/type-bracketing.txt#L24"], "page": "query/gte.txt"}
+{"role": "query", "symbol": "$in", "references": ["manual/reference/mql/query-predicates.txt#L118", "manual/reference/mql/query-predicates/comparison.txt#L50"], "page": "query/in.txt"}
+{"role": "query", "symbol": "$jsonSchema", "references": ["manual/reference/mql/query-predicates.txt#L115", "manual/reference/mql/query-predicates/misc.txt#L31"], "page": "query/jsonSchema.txt"}
+{"role": "query", "symbol": "$lt", "references": ["manual/reference/mql/query-predicates.txt#L121", "manual/reference/mql/query-predicates/comparison.txt#L21", "manual/reference/mql/query-predicates/comparison.txt#L53", "manual/reference/mql/query-predicates/type-bracketing.txt#L24"], "page": "query/lt.txt"}
+{"role": "query", "symbol": "$lte", "references": ["manual/reference/mql/query-predicates.txt#L124", "manual/reference/mql/query-predicates/comparison.txt#L21", "manual/reference/mql/query-predicates/comparison.txt#L56", "manual/reference/mql/query-predicates/type-bracketing.txt#L25"], "page": "query/lte.txt"}
+{"role": "query", "symbol": "$maxDistance", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L63", "manual/reference/mql/query-predicates/geospatial.txt#L67"], "page": "query/maxDistance.txt"}
+{"role": "query", "symbol": "$minDistance", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L69"], "page": "query/minDistance.txt"}
+{"role": "query", "symbol": "$mod", "references": ["manual/reference/mql/query-predicates.txt#L127", "manual/reference/mql/query-predicates/misc.txt#L35"], "page": "query/mod.txt"}
+{"role": "query", "symbol": "$ne", "references": ["manual/reference/mql/query-predicates.txt#L131", "manual/reference/mql/query-predicates/comparison.txt#L23", "manual/reference/mql/query-predicates/comparison.txt#L59", "manual/reference/mql/query-predicates/type-bracketing.txt#L27"], "page": "query/ne.txt"}
+{"role": "query", "symbol": "$near", "references": ["manual/reference/mql/query-predicates.txt#L134", "manual/reference/mql/query-predicates/geospatial.txt#L65", "manual/reference/mql/query-predicates/geospatial.txt#L71"], "page": "query/near.txt"}
+{"role": "query", "symbol": "$nearSphere", "references": ["manual/reference/mql/query-predicates.txt#L138", "manual/reference/mql/query-predicates/geospatial.txt#L66", "manual/reference/mql/query-predicates/geospatial.txt#L72"], "page": "query/nearSphere.txt"}
+{"role": "query", "symbol": "$nin", "references": ["manual/reference/mql/query-predicates.txt#L142", "manual/reference/mql/query-predicates/comparison.txt#L24", "manual/reference/mql/query-predicates/comparison.txt#L62", "manual/reference/mql/query-predicates/type-bracketing.txt#L27"], "page": "query/nin.txt"}
+{"role": "query", "symbol": "$nor", "references": ["manual/reference/mql/query-predicates.txt#L145", "manual/reference/mql/query-predicates/logical.txt#L31"], "page": "query/nor.txt"}
+{"role": "query", "symbol": "$not", "references": ["manual/reference/mql/query-predicates.txt#L148", "manual/reference/mql/query-predicates/logical.txt#L35"], "page": "query/not.txt"}
+{"role": "query", "symbol": "$or", "references": ["manual/reference/mql/query-predicates.txt#L152", "manual/reference/mql/query-predicates/logical.txt#L40"], "page": "query/or.txt"}
+{"role": "query", "symbol": "$polygon", "references": ["manual/reference/mql/query-predicates/geospatial.txt#L75", "manual/reference/mql/query-predicates/geospatial.txt#L79"], "page": "query/polygon.txt"}
+{"role": "query", "symbol": "$regex", "references": ["manual/reference/mql/query-predicates.txt#L155", "manual/reference/mql/query-predicates/misc.txt#L40"], "page": "query/regex.txt"}
+{"role": "query", "symbol": "$size", "references": ["manual/reference/mql/query-predicates.txt#L158", "manual/reference/mql/query-predicates/arrays.txt#L35"], "page": "query/size.txt"}
+{"role": "query", "symbol": "$type", "references": ["manual/reference/mql/query-predicates.txt#L161", "manual/reference/mql/query-predicates/data-type.txt#L31"], "page": "query/type.txt"}
+{"role": "query", "symbol": "$where", "references": ["manual/reference/mql/query-predicates.txt#L164", "manual/reference/mql/query-predicates/misc.txt#L44"], "page": "query/where.txt"}
+{"role": "update", "symbol": "$", "references": ["manual/reference/mql/update.txt#L199", "manual/reference/mql/update/positional.txt#L27"], "page": "update/positional.txt"}
+{"role": "update", "symbol": "$[<identifier>]", "references": ["manual/reference/mql/update.txt#L207", "manual/reference/mql/update/positional.txt#L35"], "page": "update/positional-filtered.txt"}
+{"role": "update", "symbol": "$[]", "references": ["manual/reference/mql/update.txt#L203", "manual/reference/mql/update/positional.txt#L31"], "page": "update/positional-all.txt"}
+{"role": "update", "symbol": "$addToSet", "references": ["manual/reference/mql/update.txt#L60", "manual/reference/mql/update.txt#L72", "manual/reference/mql/update.txt#L99", "manual/reference/mql/update/array-modifiers.txt#L11", "manual/reference/mql/update/array-modifiers.txt#L29", "manual/reference/mql/update/array-operators.txt#L26"], "page": "update/addToSet.txt"}
+{"role": "update", "symbol": "$bit", "references": ["manual/reference/mql/update.txt#L132", "manual/reference/mql/update/bitwise.txt#L26"], "page": "update/bit.txt"}
+{"role": "update", "symbol": "$currentDate", "references": ["manual/reference/mql/update.txt#L149", "manual/reference/mql/update/field.txt#L27"], "page": "update/currentDate.txt"}
+{"role": "update", "symbol": "$each", "references": ["manual/reference/mql/update.txt#L70", "manual/reference/mql/update/array-modifiers.txt#L27"], "page": "update/each.txt"}
+{"role": "update", "symbol": "$inc", "references": ["manual/reference/mql/update.txt#L153", "manual/reference/mql/update/field.txt#L31"], "page": "update/inc.txt"}
+{"role": "update", "symbol": "$max", "references": ["manual/reference/mql/update.txt#L161", "manual/reference/mql/update/field.txt#L39"], "page": "update/max.txt"}
+{"role": "update", "symbol": "$min", "references": ["manual/reference/mql/update.txt#L157", "manual/reference/mql/update/field.txt#L35"], "page": "update/min.txt"}
+{"role": "update", "symbol": "$mul", "references": ["manual/reference/mql/update.txt#L165", "manual/reference/mql/update/field.txt#L43"], "page": "update/mul.txt"}
+{"role": "update", "symbol": "$pop", "references": ["manual/reference/mql/update.txt#L103", "manual/reference/mql/update/array-operators.txt#L30"], "page": "update/pop.txt"}
+{"role": "update", "symbol": "$position", "references": ["manual/reference/mql/update.txt#L74", "manual/reference/mql/update/array-modifiers.txt#L31"], "page": "update/position.txt"}
+{"role": "update", "symbol": "$pull", "references": ["manual/reference/mql/update.txt#L107", "manual/reference/mql/update/array-operators.txt#L34"], "page": "update/pull.txt"}
+{"role": "update", "symbol": "$pullAll", "references": ["manual/reference/mql/update.txt#L111", "manual/reference/mql/update/array-operators.txt#L38"], "page": "update/pullAll.txt"}
+{"role": "update", "symbol": "$push", "references": ["manual/reference/mql/update.txt#L115", "manual/reference/mql/update.txt#L59", "manual/reference/mql/update.txt#L72", "manual/reference/mql/update.txt#L76", "manual/reference/mql/update.txt#L80", "manual/reference/mql/update.txt#L84", "manual/reference/mql/update/array-modifiers.txt#L10", "manual/reference/mql/update/array-modifiers.txt#L29", "manual/reference/mql/update/array-modifiers.txt#L33", "manual/reference/mql/update/array-modifiers.txt#L37", "manual/reference/mql/update/array-modifiers.txt#L41", "manual/reference/mql/update/array-operators.txt#L42"], "page": "update/push.txt"}
+{"role": "update", "symbol": "$rename", "references": ["manual/reference/mql/update.txt#L169", "manual/reference/mql/update/field.txt#L47"], "page": "update/rename.txt"}
+{"role": "update", "symbol": "$set", "references": ["manual/reference/mql/update.txt#L173", "manual/reference/mql/update.txt#L47", "manual/reference/mql/update/field.txt#L51"], "page": "update/set.txt"}
+{"role": "update", "symbol": "$setOnInsert", "references": ["manual/reference/mql/update.txt#L177", "manual/reference/mql/update/field.txt#L55"], "page": "update/setOnInsert.txt"}
+{"role": "update", "symbol": "$slice", "references": ["manual/reference/mql/update.txt#L78", "manual/reference/mql/update/array-modifiers.txt#L35"], "page": "update/slice.txt"}
+{"role": "update", "symbol": "$sort", "references": ["manual/reference/mql/update.txt#L82", "manual/reference/mql/update/array-modifiers.txt#L39"], "page": "update/sort.txt"}
+{"role": "update", "symbol": "$unset", "references": ["manual/reference/mql/update.txt#L181", "manual/reference/mql/update/field.txt#L59"], "page": "update/unset.txt"}
+{"role": "window", "symbol": "$addToSet", "references": ["manual/reference/mql/window-functions.txt#L20"], "page": "window-functions/addToSet.txt"}
+{"role": "window", "symbol": "$avg", "references": ["manual/reference/mql/window-functions.txt#L23"], "page": "window-functions/avg.txt"}
+{"role": "window", "symbol": "$bottom", "references": ["manual/reference/mql/window-functions.txt#L26"], "page": "window-functions/bottom.txt"}
+{"role": "window", "symbol": "$bottomN", "references": ["manual/reference/mql/window-functions.txt#L29"], "page": "window-functions/bottomN.txt"}
+{"role": "window", "symbol": "$count", "references": ["manual/reference/mql/window-functions.txt#L32"], "page": "window-functions/count.txt"}
+{"role": "window", "symbol": "$covariancePop", "references": ["manual/reference/mql/window-functions.txt#L35"], "page": "window-functions/covariancePop.txt"}
+{"role": "window", "symbol": "$covarianceSamp", "references": ["manual/reference/mql/window-functions.txt#L38"], "page": "window-functions/covarianceSamp.txt"}
+{"role": "window", "symbol": "$denseRank", "references": ["manual/reference/mql/window-functions.txt#L41"], "page": "window-functions/denseRank.txt"}
+{"role": "window", "symbol": "$derivative", "references": ["manual/reference/mql/window-functions.txt#L44"], "page": "window-functions/derivative.txt"}
+{"role": "window", "symbol": "$documentNumber", "references": ["manual/reference/mql/window-functions.txt#L47"], "page": "window-functions/documentNumber.txt"}
+{"role": "window", "symbol": "$expMovingAvg", "references": ["manual/reference/mql/window-functions.txt#L50"], "page": "window-functions/expMovingAvg.txt"}
+{"role": "window", "symbol": "$first", "references": ["manual/reference/mql/window-functions.txt#L53"], "page": "window-functions/first.txt"}
+{"role": "window", "symbol": "$firstN", "references": ["manual/reference/mql/window-functions.txt#L56"], "page": "window-functions/firstN.txt"}
+{"role": "window", "symbol": "$integral", "references": ["manual/reference/mql/window-functions.txt#L59"], "page": "window-functions/integral.txt"}
+{"role": "window", "symbol": "$last", "references": ["manual/reference/mql/window-functions.txt#L62"], "page": "window-functions/last.txt"}
+{"role": "window", "symbol": "$lastN", "references": ["manual/reference/mql/window-functions.txt#L65"], "page": "window-functions/lastN.txt"}
+{"role": "window", "symbol": "$linearFill", "references": ["manual/reference/mql/window-functions.txt#L68"], "page": "window-functions/linearFill.txt"}
+{"role": "window", "symbol": "$locf", "references": ["manual/reference/mql/window-functions.txt#L71"], "page": "window-functions/locf.txt"}
+{"role": "window", "symbol": "$max", "references": ["manual/reference/mql/window-functions.txt#L74"], "page": "window-functions/max.txt"}
+{"role": "window", "symbol": "$maxN", "references": ["manual/reference/mql/window-functions.txt#L77"], "page": "window-functions/maxN.txt"}
+{"role": "window", "symbol": "$median", "references": ["manual/reference/mql/window-functions.txt#L80"], "page": "window-functions/median.txt"}
+{"role": "window", "symbol": "$min", "references": ["manual/reference/mql/window-functions.txt#L85"], "page": "window-functions/min.txt"}
+{"role": "window", "symbol": "$minN", "references": ["manual/reference/mql/window-functions.txt#L88"], "page": "window-functions/minN.txt"}
+{"role": "window", "symbol": "$percentile", "references": ["manual/reference/mql/window-functions.txt#L91"], "page": "window-functions/percentile.txt"}
+{"role": "window", "symbol": "$push", "references": ["manual/reference/mql/window-functions.txt#L94"], "page": "window-functions/push.txt"}
+{"role": "window", "symbol": "$rank", "references": ["manual/reference/mql/window-functions.txt#L97"], "page": "window-functions/rank.txt"}
+{"role": "window", "symbol": "$shift", "references": ["manual/reference/mql/window-functions.txt#L100"], "page": "window-functions/shift.txt"}
+{"role": "window", "symbol": "$stdDevPop", "references": ["manual/reference/mql/window-functions.txt#L103"], "page": "window-functions/stdDevPop.txt"}
+{"role": "window", "symbol": "$stdDevSamp", "references": ["manual/reference/mql/window-functions.txt#L106"], "page": "window-functions/stdDevSamp.txt"}
+{"role": "window", "symbol": "$sum", "references": ["manual/reference/mql/window-functions.txt#L109"], "page": "window-functions/sum.txt"}
+{"role": "window", "symbol": "$top", "references": ["manual/reference/mql/window-functions.txt#L112"], "page": "window-functions/top.txt"}
+{"role": "window", "symbol": "$topN", "references": ["manual/reference/mql/window-functions.txt#L115"], "page": "window-functions/topN.txt"}

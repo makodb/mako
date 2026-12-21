@@ -25,6 +25,33 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(by_role[("pipeline", "$listLocalSessions")]["v1"])
         self.assertIn("limitations", by_role[("dbcommand", "find")]["note"])
 
+    def test_expression_accumulator_and_window_are_separate_sources(self):
+        declared = {(role, name): sources.operator_path(row["page"])
+                    for row in sources.rows("operators") for role, name, _ in row["declarations"]}
+        self.assertEqual(declared["expression", "$sum"], "manual/reference/expression/sum.txt")
+        self.assertEqual(declared["group", "$sum"], "manual/reference/operator/aggregation/sum.txt")
+        self.assertEqual(declared["window", "$sum"], "manual/reference/mql/window-functions/sum.txt")
+        self.assertEqual(declared["expression", "$concatArrays"], "manual/reference/expression/concatArrays.txt")
+        self.assertEqual(len([1 for role, _ in declared if role == "window"]), 32)
+        with self.assertRaisesRegex(ValueError, "duplicate operator"):
+            list(sources.operator_rows({"manual/reference/expression/a.txt": ".. expression:: $sum",
+                                        "manual/reference/expression/b.txt": ".. expression:: $sum"}))
+
+    def test_typed_index_cross_check_keeps_unresolved_roles(self):
+        rows = {(r["role"], r["symbol"]): r for r in sources.rows("references")}
+        self.assertEqual(rows["update", "$"]["page"], "update/positional.txt")
+        self.assertEqual(rows["update", "$[<identifier>]"]["page"], "update/positional-filtered.txt")
+        self.assertIsNone(rows["pipeline", "$vectorSearch"]["page"])
+        stats = sources.summary()
+        self.assertIn("expression $vectorSearch", stats["declarationsWithoutReference"])
+        self.assertIn("pipeline $vectorSearch", stats["referencesWithoutDeclaration"])
+        self.assertIn("aggregation/search.txt", stats["operatorPagesWithoutDeclaration"])
+        for key, row in rows.items():
+            if key[0] == "window":
+                self.assertIsNotNone(row["page"])
+        self.assertEqual(stats["operatorReferences"] - len(stats["referencesWithoutDeclaration"]),
+                         stats["operatorDeclarations"] - len(stats["declarationsWithoutReference"]))
+
     def test_command_notices_keep_cross_references_and_scope(self):
         notices = {row["command"]: row["notices"] for row in sources.rows("commands") if row.get("notices")}
         self.assertEqual({name for name, labels in notices.items() if "internal" in labels},

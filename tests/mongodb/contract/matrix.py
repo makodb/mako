@@ -192,6 +192,17 @@ def markdown(report):
     yield ""
     yield "A citation can support a related rule. It does not establish complete operator semantics."
     yield ""
+    info = report["inventory"]
+    yield (f"The manual has {info['operatorDeclarations']} role-specific declarations. "
+           f"The MQL indexes and shared tables contain {info['operatorReferences']} distinct typed references. "
+           "Matching requires both role and symbol. The lists below retain unmatched records in both directions.")
+    yield ""
+    for label, field in (("References without a declaration", "referencesWithoutDeclaration"),
+                         ("Declarations without a typed index reference", "declarationsWithoutReference"),
+                         ("Pages without a declaration", "operatorPagesWithoutDeclaration")):
+        entries = ", ".join(f"`{x}`" for x in info[field])
+        yield f"- {label} include {entries}." if entries else f"- {label} have no entries."
+    yield ""
     pages = defaultdict(Counter)
     for name, ids in report["operatorSources"].items():
         pages[name.split("/")[0]]["cited" if ids else "open"] += 1

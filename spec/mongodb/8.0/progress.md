@@ -910,6 +910,19 @@ gate. The independent source check failed `session.pattern` and
 recorded at the previous checkpoint. Eleven later steps did not run.
 The eight separate documentary questions remain open.
 
+### MQL role audit
+
+Spec `1d6a5bbf0f1c9282` extends the 271-page operator inventory by 17
+expression pages and 32 window pages in other manual directories.
+Of 317 declarations and 314 typed index references, 311 match
+in both name and role. Six declarations lack a typed index reference.
+Three pipeline references lack a matching declaration. Four source
+pages have no directive. The [matrix](coverage.md#operator-pages)
+lists all of these records. For example, the expression declaration
+for `$vectorSearch` cannot satisfy the pipeline reference.
+The source gate verified 840 documents and libmongoc 2.6.1. All
+330 offline tests passed. The audit adds no endpoint checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -222,14 +222,55 @@ def stable_rows(docs):
         yield {"source": excluded, "line": i, "role": "pipeline", "symbol": match[1], "v1": False}
 
 
+def operator_path(page):
+    if page.startswith("expression/"):
+        return "manual/reference/" + page
+    if page.startswith("window-functions/"):
+        return "manual/reference/mql/" + page
+    return "manual/reference/operator/" + page
+
+
 def operator_rows(docs):
+    roots = ("manual/reference/operator/", "manual/reference/expression/",
+             "manual/reference/mql/window-functions/")
+    declared = set()
     for path, page in sorted(docs.items()):
-        if not path.startswith("manual/reference/operator/"):
+        if not path.startswith(roots):
             continue
+        key = path.removeprefix("manual/reference/").removeprefix("operator/").removeprefix("mql/")
+        if operator_path(key) != path:
+            raise ValueError(f"ambiguous operator page {key}")
         forms = lines_with_numbers(
-            page, r"\s*\.\. (expression|pipeline|query|group|projection|update):: (\$\S*)\s*$")
-        yield {"page": path.split("/operator/")[1],
-               "declarations": [[match[1], match[2], line] for line, match in forms]}
+            page, r"\s*\.\. (expression|pipeline|query|group|projection|update|window):: (\$\S*)\s*$")
+        declarations = []
+        for line, match in forms:
+            symbol = (match[1], match[2])
+            if symbol in declared:
+                raise ValueError(f"duplicate operator declaration {symbol}")
+            declarations.append([*symbol, line])
+            declared.add(symbol)
+        yield {"page": key, "declarations": declarations}
+
+
+def operator_references(docs, operators):
+    """Cross-check explicit roles from MQL indexes and their shared tables."""
+    pages = {(role, name): op["page"] for op in operators for role, name, _ in op["declarations"]}
+    tables = {"manual/includes/" + f for f in (
+        "extracts-agg-operators.yaml", "extracts-agg-stages.yaml", "bitwise-operators.rst",
+        "agg-operators-accumulators-project.rst", "table-update-with-aggregation-availability.rst",
+        "list-update-agg-stages.rst")}
+    symbol = re.compile(r":(expression|pipeline|query|group|projection|update|window):`(\$[^\s`]*)`")
+    refs = {}
+    for source, page in sorted(docs.items()):
+        if source not in tables and not (source.startswith("manual/reference/mql/") and
+                                         not source.startswith("manual/reference/mql/window-functions/")):
+            continue
+        for line, text in enumerate(page.splitlines(), 1):
+            for role, raw in symbol.findall(text):
+                name = raw.replace(r"\<", "<").replace(r"\>", ">")
+                refs.setdefault((role, name), set()).add(f"{source}#L{line}")
+    for key, locations in sorted(refs.items()):
+        yield {"role": key[0], "symbol": key[1], "references": sorted(locations), "page": pages.get(key)}
 
 
 def client_rows(root):
@@ -278,8 +319,10 @@ def inventory(offline, write):
         table = docs["drivers/wireversion-featurelist/wireversion-featurelist.md"]
         if not re.search(rf"^\|\s*8\.0\s*\|\s*{wire}\s*\|", table, re.M):
             raise ValueError("wire version sources disagree")
+        operators = list(operator_rows(docs))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
-                   "commands": command_rows(docs), "operators": operator_rows(docs),
+                   "commands": command_rows(docs), "operators": operators,
+                   "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root)}
@@ -322,8 +365,10 @@ def summary():
         if f"manual/reference/command/{entry['command']}.txt" not in files:
             raise ValueError(f"missing manual source for {entry['command']}")
     for entry in operators:
-        if f"manual/reference/operator/{entry['page']}" not in files:
+        if operator_path(entry["page"]) not in files:
             raise ValueError(f"missing operator source for {entry['page']}")
+    refs = rows("references")
+    indexed = {(row["role"], row["symbol"]) for row in refs}
     return {
         "lockedDocuments": len(files),
         "commandPages": len(commands),
@@ -334,6 +379,11 @@ def summary():
         "unclassifiedCells": fields.count(None),
         "operatorPages": len(operators),
         "operatorDeclarations": sum(len(op["declarations"]) for op in operators),
+        "operatorReferences": len(refs),
+        "referencesWithoutDeclaration": [r["role"] + " " + r["symbol"] for r in refs if not r["page"]],
+        "declarationsWithoutReference": sorted(role + " " + key for op in operators
+                                               for role, key, _ in op["declarations"] if (role, key) not in indexed),
+        "operatorPagesWithoutDeclaration": [op["page"] for op in operators if not op["declarations"]],
         "stableApiCommandRows": sum(e["role"] == "dbcommand" for e in rows("stable")),
         "stableApiExcludedStages": sum(not e["v1"] for e in rows("stable")),
         "publicFunctions": sum(len(h["exports"]) for h in rows("client")),

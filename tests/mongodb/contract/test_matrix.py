@@ -70,5 +70,8 @@ class MatrixTests(unittest.TestCase):
     def test_summary_renders_every_command_exactly_once(self):
         output = "\n".join(matrix.markdown(self.report))
         self.assertIn(self.report["specSHA256"][:16], output)
+        self.assertIn("pipeline $vectorSearch", output)
+        self.assertIn("expression $vectorSearch", output)
+        self.assertIn("window-functions", output)
         for name in self.data["commands"]:
             self.assertEqual(output.count(f"| `{name}` |"), 1, name)

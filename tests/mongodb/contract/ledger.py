@@ -77,7 +77,7 @@ def options(plans, only=None):
 def operator_sources(rules):
     pages = {}
     for row in sources.rows("operators"):
-        source = "manual/reference/operator/" + row["page"] + "#"
+        source = sources.operator_path(row["page"]) + "#"
         touched = [key for key, rule in rules.items()
                    if any(ref.startswith(source) for ref in rule["evidence"])]
         pages[row["page"]] = touched
