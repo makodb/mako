@@ -3366,6 +3366,21 @@ writes, a second handle for removal, monitoring, validation bypass,
 restoration of validation and the final documents. The extra no-server
 run grants no additional deployment witnesses.
 
+### Compiled history manifest
+
+Contract `7dce32e000b58c02` at `5a124ec62`. All 958 offline checks
+passed. Separate processes with hash seeds 172 and 239 generated the
+same 1,650 digests including 21 synthetic cases. The single-history
+JSON for `driver-modify-command` reproduced the corresponding row.
+Tests changed requests and predicates under the original name and
+verified refusal before adapter or server startup.
+
+Each `driver-settings` deployment run passed 12 histories and 725
+steps on its own target. The synthetic `exact_multiple` case passed
+both batches and six inputs. Reports now carry verified per-history
+digests. The manifest represents bounded histories. It cannot
+establish that a generator covers every documented value.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
