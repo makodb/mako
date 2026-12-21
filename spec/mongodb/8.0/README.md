@@ -203,6 +203,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite top
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users

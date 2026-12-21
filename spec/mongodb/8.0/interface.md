@@ -140,6 +140,29 @@ also depend on migration history. Actual eligible coalescing, positive
 jumbo clearing, compound keys, reassignment, zone setup before sharding,
 multiple localities and automatic migration remain open.
 
+### Shard key refinement
+
+The [refinement model](mongo80/refinement.py) checks prefixes as ordered
+sequences of field and type pairs. Require a supporting index before
+appending a suffix. Reject a reversed key, an absent index or a lone
+sparse or partial candidate. On success keep the same records and
+ownership. Verify the resulting ranged key by attempting to drop or
+hide its sole visible supporting index. The old shorter index no
+longer protects the refined collection. A longer index with the new key
+as its prefix can also provide support. On routed builds check a single
+member response under `raw`. Require the local member address and a
+nonempty shard label. Check any reported counts against the catalog.
+The C command monitor verifies key field order independently of the
+later catalog enumeration.
+
+The [hashed exception](https://www.mongodb.com/docs/v8.0/tutorial/drop-a-hashed-shard-key-index/)
+applies to a separate collection with a supporting ascending index.
+Stop balancing and require zero orphans. Drop the hashed index by
+its specification, resume balancing and verify another insert.
+Tests do not cover rebalancing after a topology change. Changes of an
+existing field's type, unique shard key refinement and concurrent
+index builds remain outside this model.
+
 ## Single-member replica set
 
 The [replica profile](mongo80/replica.py) starts with an unconfigured
@@ -752,6 +775,8 @@ sort and pipeline inputs is preserved.
 | `CollectionOf(x,db)` | The collection suffix of the validated namespace bound to x in database db. |
 | `IfPresent(P)` | An optional field or a single optional position in an array. If present, it satisfies P. It cannot introduce handles. |
 | `OneOf(P)` | Exactly one whole alternative matches. Each arm exposes the same set of handle obligations in the same order. |
+| `OrderedDocument(P)` | Match the exact document and the positions of all fields in a compound key. |
+| `ShardResult(M, P)` | Match exactly one entry with a nonempty label and the symbolic member address M. Apply P to the embedded reply. |
 
 The [wire rules](rules.json) use a single-response OP_MSG profile. All
 integers in the frame are little-endian. The declared length must equal

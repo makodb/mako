@@ -7,7 +7,7 @@ from .model import Model
 from .routing import SHARD, WIRE, admin
 from .statistics import octets
 from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Long, Metric, Number, OneOf,
-                    Ref, SourceReview, Step, fail, ok, require)
+                    OrderedDocument, Ref, SourceReview, Step, fail, ok, require)
 
 
 DEFAULT_SIZE = 128
@@ -100,14 +100,19 @@ class Placement:
         expected = []
         for index in self.m.state.catalog.indexes.values():
             name = index.get("name", Kind.NONEMPTY)
-            pattern = {"name": name, "key": index["key"]}
+            key = index["key"]
+            pattern = {"name": name, "key": OrderedDocument(key) if len(key) > 1 else key}
             if index["key"] != {"_id": 1}:
                 pattern["unique"] = True if index.get("unique") else IfPresent(False)
+            for option in ("hidden", "sparse", "partialFilterExpression"):
+                if option in index:
+                    pattern[option] = index[option]
+            absent = tuple(option for option in ("hidden", "partialFilterExpression") if option not in index)
             if stats:
                 accesses = Contains({"ops": Kind.NONNEGATIVE, "since": Kind.WALL_TIME})
-                pattern = {"name": name, "key": index["key"], "spec": Contains(pattern), "shard": SHARD,
+                pattern = {"name": name, "key": pattern["key"], "spec": Contains(pattern, absent), "shard": SHARD,
                            "host": Kind.NONEMPTY, "accesses": accesses}
-            expected.append(Contains(pattern))
+            expected.append(Contains(pattern, () if stats else absent))
         if stats:
             request = {"aggregate": self.c, "pipeline": [{"$indexStats": {}}], "cursor": {}, "$db": self.db}
             rule = "placement.usage"

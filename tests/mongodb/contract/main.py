@@ -43,6 +43,7 @@ def main():
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
+                                          "refinement",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

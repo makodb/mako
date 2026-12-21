@@ -242,6 +242,19 @@ class NamedEntry:
 
 
 @dataclass(frozen=True)
+class ShardResult:
+    """One shard response indexed by a nonempty shard label and the private member."""
+    member: Ref
+    result: Contains
+
+
+@dataclass(frozen=True)
+class OrderedDocument:
+    """Every field and its position in a compound key are significant."""
+    fields: dict
+
+
+@dataclass(frozen=True)
 class LastField:
     """An exact document with one field ordered after all its siblings."""
     fields: dict
@@ -392,6 +405,21 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is OrderedDocument:
+        if type(value) is not dict or list(value) != list(pattern.fields):
+            raise Violation(f"{path} expected key order {list(pattern.fields)}")
+        return _match(pattern.fields, value, env, path)
+    if type(pattern) is ShardResult:
+        member = resolve(pattern.member, env)
+        if type(value) is not dict or len(value) != 1 or not Kind.NONEMPTY.accepts(member):
+            raise Violation(f"{path} expected a single shard response")
+        label, payload = next(iter(value.items()))
+        if type(label) is not str or "/" not in label:
+            raise Violation(f"{path} missing shard connection string")
+        prefix, address = label.split("/", 1)
+        if not prefix or address != member:
+            raise Violation(f"{path} expected the local shard member")
+        return _match(pattern.result, payload, env, path + ".shard")
     if type(pattern) is NamedEntry:
         key = resolve(pattern.key, env)
         if not Kind.NONEMPTY.accepts(key):
