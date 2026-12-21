@@ -125,6 +125,8 @@ def execute(target, plans, deployment, report, adapter):
                                 stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
                             connections[port] = sockets.enter_context(stream)
                         connection = connections[port]
+                        if multi and step.fresh_client:
+                            connection = sockets.enter_context(wire.connect(port))
                         if multi and inflight and not step.start_before:
                             voter_target.require_pending(inflight)
                         if index in early:
@@ -226,7 +228,8 @@ def deployment_groups(plans):
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")
             first, *cases = group
-            shared = [p for p in cases if not any(s.command == "replSetStepDown" or getattr(s, "member_event", "")
+            isolated = {"replSetStepDown", "replSetMaintenance"}
+            shared = [p for p in cases if not any(s.command in isolated or getattr(s, "member_event", "")
                                                    for s in p.steps)]
             if shared or not cases:
                 yield profile, [first, *shared]

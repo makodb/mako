@@ -1,10 +1,10 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `95fc52f72b04b3b6`. Regenerate with `coverage --matrix`.
+Snapshot `6026716565bb1622`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 135 have a required successful reply, 1 lacks a raw example and 3 were removed.
-Rejection cases alone cover 20 pages. Other checks without a required success cover 2.
+Of 161 command pages, 136 have a required successful reply, 1 lacks a raw example and 3 were removed.
+Rejection cases alone cover 19 pages. Other checks without a required success cover 2.
 No command is certified complete.
 
 The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
@@ -30,7 +30,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 |
 | standalone | 1070 | 27 | 5073 | 1 | 1454 | 1335 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
-| voters | 8 | 1 | 81 | 0 | 3 | 3 | 0 |
+| voters | 9 | 1 | 103 | 0 | 3 | 3 | 0 |
 
 ### Source questions
 
@@ -118,11 +118,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 81 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 103 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 431 | 159 | 4 | 0 | 0 | 0 | 2192 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 81 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5073 | 22 | 103 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -270,9 +270,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 100 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1449 | 0 | 32 | 1748 | 83 | 507 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1449 | 0 | 41 | 1754 | 86 | 507 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 908 | 0 | 14 | 1228 | 8 | 374 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 908 | 0 | 16 | 1230 | 8 | 374 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 188 | 0 | 0 | 228 | 1 | 91 | 16/16 |
 
 ### Replication Commands
@@ -281,13 +281,13 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 9 | 4 | 17 | 1 | 2 | 14 | 16 | 10 | 89 | 0 | 3 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 9 | 4 | 17 | 1 | 2 | 14 | 16 | 11 | 90 | 0 | 3 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 17 | 0 | 2 | 2/2 |
-| `replSetGetStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 6 | 17 | 0 | 1 | — |
+| `replSetGetStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 11 | 22 | 0 | 1 | — |
 | `replSetInitiate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 6 | 0 | 0 | — |
-| `replSetMaintenance` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
+| `replSetMaintenance` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 3 | 0 | — |
 | `replSetReconfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 2/2 |
 | `replSetResizeOplog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 3 | 1 | 2/2 |
 | `replSetStepDown` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 2/2 |

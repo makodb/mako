@@ -64,6 +64,7 @@ def main():
                                           "maintenance",
                                           "index-quorum",
                                           "live-quorum",
+                                          "voter-maintenance",
                                           "gridfs",
                                           "node-admin",
                                           "log-rotation",

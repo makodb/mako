@@ -289,6 +289,26 @@ and leave all rows intact. For the C client, supply three seeds,
 through the public driver, the insert and update command sequences
 and the updated result of a default read.
 
+### Maintenance on a secondary
+
+On a private three-member set, let `q = 0` be the number of outstanding
+[maintenance tasks](https://www.mongodb.com/docs/v8.0/reference/command/replSetMaintenance/)
+on one secondary. Verify both followers can read the initial document.
+Reject a request outside the admin database without changing availability.
+On admin, each successful true request adds one task. Each successful
+false request with `q > 0` removes one, even on a fresh connection.
+Exercise depths `0 → 1 → 2 → 1 → 0`. Each mutation runs exactly once.
+
+For positive depth require local [state](https://www.mongodb.com/docs/v8.0/reference/replica-states/)
+3, the label `RECOVERING` and failure of the original secondary read
+without a cursor. At zero require state 2 and `SECONDARY`. Only while
+crossing zero may a status read observe the complete previous local
+state during convergence. The task count is private to the model.
+An insert at depth two must still achieve `w: 3` within the declared
+budget. Check it on the other follower and after release on the served
+member. This checks synchronization and restored access separately.
+Removing a task at zero, interruption and concurrent elections remain open.
+
 ### Controlled primary change
 
 First verify a common prefix on all members. [Freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)

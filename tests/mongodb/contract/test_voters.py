@@ -247,6 +247,59 @@ class VoterTests(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     group.verify_window(successor)
 
+    def test_maintenance_queue_and_second_client_have_their_own_deployment(self):
+        plan = voters.maintenance()
+        chosen = run.selected("voter-maintenance", None)
+        self.assertEqual(chosen, [voters.bootstrap(), plan])
+        self.assertIn((replica.VOTERS, chosen), list(run.deployments(run.selected("voters", None))))
+        changes = [s for s in plan.steps if "voter.maintenance_queue" in s.rules]
+        self.assertEqual([s.request[s.command] for s in changes], [True, True, False, False])
+        self.assertEqual([s.fresh_client for s in changes], [False, False, True, False])
+        self.assertTrue(all(s.via == "left" and not s.pending for s in changes))
+        altered = tuple(replace(s, fresh_client=False) for s in plan.steps)
+        with self.assertRaisesRegex(ValueError, "three-voter"):
+            contract.validate([replace(plan, steps=altered)], contract.rulebook())
+
+    def test_maintenance_never_accepts_early_release_or_partial_state(self):
+        observations = [s for s in voters.maintenance().steps if "voter.maintenance_state" in s.rules]
+        env = voters.bindings(ADDRESSES, dict(zip(voters.ROLES, range(3))))
+
+        def reply(state):
+            members = [{"name": name} for name in ADDRESSES]
+            members[1].update({"self": True, "state": state, "stateStr": "RECOVERING" if state == 3 else "SECONDARY"})
+            return {"ok": 1, "myState": state, "members": members, "set": replica.SET_NAME}
+
+        self.assertEqual([bool(s.pending) for s in observations], [True, False, False, True])
+        for step, state in zip(observations, [3, 3, 3, 2], strict=True):
+            check(step.expect, reply(state), env)
+            with self.assertRaises(Violation):
+                check(step.expect, reply(5 - state), env)
+            if step.pending:
+                check(step.pending, reply(5 - state), env)
+                with self.assertRaises(Violation):
+                    check(step.pending, {**reply(state), "myState": 5 - state}, env)
+
+    def test_maintenance_protects_data_and_continues_replication(self):
+        plan = voters.maintenance()
+        denied = [s for s in plan.steps if "voter.maintenance_read" in s.rules]
+        self.assertEqual(len(denied), 3)
+        for step in denied:
+            self.assertEqual(step.request, plan.steps[1].request)
+            check(step.expect, {"ok": 0}, {})
+            for result in ({"ok": 1}, {"ok": 0, "cursor": {}}):
+                with self.assertRaises(Violation):
+                    check(step.expect, result, {})
+        write, restored = [s for s in plan.steps if "voter.maintenance_sync" in s.rules]
+        self.assertEqual(write.request["writeConcern"]["w"], 3)
+        with self.assertRaises(Violation):
+            check(write.expect, {"ok": 1, "n": 1, "writeConcernError": {"code": 64}}, {})
+        cursor = {"id": Long(0), "ns": "voting.service_pause", "firstBatch": plan.steps[0].request["documents"]}
+        check(restored.pending, {"ok": 1, "cursor": cursor}, {})
+        with self.assertRaises(Violation):
+            check(restored.expect, {"ok": 1, "cursor": cursor}, {})
+        cursor["firstBatch"] = cursor["firstBatch"] + write.request["documents"]
+        check(restored.expect, {"ok": 1, "cursor": cursor}, {})
+
     def test_idle_abort_never_credits_a_real_catchup(self):
         plan = voters.abort_idle()
         self.assertEqual([s.via for s in plan.steps[::2]], list(voters.ROLES))

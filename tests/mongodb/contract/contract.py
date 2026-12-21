@@ -496,7 +496,7 @@ def validate(plans, rules, layer="wire"):
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
                     elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
-                                            "quorum.observe"}.intersection(step.rules):
+                                            "voter.maintenance_state", "quorum.observe"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules):
                         if not wait or plan.profile != replica.SAMPLING or not step.pending:
@@ -1106,6 +1106,7 @@ def _suites():
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
+            "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "gridfs": [legacy_file, *file_clients, grid_restart],
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],

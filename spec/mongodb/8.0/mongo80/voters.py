@@ -21,6 +21,7 @@ WIRE = ("wire.frame", "wire.body")
 class MemberStep(Step):
     via: str = "primary"
     member_event: str = ""
+    fresh_client: bool = False
 
 
 def assignment(samples):
@@ -69,19 +70,22 @@ def hello(role, leader="primary"):
                          me=MEMBERS[role], primary=MEMBERS[leader], hosts=Bag(list(HOSTS))), via=role)
 
 
-def status(role, leader="primary"):
-    primary = role == leader
-    state = 1 if primary else 2
+def member_state(role, state):
+    label = {1: "PRIMARY", 2: "SECONDARY", 3: "RECOVERING"}[state]
     rows = []
     for name, address in MEMBERS.items():
         if name == role:
             rows.append(Contains({"name": address, "self": True, "state": state,
-                                  "stateStr": "PRIMARY" if primary else "SECONDARY"}))
+                                  "stateStr": label}))
         else:
             # A peer's last heartbeat may lag its current state.
             rows.append(Contains({"name": address}, ("self",)))
+    return ok(set=NAME, myState=state, members=Bag(rows))
+
+
+def status(role, leader="primary"):
     return MemberStep((*WIRE, "voter.status"), {"replSetGetStatus": 1, "$db": "admin"},
-                      ok(set=NAME, myState=state, members=Bag(rows)), via=role)
+                      member_state(role, 1 if role == leader else 2), via=role)
 
 
 def bootstrap():
@@ -209,5 +213,46 @@ def loss():
     return History("voter_restart", tuple(steps), replica.VOTERS)
 
 
+def maintenance():
+    """Only emptiness of the task queue is externally required."""
+    coll = "service_pause"
+    rows = [{"_id": 1, "phase": "before"}, {"_id": 2, "phase": "during"}]
+    before = read("left", rows[:1], collection=coll)
+    denied = replace(before, expect=replace(fail(), absent=("cursor",)),
+                     rules=(*WIRE, "voter.maintenance_read"))
+    rejected = MemberStep((*WIRE, "voter.maintenance_admin"),
+                          {"replSetMaintenance": True, "$db": DB}, fail(), via="left")
+    steps = [write(rows[:1], collection=coll), read("left", rows[:1], [], collection=coll),
+             read("right", rows[:1], [], collection=coll), rejected, status("left"), before]
+    depth = 0
+
+    def toggle(enable, *, new_client=False):
+        nonlocal depth
+        previous = 3 if depth else 2
+        depth += 1 if enable else -1
+        require(depth >= 0, "maintenance requires a queued task to remove")
+        state = 3 if depth else 2
+        steps.append(MemberStep((*WIRE, "voter.maintenance_queue"),
+                                {"replSetMaintenance": enable, "$db": "admin"},
+                                ok(), via="left", fresh_client=new_client))
+        pending = member_state("left", previous) if previous != state else None
+        steps.append(replace(status("left"), rules=(*WIRE, "voter.maintenance_state"),
+                             expect=member_state("left", state), pending=pending))
+        if depth:
+            steps.append(denied)
+
+    toggle(True)
+    toggle(True)
+    change = write(rows[1:], collection=coll)
+    steps.append(replace(change, rules=(*change.rules, "voter.maintenance_sync")))
+    steps.append(read("right", rows, rows[:1], collection=coll))
+    toggle(False, new_client=True)
+    toggle(False)
+    restored = read("left", rows, rows[:1], collection=coll)
+    steps.extend([hello("left"), replace(restored, rules=(*restored.rules, "voter.maintenance_sync")),
+                  read("primary", rows, collection=coll)])
+    return History("voter_maintenance", tuple(steps), replica.VOTERS)
+
+
 def wire():
-    return [bootstrap(), replicated(), abort_idle(), handoff(), loss()]
+    return [bootstrap(), replicated(), abort_idle(), handoff(), loss(), maintenance()]
