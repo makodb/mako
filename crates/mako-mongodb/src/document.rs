@@ -785,6 +785,11 @@ impl Engine {
         let mut expiration = crate::storage::ttl::Monitor::new();
         let mut periodic = crate::replica::Periodic::default();
         let mut next_round = Instant::now();
+        let mut bootstrap = self
+            .store
+            .replica
+            .get()
+            .and_then(|node| node.bootstrap_listener());
         while !shutdown.load(Ordering::Acquire) {
             self.cursors
                 .lock()
@@ -792,6 +797,16 @@ impl Engine {
                 .expire();
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
+                // A launcher may need the underlying Raft leader in order to
+                // send replSetInitiate once. This is not yet a MongoDB primary.
+                if let Some(address) = bootstrap {
+                    if node.initialized() {
+                        bootstrap = None;
+                    } else if self.store.group().is_some_and(|group| group.term() != 0) {
+                        println!("MAKO_MONGODB_RAFT_LEADER={address}");
+                        bootstrap = None;
+                    }
+                }
                 self.store.checkpoint_replica()?;
                 if (node.single_voter() || self.store.config_server()) && node.writable_primary() {
                     if let Err(err) = node.sampler.tick(&self.store, &mut worker, &node.limits) {

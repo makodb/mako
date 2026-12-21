@@ -25,31 +25,56 @@ fn endpoint(s: &str) -> Result<SocketAddr, String> {
 }
 
 impl Peers {
+    // Keep the advertised client hostname in the configuration and
+    // manifest. Map only the literal localhost name to the IPv4 listener.
+    // Raft transport addresses still require numeric loopback addresses.
+    fn client_endpoint(host: &str) -> Result<SocketAddr, String> {
+        match host.strip_prefix("localhost:") {
+            Some(port) => endpoint(&format!("127.0.0.1:{port}")),
+            None => endpoint(host),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn client_address(&self, id: u16) -> Option<SocketAddr> {
+        Self::client_endpoint(self.hosts.get(usize::from(id))?).ok()
+    }
+
+    pub(super) fn report_bootstrap(&self) -> bool {
+        self.bootstrap.is_some()
+            && std::env::var("MAKO_MONGODB_REPORT_RAFT_LEADER").as_deref() == Ok("1")
+    }
+
     pub(crate) fn parse(value: &str, bind: &str, bootstrap: Option<u64>) -> Result<Self, String> {
         let me = endpoint(bind)?;
         let mut hosts = Vec::new();
         let mut endpoints = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut local = None;
         for item in value.split(',') {
             let (mongo, raft) = item
                 .split_once('@')
                 .ok_or("--makoRaftPeers requires comma-separated CLIENT@RAFT addresses")?;
-            let mongo = endpoint(mongo)?;
+            let address = Self::client_endpoint(mongo)?;
             let raft = endpoint(raft)?;
-            if !seen.insert(mongo) || !seen.insert(raft) {
+            if !seen.insert(address) || !seen.insert(raft) {
                 return Err("every Raft and MongoDB listener needs a distinct address".into());
             }
-            hosts.push(mongo.to_string());
+            if me == address {
+                local = Some(hosts.len());
+            }
+            hosts.push(if mongo.starts_with("localhost:") {
+                format!("localhost:{}", address.port())
+            } else {
+                address.to_string()
+            });
             endpoints.push(raft.to_string());
         }
         if !(2..=7).contains(&hosts.len()) {
             return Err("--makoRaftPeers requires two to seven voting members".into());
         }
-        let local = hosts
-            .iter()
-            .position(|s| s == &me.to_string())
-            .ok_or("--bind must match one of the client addresses in --makoRaftPeers")?
-            as u16;
+        let local =
+            local.ok_or("--bind must match one of the client addresses in --makoRaftPeers")? as u16;
         Ok(Self {
             local,
             hosts,
@@ -136,6 +161,26 @@ impl Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voter_client_hostnames_keep_loopback_identity_and_distinct_ports() {
+        let mapping = "localhost:2001@127.0.0.1:3001,localhost:2002@127.0.0.1:3002";
+        let bind = "127.0.0.1:2002";
+        let peers = Peers::parse(mapping, bind, Some(44)).unwrap();
+        assert_eq!(peers.local, 1);
+        assert_eq!(peers.hosts, ["localhost:2001", "localhost:2002"]);
+        #[cfg(target_os = "linux")]
+        assert_eq!(peers.client_address(1), Some(bind.parse().unwrap()));
+        for invalid in [
+            mapping.replace("localhost:2001", "127.0.0.1:2002"),
+            mapping.replace("localhost:2001", "localhost:3002"),
+            mapping.replace("localhost:2001", "localhost:0"),
+            mapping.replace("localhost:2001", "other:2001"),
+            mapping.replace("127.0.0.1:3001", "localhost:3001"),
+        ] {
+            assert!(Peers::parse(&invalid, bind, Some(44)).is_err());
+        }
+    }
 
     #[test]
     fn identity_pins_local_node_cluster_and_ordered_endpoints() {

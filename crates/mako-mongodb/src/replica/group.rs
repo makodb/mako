@@ -28,17 +28,19 @@ impl Node {
             .leader
             .filter(|&id| id != peers.local)
             .ok_or_else(stopped)?;
-        let address = peers
-            .hosts
-            .get(usize::from(leader))
-            .ok_or_else(invalid_state)?
-            .parse()
-            .map_err(|_| invalid_state())?;
+        let address = peers.client_address(leader).ok_or_else(invalid_state)?;
         Ok((address, -started))
     }
 
     pub(super) fn local_index(&self) -> usize {
         self.peers.as_ref().map_or(0, |p| p.local as usize)
+    }
+
+    pub(crate) fn bootstrap_listener(&self) -> Option<SocketAddr> {
+        self.peers
+            .as_ref()
+            .filter(|p| p.report_bootstrap())
+            .map(|_| self.address)
     }
 
     pub(super) fn voters(&self) -> usize {
