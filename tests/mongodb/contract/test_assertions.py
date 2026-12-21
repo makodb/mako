@@ -1,0 +1,80 @@
+from collections import Counter
+from copy import deepcopy
+import unittest
+
+import contract
+import obligations
+import sources
+import unified
+
+
+class PublishedAssertionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = sources.rows("unified")
+        cls.entries = sources.rows("assertions")
+        cls.sites = [s for e in cls.entries for s in e["sites"]]
+
+    def test_each_count_reconciles_even_for_an_empty_event_group(self):
+        summary = obligations.summarize(self.rows, self.entries)
+        self.assertEqual(sum(summary["total"].values()), 8705)
+        self.assertEqual(summary["total"]["ignored"], 2)
+        self.assertEqual(sum(summary["byKind"]["messages"].values()), 144)
+        self.assertEqual(sum(1 for s in self.sites if s["kind"] == "eventGroups" and s["count"] == 0), 76)
+        count = Counter()
+        for row in self.rows:
+            count.update(row["expectations"])
+        self.assertEqual(Counter(s["kind"] for s in self.sites), count)
+        self.assertEqual({s["status"] for s in self.sites}, set(obligations.STATES))
+
+    def test_thread_and_transaction_pointers_address_the_nested_operation(self):
+        for parent, suffix in (("runOnThread", "/arguments/operation"),
+                               ("withTransaction", "/arguments/callback/0")):
+            entry = next(e for e in self.entries if any(suffix in s["path"] for s in e["sites"]))
+            child = next(s for s in entry["sites"] if suffix in s["path"])
+            base = child["path"].split(suffix)[0]
+            self.assertIn(parent, [s["subject"] for s in entry["sites"] if s["path"].startswith(base)])
+        row = {"testIndex": 0, "suite": "example.json", "gate": "candidate"}
+        item = {"name": "find", "expectResult": [], "ignoreResultAndError": True}
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            obligations.extract(row, {}, [("/operations/0", item)])
+
+    def test_observer_coverage_is_distinct_from_connection_pool_delivery(self):
+        entry, = [e for e in self.entries if e["suite"].startswith("mongodb-handshake/")]
+        for s in entry["sites"]:
+            if s.get("channel") == "cmap":
+                self.assertEqual((s["status"], s["basis"]), ("partial", "singleSocket"))
+            elif s.get("channel") == "command":
+                self.assertEqual((s["status"], s["basis"]), ("modeled", "commandEvents"))
+        missing = next(e for e in self.entries if e["suite"].startswith("gridfs/") and e["testIndex"] == 5)
+        self.assertEqual([(s["kind"], s["status"]) for s in missing["sites"]],
+                         [("error", "partial"), ("outcome", "modeled"), ("outcome", "modeled")])
+
+    def test_no_credit_from_a_case_link_alone(self):
+        site = {"kind": "result", "subject": "find"}
+        row = {"suite": "extra/example.json", "gate": "candidate", "history": "example", "checked": ["results"]}
+        self.assertEqual(obligations.disposition(row, site), ("open", None))
+        with self.assertRaisesRegex(ValueError, "unverified assertion"):
+            obligations.disposition({**row, "suite": "causal_consistency/a.json", "checked": []}, site)
+        self.assertEqual(obligations.disposition({"gate": "other-version"}, site), ("gated", None))
+
+    def test_wrong_path_missing_label_and_status_promotion_fail(self):
+        row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)
+                          if r["suite"].startswith("mongodb-handshake/"))
+        for mutation in ({"status": "modeled"}, {"basis": "commandEvents"}, {"count": 2},
+                         {"path": "/tests/0/expectEvents/9"}, {"ignoreExtra": 1}):
+            wrong = deepcopy(entry)
+            group = next(s for s in wrong["sites"] if s["kind"] == "eventGroups" and s["channel"] == "cmap")
+            group.update(mutation)
+            with self.assertRaises(ValueError):
+                obligations.check_case(row, wrong)
+        for mutation in ({"path": "/tests/0/operations/5/expectResult"},
+                         {"path": "/tests/0/operations/0/arguments/callback/0/expectResult"}):
+            wrong = deepcopy(entry)
+            wrong["sites"][0].update(mutation)
+            with self.assertRaises(ValueError):
+                obligations.check_case(row, wrong)
+        with self.assertRaises(ValueError):
+            obligations.summarize([row, row], [entry, entry])
+        with self.assertRaises(ValueError):
+            obligations.summarize([row], [])

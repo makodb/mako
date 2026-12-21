@@ -132,6 +132,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `unified` | Source lines, requirements, operation sequence, expectation counts and the audited assertions of each published case | A candidate still needs a model and independent execution |
+| `assertions` | One entry per case containing paths to individual [assertions](#published-assertions) and their source review status | A case can have any combination of modeled, partial, open, gated or ignored sites |
 | `collection_batches` | Initial documents and arguments for selected collection bulk cases | The model computes the expected effects and rebinds each namespace |
 | `published_reads` | Estimated count, view and database aggregate inputs from the unified suites | A clean local collection and a primed session cache are separate profiles |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
@@ -222,6 +223,41 @@ parameters. Their links point to a private peer and retain the
 published conditions in the export. See the
 [Stable API rules](interface.md#stable-api-selection) for the
 distinction between a server version and a declared API version.
+
+### Published assertions
+
+The [assertion index](inventory/assertions.jsonl) uses JSON Pointers
+into each pinned test file. Run the following command to see the
+operation, group and event entries for an individual case.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --upstream 'mongodb-handshake/metadata-not-propagated.json#0'
+```
+
+The [operation rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L849-L884)
+contribute one site for each operation, including thread bodies and
+transaction callbacks. For an implicit success the path points to
+the operation. For an explicit result, error or ignore it points to
+the corresponding field. Each collection outcome has a site.
+Each [event group](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L983-L1006)
+and log group has a site for sequence requirements and a site per
+member. An empty group is still an assertion. A site may constrain
+several nested fields. The counts measure these sites.
+
+| Status | Meaning |
+|---|---|
+| Modeled | A reviewed source audit maps this assertion to a named history. Check the separate execution report for a verdict. |
+| Partial | A specific narrower check is available. For example a socket records connections while a pool callback is still missing. |
+| Open | The assertion needs individual review or a witness. Case-level evidence alone leaves this status open. |
+| Gated | A prerequisite, version restriction or author skip prevents application here. The case records the reason. |
+| Ignored | The source expressly suppresses the operation result and error. |
+
+The [checker](../../../tests/mongodb/contract/obligations.py)
+reconciles the pointers with the case inventory. Every modeled or
+partial site must carry the audit label that justifies it. Review
+the [totals by family](coverage.md#published-assertions) separately
+from command coverage. An entry with all sites modeled may still have
+open setup, helper, server or operating profile requirements.
 
 ### Public C declarations
 

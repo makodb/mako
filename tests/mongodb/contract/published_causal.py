@@ -117,7 +117,7 @@ def extract(root):
             observed = [s for s in plan.steps if "observeTimes" in s.request]
             results(test, observed, plan)
             events(test, observed, plan)
-            checked = ["commandEvents", "sessionIdentity", "afterClusterTime"]
+            checked = ["commandEvents", "sessionIdentity", "afterClusterTime", "operationStatus"]
             if any("expectResult" in op for op in test["operations"]):
                 checked.append("results")
             if method == "dropIndexes":

@@ -883,7 +883,9 @@ def long_replacement(plan):
 
 @cache
 def _suites():
+    import obligations
     sources.verify_inventory()
+    obligations.summarize(sources.rows("unified"), sources.rows("assertions"))
     isolated()
     rules = rulebook()
     peers = driver_cases(rules)["cases"]

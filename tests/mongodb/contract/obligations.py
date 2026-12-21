@@ -1,0 +1,202 @@
+"""Audit individual assertion sites in the pinned Unified Test Format.
+
+Only a reviewed mapping to the source extractor can close an assertion.
+A history name, an operation name or a successful execution is insufficient.
+"""
+
+from collections import Counter
+import re
+
+
+STATES = ("modeled", "partial", "open", "gated", "ignored")
+OPERATION = ("success", "result", "error", "ignored")
+KINDS = (*OPERATION, "eventGroups", "events", "expectLogMessages", "messages", "expectTracingMessages", "outcome")
+GROUPS = {"eventGroups": "expectEvents", "expectLogMessages": "expectLogMessages",
+          "expectTracingMessages": "expectTracingMessages", "outcome": "outcome"}
+CHILDREN = {"events": ("expectEvents", "eventGroups"), "messages": ("expectLogMessages", "expectLogMessages")}
+OP_KEYS = {"result": "expectResult", "error": "expectError", "ignored": "ignoreResultAndError"}
+OP_PATH = r"/operations/(?:0|[1-9][0-9]*)(?:/arguments/(?:operation|callback/(?:0|[1-9][0-9]*)))*"
+
+
+def disposition(row, site):
+    """Return the strongest reviewed source claim for this location."""
+    kind, subject = site["kind"], site["subject"]
+    if kind == "ignored":
+        return "ignored", None
+    if row["gate"] != "candidate" and not row.get("history"):
+        return "gated", None
+    if not row.get("history"):
+        return "open", None
+    family = row["suite"].split("/")[0]
+    audited = row.get("checked", [])
+    event = kind in ("events", "eventGroups")
+
+    def evidence(name, *, partial=False):
+        if name not in audited:
+            raise ValueError(f"unverified assertion {name} in {row['suite']}")
+        return ("partial" if partial else "modeled"), name
+
+    if family == "causal_consistency":
+        if event:
+            return evidence("commandEvents")
+        if kind == "result":
+            return evidence("results")
+        if kind == "success":
+            if subject == "dropIndexes":
+                return evidence("wildcardCommandOnly", partial=True)
+            return evidence("operationStatus")
+    if family == "gridfs":
+        if event:
+            return evidence("commandEvents")
+        if kind == "outcome":
+            return evidence(subject)
+        if subject == "rename":
+            return evidence("renameUpdateOnly", partial=True)
+        if kind in OPERATION:
+            return evidence({"success": "bucketCall", "result": "downloadBytes", "error": "missingFile"}[kind])
+    if family == "collection-management":
+        if event:
+            return evidence("commandEvents")
+        if kind == "error":
+            return evidence("errorResponse" if subject == "modifyCollection" else "serverErrors")
+        if kind == "success":
+            return evidence("collectionExists" if subject == "assertCollectionExists" else "operationStatus")
+        if kind == "result":
+            return evidence("rows")
+    if family == "index-management":
+        if event:
+            return evidence("commandEvents")
+        if kind == "error":
+            return evidence("errorContains" if "errorContains" in audited else "error")
+    if family == "mongodb-handshake":
+        if event:
+            if site["channel"] == "cmap":
+                return evidence("singleSocket", partial=True)
+            return evidence("commandEvents")
+        if kind in ("success", "result"):
+            return evidence("commandResults")
+    if family == "command_monitoring":
+        if event:
+            return evidence("commandEvents")
+        if kind in ("success", "error"):
+            if "operationStatus" in audited:
+                return evidence("operationStatus")
+            return evidence("writeConcernError", partial=subject == "failPoint")
+    # Families with case-level evidence await individual assertion review.
+    return "open", None
+
+
+def extract(row, test, located):
+    sites = []
+    root = f"/tests/{row['testIndex']}"
+
+    def add(kind, relative, subject, **details):
+        site = {"path": root + relative, "kind": kind, "subject": subject, **details}
+        state, audit = disposition(row, site)
+        site["status"] = state
+        if audit is not None:
+            site["basis"] = audit
+        sites.append(site)
+
+    for path, operation in located:
+        explicit = [kind for kind, field in OP_KEYS.items() if field in operation
+                    and (kind != "ignored" or operation[field])]
+        if len(explicit) > 1 or (explicit and explicit[0] != "result" and "saveResultAsEntity" in operation):
+            raise ValueError("conflicting unified operation expectations")
+        kind = explicit[0] if explicit else "success"
+        suffix = "/" + OP_KEYS[kind] if explicit else ""
+        add(kind, path + suffix, operation["name"])
+    for i, group in enumerate(test.get("expectEvents", [])):
+        path = f"/expectEvents/{i}"
+        channel = group.get("eventType", "command")
+        add("eventGroups", path, group["client"], channel=channel,
+            count=len(group["events"]), ignoreExtra=group.get("ignoreExtraEvents", False))
+        for j, raw in enumerate(group["events"]):
+            name, = raw
+            add("events", f"{path}/events/{j}", name, channel=channel)
+    for i, group in enumerate(test.get("expectLogMessages", [])):
+        path = f"/expectLogMessages/{i}"
+        add("expectLogMessages", path, group["client"], count=len(group["messages"]),
+            ignoreExtra=group.get("ignoreExtraMessages", False))
+        for j, raw in enumerate(group["messages"]):
+            add("messages", f"{path}/messages/{j}", raw["component"])
+    if "expectTracingMessages" in test:
+        raise ValueError("trace assertions require an explicit site mapping")
+    for i, outcome in enumerate(test.get("outcome", [])):
+        add("outcome", f"/outcome/{i}", outcome["collectionName"], database=outcome["databaseName"])
+    return {"suite": row["suite"], "testIndex": row["testIndex"], "sites": sites}
+
+
+def check_case(row, entry):
+    sites = entry["sites"]
+    if Counter(s["kind"] for s in sites) != Counter(row["expectations"]):
+        raise ValueError("assertion counts disagree with case")
+    if [s["subject"] for s in sites if s["kind"] in OPERATION] != row["operations"]:
+        raise ValueError("operation order disagrees with assertion index")
+    root = f"/tests/{row['testIndex']}"
+    paths, children = set(), set()
+    positions = Counter()
+    parents = {}
+    for site in sites:
+        path, kind = site["path"], site["kind"]
+        if path in paths:
+            raise ValueError("duplicate assertion path")
+        paths.add(path)
+        if kind in OPERATION:
+            suffix = "/" + OP_KEYS[kind] if kind in OP_KEYS else ""
+            if not re.fullmatch(root + OP_PATH + suffix, path):
+                raise ValueError("invalid operation assertion path")
+            operation = path.removesuffix(suffix)
+            parent, _, slot = operation.rpartition("/")
+            if parent.endswith("/arguments"):
+                if parents.get(parent.removesuffix("/arguments")) != "runOnThread":
+                    raise ValueError("nested operation outside thread")
+            else:
+                if parent.endswith("/arguments/callback") and (
+                        parents.get(parent.removesuffix("/arguments/callback")) != "withTransaction"):
+                    raise ValueError("nested operation outside callback")
+                if int(slot) != positions[parent]:
+                    raise ValueError("unexpected operation index")
+                positions[parent] += 1
+            parents[operation] = site["subject"]
+        elif kind in GROUPS:
+            if path != f"{root}/{GROUPS[kind]}/{positions[kind]}":
+                raise ValueError("invalid group assertion path")
+            positions[kind] += 1
+            for child, (_, parent) in CHILDREN.items():
+                if parent == kind:
+                    if type(site["count"]) is not int or site["count"] < 0 or type(site["ignoreExtra"]) is not bool:
+                        raise ValueError("invalid assertion group bounds")
+                    children.update(f"{path}/{child}/{i}" for i in range(site["count"]))
+        elif kind in CHILDREN:
+            parent = path.rsplit("/", 1)[0]
+            if path not in children or f"/{kind}/" not in path or path != f"{parent}/{positions[parent]}":
+                raise ValueError("unexpected assertion group member")
+            positions[parent] += 1
+            children.remove(path)
+        else:
+            raise ValueError("unknown assertion kind")
+        expected, audit = disposition(row, site)
+        if site["status"] != expected or site.get("basis") != audit:
+            raise ValueError("assertion status without matching source audit")
+    if children:
+        raise ValueError("missing assertion group member")
+
+
+def summarize(rows, entries):
+    totals, kinds, families = Counter(), {}, {}
+    seen = set()
+    for row, entry in zip(rows, entries, strict=True):
+        key = row["suite"], row["testIndex"]
+        if key in seen or key != (entry["suite"], entry["testIndex"]):
+            raise ValueError("duplicate or misaligned assertion index")
+        seen.add(key)
+        check_case(row, entry)
+        group = families.setdefault(key[0].split("/")[0], Counter())
+        for site in entry["sites"]:
+            state = site["status"]
+            totals[state] += 1
+            group[state] += 1
+            kinds.setdefault(site["kind"], Counter())[state] += 1
+    return {"total": dict(totals), "byKind": {k: dict(kinds[k]) for k in KINDS if k in kinds},
+            "byFamily": {k: dict(v) for k, v in sorted(families.items())}}

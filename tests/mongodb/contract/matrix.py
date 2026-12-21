@@ -340,6 +340,24 @@ def markdown(report):
                      ([name, *(c.get(k, 0) for k in ("total", "candidate", "conditional", "other-version",
                                                      "no-common-topology", "skip", "checked", "linked"))]
                       for name, c in rows))
+    yield "### Published assertions"
+    yield ""
+    audit = info["assertions"]
+    states = ("modeled", "partial", "open", "gated", "ignored")
+    yield (f"The [assertion index](README.md#published-assertions) records {sum(audit['total'].values()):,} "
+           "source locations. Each operation contributes a result, error, expected success or explicit ignore. "
+           "Group rows check sequence requirements, including groups that require silence. "
+           "Individual events and log messages have separate rows. Modeled means the source assertion has "
+           "a reviewed mapping to the executable contract. Partial covers a narrower observation. "
+           "Open includes linked cases awaiting assertion review. Gated includes unmet prerequisites and "
+           "version exclusions. Execution verdicts are separate.")
+    yield ""
+    def audit_rows(mapping):
+        for key, values in [*mapping.items(), ("Total", audit["total"])]:
+            yield [key, sum(values.values()), *(values.get(k, 0) for k in states)]
+    for header, key in (("Kind", "byKind"), ("Suite group", "byFamily")):
+        yield from table([header, "Sites", "Modeled", "Partial", "Open", "Gated", "Ignored"],
+                         audit_rows(audit[key]))
     yield "## C driver entry points"
     yield ""
     model = report["driverModel"]

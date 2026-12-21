@@ -51,6 +51,9 @@ describe the implementation we inherited. They carry no conformance credit.
    For each [published driver case](../../spec/mongodb/8.0/README.md#published-driver-cases),
    identify the source lines, applicable profiles, nested operations
    and assertion kinds. Reconcile all case indexes with their suite files.
+   Keep each [assertion path](../../spec/mongodb/8.0/README.md#published-assertions)
+   traceable to its source. Include groups that require silence, nested
+   operations and stored outcomes.
 2. **Executable core.** Specify BSON and OP_MSG, handshake, acknowledged
    writes, queries, cursor lifetime and errors on a standalone server.
    Check legal and illegal transitions offline, including counterexamples
@@ -74,8 +77,29 @@ describe the implementation we inherited. They carry no conformance credit.
    and unresolved exceptions. Require zero unresolved in-scope obligations,
    source reproducibility and independent passing reports before claiming
    compatibility. Record Atlas-only, removed and internal surfaces separately.
-   Track which published assertions the model checks. A source audit may
-   cover one assertion in a case while other assertions remain open.
+   Check the [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
+   for open and partial obligations. Each modeled assertion needs a named
+   history and a specific source audit. Review the gaps that an adapter
+   cannot observe, such as a missing C helper or a pool event inferred
+   from socket activity. A source audit may cover one assertion in a case
+   while other assertions remain open.
+
+## Next review cycle
+
+Use the [full GridFS checkpoint](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-gridfs-identifiers)
+and the [causal write checkpoint](../../spec/mongodb/8.0/progress.md#published-causal-writes)
+as separate baselines. Keep the evidence for each revision intact.
+
+1. Map the published CRUD, versioned API and change stream assertions
+   to their existing histories. Leave individual assertions open
+   whenever the source extractor checks only part of a result.
+2. Extend explicit session and snapshot rules, retries and transactions.
+   Prioritize correctness of data, session state and error reports.
+   Exercise driver-only faults on a private scripted peer.
+3. Revisit mandatory source conflicts with pinned documentary evidence.
+   Keep a requirement mandatory while it is in dispute. Repeat the
+   independent checks after a rule or implementation change and publish
+   each profile's outstanding exceptions before a release decision.
 
 ## Working cadence
 

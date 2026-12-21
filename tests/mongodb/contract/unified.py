@@ -92,17 +92,24 @@ def shape(item, schema, name):
         raise ValueError(f"unreviewed unified {name} field")
 
 
-def operations(items, schema):
-    for op in items:
+def operation_paths(items, schema, base="/operations"):
+    def walk(op, path):
         shape(op, schema, "operation")
-        yield op
+        yield path, op
         args = op.get("arguments", {})
         if op["name"] == "runOnThread":
-            yield from operations([args["operation"]], schema)
+            yield from walk(args["operation"], path + "/arguments/operation")
         elif op["name"] == "withTransaction":
-            yield from operations(args["callback"], schema)
+            yield from operation_paths(args["callback"], schema, path + "/arguments/callback")
         elif {"operations", "operation", "callback"}.intersection(args):
             raise ValueError("unreviewed nested operation")
+    for i, op in enumerate(items):
+        yield from walk(op, f"{base}/{i}")
+
+
+def operations(items, schema):
+    for _, op in operation_paths(items, schema):
+        yield op
 
 
 def locations(text, tests):
@@ -140,6 +147,8 @@ def assertions(test, ops):
     for key in ("expectLogMessages", "expectTracingMessages", "outcome"):
         if key in test:
             counts[key] = len(test[key])
+    if "expectLogMessages" in test:
+        counts["messages"] = sum(len(group["messages"]) for group in test["expectLogMessages"])
     return dict(counts)
 
 
@@ -147,7 +156,8 @@ def example_path(name):
     return (name if "/" in name else "crud/unified/" + name) + ".json"
 
 
-def extract(root, docs, examples):
+def extract(root, docs, examples, *, sites=None):
+    import obligations
     schema = json.loads(docs[FORMAT + "schema-1.30.json"])
     if not all(k in docs[FORMAT + "unified-test-format.md"] for k in
                ("#### runOnRequirement", "### Version String", "test.skipReason")):
@@ -174,7 +184,8 @@ def extract(root, docs, examples):
         indexes = locations(text, data["tests"])
         for i, (test, lines) in enumerate(zip(data["tests"], indexes, strict=True)):
             shape(test, fields["test"], "test")
-            ops = list(operations(test["operations"], fields["operation"]))
+            located = list(operation_paths(test["operations"], fields["operation"]))
+            ops = [op for _, op in located]
             row = {"suite": suite, "testIndex": i, "lines": lines, **eligible(data, test)}
             for key, doc in (("fileRequirements", data), ("testRequirements", test)):
                 if "runOnRequirements" in doc:
@@ -192,6 +203,8 @@ def extract(root, docs, examples):
                     row["checked"] = audit["assertions"]
                     if "history" in audit:
                         row["history"] = audit["history"]
+            if sites is not None:
+                sites.append(obligations.extract(row, test, located))
             yield row
     if audits:
         raise ValueError("driver examples missing from unified inventory")

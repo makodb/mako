@@ -3939,7 +3939,7 @@ reports used harness `a5e85ee2e74cee4`. Additional replica setup is
 counted in each applicable report.
 
 - Memory passed 2,075 histories and 16,503 steps in 320.145 s. It
-  excluded 48 persistence histories and included 160 additional
+  excluded 38 recovery and ten multi-voter histories and included 160 additional
   bootstraps. Its verdict requires source review of 63 mandatory
   rules and 19 other questions.
 - Durable passed 2,138 histories and 17,402 steps in 336.146 s,

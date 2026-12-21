@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `0791259558e4e937`. Regenerate with `coverage --matrix`.
+Snapshot `be02bc2bce114147`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -478,6 +478,49 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
 | Total | 1629 | 910 | 523 | 188 | 0 | 8 | 352 | 352 |
+
+### Published assertions
+
+The [assertion index](README.md#published-assertions) records 8,705 source locations. Each operation contributes a result, error, expected success or explicit ignore. Group rows check sequence requirements, including groups that require silence. Individual events and log messages have separate rows. Modeled means the source assertion has a reviewed mapping to the executable contract. Partial covers a narrower observation. Open includes linked cases awaiting assertion review. Gated includes unmet prerequisites and version exclusions. Execution verdicts are separate.
+
+| Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
+|---|---|---|---|---|---|---|
+| success | 2269 | 48 | 3 | 1282 | 936 | 0 |
+| result | 921 | 33 | 0 | 475 | 413 | 0 |
+| error | 698 | 24 | 1 | 321 | 352 | 0 |
+| ignored | 2 | 0 | 0 | 0 | 0 | 2 |
+| eventGroups | 1201 | 59 | 1 | 619 | 522 | 0 |
+| events | 2953 | 116 | 1 | 1386 | 1450 | 0 |
+| expectLogMessages | 50 | 0 | 0 | 44 | 6 | 0 |
+| messages | 144 | 0 | 0 | 123 | 21 | 0 |
+| outcome | 467 | 7 | 0 | 316 | 144 | 0 |
+| Total | 8705 | 287 | 6 | 4566 | 3844 | 2 |
+
+| Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
+|---|---|---|---|---|---|---|
+| auth | 33 | 0 | 0 | 0 | 33 | 0 |
+| backpressure | 799 | 0 | 0 | 799 | 0 | 0 |
+| causal_consistency | 92 | 91 | 1 | 0 | 0 | 0 |
+| change_streams | 537 | 0 | 0 | 383 | 154 | 0 |
+| client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
+| collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
+| command-logging-and-monitoring | 319 | 0 | 0 | 270 | 49 | 0 |
+| command_monitoring | 99 | 72 | 1 | 0 | 26 | 0 |
+| crud | 1248 | 0 | 0 | 834 | 414 | 0 |
+| gridfs | 21 | 19 | 2 | 0 | 0 | 0 |
+| index-management | 39 | 39 | 0 | 0 | 0 | 0 |
+| load_balancers | 492 | 0 | 0 | 2 | 489 | 1 |
+| mongodb-handshake | 8 | 6 | 2 | 0 | 0 | 0 |
+| read_write_concern | 70 | 0 | 0 | 60 | 10 | 0 |
+| retryable_reads | 618 | 0 | 0 | 202 | 416 | 0 |
+| retryable_writes | 497 | 0 | 0 | 220 | 277 | 0 |
+| server_discovery_and_monitoring | 534 | 0 | 0 | 431 | 103 | 0 |
+| server_selection | 64 | 0 | 0 | 59 | 5 | 0 |
+| sessions | 191 | 0 | 0 | 188 | 3 | 0 |
+| transactions | 715 | 0 | 0 | 683 | 32 | 0 |
+| unified | 312 | 0 | 0 | 290 | 21 | 1 |
+| versioned_api | 145 | 0 | 0 | 145 | 0 | 0 |
+| Total | 8705 | 287 | 6 | 4566 | 3844 | 2 |
 
 ## C driver entry points
 

@@ -143,8 +143,15 @@ def main():
     elif args.action == "coverage":
         if args.upstream is not None:
             import unified
+            import obligations
             sources.verify_inventory()
-            rows = unified.lookup(args.upstream, sources.rows("unified"), sources.C_DRIVER)
+            programs = sources.rows("unified")
+            entries = sources.rows("assertions")
+            obligations.summarize(programs, entries)
+            sites = {(e["suite"], e["testIndex"]): e["sites"] for e in entries}
+            rows = unified.lookup(args.upstream, programs, sources.C_DRIVER)
+            for row in rows:
+                row["assertions"] = sites[row["suite"], row["testIndex"]]
             print(json.dumps(rows, indent=2))
             return
         report = contract.coverage(args.details or args.matrix or args.operator is not None

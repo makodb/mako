@@ -52,7 +52,7 @@ def monitor(data, test, plan):
     # Omit the explicit empty-collection setup and final catalog read.
     steps = plan.steps[1:1 + len(test["operations"])]
     started = []
-    assertions = ["commandEvents"]
+    assertions = ["commandEvents", "operationStatus"]
     for op, step in zip(test["operations"], steps, strict=True):
         result = step.expect.fields
         if not result["success"]:
@@ -103,7 +103,8 @@ def violations(data, test, plan):
                 "arguments": {"collection": name, "index": body["index"]}}
 
     setup, ready, insert, final = test["operations"]
-    if (setup != {"name": "createIndex", "object": "collection0", "arguments": index}
+    if (not create.expect.fields["success"]
+            or setup != {"name": "createIndex", "object": "collection0", "arguments": index}
             or ready != modification(prepare) or not prepare.expect.fields["success"]
             or insert != {"name": "insertOne", "object": "collection0",
                           "arguments": {"document": reject.request["document"]}, "expectError": {"errorCode": 11000}}
@@ -119,7 +120,7 @@ def violations(data, test, plan):
     if set(error) != {"isClientError", "errorCode", "errorResponse"} or "violations" not in error["errorResponse"]:
         raise ValueError("unknown modification error")
     implies(error["errorResponse"], fail.expect.fields["reply"], plan.name)
-    return ["serverErrors", "errorResponse"]
+    return ["serverErrors", "errorResponse", "operationStatus"]
 
 
 def extract(folder, clustered_rows, series_rows):

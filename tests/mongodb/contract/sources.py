@@ -926,6 +926,10 @@ def inventory(offline, write):
         output_inputs = list(vectors(published_output))
         update_inputs = list(vectors(published_updates))
         merge_inputs = list(vectors(published_responses))
+        sites = []
+        unified_rows = list(unified.extract(root, docs, audited, sites=sites))
+        import obligations
+        obligations.summarize(unified_rows, sites)
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
@@ -935,7 +939,7 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": headers, "functions": functions,
                    "options": option_rows(root), "suites": case_rows(root),
-                   "examples": audited, "unified": unified.extract(root, docs, audited),
+                   "examples": audited, "unified": unified_rows, "assertions": sites,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,
                    "published_reads": read_inputs,
@@ -991,12 +995,14 @@ def rows(kind):
 
 def summary():
     import unified
+    import obligations
 
     verify_inventory()
     files = manifest()
     commands = rows("commands")
     operators = rows("operators")
     suites = rows("suites")
+    programs = rows("unified")
     fields = [key for c in commands for t in c["tables"] for key in t["rows"].values()]
     for entry in commands:
         if f"manual/reference/command/{entry['command']}.txt" not in files:
@@ -1030,7 +1036,8 @@ def summary():
         "publicFunctions": sum(len(h["exports"]) for h in rows("client") if h["via"] is not None),
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
-        "unifiedCases": unified.summarize(suites, rows("unified")),
+        "unifiedCases": unified.summarize(suites, programs),
+        "assertions": obligations.summarize(programs, rows("assertions")),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
         "timeSeriesExamples": len(rows("time_series")),
