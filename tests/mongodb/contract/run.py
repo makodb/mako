@@ -75,7 +75,7 @@ def execute(target, plans, deployment, report, adapter):
                             sockets.close()
                             deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
-                            if plan.profile == "replica":
+                            if plan.profile in replica.REOPEN:
                                 env["member"] = f"localhost:{deployment.port}"
                             connections.clear()
                         port = deployment.router_port if routed and not step.on_member else deployment.port
@@ -161,8 +161,8 @@ def deployments(plans):
             for plan in private:
                 yield profile, [setup, plan]
             continue
-        if profile == "replica":
-            if group[0].name != replica.BOOTSTRAP:
+        if profile in replica.REOPEN:
+            if group[0].name != replica.SETUPS[profile]:
                 raise ValueError("replica bootstrap missing or out of order")
             primary, *rest = group
             shared, private = [], []

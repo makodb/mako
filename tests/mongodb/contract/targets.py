@@ -203,7 +203,7 @@ class Deployment:
             raise RuntimeError("expected controlled interruption of the owned child process")
         self.endpoint.interrupted = True
         self.stack.close()
-        self._start(self.port if self.profile == "replica" else None)
+        self._start(self.port if self.profile in replica.REOPEN else None)
 
 
 @contextmanager
@@ -251,6 +251,9 @@ def server(target, binary, data, profile, replica_port=None):
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
         elif profile == replica.ROUTER:
             args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
+        elif profile == replica.STORE:
+            from mongo80.session_store import REFRESH_MS
+            args.extend(["--setParameter", f"logicalSessionRefreshMillis={REFRESH_MS}"])
     elif profile == "configured":
         args.extend(configured.arguments())
     elif profile == "secure":

@@ -48,6 +48,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
+from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
@@ -234,8 +235,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "replica", "secure", replica.SECURE, replica.ROUTER):
+        if plan.profile not in ("standalone", "configured", "secure", *replica.SETUPS):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == replica.STORE and (layer != "wire" or plan not in (
+                session_store.bootstrap(), session_store.synced(), session_store.synced(True))):
+            raise ValueError("invalid session store schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
@@ -300,9 +304,10 @@ def validate(plans, rules, layer="wire"):
                         or setup.get("showCredentials", False) is not False):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
-                replica_restart = step.reopen_before and plan.profile == "replica"
+                replica_restart = step.reopen_before and plan.profile in replica.REOPEN
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
-                                                     oplog.recovery(flush=True), cluster_parameters.recovery()):
+                                                     oplog.recovery(flush=True), cluster_parameters.recovery(),
+                                                     session_store.synced(True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 if step.preserve and not replica_restart and (not step.reopen_before or step.command != "usersInfo"
                                       or not set(step.preserve) <= identities):
@@ -320,10 +325,13 @@ def validate(plans, rules, layer="wire"):
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
                                                   "reshape.local"}.intersection(step.rules)
-                        and (step.pending or {"stream.await", "expiry.await"}.intersection(step.rules))):
+                        and (step.pending or {"stream.await", "expiry.await", "session.sync"}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if "expiry.await" in step.rules:
+                    if "session.sync" in step.rules:
+                        if not wait or plan.profile != replica.STORE or step.pending != session_store.batch([]):
+                            raise ValueError(f"invalid session synchronization wait in {plan.name}")
+                    elif "expiry.await" in step.rules:
                         if not wait or step != expiry.storage(pending=True) or plan != expiry.observe():
                             raise ValueError(f"invalid image expiry wait in {plan.name}")
                     elif "stream.await" in step.rules:
@@ -488,6 +496,9 @@ def _suites():
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
     session_wire = list(sessions.histories())
+    store_wire = [session_store.bootstrap(), session_store.synced()]
+    store_limits = list(session_store.restrictions())
+    store_restart = session_store.synced(True)
     txn = list(transactions.histories())
     retry_wire = list(retry.histories())
     snapshot_wire = list(snapshot.histories())
@@ -503,6 +514,7 @@ def _suites():
     rs.extend(search_wire)
     cluster_replica = [cluster_catalog.ordinary(), cluster_catalog.view(), *cluster_catalog.invalid()]
     rs.extend(cluster_replica)
+    rs.extend(store_limits)
     rs.append(index_quorum)
     global_defaults = list(defaults.histories())
     rs.extend(global_defaults)
@@ -559,6 +571,7 @@ def _suites():
     plans.extend(encrypted)
     access_setup = [replica.secure_bootstrap()]
     plans.extend(access_setup)
+    plans.extend(store_wire)
     barriers = list(locks.histories())
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
@@ -590,6 +603,7 @@ def _suites():
     storage.append(view_reopen)
     storage.append(role_restart)
     storage.append(user_restart)
+    storage.append(store_restart)
     storage.append(cache_reopen)
     storage.append(shape_restart)
     storage.extend(log_restarts)
@@ -632,6 +646,8 @@ def _suites():
     clients.extend(shape_clients)
     session_clients = list(stable_client.ordinary([*session_client.histories(), *sessions.clients()]))
     clients.extend(session_clients)
+    store_clients = list(stable_client.ordinary(session_store.clients()))
+    clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
     clients.extend(txn_clients)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
@@ -758,6 +774,7 @@ def _suites():
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
+            "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,

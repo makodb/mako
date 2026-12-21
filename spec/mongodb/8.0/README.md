@@ -280,6 +280,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite int
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-settings
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite session-store
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot

@@ -118,6 +118,8 @@ def exchange(connection, number, step, env):
             if time.monotonic() >= deadline:
                 if expiry:
                     raise TimeoutError("no completed pre-image purge within the test window")
+                if "session.sync" in step.rules:
+                    raise TimeoutError("no synchronized session within the 30 second test window")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
                 if "reshape.local" in step.rules:
