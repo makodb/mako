@@ -4383,6 +4383,16 @@ setup calls. The 112
 partial checks cover 103 supplied faults and nine optional helper sites.
 The group and six individual CMAP events remain open.
 
+### Transaction overload
+
+`2faf003ec` specifies nine transaction programs. Contract
+`4ee94a7389608306` passed 1,189 offline checks. The focused run
+passed 10/10 histories and 142/142 steps in memory, 10/10 and 142/142
+on durable Mako and 10/10 and 142/142 on MongoDB 8.0.38. The ledger
+adds 84 modeled and nine partial sites. This verifies first-statement
+retry flags, commit concern and local state after rejection. No case
+establishes server expiry of an abandoned transaction.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
