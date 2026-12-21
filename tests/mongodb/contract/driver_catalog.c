@@ -50,7 +50,22 @@ static bool create_indexes(mongoc_collection_t *coll, const bson_t *req, const b
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,
                     const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok) {
     const char *api = text(req, "api");
-    if (!strcmp(api, "mongoc_collection_find_indexes_with_opts")) {
+    if (!strcmp(api, "mongoc_collection_rename_with_opts")) {
+        const char *database = bson_has_field(req, "newDatabase") ? text(req, "newDatabase") : NULL;
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "dropTarget") || !BSON_ITER_HOLDS_BOOL(&it)) {
+            exit(2);
+        }
+        *ok = mongoc_collection_rename_with_opts(coll, database, text(req, "newName"), bson_iter_bool(&it),
+                                                 opts, error);
+        BSON_APPEND_UTF8(output, "name", mongoc_collection_get_name(coll));
+        if (*ok) {
+            // Exercise the updated handle before the adapter releases it.
+            bson_t filter = BSON_INITIALIZER;
+            *ok = drain(mongoc_collection_find_with_opts(coll, &filter, NULL, NULL), output, error);
+            bson_destroy(&filter);
+        }
+    } else if (!strcmp(api, "mongoc_collection_find_indexes_with_opts")) {
         *ok = drain(mongoc_collection_find_indexes_with_opts(coll, opts), output, error);
     } else if (!strcmp(api, "mongoc_client_find_databases_with_opts")) {
         *ok = drain(mongoc_client_find_databases_with_opts(client, opts), output, error);

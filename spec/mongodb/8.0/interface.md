@@ -2130,6 +2130,36 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Namespace moves
+
+The [rename histories](mongo80/renames.py) send
+[`renameCollection`](https://www.mongodb.com/docs/v8.0/reference/command/renameCollection/)
+on admin with qualified names, explicit write concern and a comment.
+Check both filtered catalog entries after every attempted move.
+
+* A same-database move changes only the namespace. Bind the original
+  [collection UUID](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/)
+  and require it, the documents and the secondary index under the
+  target name. When that name is occupied, omission and false both
+  reject replacement. Both sets of documents and both distinct
+  identities survive those failures. True replaces the old target.
+* A process restart after a successful flush may carry the original
+  UUID across that boundary in the designated replacement history.
+  A live source cursor in a separate history cannot continue on
+  the old name after a successful rename.
+* A cross-database move copies the documents and removes the old
+  name. Leave its UUID relationship unspecified. Reject non-admin
+  execution, a time series move and either direction between local
+  and a replicated database in the one-member replica profile.
+
+The [C helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L2120-L2188)
+rejects a dollar sign in the target name before sending a command.
+Check the original name on local and remote rejection. After success,
+inspect the new name and read through that same handle. Require the
+find on the target database. A false replacement flag is omitted from
+the monitored rename. Replication effects, interrupting active builds,
+concurrent readers and comment visibility in logs need separate checks.
+
 ## Engine configuration declarations
 
 The [engine option model](mongo80/engine_options.py) covers the

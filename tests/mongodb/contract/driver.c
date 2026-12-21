@@ -349,6 +349,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_UTF8(&issue, "domain", domain);
         BSON_APPEND_INT32(&issue, "code", (int32_t) error.code);
         BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        if (!strcmp(api, "mongoc_collection_rename_with_opts")) {
+            BSON_APPEND_BOOL(&issue, "invalidNamespace", error.domain == MONGOC_ERROR_NAMESPACE &&
+                             error.code == MONGOC_ERROR_NAMESPACE_INVALID);
+        }
         BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                          error.code == MONGOC_ERROR_STREAM_SOCKET);
         BSON_APPEND_UTF8(&issue, "message", error.message);
