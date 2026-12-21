@@ -41,6 +41,19 @@ def compile_adapter(directory, offline):
     return binary
 
 
+def concern_position(plan):
+    """Count matching requests before the designated event, including setup."""
+    (index, call), = ((i, s) for i, s in enumerate(plan.steps) if "injectConcern" in s.request)
+    offset = call.request.get("concernEvent", 0)
+    events = call.expect.fields["events"]
+    if (type(offset) is not int or not 0 <= offset < len(events)
+            or events[offset]["name"] != call.command):
+        raise ValueError("write concern must designate a monitored command")
+    previous = [e for s in plan.steps[:index] for e in s.expect.fields["events"]]
+    skip = sum(e["name"] == call.command for e in previous + events[:offset])
+    return index, call, skip
+
+
 def observe(binary, port, plan):
     if any("client.codec_data" in s.rules for s in plan.steps):
         if plan not in client_compression.histories():
@@ -53,8 +66,8 @@ def observe(binary, port, plan):
         from contract import concern_error_cases
         if plan not in concern_error_cases():
             raise ValueError("invalid write concern error schedule")
-        (index, call), = ((i, s) for i, s in enumerate(plan.steps) if "injectConcern" in s.request)
-        with loss.discard_first(port, call.command, concern=call.request["injectConcern"]) as relay:
+        index, call, skip = concern_position(plan)
+        with loss.discard_first(port, call.command, concern=call.request["injectConcern"], skip=skip) as relay:
             observations = invoke(binary, relay.server_address[1], plan)
         if relay.discarded is not None:
             observations[index]["beforeConcern"] = relay.discarded

@@ -90,7 +90,9 @@ class Connection(socketserver.BaseRequestHandler):
                         raise Violation("upstream closed before a complete reply")
                     if not server.before and name == server.command:
                         with server.lock:
-                            if server.discarded is None:
+                            if server.skip:
+                                server.skip -= 1
+                            elif server.discarded is None:
                                 request_id, = struct.unpack_from("<i", request, 4)
                                 if server.concern is None:
                                     server.discarded = wire.reply(response, request_id)
@@ -104,7 +106,9 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def discard_first(port, name, *, before=False, find_faults=(), concern=None):
+def discard_first(port, name, *, before=False, find_faults=(), concern=None, skip=0):
+    if type(skip) is not int or skip < 0 or (skip and concern is None):
+        raise ValueError("only a write concern fault can skip earlier commands")
     if concern is not None and (before or find_faults or type(concern) is not dict):
         raise ValueError("invalid write concern injection")
     if find_faults and (name != "find" or not before or len(find_faults) > 2
@@ -116,6 +120,7 @@ def discard_first(port, name, *, before=False, find_faults=(), concern=None):
         server.command = name
         server.before = before
         server.concern = concern
+        server.skip = skip
         server.find_faults = tuple(find_faults)
         server.applied = []
         server.closed_request = None

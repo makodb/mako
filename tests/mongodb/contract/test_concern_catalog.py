@@ -1,9 +1,13 @@
 from dataclasses import replace
+import socket
 import unittest
 
 import contract
 import driver
+import loss
 import sources
+from test_wire import response
+import wire
 from mongo80 import concern_catalog as catalog
 from mongo80 import concern_errors as model
 from mongo80.terms import Violation, check
@@ -31,6 +35,26 @@ class CatalogWriteConcern(unittest.TestCase):
         self.assertEqual([s.expect.fields["exists"] for s in plan.steps[-2:]], [False, True])
         with self.assertRaises(Violation):
             check(move.expect.fields["name"], move.request["newName"], {})
+
+    def test_only_the_third_create_receives_a_write_concern_error(self):
+        plan = self.by_method["createCollection"]
+        index, call, skip = driver.concern_position(plan)
+        self.assertEqual((index, call.command, skip), (3, "create", 2))
+        with socket.socket() as listener:
+            listener.settimeout(3)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with loss.discard_first(listener.getsockname()[1], call.command, concern=model.ERROR, skip=skip) as relay:
+                with wire.connect(relay.server_address[1]) as client, listener.accept()[0] as upstream:
+                    upstream.settimeout(3)
+                    for i, name in enumerate(("create", "create", "drop", "create", "create")):
+                        message = wire.frame(i, {name: "private"})
+                        client.sendall(message)
+                        self.assertEqual(loss.frame(upstream), message)
+                        upstream.sendall(response({"ok": 1}, response_to=i))
+                        reply = wire.reply(loss.frame(client), i)
+                        self.assertEqual(reply.get("writeConcernError"), model.ERROR if i == index else None)
+            self.assertEqual(relay.discarded, {"ok": 1})
 
     def test_database_drop_is_isolated_from_the_control_collection(self):
         plan = self.by_method["dropDatabase"]
