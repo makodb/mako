@@ -27,6 +27,14 @@ from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_
 
 
 class SuiteTests(unittest.TestCase):
+    def test_every_suite_can_be_selected_on_the_command_line(self):
+        import main
+        parser = main.command_line()
+        for suite in contract._suites():
+            with self.subTest(suite=suite):
+                args = parser.parse_args(["run", "durable", "--suite", suite, "--offline"])
+                self.assertEqual(args.suite, suite)
+
     def test_every_suite_uses_the_unique_full_run_plan(self):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}

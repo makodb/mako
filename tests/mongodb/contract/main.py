@@ -18,7 +18,7 @@ def check():
         raise SystemExit(1)
 
 
-def main():
+def command_line():
     parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("check", help="check the specification offline (default)")
@@ -81,7 +81,7 @@ def main():
                                           "clustered",
                                           "wildcards",
                                           "owners",
-                                          "collection-move",
+                                          "collection-move", "move-recovery",
                                           "owner-changes",
                                           "exhaust",
                                           "boundaries",
@@ -112,7 +112,11 @@ def main():
                      default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = command_line().parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "coverage":
