@@ -1128,8 +1128,15 @@ on a standalone. It checks stored state separately after an error.
   question. The [libbson example](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/examples/bson-check-depth.c)
   starts by visiting the root. The [validator](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/validate.c)
   starts at zero and its stack guard has a separate purpose.
-  Neither defines the server's root convention. The stricter
-  interpretation stays visible in `capacity.depth_root`.
+  Neither defines the server's root convention. For the 8.0 storage
+  profile adopt the literal “each object or array” interpretation
+  in `capacity.depth_root`. Count the root once and count even an
+  empty final object or array. Apply this to a new document or a
+  changed document before publication, including replacements and
+  final pipeline results. The command envelope, intermediate values,
+  reads and pre-existing stored records are outside this write rule.
+  The precise root convention and enforced rejection beyond the
+  documented limit are both open source questions.
 * Encode 100,000 and 100,001 documents in separate OP_MSG sequences.
   The first two documents share one identifier. All later documents
   use another identifier. The last document in the compact plan

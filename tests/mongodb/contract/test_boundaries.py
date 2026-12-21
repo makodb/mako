@@ -82,6 +82,30 @@ class CapacityBoundaryTests(unittest.TestCase):
             last = bsoncodec.encode({"_id": 2})
             self.assertEqual(read.take(read.end - read.pos), last * (count - 2))
 
+    def test_empty_containers_and_final_replacement_are_counted(self):
+        def length(row):
+            result = 0
+            while isinstance(row, (dict, list)):
+                result += 1
+                if not row:
+                    break
+                row = row[0] if isinstance(row, list) else row["v"]
+            return result
+
+        for mixed in (True, False):
+            write, _ = boundaries.insert_depth(mixed, empty=True).steps
+            docs = write.request["documents"]
+            self.assertEqual([length(d) for d in docs[:2]], [100, 101])
+            self.assertEqual([d["_id"] for d in docs], [0, 1, 2])
+        for pipeline in (True, False):
+            _, update, read, overflow, final = boundaries.replacement_depth(pipeline).steps
+            self.assertEqual(read, final)
+            for step, count in ((update, 100), (overflow, 102)):
+                spec = step.request["updates"][0]["u"]
+                self.assertEqual(length(spec[0]["$replaceWith"]["$literal"] if pipeline else spec), count)
+            with self.assertRaises(Violation):
+                check(overflow.expect, {"ok": 1, "n": 1, "nModified": 1}, {})
+
     def test_large_count_requires_exact_postcondition(self):
         plan = boundaries.batch(100_000)
         first, read = plan.steps

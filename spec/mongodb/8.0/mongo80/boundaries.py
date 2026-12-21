@@ -23,14 +23,18 @@ def insert(rule, row, *, collection=None):
                    sequence="documents")
 
 
-def change(rule, fields, *, allowed, collection=None):
-    op = {"q": {"_id": 1}, "u": {"$set": fields}}
+def modify(rule, collection, spec, *, allowed):
+    op = {"q": {"_id": 1}, "u": spec}
     result = ok(n=Number(1, True), nModified=Number(1, True))
     if not allowed:
         error = Contains({"index": Number(0, True), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
         result = Contains({"ok": Number(1), "nModified": Number(0, True), "writeErrors": [error]},
                           ("writeConcernError", "upserted"))
-    return command(rule, {"update": collection or rule, "updates": [op]}, result)
+    return command(rule, {"update": collection, "updates": [op]}, result)
+
+
+def change(rule, fields, *, allowed, collection=None):
+    return modify(rule, collection or rule, {"$set": fields}, allowed=allowed)
 
 
 def document():
@@ -77,16 +81,35 @@ def depth(mixed, extra=1):
     return History("capacity_depth_" + label, (seed, read(row), update, read(changed), overflow, read(changed)))
 
 
-def insert_depth(mixed):
-    name = "depth_insert_" + ("array" if mixed else "object")
-    prefix = {"_id": 0}
-    rows = [prefix, embedded(mixed, 101, 1), {"_id": 2}]
+def insert_depth(mixed, *, empty=False):
+    name = "depth_insert_" + ("array" if mixed else "object") + ("_empty" if empty else "")
+    if empty:
+        leaf = [] if mixed else {}
+        prefix = {**embedded(mixed, 98, leaf), "_id": 0}
+        excessive = embedded(mixed, 99, leaf)
+        rule = "depth_root"
+    else:
+        prefix, excessive, rule = {"_id": 0}, embedded(mixed, 101, 1), "depth_excess"
+    rows = [prefix, excessive, {"_id": 2}]
     error = Contains({"index": Number(1, True), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
     result = Contains({"ok": Number(1), "n": Number(1, True), "writeErrors": [error]}, ("writeConcernError",))
-    write = command("depth_excess", {"insert": name, "ordered": True, "documents": rows}, result,
-                    sequence="documents")
-    read = command("depth_excess", {"find": name, "sort": {"_id": 1}}, cursor([prefix], DB + "." + name))
+    write = command(rule, {"insert": name, "ordered": True, "documents": rows}, result, sequence="documents")
+    read = command(rule, {"find": name, "sort": {"_id": 1}}, cursor([prefix], DB + "." + name))
     return History("capacity_" + name, (write, read))
+
+
+def replacement_depth(pipeline):
+    name = "depth_" + ("pipeline" if pipeline else "replacement")
+    seed = insert("depth", {"_id": 1}, collection=name)
+    current = embedded(True, 99, 2)
+    read = command("depth", {"find": name, "sort": {"_id": 1}}, cursor([current], DB + "." + name))
+
+    def replace(row, allowed):
+        spec = [{"$replaceWith": {"$literal": row}}] if pipeline else row
+        return modify("depth_excess", name, spec, allowed=allowed)
+
+    return History("capacity_" + name, (seed, replace(current, True), read,
+                                        replace(embedded(True, 101, 3), False), read))
 
 
 @dataclass(frozen=True)
@@ -118,4 +141,6 @@ def batch(count):
 
 def histories():
     return [document(), depth(False), depth(True), depth(False, 2), depth(True, 2),
-            insert_depth(False), insert_depth(True), batch(BATCH), batch(BATCH + 1)]
+            insert_depth(False), insert_depth(True), insert_depth(False, empty=True),
+            insert_depth(True, empty=True), replacement_depth(False), replacement_depth(True),
+            batch(BATCH), batch(BATCH + 1)]
