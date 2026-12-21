@@ -3034,6 +3034,19 @@ keeps both final postconditions, with a bounded wait on each read.
 The [client-only checks](#c-insert-batches-without-a-server) have
 separate results and contribute no steps to this checkpoint.
 
+### Source selection review
+
+The two bounded status checks in `f5da27ee255c0adf` require the
+selected primary before and after the write. Durable passed both
+histories and 21 steps. Two independent fresh 8.0.38 replica sets
+returned different verdicts under that contract. One timed out on
+the final secondary status check after 30 seconds. The other passed
+all 21 steps. Neither status establishes continuity of the replication
+connection, a precondition for retaining a temporary override.
+`04917788ab8cda4a` registers `voter.sync_status` as a mandatory
+review and retains both required observations. All 890 offline
+checks passed, including invalid and nonconverging status sequences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
