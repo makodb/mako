@@ -1673,6 +1673,12 @@ open per the manual's warning. The included Node example uses
 the named `scoreDetails` field. Search integration, arbitrary weights,
 ties and explain expansion remain open.
 
+The 8.0 reference permits local ranked selection pipelines. The independent
+8.0.38 deployment rejected these operations with a feature gate before the
+ranking assertions could run. Keep the local success requirement under
+mandatory review in both the wire and monitored C profiles. An error on
+malformed input alone cannot demonstrate that branch validation ran.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

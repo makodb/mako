@@ -1,5 +1,6 @@
 import unittest
 
+import contract
 from mongo80 import aggregation, fusion, fusion_cases as cases
 from mongo80.expressions import ExpressionFailure
 from mongo80.terms import Unsupported, Violation, check
@@ -59,6 +60,8 @@ class FusionTests(unittest.TestCase):
             explicit({"a": [{"$search": {}}]})
 
     def test_c_driver_keeps_the_rank_order_through_getmore(self):
+        reviews = contract.mandatory_reviews(contract.compile_plans("fusion"), contract.rulebook())
+        self.assertEqual(set(reviews), {"client.fusion", "fusion.stage"})
         for history in cases.clients():
             result = history.steps[1].expect.fields
             self.assertEqual([cmd["name"] for cmd in result["events"]], ["aggregate", "getMore", "getMore"])

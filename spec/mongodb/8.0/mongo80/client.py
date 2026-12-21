@@ -190,6 +190,8 @@ class Client:
                    **{k: v for k, v in opts.items() if k != "batchSize"}}
         args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
         rules = ["client.aggregate", "client.agg_disk"]
+        if stages and "$rankFusion" in stages[0]:
+            rules.append("client.fusion")
         if "collation" in opts:
             rules.append("client.collated_read")
         if "let" in opts:
