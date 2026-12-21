@@ -2737,6 +2737,24 @@ and 62 steps in 0.990 s. Memory passed six and 62 in 0.149 s. Durable
 passed six and 62 in 0.172 s. The specific numeric error for the
 malformed filter and access paths under other sorts remain open.
 
+### Monitoring privacy and retry callbacks
+
+Tree `000c6606d33e`, contract `14b6f1486ac270f3`, passed source
+verification and 1,062 offline checks. The real C driver passed nine
+[visibility cases](interface.md#private-monitoring-peers), one
+write concern retry, nine commit programs and ten API programs on
+private peers. The first draft at `fbf935060` incorrectly required
+one connection after a shutdown error. The pinned discovery and
+driver sources require a new connection. The amended history checks
+both handshakes and the connection ids. The retry preserves its
+logical write and releases the session.
+
+All 16 ordinary 8.0 cases in the published command monitoring family
+now have specific assertions linked to histories. Six run against
+deployments and ten require synthetic peers. The latter do not
+exercise server authentication, failpoints or server reply generation.
+Six additional cases have other version or profile gates.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
