@@ -25,12 +25,15 @@ def record(file):
 
 
 class Bucket:
-    def __init__(self, name):
+    def __init__(self, name, *, default_chunk=False):
         self.calls = []
         self.name = name
         self.files, self.chunks = name + ".files", name + ".chunks"
         self.indexed = False
-        self.call("gridfs_bucket_new", "bucket", opts={"bucketName": name, "chunkSizeBytes": 8})
+        opts = {"bucketName": name}
+        if not default_chunk:
+            opts["chunkSizeBytes"] = 8
+        self.call("gridfs_bucket_new", "bucket", opts=opts)
 
     def call(self, api, rule, commands=(), *, also=(), success=True, result=None, absent=(), **args):
         events = [event(cmd) for cmd in commands]

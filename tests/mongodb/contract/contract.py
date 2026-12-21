@@ -31,7 +31,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import gridfs
-from mongo80 import grid_client
+from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -508,6 +508,9 @@ def validate(plans, rules, layer="wire"):
             allowed = certificate_users.histories() if layer == "wire" else certificate_users.clients()
             if plan not in allowed:
                 raise ValueError("unexpected certificate identity or deployment")
+        if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
+            if plan not in stable_client.ordinary(grid_ids.histories()):
+                raise ValueError(f"invalid GridFS equality program in {plan.name}")
         if plan.profile == measurements.DRIVER or any("client.series_write" in s.rules for s in plan.steps):
             expected = stable_client.ordinary(measurements.clients(sources.rows("time_series")))
             if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
@@ -1196,6 +1199,8 @@ def _suites():
                                                 *grid_client.histories(grid_vectors),
                                                 *grid_client.broken(sources.rows("gridfs_downloads"))]))
     clients.extend(file_clients)
+    file_ids = list(stable_client.ordinary(grid_ids.histories()))
+    clients.extend(file_ids)
     admin_clients = list(node_admin.clients())
     clients.extend(admin_clients)
     rotation_clients = list(stable_client.ordinary([rotation.client()]))
@@ -1471,7 +1476,8 @@ def _suites():
             "live-quorum": [voters.bootstrap(), *building],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
-            "gridfs": [legacy_file, *file_clients, grid_restart],
+            "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart],
+            "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
             "certificates": [*reloads, *cert_clients],

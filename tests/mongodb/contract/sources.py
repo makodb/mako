@@ -876,6 +876,7 @@ def inventory(offline, write):
         import published_api
         import published_monitor
         import published_management
+        import published_grid_ids
         import published_search
         import published_keys
         import published_hints
@@ -914,6 +915,7 @@ def inventory(offline, write):
         audited.extend(published_management.extract(management, clustered, series))
         search = list(search_index_rows(root))
         audited.extend(published_search.link(search))
+        audited.extend(published_grid_ids.extract(root, docs))
         audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))

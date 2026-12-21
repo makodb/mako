@@ -250,6 +250,12 @@
 {"suite": "index-management/listSearchIndexes", "testIndex": 1, "status": "checked", "history": "driver-hosted_index_7", "assertions": ["commandEvents", "error", "errorContains"]}
 {"suite": "index-management/listSearchIndexes", "testIndex": 2, "status": "checked", "history": "driver-hosted_index_8", "assertions": ["commandEvents", "error", "errorContains"]}
 {"suite": "index-management/updateSearchIndex", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_4", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 0, "status": "checked", "history": "driver-grid_eq_download", "assertions": ["bucketCall", "downloadBytes", "commandEvents"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 1, "status": "checked", "history": "driver-grid_eq_delete", "assertions": ["bucketCall", "commandEvents", "fs.files", "fs.chunks"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 2, "status": "checked", "history": "driver-grid_eq_rename", "assertions": ["renameUpdateOnly", "commandEvents", "fs.files"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 3, "status": "checked", "history": "driver-grid_eq_delete_missing", "assertions": ["bucketCall", "missingFile", "fs.files", "fs.chunks"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 4, "status": "checked", "history": "driver-grid_eq_download_missing", "assertions": ["bucketCall", "missingFile"]}
+{"suite": "gridfs/unified/queries-use-eq", "testIndex": 5, "status": "checked", "history": "driver-grid_eq_rename_missing", "assertions": ["renameUpdateOnly", "zeroMatches", "fs.files", "fs.chunks"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}

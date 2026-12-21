@@ -7,7 +7,7 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import (Binary, Code, Decimal128, FreshPassword, Long, Millis, ObjectId,
+from mongo80.terms import (Binary, BsonLimit, Code, Decimal128, FreshPassword, Long, Millis, ObjectId,
                            Regex, RepeatedText, Timestamp, Unsupported, Violation)
 
 
@@ -22,6 +22,8 @@ def cstring(s):
 
 
 def element(value):
+    if type(value) is BsonLimit:
+        return value.value, b""
     if value is None:
         return 10, b""
     if type(value) is bool:
@@ -105,6 +107,8 @@ class Reader:
         return self.take(stop - self.pos + 1)[:-1].decode()
 
     def value(self, tag, depth):
+        if tag in (0xff, 0x7f):
+            return BsonLimit(tag)
         if tag == 1:
             return self.number("d")
         if tag == 2:

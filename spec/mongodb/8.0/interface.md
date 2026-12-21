@@ -3361,6 +3361,24 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+### Literal GridFS identifiers
+
+The [GridFS query rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L382-L396)
+require an explicit `$eq` around the entire supplied id. A document
+containing an operator name and a BSON MinKey value is still a single
+identifier. The [published cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/gridfs/unified/queries-use-eq.json)
+seed two files and one chunk with integer lengths, an epoch timestamp
+and private bucket names. Check the exact requested bytes on download.
+For deletion, remove at most one file and then all matching chunks.
+On a miss, stop after the files collection request with the C GridFS
+missing-file error. Read both collections after every operation.
+
+The [C test runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L57-L59)
+skips both rename examples. The [model](mongo80/grid_ids.py) checks
+the specified single-document update, its counts and stored outcomes
+with `mongoc_collection_update_one`. It leaves the missing bucket
+rename method and the required helper error on a miss open.
+
 ## Inspecting a clean collection
 
 The [inspection model](mongo80/inspection.py) exercises

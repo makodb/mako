@@ -17,6 +17,12 @@ def require(condition, detail):
         raise Unsupported(detail)
 
 
+class BsonLimit(Enum):
+    """Payload-free BSON keys at the two ends of the sort order."""
+    MIN_KEY = 0xff
+    MAX_KEY = 0x7f
+
+
 class Long(int):
     """A BSON int64, including when the value would fit in int32."""
 
