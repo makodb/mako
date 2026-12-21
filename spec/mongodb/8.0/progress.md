@@ -3765,6 +3765,33 @@ steps. Report counts include those repetitions.
 The later literal key and published update programs have their own
 snapshots. No diagnostic is used as another target's expectation.
 
+### Published CRUD and full suite audit
+
+Frozen tree `ab037586aef9` used contract `3229a5e2c316622d`
+and harness `1071cab4ae6c898`. The registry contained 1,903
+deployment histories with 15,642 steps and 1,862 rules. Each run
+included 1,039 offline tests. Additional replica bootstraps account
+for the difference between compiled and applicable counts.
+
+- Memory passed 2,013 histories and 16,115 steps in 318.195 s.
+  It excluded 48 histories and included 158 additional bootstraps.
+  There were 63 mandatory reviews and 19 other source questions.
+- Durable passed 2,076 histories and 17,014 steps in 334.185 s.
+  It included 173 additional bootstraps. There were 64 mandatory
+  reviews and 20 other source questions.
+- MongoDB 8.0.38 passed 1,958 of 2,076 histories and 16,688 of
+  17,014 steps in 671.619 s. Its 118 failing steps implicate
+  60 registered mandatory questions. Another 208 steps were
+  skipped after a failure. No deployment was blocked.
+- All 714 local C calls passed across 16 cases. Of 65 private peer
+  cases, the commit (9), estimate (2), unacknowledged hint (26),
+  individual write error (4) and bulk error (3) suites passed.
+  Exhaust passed eight of nine. Insert batching passed nine of
+  twelve. Retain `client.exhaust_flag` and `client.split_stop`.
+
+Each result is scoped to this revision. The later versioned programs
+have their own focused checkpoint. Outstanding reviews block release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
