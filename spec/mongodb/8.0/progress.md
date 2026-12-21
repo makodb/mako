@@ -2260,6 +2260,18 @@ checks passed. Contract `66925f221ff48c84` passed 3 histories and
 22 steps independently on memory, durable and MongoDB 8.0.38.
 Live rejection of incompatible grants and IPv6 are outside this case.
 
+### Hosted definition fields
+
+`b100830ac` covers the create and update forms of the standard
+search definition fields. The manual supplies static and dynamic
+mappings, French and simple analyzers, a stored-source exclusion
+and a synonym definition shape. Custom analyzers are limited to
+an explicit empty list. After 820 offline checks, each target passed
+41 histories and 144 steps including setup. The local rule continues
+to require rejection. No hosted service was contacted.
+The ledger at `af3ac703300282f8` witnesses 461 option paths and
+92 argument rows. 521 rows have type checks.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
