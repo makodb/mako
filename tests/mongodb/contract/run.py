@@ -150,7 +150,9 @@ def deployments(plans):
                 # a fresh deployment even if an earlier history failed.
                 isolated = any(s.command in ("balancerStart", "balancerStop", "addShardToZone",
                                              "removeShardFromZone", "updateZoneKeyRange", "reshardCollection",
-                                             "unshardCollection", "moveCollection", "movePrimary") or
+                                             "unshardCollection", "moveCollection", "movePrimary",
+                                             "addShard", "removeShard", "transitionToDedicatedConfigServer",
+                                             "cleanupOrphaned", "flushRouterConfig") or
                                s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
                                for s in plan.steps)
                 (private if isolated else shared).append(plan)

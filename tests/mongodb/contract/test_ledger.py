@@ -4,6 +4,7 @@ import unittest
 import contract
 import ledger
 from mongo80.fields import compatible, user_form, values
+from mongo80.terms import fail, ok
 
 
 class LedgerTests(unittest.TestCase):
@@ -61,6 +62,25 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "find.limit"):
             ledger.options([replace(plan, steps=(bad,))])
         self.assertIsNone(compatible("undetermined", 1))
+
+    def test_negative_types_require_one_cited_mismatch_and_a_rejection(self):
+        plan = next(p for p in contract.compile_plans() if p.name == "query-window")
+        s = plan.steps[1]
+        bad = replace(s, request={**s.request, "limit": True}, invalid_type="limit", expect=fail())
+
+        def audit(step):
+            return ledger.options([replace(plan, steps=(step,))], "find")
+
+        stats, records = audit(bad)
+        field, = (item for item in records["find"]["fields"] if item["path"] == "limit")
+        self.assertEqual(stats["invalidOccurrences"], 1)
+        self.assertEqual((field["invalidOccurrences"], field["occurrences"], field["status"]), (1, 0, "open"))
+        for invalid in (replace(bad, expect=ok()), replace(bad, invalid_type="sort"),
+                        replace(bad, request={**s.request, "limit": 1}), replace(bad, invalid_type=""),
+                        replace(bad, request=s.request, invalid_type="missing"),
+                        replace(bad, request={**bad.request, "skip": False})):
+            with self.assertRaises(ValueError):
+                audit(invalid)
 
     def test_result_tables_do_not_add_command_options(self):
         stats, commands = ledger.options(contract.compile_plans("all"))

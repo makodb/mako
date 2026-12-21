@@ -671,6 +671,8 @@ class Step:
     start_before: int = 0
     # Only the router profile can also address its own config server.
     on_member: bool = False
+    # A single intentionally mistyped request path. Requires command failure.
+    invalid_type: str | None = None
 
     @property
     def command(self):

@@ -3,15 +3,22 @@
 from collections import Counter, defaultdict
 
 from mongo80 import fields
+from mongo80.terms import Contains, Number
 import sources
 
 
 def options(plans, only=None):
     requests = defaultdict(list)
+    negatives = set()
     for plan in plans:
         for step in plan.steps:
             if "api" not in step.request:
-                requests[step.command].append(step.request)
+                if step.invalid_type is not None:
+                    if (type(step.invalid_type) is not str or not step.invalid_type
+                            or type(step.expect) is not Contains or step.expect.fields.get("ok") != Number(0)):
+                        raise ValueError("invalid_type requires a path and a command rejection")
+                    negatives.add((step.command, len(requests[step.command]), step.invalid_type))
+                requests[step.command].append(step)
     totals = Counter()
     commands = {}
     known_tables = set()
@@ -33,7 +40,8 @@ def options(plans, only=None):
                     item.update(sourceCell=symbol, evidence=[
                         f"manual/reference/command/{name}.txt#{span}" for span in lines])
                     if form:
-                        occurrences = sum(fields.user_form(r.get(path)) == form for r in requests[name])
+                        occurrences = sum(fields.user_form(s.request.get(path)) == form for s in requests[name]
+                                          if path != s.invalid_type)
                         item.update(form=form, occurrences=occurrences,
                                     status="witnessed" if occurrences else "open")
                         if occurrences:
@@ -45,13 +53,22 @@ def options(plans, only=None):
                     item.update(effectiveType=label, typeRule=rule)
                 totals[role] += 1
                 if role in ("argument", "option"):
-                    samples = [v for doc in requests[name] for v in fields.values(doc, path)]
-                    checks = [fields.compatible(label, v) for v in samples]
-                    if False in checks:
-                        raise ValueError(f"{name}.{path} expected {label} at manual line {row}")
-                    item["occurrences"] = len(samples)
-                    item["status"] = "witnessed" if samples else "open"
-                    if samples:
+                    checks = []
+                    for index, step in enumerate(requests[name]):
+                        found = [fields.compatible(label, v) for v in fields.values(step.request, path)]
+                        if step.invalid_type == path:
+                            if found != [False]:
+                                raise ValueError(f"{name}.{path} requires one known type mismatch")
+                            negatives.discard((name, index, path))
+                            item["invalidOccurrences"] = item.get("invalidOccurrences", 0) + 1
+                            totals["invalidOccurrences"] += 1
+                        elif False in found:
+                            raise ValueError(f"{name}.{path} expected {label} at manual line {row}")
+                        else:
+                            checks.extend(found)
+                    item["occurrences"] = len(checks)
+                    item["status"] = "witnessed" if checks else "open"
+                    if checks:
                         totals["witnessed" + role.title()] += 1
                         if None not in checks:
                             totals["typeChecked"] += 1
@@ -62,6 +79,8 @@ def options(plans, only=None):
             commands[name] = {"removed": command["removed"], "notices": command.get("notices", {}),
                               "rawOperations": len(requests[name]),
                               "fields": records}
+    if negatives:
+        raise ValueError(f"unmatched invalid_type path {sorted(negatives)[0]}")
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:
         raise ValueError("reviewed table locations changed")
     if reviewed != fields.REFINEMENTS.keys():

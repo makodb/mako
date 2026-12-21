@@ -55,7 +55,8 @@ class SourceTests(unittest.TestCase):
     def test_command_notices_keep_cross_references_and_scope(self):
         notices = {row["command"]: row["notices"] for row in sources.rows("commands") if row.get("notices")}
         self.assertEqual({name for name, labels in notices.items() if "internal" in labels},
-                         {"applyOps", "whatsmyuri", "lockInfo", "unsetSharding"})
+                         {"applyOps", "whatsmyuri", "lockInfo", "moveChunk", "unsetSharding"})
+        self.assertEqual(notices["moveChunk"]["internal"], ["manual/reference/command/moveChunk.txt#L21"])
         self.assertEqual({name for name, labels in notices.items() if "Atlas only" in labels},
                          {"createSearchIndexes", "dropSearchIndex", "updateSearchIndex"})
         locked = sources.manifest()
@@ -70,6 +71,14 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(len(notices["createSearchIndexes"]["Atlas only"]), 2)
         self.assertNotIn("hello", notices)
         self.assertNotIn("serverStatus", notices)
+
+    def test_internal_administrative_label_must_belong_to_the_declaration(self):
+        path = "manual/reference/command/a.txt"
+        label = "   Internal administrative command. More text."
+        for start in ("", ".. dbcommand:: b\n", ".. dbcommand:: a\n\n   Example:\n"):
+            self.assertNotIn("internal", sources.command_notices({path: start + label}, path))
+        first = ".. dbcommand:: a\n\n" + label
+        self.assertEqual(sources.command_notices({path: first}, path), {"internal": [path + "#L3"]})
 
     def test_missing_or_changed_included_notice_fails_extraction(self):
         path = "manual/reference/command/test.txt"

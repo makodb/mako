@@ -210,6 +210,39 @@ distribution and all five documents. Move commands have rejection
 examples only. Actual movement between owners, metadata cleanup after a primary
 failure and multi-shard synchronization require other profiles.
 
+### Router administration
+
+The [administration histories](mongo80/routing_admin.py) use a fresh
+one-shard deployment per case. Address the member directly for the
+deprecated [orphan cleanup wait](https://www.mongodb.com/docs/v8.0/reference/command/cleanupOrphaned/).
+No range contains orphans. Check the full namespace and the deprecated
+starting key, then check distribution and every owned record. Also
+require rejection on the router. For
+[cache invalidation](https://www.mongodb.com/docs/v8.0/reference/command/flushRouterConfig/),
+exercise collection, database and global scopes separately on each
+endpoint. Route the next insert and read through the router. This
+observes reachability and data after a refresh. Stale routing during a
+concurrent remote migration remains open.
+
+An address-bearing registration request can refer only to the private
+member and is sent outside admin. The other request has a deliberate
+type mismatch. No request can configure a peer supplied by a caller.
+Reject an unknown shard removal. With no alternative recipient a
+[transition to a dedicated config server](https://www.mongodb.com/docs/v8.0/reference/command/transitionToDedicatedConfigServer/)
+cannot complete. The manual describes drain states without mandating
+the exact time of rejection. Admit either a failure or a nonterminal
+drain reply. Check that the original member remains and serves all
+application records.
+
+The range and chunk rejection cases exercise missing or conflicting
+selectors, unknown destinations and database scope. The manual labels
+[`moveChunk`](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+as internal. Successful movement requires a second shard. After
+rejection, merge at the original outer bounds and split at the old
+interior point. Check ownership, absence of orphans and every record
+on both sides of the boundary. This does not establish that every
+unobserved chunk version stayed fixed.
+
 ## Single-member replica set
 
 The [replica profile](mongo80/replica.py) starts with an unconfigured

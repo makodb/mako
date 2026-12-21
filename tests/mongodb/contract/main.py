@@ -45,6 +45,7 @@ def main():
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
+                                          "routing-admin",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

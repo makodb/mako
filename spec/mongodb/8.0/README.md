@@ -117,6 +117,13 @@ This includes required fields and counts repeated array members. The
 offline gate checks supported type labels on positive requests. A single
 occurrence cannot establish defaults, limits, invalid forms or effects.
 
+A raw rejection case may mark one deliberately malformed field path
+with `invalid_type`. The label must have a known type and one actual
+mismatch. A missing, well-typed or unclassified value fails the gate.
+All other fields retain the usual type checks. The ledger reports the
+bad input separately in `invalidOccurrences` and excludes it from the
+ordinary occurrence and type coverage counts.
+
 Reviewed bindings retain the original cell and cite the relevant syntax.
 The [usersInfo argument table](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
 describes five forms of the same argument. The [currentOp filter](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)
@@ -205,6 +212,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pla
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite redistribution
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite routing-admin
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-control
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-clock
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite unsharding

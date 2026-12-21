@@ -112,7 +112,7 @@ option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
 
 For scope review, start with the notices in the matrix. Three search
-index commands require Atlas. The four internal commands include one
+index commands require Atlas. The five internal commands include one
 removed command. Nine command-level deprecations carry separate
 annotations. Keep these labels independent of conformance. In particular,
 deprecated behavior can still matter to an 8.0 client. Check prerequisites

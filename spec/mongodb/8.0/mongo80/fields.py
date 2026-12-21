@@ -135,8 +135,8 @@ def compatible(label, value):
     """Check supported positive forms only. Unrecognized labels require review."""
     if label in ("any", "any type", "bson type"):
         return True
-    if value == Ref("member"):
-        # The replica deployment supplies this address before the first command.
+    if value in (Ref("member"), Ref("configConnection", Kind.STRING)):
+        # Profiles supply only the address of their own private deployment.
         return label == "string"
     if type(value) is FreshPassword:
         return label == "string"

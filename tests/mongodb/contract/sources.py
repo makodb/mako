@@ -157,6 +157,13 @@ def command_notices(docs, path):
     internal = rf":dbcommand:`{re.escape(name)}`(?: command)? is an internal\s+command\b"
     if re.search(internal, page):
         result["internal"] = [evidence(path, internal)]
+    # The declaration can also start directly with this label, as it
+    # does for moveChunk. Exclude later mentions in examples and fields.
+    prefix = rf"^\.\. dbcommand:: {re.escape(name)}[ \t]*\n(?:[ \t]*\n)*"
+    label = r"^ +Internal administrative command\."
+    if match := re.search(prefix + label, page, re.M):
+        line = page.count("\n", 0, match.end()) + 1
+        result["internal"] = [f"{path}#L{line}"]
     # Require a directive attached to the command. Later output sections
     # can deprecate individual fields while the command remains current.
     deprecated = rf"^\.\. dbcommand:: {re.escape(name)}\s+\.\. deprecated:: (\d+\.\d+)\s*$"

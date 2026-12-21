@@ -18,6 +18,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
 from mongo80 import redistribution
+from mongo80 import routing_admin
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -199,6 +200,9 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"unknown deployment {plan.profile}")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
+        if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
+            if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated()):
+                raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         # Only interrupt the write started by this exact private schedule.
@@ -224,7 +228,8 @@ def validate(plans, rules, layer="wire"):
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or plan.name != replica.ROUTER_INIT and step.command != "shardingState"):
+                    or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
+                    and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup())):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
@@ -512,6 +517,8 @@ def _suites():
     plans.extend(refinement_wire)
     redistribution_wire = list(redistribution.histories())
     plans.extend(redistribution_wire)
+    routing_admin_wire = list(routing_admin.histories())
+    plans.extend(routing_admin_wire)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -626,6 +633,8 @@ def _suites():
     clients.extend(refinement_clients)
     redistribution_clients = list(stable_client.ordinary(redistribution.clients()))
     clients.extend(redistribution_clients)
+    routing_admin_clients = list(stable_client.ordinary(routing_admin.clients()))
+    clients.extend(routing_admin_clients)
     validate(clients, rules, "client")
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -639,6 +648,7 @@ def _suites():
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "router": routed + route_clients,
+            "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],
             "refinement": refinement_wire + refinement_clients,

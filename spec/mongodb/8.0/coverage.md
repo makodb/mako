@@ -1,13 +1,13 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b05af77d61662464`. Regenerate with `coverage --matrix`.
+Snapshot `1f4fe5e26dfb6b5e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 116 have a required successful reply, 35 lack a raw example and 3 were removed.
-Another 7 have only rejections and 0 have other checks without required success.
+Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
+Another 11 have only rejections and 1 have other checks without required success.
 No command is certified complete.
 
-The pinned manual marks 3 commands as Atlas only, 4 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
+The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
 
 ## Deployment profiles
 
@@ -17,7 +17,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 168 | 4 | 1196 | 584 | 315 | 2 |
-| router | 69 | 0 | 604 | 109 | 111 | 0 |
+| router | 77 | 0 | 700 | 123 | 125 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
 | secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
 | standalone | 476 | 13 | 2729 | 663 | 525 | 0 |
@@ -66,10 +66,10 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 
 | Rule | configured | replica | router | secure | secure-replica | standalone |
 |---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 604 | 1 | 2 | 2729 |
-| `wire.bson` | 3 | 315 | 116 | 0 | 0 | 1202 |
+| `wire.body` | 30 | 1196 | 700 | 1 | 2 | 2729 |
+| `wire.bson` | 3 | 315 | 142 | 0 | 0 | 1202 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 1196 | 604 | 1 | 2 | 2729 |
+| `wire.frame` | 30 | 1196 | 700 | 1 | 2 | 2729 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
 | `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 109 |
@@ -92,7 +92,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 17 | 46 | 0 | 0 | 51 | 106 | 8 | 12 | 12/22 |
+| `create` | partial | 0 | 17 | 53 | 0 | 0 | 51 | 113 | 8 | 13 | 12/22 |
 | `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 77 | 113 | 14 | 14 | 12/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 8 | 0 | 0 | 0 | 6 | 14 | 0 | 1 | 2/2 |
@@ -110,7 +110,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 20 | 0 | 0 | 0 | 68 | 88 | 0 | 9 | 4/4 |
 | `listDatabases` | partial | 0 | 1 | 4 | 0 | 0 | 5 | 10 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 6 | 63 | 0 | 0 | 67 | 136 | 0 | 14 | 2/2 |
+| `listIndexes` | partial | 0 | 6 | 65 | 0 | 0 | 67 | 138 | 0 | 14 | 2/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `reIndex` | open, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `removeQuerySettings` | partial | 0 | 8 | 0 | 0 | 0 | 1 | 8 | 1 | 1 | — |
@@ -130,7 +130,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 94 | 50 | 0 | 0 | 297 | 317 | 122 | 107 | 12/12 |
+| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 297 | 327 | 122 | 108 | 12/12 |
 | `count` | partial | 0 | 4 | 0 | 0 | 0 | 17 | 19 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
@@ -204,9 +204,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 22 | 5 | 0 | 0 | 69 | 93 | 0 | 39 | 10/10 |
-| `find` | partial | 3 | 189 | 55 | 0 | 0 | 808 | 1007 | 45 | 246 | 21/22 |
+| `find` | partial | 3 | 189 | 68 | 0 | 0 | 808 | 1020 | 45 | 250 | 21/22 |
 | `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 34 | 32 | 12 | 11 | 15/15 |
-| `insert` | partial | 1 | 154 | 61 | 0 | 0 | 437 | 641 | 4 | 188 | 6/6 |
+| `insert` | partial | 1 | 154 | 74 | 0 | 0 | 437 | 654 | 4 | 192 | 6/6 |
 | `update` | partial | 0 | 45 | 2 | 0 | 0 | 160 | 203 | 1 | 62 | 16/16 |
 
 ### Replication Commands
@@ -262,41 +262,41 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `abortMoveCollection` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 | `abortReshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | — |
 | `abortUnshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 1 | 0 | — |
-| `addShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `addShard` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
 | `addShardToZone` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 6 | 1 | 2 | 1/1 |
 | `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `balancerCollectionStatus` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 5 | — |
-| `balancerStart` | partial | 0 | 0 | 13 | 0 | 0 | 0 | 12 | 1 | 2 | 1/1 |
+| `balancerStart` | partial | 0 | 0 | 15 | 0 | 0 | 0 | 14 | 1 | 2 | 1/1 |
 | `balancerStatus` | partial | 0 | 0 | 5 | 0 | 0 | 0 | 4 | 1 | 0 | — |
-| `balancerStop` | partial | 0 | 0 | 18 | 0 | 0 | 0 | 17 | 1 | 3 | 1/1 |
+| `balancerStop` | partial | 0 | 0 | 20 | 0 | 0 | 0 | 19 | 1 | 3 | 1/1 |
 | `checkMetadataConsistency` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 1 | 4/4 |
-| `cleanupOrphaned` | open, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 3 | 0 | 0 | 0 | 2 | 1 | 0 | — |
 | `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `clearJumboFlag` | rejection only | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 2/2 |
 | `commitReshardCollection` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | — |
 | `configureCollectionBalancing` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 4 | 4/4 |
 | `configureQueryAnalyzer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `enableSharding` | partial | 0 | 0 | 4 | 0 | 0 | 1 | 2 | 3 | 1 | 1/1 |
-| `flushRouterConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `flushRouterConfig` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 1 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 1 | 0 | 0 | 1 | 1 | 1 | 1 | — |
-| `listShards` | partial | 0 | 0 | 29 | 0 | 0 | 1 | 28 | 2 | 7 | — |
+| `listShards` | partial | 0 | 0 | 35 | 0 | 0 | 1 | 34 | 2 | 7 | — |
 | `mergeAllChunksOnShard` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 2/2 |
-| `mergeChunks` | partial | 0 | 0 | 12 | 0 | 0 | 0 | 6 | 6 | 2 | 1/1 |
-| `moveChunk` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
+| `mergeChunks` | partial | 0 | 0 | 14 | 0 | 0 | 0 | 8 | 6 | 2 | 1/1 |
+| `moveChunk` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 3/7 |
 | `moveCollection` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
 | `movePrimary` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `moveRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/6 |
+| `moveRange` | rejection only | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 3/6 |
 | `refineCollectionShardKey` | partial | 0 | 0 | 11 | 0 | 0 | 0 | 6 | 5 | 1 | 1/1 |
-| `removeShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `removeShard` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 | `removeShardFromZone` | partial | 0 | 0 | 9 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
 | `reshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 2 | 4 | 0 | 7/7 |
 | `setAllowMigrations` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 2 | 1/1 |
-| `shardCollection` | partial | 0 | 0 | 52 | 0 | 0 | 0 | 44 | 8 | 7 | 4/8 |
+| `shardCollection` | partial | 0 | 0 | 59 | 0 | 0 | 0 | 51 | 8 | 8 | 4/8 |
 | `shardingState` | partial | 0 | 0 | 2 | 0 | 0 | 2 | 3 | 1 | 0 | — |
-| `split` | partial | 0 | 0 | 21 | 0 | 0 | 0 | 15 | 6 | 5 | 3/3 |
+| `split` | partial | 0 | 0 | 29 | 0 | 0 | 0 | 23 | 6 | 5 | 3/3 |
 | `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | — |
-| `transitionToDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `transitionToDedicatedConfigServer` | no required success | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 | `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `unshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 1 | 5 | 1 | 1/1 |
 | `updateZoneKeyRange` | partial | 0 | 0 | 17 | 0 | 0 | 0 | 10 | 5 | 6 | 3/3 |
