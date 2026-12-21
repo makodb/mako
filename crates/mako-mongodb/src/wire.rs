@@ -10,6 +10,10 @@ use std::io::{self, Read, Write};
 #[path = "wire_schema.rs"]
 mod schema;
 
+#[cfg(test)]
+#[path = "wire_capacity_tests.rs"]
+mod capacity_tests;
+
 pub const OP_REPLY: i32 = 1;
 pub const OP_QUERY: i32 = 2004;
 pub const OP_COMPRESSED: i32 = 2012;
@@ -41,8 +45,8 @@ pub struct Request {
     pub checksum: bool,
     /// Compressed requests receive replies through the same compressor.
     pub compressor: Option<Algorithm>,
-    /// Framing succeeded, but BSON validation rejected the command before it
-    /// could be decoded into owned values. Never execute its partial document.
+    /// Framing succeeded, but validation rejected the command during
+    /// decoding. Never execute its partial document.
     pub command_error: Option<Error>,
     /// Original fields for commands whose typed parsers preserve duplicates.
     pub(crate) ordered_command: Option<Vec<u8>>,
@@ -254,7 +258,17 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                         let mut documents = Vec::new();
                         while !sequence.0.is_empty() {
                             if documents.len() >= MAX_WRITE_BATCH_SIZE {
-                                return Err(invalid("too many documents in sequence"));
+                                // The frame is already buffered. Discard its prefix without
+                                // closing the socket or materializing the remaining documents.
+                                return Ok(message_failure(
+                                    id,
+                                    flags,
+                                    Error::new(
+                                        16,
+                                        "InvalidLength",
+                                        format!("Write batch exceeds {MAX_WRITE_BATCH_SIZE} operations."),
+                                    ),
+                                ));
                             }
                             documents.push(Bson::Document(sequence.document(
                                 &mut command_error,
