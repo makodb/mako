@@ -45,6 +45,17 @@ struct Started {
     builds: Vec<Build>,
 }
 
+// createIndexes reports logical definitions (clustered.count). The
+// clustered key of a user collection has no separate storage tree.
+// Bucket and pre-image keys do not belong to the public index list.
+fn build_index_count(metadata: &Collection, name: &str) -> usize {
+    let public_key = metadata.clustered()
+        && !metadata.options.contains_key("timeseries")
+        && name != "system.preimages"
+        && !metadata.idless(name);
+    metadata.index_count(name) + usize::from(public_key)
+}
+
 enum Batch {
     More,
     AwaitVotes(Bson),
@@ -636,8 +647,11 @@ impl DocumentTransaction<'_> {
             information.extend(metadata.indexes.iter().map(Index::information));
         }
         let before = existing.len();
-        // Keep slot zero for position arithmetic. A clustered key already
-        // exists as part of the collection, outside the index count.
+        let reported_before = metadata
+            .as_ref()
+            .map_or(1, |meta| build_index_count(meta, collection));
+        // Slot zero participates in position arithmetic even when the
+        // key consumes no separate secondary index slot.
         let clustered = usize::from(metadata.as_ref().is_some_and(Collection::clustered));
         let mut reused = 0;
         let mut joining = Vec::new();
@@ -843,7 +857,10 @@ impl DocumentTransaction<'_> {
                 }
             }
         }
-        let mut response = doc! {"numIndexesBefore":(before-clustered) as i32,"numIndexesAfter":(existing.len()-clustered) as i32};
+        let mut response = doc! {
+            "numIndexesBefore": reported_before as i32,
+            "numIndexesAfter": (reported_before + (existing.len() - before)) as i32,
+        };
         if created || existing.len() > before {
             response.insert("createdCollectionAutomatically", created);
         }
@@ -899,7 +916,7 @@ impl DocumentTransaction<'_> {
             .iter()
             .all(|position| metadata.indexes[*position].build.is_none())
         {
-            return Ok(Batch::Published(metadata.index_count(collection)));
+            return Ok(Batch::Published(build_index_count(&metadata, collection)));
         }
         let progress = metadata.indexes[positions[0]]
             .build
@@ -978,7 +995,7 @@ impl DocumentTransaction<'_> {
                         database.into(),
                         collection.into(),
                     ));
-                return Ok(Batch::Published(metadata.index_count(collection)));
+                return Ok(Batch::Published(build_index_count(&metadata, collection)));
             };
             let document = decode_document(value)?;
             let mut locator = self.record_locator(&record, true)?.unwrap();
@@ -1096,6 +1113,36 @@ mod tests {
             },
         )?;
         Ok(rows)
+    }
+
+    #[test]
+    fn clustered_build_counts_logical_keys_on_empty_and_populated_collections() {
+        use crate::document::{Context, Engine};
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut cx = Context::new(Engine::new(store)).unwrap();
+        let mut run = |mut command: Document| {
+            command.insert("$db", "build");
+            let reply = cx.execute(&command, 1);
+            assert_eq!(reply.get_f64("ok"), Ok(1.0), "{reply:?}");
+            assert!(!reply.contains_key("writeErrors"));
+            reply
+        };
+        for name in ["empty", "populated"] {
+            run(
+                doc! {"create":name,"clusteredIndex":{"key":{"_id":1},"unique":true,"name":"primary"}},
+            );
+            if name == "populated" {
+                run(doc! {"insert":name,"documents":[{"_id":2,"n":3},{"_id":1,"n":2}]});
+            }
+            for before in [1, 2] {
+                let reply = run(doc! {
+                    "createIndexes":name, "indexes":[{"key":{"n":-1},"name":"by_n"}],
+                });
+                assert_eq!(reply.get_i32("numIndexesBefore"), Ok(before));
+                assert_eq!(reply.get_i32("numIndexesAfter"), Ok(2));
+            }
+        }
     }
 
     #[test]
