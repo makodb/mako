@@ -425,6 +425,41 @@ has separate servers. Whether the dual role warrants an exception is
 unresolved. Keep `route.map` and `client.router_map` mandatory. No
 duplicate is discarded or used as expected output.
 
+### Single-shard placement and balancing
+
+Spec `0b7d45a24d8a07ca` exposed missing routed statistics and a chunk
+size type error. An independent source audit flagged five assertions.
+[Shard-key prerequisites](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/)
+place automatic index creation before sharding. They leave its
+ordering relative to presplit validation and rollback unclear. Spec
+`674f5d6803d8d151` retains the original unchanged-catalog prediction
+as `placement.rollback`. The mandatory clauses allow only the two
+documented operations, validation and optional prior creation of the
+requested index. The catalog must remain consistent across the retry.
+[Balancer status](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/)
+explicitly requires an integer and illustrates a Long. Preserve that
+requirement as `placement.compliant` and `client.chunk_size` under
+mandatory review.
+
+Commit `148675765` counts records and uncompressed bytes in a single
+config-shard snapshot and implements the routed statistics and size
+requirements. Spec `879acd568d2535be` adds exact BSON sums and independent
+balancing and migration permissions. Commit `03cfb669d` honors both
+switches when selecting a new round. A focused storage test verified
+that a previously planned change cannot bypass a subsequent block.
+Formatting and Clippy passed. All 450 offline tests passed and the
+source gate verified 937 documents and libmongoc 2.6.1.
+
+Memory passed 28 histories and 210 mandatory steps in 1.252 s.
+Durable passed 28 and 210 in 1.155 s. Both returned 3. Independent
+8.0.38 validation passed 25 histories and 180 steps in 15.876 s.
+Three size-type failures left 27 subsequent steps unexecuted. The
+separate rollback hypothesis failed three observations. No distribution
+between different owners, in-flight migration or anomalous metadata
+is established.
+
+### Stable API and sessions
+
 The Stable API inventory includes 26 command rows, one method, 135
 operator or stage rows and six explicit stage exclusions. Standalone
 checks cover version selection, missing parameters, strict exclusions,
