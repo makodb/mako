@@ -39,7 +39,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import exhaust
-from mongo80 import boundaries, client_batches
+from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
@@ -626,21 +626,30 @@ def validate(plans, rules, layer="wire"):
     return used
 
 
+DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"})}
+
+
 def driver_cases(rules):
     """Synthetic peer calls are never counted as deployed behavior."""
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
-    if client_batches.API not in exports:
-        raise ValueError("missing driver-model entry point")
-    cases = {case.name: case.rules for case in client_batches.CASES}
-    if len(cases) != len(client_batches.CASES) or not all(cases.values()):
-        raise ValueError("missing or duplicate driver-model case")
+    cases, entries = {}, {}
+    for suite, (model, commands) in DRIVER_SUITES.items():
+        if model.API not in exports:
+            raise ValueError("missing driver-model entry point")
+        entries[suite] = {"api": model.API, "cases": [case.name for case in model.CASES]}
+        for case in model.CASES:
+            if case.name in cases or not case.rules:
+                raise ValueError("missing or duplicate driver-model case")
+            cases[case.name] = case.rules
+            for key in case.rules:
+                rule = rules.get(key, {})
+                if (rule.get("layer") != "client" or not rule["commands"]
+                        or not commands.issuperset(rule["commands"])):
+                    raise ValueError(f"wrong driver model rule {key}")
     active = {key for ids in cases.values() for key in ids}
     if active != {key for key, rule in rules.items() if rule.get("witness") == "driver-model"}:
         raise ValueError("driver-model case and registry disagree")
-    for key in active:
-        if rules[key]["commands"] != ["insert"] or rules[key]["layer"] != "client":
-            raise ValueError(f"wrong driver model rule {key}")
-    return {"cases": cases, "rules": sorted(active), "entryPoint": client_batches.API,
+    return {"cases": cases, "rules": sorted(active), "suites": entries,
             "mandatoryReviews": {k: rules[k]["mandatoryReview"] for k in sorted(active)
                                  if "mandatoryReview" in rules[k]}}
 

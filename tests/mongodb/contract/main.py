@@ -37,7 +37,7 @@ def main():
     driver.add_argument("--offline", action="store_true")
     model = actions.add_parser("driver-model", help="exercise libmongoc against a local specification peer")
     model.add_argument("--offline", action="store_true")
-    model.add_argument("--suite", choices=("insert_many", "local"), default="insert_many")
+    model.add_argument("--suite", choices=(*contract.DRIVER_SUITES, "local"), default="insert_many")
     model.add_argument("--case", help="one driver-model case")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])

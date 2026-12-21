@@ -14,18 +14,18 @@ import client_frames
 import contract
 import driver
 import loss
-from mongo80 import client_batches as model
+from mongo80 import client_batches, client_exhaust
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
 
 
-def reply(request, sequence, document, *, greeting=False):
+def reply(request, sequence, document, *, greeting=False, more=False):
     ident, = struct.unpack_from("<i", request, 4)
     if greeting:
         opcode, body = 1, struct.pack("<iqii", 0, 0, 0, 1)
     else:
-        opcode, body = 2013, bytes(5)
+        opcode, body = 2013, struct.pack("<IB", 2 * int(more), 0)
     payload = body + bsoncodec.encode(document)
     return struct.pack("<iiii", 16 + len(payload), sequence, ident, opcode) + payload
 
@@ -66,6 +66,47 @@ def verify_batch(message, event, limits):
         raise Violation("unexpected documents after batch")
 
 
+def verify_cursor_request(message, turn):
+    if message is None or len(message) < 26 or turn.request is None:
+        raise Violation("missing or unexpected explicit cursor request")
+    length, _, previous, opcode, flags = struct.unpack_from("<iiiiI", message)
+    name = turn.request["name"]
+    if length != len(message) or previous or opcode != 2013 or message[20] != 0:
+        raise Violation(f"invalid {name} header")
+    if flags & turn.flag_mask != turn.flags:
+        raise Violation(f"{name} flags {flags:#x} violate required bits {turn.flags:#x} under {turn.flag_mask:#x}")
+    body = bsoncodec.decode(message[21:])
+    if next(iter(body), None) != name:
+        raise Violation(f"expected {name} on cursor socket")
+    pattern = turn.request["command"]
+    check(Contains({**pattern.fields, "$db": turn.request["database"]}, pattern.absent), body, {}, name)
+
+
+def cursor_exchange(sock, script):
+    previous = None
+    sent = pushed = 0
+    for seq, turn in enumerate(script, 2):
+        if turn.request is None:
+            if previous is None:
+                raise Violation("no preceding reply for push")
+            if select.select([sock], [], [], 0)[0]:
+                raise Violation("client sent or closed while a continuation was due")
+            source = previous
+            pushed += 1
+        else:
+            if previous is not None:
+                raise Violation("request during continuation")
+            source = loss.frame(sock)
+            verify_cursor_request(source, turn)
+            sent += 1
+        data = reply(source, seq, turn.reply, more=turn.more)
+        sock.sendall(data)
+        previous = data if turn.more else None
+    if previous is not None:
+        raise Violation("unterminated cursor script")
+    return sent, pushed
+
+
 class Peer(socketserver.BaseRequestHandler):
     """Synchronous, single-client server. It has no connection to a database."""
 
@@ -79,44 +120,50 @@ class Peer(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(model.GREETING, client_frames.greeting(first), {}, "greeting")
+            check(client_batches.GREETING, client_frames.greeting(first), {}, "greeting")
             self.request.sendall(reply(first, 1, peer.limits, greeting=True))
-            for number, (event, result) in enumerate(peer.script, 2):
-                message = loss.frame(self.request)
-                if message is None:
-                    raise Violation(f"missing insert batch {number - 1}")
-                verify_batch(message, event, peer.limits)
-                peer.received += 1
-                self.request.sendall(reply(message, number, result))
+            if peer.exhaust:
+                peer.received, peer.pushed = cursor_exchange(self.request, peer.script)
+            else:
+                for number, (event, result) in enumerate(peer.script, 2):
+                    message = loss.frame(self.request)
+                    if message is None:
+                        raise Violation(f"missing insert batch {number - 1}")
+                    verify_batch(message, event, peer.limits)
+                    peer.received += 1
+                    self.request.sendall(reply(message, number, result))
             extra = loss.frame(self.request)
             if extra is not None:
                 name = loss.command(extra)
                 raise Violation(f"unexpected {name} after permitted batch {peer.received}")
-        except (OSError, Violation, ValueError) as error:
+        except (OSError, Violation, ValueError, struct.error) as error:
             peer.errors.append(str(error))
 
 
 def exercise(binary, case, plan, replies):
-    step, = plan.steps
-    events = step.expect.fields["events"]
+    events = [e for step in plan.steps for e in step.expect.fields["events"]]
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
-        peer.script = list(zip(events, replies, strict=True))
+        peer.exhaust = isinstance(case, client_exhaust.Case)
+        peer.script = replies if peer.exhaust else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
         peer.errors = []
-        peer.connections = peer.received = 0
+        peer.connections = peer.received = peer.pushed = 0
         server = threading.Thread(target=peer.serve_forever, args=(0.01,))
         server.start()
         try:
-            observation, = driver.invoke(binary, peer.server_address[1], plan)
+            observations = driver.invoke(binary, peer.server_address[1], plan)
         finally:
             peer.shutdown()
             server.join()
     if peer.errors:
         raise Violation(peer.errors[0])
-    if peer.connections != 1 or peer.received != len(events):
+    if peer.connections != 1 or peer.received + peer.pushed != len(events):
         raise Violation("incomplete driver conversation")
-    check(step.expect, observation, {}, "insert_many")
-    return peer.received
+    for step, value in zip(plan.steps, observations, strict=True):
+        check(step.expect, value, {}, step.request["api"])
+    if peer.exhaust:
+        return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
+    return {"batches": peer.received, "inputs": case.count}
 
 
 def local_plans():
@@ -156,6 +203,7 @@ def run(args):
     if args.suite == "local":
         compiled = [(None, p, ()) for p in local_plans() if not args.case or p.name == args.case]
     else:
+        model, _ = contract.DRIVER_SUITES[args.suite]
         compiled = [(c, *c.compile()) for c in model.CASES if not args.case or c.name == args.case]
     if not compiled:
         raise ValueError("unknown driver-model case")
@@ -173,7 +221,7 @@ def run(args):
                     exercise_local(binary, plan)
                     result = {"calls": len(plan.steps)}
                 else:
-                    result = {"batches": exercise(binary, case, plan, replies), "inputs": case.count}
+                    result = exercise(binary, case, plan, replies)
                 report["cases"][plan.name] = {**result, "rules": rules}
                 print(plan.name, "passed,", ", ".join(f"{k}={v}" for k, v in result.items()))
             except (Violation, OSError, ValueError) as error:

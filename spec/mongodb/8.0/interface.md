@@ -1252,6 +1252,31 @@ logical refresh, including those satisfied with pushed replies. Keep
 the driver option out of the BSON command. A monitoring event alone
 cannot establish which flags were on the wire.
 
+### C driver stream peer
+
+The [client script](mongo80/client_exhaust.py) assigns separate
+obligations to request flags and reply handling. Each uses one private
+connection and the same initial find options. The peer advertises
+wire version 25 without sessions, retries or compression. Its cursor
+has id 123 until the terminal zero. Every explicit request has one
+body with the specified database, collection and cursor arguments.
+
+* `client.exhaust_flag` requires zero request flags on the first find.
+  The [C driver's test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-exhaust.c#L577-L605)
+  explicitly expects bit 16. The
+  [OP_MSG rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#L151-L165)
+  prohibits this. Keep the protocol requirement mandatory.
+* `client.exhaust_receive` considers all three-bit words in
+  `{0, 1}^3`. Each bit describes moreToCome on one nonterminal
+  getMore reply. Push the next reply for 1 and require a fresh
+  getMore with bit 16 for 0. Clear moreToCome on the last reply.
+  For a word of weight k expect six logical events and 6 − k requests
+  including an ordinary find on the same connection after iteration.
+  Check all flags except the bit scored by the first predicate on
+  the initial find. Fail on early client activity before a push,
+  an unexpected request, a reconnect, an incorrect monitoring event
+  or an incorrect row. These cases cannot satisfy the flag predicate.
+
 ### C driver batch splitting
 
 The [client-only model](mongo80/client_batches.py) fixes the input

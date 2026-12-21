@@ -320,9 +320,12 @@ def markdown(report):
     yield ""
     model = report["driverModel"]
     yield (f"The separate `driver-model` check has {len(model['cases'])} cases covering "
-           f"{len(model['rules'])} rules for `{model['entryPoint']}` against a synthetic peer. "
+           f"{len(model['rules'])} rules against a synthetic peer. "
            "They are excluded from deployment, command and call totals.")
     yield ""
+    yield from table(["Driver suite", "C entry point", "Cases"],
+                     ([name, f"`{suite['api']}`", len(suite["cases"])]
+                      for name, suite in sorted(model["suites"].items())))
     yield (f"The pinned build installs {info['installedHeaders']} headers declaring "
            f"{info['installedDeclarations']} functions. The public include reaches "
            f"{info['publicFunctions']} declarations, including transitive headers and expanded "

@@ -181,6 +181,12 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline
 ```
 
+Use `driver-model --offline --suite exhaust` for the
+[stream peer](interface.md#c-driver-stream-peer). Select
+`--case exhaust_turns_101` to exercise both push and handback.
+The full suite includes the open initial find flag issue and
+currently exits 1. The two peer suites issue separate reports.
+
 The peer has no upstream server. The driver, adapter and script run
 locally. The report under `mongodb-spec/reports/driver-model` records
 the cases, digests and failures. Rules marked `"witness":"driver-model"`

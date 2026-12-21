@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `81cfb717ceff836b`. Regenerate with `coverage --matrix`.
+Snapshot `d0ac5c79f8ffcd90`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -448,7 +448,12 @@ Include every page with a scope or deprecation notice and every page lacking rul
 
 ## C driver entry points
 
-The separate `driver-model` check has 12 cases covering 6 rules for `mongoc_collection_insert_many` against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 21 cases covering 8 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+
+| Driver suite | C entry point | Cases |
+|---|---|---|
+| exhaust | `mongoc_collection_find_with_opts` | 9 |
+| insert_many | `mongoc_collection_insert_many` | 12 |
 
 The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.
 
