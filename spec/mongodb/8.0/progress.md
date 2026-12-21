@@ -2476,6 +2476,27 @@ target, Mako memory, Mako durable and MongoDB 8.0.38. The contract
 still excludes splitting the submitted command, unacknowledged
 execution and concern failures for these handle lifetimes.
 
+### Single-collection C bulks
+
+At `1eadfe9717494675` in `0209661d3`, all 992 offline checks passed.
+Every entry point in the collection bulk header and its collection
+constructor now has a named example. Total C coverage reached 342
+functions. There are 1,669 deployment histories, 14,320 steps and
+1,841 required rules. The new programs check options, binding
+failures, command grouping, offsets and an explicit session. The
+[server-free programs](README.md#driver-tests-without-a-database)
+passed 714 calls in 16 histories. The combined `bulk-api` suite
+passed 14 histories including setup and 406 steps independently
+on memory, durable storage and MongoDB 8.0.38.
+
+A profile audit found that the three prior single-client duplicate
+setups and two new grouping setups used a replica-only implicit
+session assertion on a standalone connection. Generate them with
+the ordinary standalone insert model. The offline gate now rejects
+this rule outside the replica profile. All 18 applicable implicit
+session calls remain in that profile. Use the revised programs above
+for the client bulk cases.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
