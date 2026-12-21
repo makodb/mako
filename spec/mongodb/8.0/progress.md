@@ -3441,6 +3441,36 @@ completion, returned errors, bounded application retries and checking
 the resulting documents. They leave server-reported commit errors and
 the actual retry time limit for other checks.
 
+### Full checkpoint through callback and commit checks
+
+Commit `8c06ba6ad`, tree `126dacc44c05`, contract
+`bfa1398f10d16b81`. The source inventory reproduced 1,267 documents
+and the C driver. There were 969 passing offline checks, 1,642
+deployment histories with 13,171 steps, 1,811 mandatory deployment
+rules and 238 C calls with partial witnesses. The per-history manifest
+also covers 30 synthetic driver cases.
+
+| Target | Histories passed | Steps passed | Seconds including deployment | Verdict |
+| --- | --- | --- | --- | --- |
+| Mako memory | 1,740 / 1,740 | 13,526 / 13,526 | 312.701 | Source review |
+| Mako durable | 1,800 / 1,800 | 14,323 / 14,323 | 326.514 | Source review |
+| MongoDB 8.0.38 | 1,682 / 1,800 | 13,997 / 14,323 | 671.857 | Failed |
+
+Repeated setups contribute 145 histories on memory and 158 in each
+persistent run. Memory excluded 47 histories and carried 62 mandatory
+reviews plus 19 separate questions. Both persistent runs carried 63
+mandatory reviews and 20 separate questions. The independent MongoDB
+run had 118 failing steps involving 60 existing mandatory review IDs,
+208 skipped steps and no blocked histories. This checkpoint predates
+the routed growth and targeted atomic checks.
+
+The local C suite completed 590 calls in nine histories. All nine
+commit peer programs passed. They checked 12 transaction attempts,
+18 commits and nine endSessions commands. The insert peer passed
+nine of 12 cases and exhaust passed eight of nine. The mandatory
+ordered-stop and initial-flag questions remain open. These peer
+results cannot certify a storage target.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
