@@ -514,6 +514,22 @@ Four raw assertions and one C cursor assertion failed for ObjectIds
 in 2038 and 2106. Four later steps were skipped. Both unsigned
 requirements remain under review.
 
+### Date construction, parts and text
+
+Spec `a9283d1f2b44e748` passed 542 offline tests. The source audit
+verified 1,023 documents and libmongoc. It now follows the example
+link in the manual, checks the original referencing directives and
+pins the linked inputs and outputs. Mako `5c64f6cb7` uses unsigned
+ObjectId timestamps in formatted dates. The focused Rust test,
+formatting and Clippy passed.
+
+Memory passed 22 histories and 84 steps in 0.373 s. Durable passed
+them in 0.408 s. Both returned 3. Independent 8.0.38 validation
+passed 20 histories and 80 steps in 1.196 s and returned 1. The
+two unsigned ObjectId checks failed for parts and formatting. Two
+later steps were skipped. Both use the existing open rule
+`calendar.unsigned`.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
