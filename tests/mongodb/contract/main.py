@@ -50,6 +50,7 @@ def main():
                                           "bson-decimal", "schema", "text-search",
                                           "proximity",
                                           "regions",
+                                          "search-indexes",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

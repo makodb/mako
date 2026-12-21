@@ -461,6 +461,33 @@ def schema_rows(docs):
         yield {"keyword": key, "omitted": True, "line": page.count("\n", 0, offset + item.start()) + 1}
 
 
+def search_index_rows(root):
+    """Derive the 8.0 replica request and rejection examples from the pinned unified suites."""
+    folder = root / "src/libmongoc/tests/json/index-management"
+    for path in sorted(folder.glob("*SearchIndex*.json")):
+        suite = json.loads(path.read_text())
+        def applies(condition):
+            lower = tuple(map(int, condition.get("minServerVersion", "0.0.0").split(".")))
+            upper = tuple(map(int, condition.get("maxServerVersion", "999.0.0").split(".")))
+            return lower <= (8, 0, 0) <= upper and "replicaset" in condition["topologies"]
+        if not any(applies(c) for c in suite["runOnRequirements"]):
+            raise ValueError(f"no replica scope in {path.name}")
+        for position, test in enumerate(suite["tests"]):
+            operation, = test["operations"]
+            monitor, = test["expectEvents"]
+            event, = monitor["events"]
+            error = operation["expectError"]
+            if (operation["object"] != "collection0" or error.get("isError") is not True
+                    or set(error) - {"isError", "errorContains"} or "runOnRequirements" in test):
+                raise ValueError(f"unreviewed driver operation in {path.name}")
+            command = event["commandStartedEvent"]["command"]
+            if next(iter(command.values())) != "collection0" or command.get("$db", "database0") != "database0":
+                raise ValueError(f"unreviewed event scope in {path.name}")
+            yield {"file": path.relative_to(root).as_posix(), "position": position,
+                   "operation": operation["name"], "arguments": operation.get("arguments", {}),
+                   "error": error, "event": command}
+
+
 def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -484,6 +511,7 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
+                   "search_indexes": search_index_rows(root),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
@@ -551,6 +579,7 @@ def summary():
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),
+        "searchIndexExamples": len(rows("search_indexes")),
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),

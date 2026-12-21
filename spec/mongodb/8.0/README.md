@@ -68,6 +68,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
+| `search_indexes` | Arguments, started command and error predicates for 8.0 replica examples | Uses collection commands and aggregation on a self-managed deployment. No hosted success credit. |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
@@ -205,6 +206,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-search
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite regions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite search-indexes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tail

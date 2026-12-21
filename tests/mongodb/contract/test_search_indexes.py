@@ -1,0 +1,76 @@
+import unittest
+
+import contract
+import sources
+from mongo80 import search_indexes as search
+from mongo80.terms import Violation, check
+
+
+def from_example(example):
+    op = example["operation"]
+    args = example["arguments"]
+    if op in ("createSearchIndex", "createSearchIndexes"):
+        indexes = [args["model"]] if op == "createSearchIndex" else args["models"]
+        return {"createSearchIndexes": "collection0", "indexes": indexes}
+    if op in ("dropSearchIndex", "updateSearchIndex"):
+        return {op: "collection0", **args}
+    if op != "listSearchIndexes":
+        raise ValueError(op)
+    spec = {"name": args["name"]} if "name" in args else {}
+    return {"aggregate": "collection0", "pipeline": [{"$listSearchIndexes": spec}],
+            "cursor": args.get("aggregationOptions", {})}
+
+
+class SearchIndexTests(unittest.TestCase):
+    def test_every_upstream_operation_and_started_command_has_a_witness(self):
+        examples = sources.rows("search_indexes")
+        self.assertEqual(len(examples), 13)
+        self.assertEqual(len({(item["file"], item["position"]) for item in examples}), 13)
+        requests = list(search.requests("collection0"))
+        used, explicit = set(), set()
+        for item in examples:
+            cmd = from_example(item)
+            index = requests.index(cmd)
+            used.add(index)
+            event = dict(item["event"])
+            self.assertEqual(event.pop("$db", "database0"), "database0")
+            if "aggregate" in event:
+                event.setdefault("cursor", {})
+            self.assertEqual(event, cmd)
+            self.assertIs(item["error"]["isError"], True)
+            if "errorContains" in item["error"]:
+                self.assertEqual(item["error"]["errorContains"], "Atlas")
+                explicit.add(index)
+        self.assertEqual(used, set(range(len(requests))))
+        self.assertEqual(used, explicit)
+
+    def test_both_paths_require_replica_and_embed_each_request(self):
+        raw = list(search.histories())
+        calls = list(search.clients())
+        self.assertEqual(len(raw), 9)
+        self.assertEqual(len(calls), 9)
+        plans = contract.compile_plans("search-indexes")
+        self.assertEqual(len(plans), 18)
+        for plan in plans:
+            self.assertEqual(plan.profile, "replica")
+            self.assertIn(plan, contract.compile_plans("replica"))
+        for i, (wire, client) in enumerate(zip(raw, calls, strict=True)):
+            step = wire.steps[1]
+            self.assertEqual([s.command for s in wire.steps[2:]], ["listIndexes", "find"])
+            self.assertEqual({k: v for k, v in step.request.items() if k != "$db"},
+                             list(search.requests("places"))[i])
+            operation = client.steps[1]
+            expected = list(search.requests(operation.request["collection"]))[i]
+            self.assertEqual(step.command, operation.command)
+            check(operation.expect.fields["events"][0]["command"], expected, {})
+            self.assertFalse(operation.expect.fields["success"])
+
+    def test_generic_failure_or_cursor_never_counts_as_atlas_rejection(self):
+        check(search.ERROR, {"ok": 0, "errmsg": "Requires Atlas"}, {})
+        for reply in ({"ok": 1}, {"ok": 0, "errmsg": "unknown command"},
+                      {"ok": 0, "errmsg": "Atlas", "cursor": {}}):
+            with self.assertRaises(Violation):
+                check(search.ERROR, reply, {})
+        for domain, message in (("other", "Atlas"), ("server", "wrong syntax")):
+            with self.assertRaises(Violation):
+                check(search.CLIENT_ERROR, {"domain": domain, "message": message, "code": 2}, {})

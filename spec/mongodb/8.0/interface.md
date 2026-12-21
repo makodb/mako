@@ -2088,6 +2088,25 @@ for nonpoint coverings, with both endpoints in [0, 30]. The wire cases
 exercise the selection result for points and leave the
 choice of query plan open.
 
+### Hosted search indexes on a self-managed replica
+
+Extract the replica cases shipped in libmongoc's index management
+suites. A singular creation produces a one-element models array.
+Plural creation supplies the array directly. Update and drop name one
+index. Listing lowers to a collection aggregate with a list stage and
+cursor options. Each distinct request has a driver example explicitly
+requiring an error mentioning Atlas. The replica profile must reject
+it without a cursor. Check the ordinary index listing and the stored
+document after each failure.
+
+The generic C collection command returns false with the reply and server
+error. Aggregation reports the error while iterating the cursor and
+yields no documents. Monitor the started command and keep a requested
+batch size inside the cursor document. The pinned unified operation names
+are inputs to this audit. They do not imply dedicated C entry points.
+Hosted success, asynchronous index creation and search execution remain
+outside this profile.
+
 ### Full-text queries
 
 For a version 3 text index on one field, the

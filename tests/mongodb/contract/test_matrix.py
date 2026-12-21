@@ -57,7 +57,7 @@ class MatrixTests(unittest.TestCase):
     def test_source_scope_is_independent_of_witness_status(self):
         for name, status, label in (("unsetSharding", "removed", "internal"),
                                     ("currentOp", "partial", "deprecated 6.2"),
-                                    ("dropSearchIndex", "open", "Atlas only"),
+                                    ("dropSearchIndex", "rejection only", "Atlas only"),
                                     ("lockInfo", "open", "internal")):
             entry = self.data["commands"][name]
             self.assertEqual(entry["status"], status)
