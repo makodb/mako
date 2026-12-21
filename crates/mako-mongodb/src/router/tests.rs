@@ -332,6 +332,60 @@ fn first_batch(ctx: &mut Context, db: &str, coll: &str, filter: Document) -> Vec
 }
 
 #[test]
+fn routed_transaction_reports_the_writer_until_completion() {
+    let mut router = config_shard();
+    ok(&mut router, doc! {"create":"items","$db":"shop"});
+    let session = ok(&mut router, doc! {"startSession":1})
+        .get_document("id")
+        .unwrap()
+        .clone();
+    let statement = |number: i64, start: bool, mut command: Document| {
+        command.insert("lsid", session.clone());
+        command.insert("txnNumber", number);
+        command.insert("autocommit", false);
+        if start {
+            command.insert("startTransaction", true);
+        }
+        command
+    };
+    let find = doc! {"find":"items","$db":"shop"};
+    for (number, commit) in [(1, true), (2, false)] {
+        let read = ok(&mut router, statement(number, true, find.clone()));
+        assert!(read.get_document("recoveryToken").unwrap().is_empty());
+        let insert = doc! {"insert":"items","documents":[{"_id":number}],"$db":"shop"};
+        let write = ok(&mut router, statement(number, false, insert));
+        let writer = write.get_document("recoveryToken").unwrap();
+        assert_eq!(writer.get_str("recoveryShardId"), Ok("config"));
+        let after = ok(&mut router, statement(number, false, find.clone()));
+        assert_eq!(after.get_document("recoveryToken").unwrap(), writer);
+        let name = if commit {
+            "commitTransaction"
+        } else {
+            "abortTransaction"
+        };
+        ok(
+            &mut router,
+            statement(number, false, doc! {name:1,"recoveryToken":writer.clone()}),
+        );
+        let outside = ok(&mut router, find.clone());
+        assert!(!outside.contains_key("recoveryToken"));
+        let rows = outside
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        assert_eq!(rows, &vec![Bson::Document(doc! {"_id":1_i64})]);
+    }
+    router.routed = false;
+    let direct = ok(&mut router, statement(3, true, find));
+    assert!(!direct.contains_key("recoveryToken"));
+    ok(
+        &mut router,
+        statement(3, false, doc! {"abortTransaction":1}),
+    );
+}
+
+#[test]
 fn cluster_catalog_reads_current_routing_metadata() {
     let mut router = config_shard();
     let ns = "shop.events";

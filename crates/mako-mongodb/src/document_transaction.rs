@@ -362,6 +362,16 @@ impl Context {
                     }else{err}
                 })?;
             }
+            if self.routed {
+                // The embedded router admits only local, single-participant
+                // transactions. Keep the writer across subsequent reads.
+                let token = if active.pending.changed() {
+                    doc! {"recoveryShardId": "config"}
+                } else {
+                    Document::new()
+                };
+                reply.insert("recoveryToken", token);
+            }
             owner.retain(active);
         }
         Ok(reply)
