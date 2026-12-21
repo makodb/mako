@@ -2080,6 +2080,27 @@ store. Document state persists and connection-local bindings expire.
 The next read must return the pre-interruption rows. This checks process
 recovery. Host power loss and replica rollback have separate requirements.
 
+## GridFS
+
+The [bucket model](mongo80/gridfs.py) consumes the seven
+[driver upload examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/upload.json).
+For a file of length `L` and positive chunk size `S`, use
+`ceil(L / S)` chunks. Chunk `n` has parent `files_id` and generic
+BSON binary bytes from offset `n * S` up to the lesser of `L` and
+`(n + 1) * S`, excluding that endpoint. An empty file has no chunks.
+Store the length as int64 and the upload date as a BSON datetime.
+Create the [two bucket indexes](https://www.mongodb.com/docs/v8.0/core/gridfs/#gridfs-indexes)
+and write file metadata after the chunk records.
+
+The explicit [deprecated file command](https://www.mongodb.com/docs/v8.0/reference/command/filemd5/)
+receives an ObjectId and a bucket name. Use the GridFS `md5` string
+and the driver's published legacy checksum for this interpretation of
+the result. The command page describes the value without listing every
+reply field. Use two buckets with reused file identities and different
+bytes, insert the chunks in reverse order and verify the ascending
+read. Repeat across a storage reopen. The ordinary upload API must
+never issue this command.
+
 ## Capped collections
 
 For the [capped model](mongo80/capped.py), use one writer and an ordered

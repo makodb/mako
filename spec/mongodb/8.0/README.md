@@ -62,6 +62,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | --- | --- | --- |
 | `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
 | `source_lines` | Line counts of pinned documents and cited C driver files | Offline checks reject out-of-range citations. Regenerate for a newly cited driver file. Only source verification checks the text. |
+| `gridfs` | Seven upload inputs with byte counts, chunk sizes, metadata and optional legacy checksums | The extractor checks the published chunk sequence for each input |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |

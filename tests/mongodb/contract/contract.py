@@ -29,6 +29,7 @@ from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
+from mongo80 import gridfs
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -666,6 +667,9 @@ def _suites():
     plans.extend(routing_admin_wire)
     decimal_wire = decimal_cases.roundtrip()
     plans.append(decimal_wire)
+    grid_vectors = sources.rows("gridfs")
+    legacy_file = gridfs.explicit(grid_vectors)
+    plans.append(legacy_file)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -687,6 +691,8 @@ def _suites():
     storage.append(parameter_restart)
     decimal_restart = decimal_cases.roundtrip(reopen=True)
     storage.append(decimal_restart)
+    grid_restart = gridfs.explicit(grid_vectors, "grid_recovery", reopen=True)
+    storage.append(grid_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -694,6 +700,8 @@ def _suites():
     operator_driver = list(stable_client.ordinary(operator_clients.pipelines(aggregate)))
     operator_driver.extend(stable_client.ordinary(operator_clients.collections(plans)))
     clients.extend(operator_driver)
+    file_clients = list(stable_client.ordinary([gridfs.legacy_client(grid_vectors)]))
+    clients.extend(file_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
@@ -855,6 +863,7 @@ def _suites():
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
+            "gridfs": [legacy_file, *file_clients, grid_restart],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

@@ -1,6 +1,7 @@
 """Reproduce the interface inventory from immutable documentation and C sources."""
 
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import hashlib
 import json
 import os
@@ -370,6 +371,37 @@ def option_rows(root):
                "recognizedKeys": options}
 
 
+def gridfs_rows(docs):
+    """Extract byte vectors, file metadata and bucket boundaries from the unified GridFS cases."""
+    text = docs["drivers/gridfs/tests/upload.json"]
+    for test in json.loads(text)["tests"]:
+        upload, files, chunks = test["operations"]
+        if [upload["name"], files["name"], chunks["name"]] != ["upload", "find", "find"]:
+            raise ValueError("unexpected GridFS upload sequence")
+        args = upload["arguments"]
+        payload = bytes.fromhex(args["source"]["$$hexBytes"])
+        size = args["chunkSizeBytes"]
+        row, = files["expectResult"]
+        meta = args.get("metadata")
+        reference = {"$$matchesEntity": upload["saveResultAsEntity"]}
+        if (type(size) is not int or size < 1 or row["length"] != len(payload) or row["chunkSize"] != size
+                or row["filename"] != args["filename"] or row.get("metadata") != meta or row["_id"] != reference
+                or row["uploadDate"] != {"$$type": "date"}):
+            raise ValueError("inconsistent GridFS file metadata")
+        parts = []
+        for n, chunk in enumerate(chunks["expectResult"]):
+            data = chunk["data"]["$binary"]
+            if chunk["files_id"] != reference or chunk["n"] != n or data["subType"] != "00":
+                raise ValueError("inconsistent GridFS chunk identity")
+            parts.append(base64.b64decode(data["base64"], validate=True))
+        if parts != [payload[i:i + size] for i in range(0, len(payload), size)]:
+            raise ValueError("inconsistent GridFS chunk data")
+        source = text.index(json.dumps(test["description"]))
+        yield {"line": text.count("\n", 0, source) + 1, "filename": row["filename"],
+               "data": payload.hex(), "size": size, "metadata": meta,
+               "legacyDigest": row["md5"]["$$unsetOrMatches"]}
+
+
 def source_lines(docs, driver, rules):
     """Carry source bounds into the offline checker without shipping upstream text."""
     for path, body in sorted(docs.items()):
@@ -585,6 +617,7 @@ def inventory(offline, write):
         operators = list(operator_rows(docs))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
+                   "gridfs": gridfs_rows(docs),
                    "commands": command_rows(docs), "operators": operators,
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
