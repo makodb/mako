@@ -186,6 +186,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite fac
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite buckets
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite array-expressions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite object-expressions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite numeric
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stable

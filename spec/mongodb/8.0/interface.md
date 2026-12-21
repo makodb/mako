@@ -672,6 +672,28 @@ separate controls for mutations, BSON type names, numeric type tests
 and a C cursor. Error precedence, malformed pair encodings and the
 remaining BSON types still need coverage.
 
+### Numeric expressions
+
+The [numeric evaluator](mongo80/numeric.py) distinguishes int32,
+int64 and double. Mixed operands promote by width. Integer overflow
+promotes to the next width. Signed remainder follows the dividend.
+Addition of integral milliseconds to a date returns a date. Subtracting
+two dates returns the millisecond difference. The selected double
+inputs are exact binary fractions. The model rounds their rational
+representations with ties to even or truncates toward zero.
+Use the exclusive range `-20 < place < 100` given for
+[`$round`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#definition)
+and [`$trunc`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/#definition).
+Keep the endpoint rejections mandatory under source review.
+
+The [cases](mongo80/numeric_cases.py) cover exact binary quotients,
+perfect squares, small powers, logarithms of exact powers, the
+exponential at zero, null operands and selected invalid domains.
+They include a C cursor and nested map and reduce expressions.
+Decimal128, general real powers, nonfinite inputs, zero divisors,
+cancellation after intermediate overflow and precision-sensitive
+transcendental values remain open.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),

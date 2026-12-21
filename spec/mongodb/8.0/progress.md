@@ -327,6 +327,18 @@ open. The implementation uses TypeMismatch for the scalar error.
 The specification leaves the numeric code open. A focused Rust
 test, formatting and crate Clippy passed.
 
+### Numeric expressions
+
+Spec `698c1c08f7d2f23e` covers 16 arithmetic operators. All 354 offline
+tests passed and the source gate verified 851 documents and libmongoc.
+Independent 8.0.38 validation passed 11 of 16 numeric histories and
+43 of 56 steps. Five failures concern `numeric.precision` and eight
+later steps were skipped. The two neighboring valid precision controls
+passed. The pinned and published 8.0 manuals specify exclusive bounds.
+Keep both endpoint rejections mandatory pending further evidence.
+The pre-change memory check failed the precision rule. Both evaluation
+paths in Mako used inclusive bounds.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
