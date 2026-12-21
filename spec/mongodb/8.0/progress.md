@@ -1910,6 +1910,33 @@ and 64 steps. Memory took 1.438 s. Durable took 0.624 s.
 No history changes the feature version or establishes that a live
 outgoing connection was closed. Upgrade and downgrade remain open.
 
+### File rotation
+
+Source rules `d08d974d0` and `5342ea9d5` define a private file
+destination, integer and server selectors, rejected requests, a UTC
+archive, externally moved files and activity on a new connection.
+The first Mako run rejected the startup options. Commit `76cc51c2a`
+adds a file per listener. Rotation uses a private directory and
+requires hard link support in rename mode. Existing archive names
+are protected. The server bounds rotation comments to 1,024 characters.
+Eight selected Rust tests, formatting and Clippy passed. Full diagnostic
+output, audit files, signals and complete error behavior remain open.
+
+Discard the first file observations after implementation. The harness
+sampled before listener initialization on some startups. Commit
+`d11a23473` requires a completed application ping before sampling,
+regardless of target. Contract `d6aa2bc6cebc7e91`, harness
+`7e9287ec6a1b4c6`, passed 732 offline tests. Both Mako modes
+passed 5 histories and 11 steps, in 0.712 s for memory and 0.195 s
+for durable. Both verdicts remain under source review.
+
+Independent 8.0 validation passed 3 of 5 histories and 7 of 11 steps
+in 4.417 s. Both server rotations with a comment failed the mandatory
+message predicate. Their subsequent connection checks were skipped.
+Both separate plain rotations and the C driver case passed. Retain
+`log.comment` and resolve its scope against the documented timing
+and destination before any release claim.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
