@@ -246,6 +246,23 @@ interior point. Check ownership, absence of orphans and every record
 on both sides of the boundary. This does not establish that every
 unobserved chunk version stayed fixed.
 
+The [routing option histories](mongo80/router_options.py) repeat the
+missing recipient cases with each documented spelling of the throttle
+flag, with and without a jumbo override. Enable deletion waiting for
+one chunk attempt and specify a write concern on each throttled
+attempt. Independently reject a chunk write concern with throttling
+explicitly disabled. These probes cannot establish that the server
+honors the options during a transfer.
+
+For [partial reads](https://www.mongodb.com/docs/v8.0/reference/command/find/),
+hold all shards available. Run the same sorted query with
+`allowPartialResults` absent, false and true. Both the first batch
+and the continuation must contain their full expected rows. Neither
+cursor document may indicate a partial result. Under the C driver,
+require omission by default, exact forwarding of explicit flags on
+find, and omission on getMore. Shard loss during either batch remains
+open.
+
 ## Three voting members
 
 The [three-voter model](mongo80/voters.py) uses three distinct
