@@ -2232,6 +2232,36 @@ deployment was blocked. The 51 mandatory reviews include the zone
 prerequisite. Another 20 source questions cover 47 checks on persistent
 deployments. This checkpoint precedes node maintenance.
 
+### Maintenance and three-voter checkpoint
+
+Commit `646b6a64b` froze tree `0957d880e132`, contract `43aff5a85704e6c1`
+and harness `d4f4e17ef18702e`. Source verification covered 1,155
+documents and libmongoc 2.6.1. The offline gate passed 708 tests.
+The plan has 1,292 distinct histories, 9,315 steps and 1,469 mandatory
+rules. Of 161 command pages, 125 have required success, 15 have
+rejections alone, one has other checks, 17 lack a raw example and
+three were removed. Witnesses touch 391 of 437 candidate options,
+88 of 92 arguments and 64 C functions. The operator reference count
+remains 318 of 320.
+
+- Mako memory passed 1,376/1,376 histories and 9,515/9,515 steps
+  in 300.274 s across 181 deployments with 116 extra setups. It
+  excludes 32 histories requiring persistent storage, including the
+  three-voter deployment. Status 3 for review.
+- Mako durable passed 1,414/1,414 histories and 9,917/9,917 steps
+  in 300.223 s across 195 deployments with 122 extra setups.
+  Status 3 for review.
+- Independent 8.0.38 validation passed 1,316/1,414 histories and
+  9,659/9,917 steps in 462.283 s across 195 deployments with 122
+  extra setups. Status 1 for 98 failed assertions on 51 mandatory
+  rules. These failures skipped 160 subsequent steps.
+
+Times include startup and exclude builds and the offline gate. No
+deployment was blocked. Including the zone prerequisite, 52 mandatory
+rules need source review. Another 20 source questions cover 47
+persistent checks. This checkpoint includes discovery, controlled
+handoff and secondary recovery. The live quorum cases came later.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
