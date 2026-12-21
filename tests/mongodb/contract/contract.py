@@ -25,6 +25,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog
+from mongo80 import query_analyzer
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
@@ -514,6 +515,8 @@ def _suites():
     rs.extend(search_wire)
     cluster_replica = [cluster_catalog.ordinary(), cluster_catalog.view(), *cluster_catalog.invalid()]
     rs.extend(cluster_replica)
+    analyzer_wire = list(query_analyzer.histories())
+    rs.extend(h for h in analyzer_wire if h.profile == "replica")
     rs.extend(store_limits)
     rs.append(index_quorum)
     global_defaults = list(defaults.histories())
@@ -582,6 +585,7 @@ def _suites():
     plans.extend(placement)
     cluster_routed = [cluster_catalog.routed("wire"), cluster_catalog.balancing()]
     plans.extend(cluster_routed)
+    plans.extend(h for h in analyzer_wire if h.profile != "replica")
     ranges = list(range_cases.histories())
     plans.extend(ranges)
     refinement_wire = list(refinement.histories())
@@ -698,6 +702,8 @@ def _suites():
     clients.extend(search_clients)
     cluster_clients = list(stable_client.ordinary(cluster_catalog.clients()))
     clients.extend(cluster_clients)
+    analyzer_clients = list(stable_client.ordinary(query_analyzer.clients()))
+    clients.extend(analyzer_clients)
     filtered_clients = list(stable_client.ordinary(index_conditions.clients()))
     clients.extend(filtered_clients)
     view_clients = list(stable_client.ordinary(view_cases.clients()))
@@ -750,6 +756,7 @@ def _suites():
             "regions": regions_wire + regions_clients + [regions_restart],
             "search-indexes": search_wire + search_clients,
             "cluster-catalog": cluster_replica + cluster_routed + cluster_clients,
+            "query-analyzer": analyzer_wire + analyzer_clients,
             "router": routed + route_clients,
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
