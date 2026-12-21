@@ -121,7 +121,8 @@ pub(crate) fn execute(
         if truncate {
             crate::operation::truncate(&mut row)?;
         }
-        if filter.matches(&crate::expression_value::Value::from_document(row.clone())?)? {
+        // $all overrides output predicates, never registry ownership checks.
+        if all || filter.matches(&crate::expression_value::Value::from_document(row.clone())?)? {
             rows.push(row);
         }
     }
@@ -142,6 +143,20 @@ pub(crate) fn truthy(value: &Bson) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_overrides_current_op_output_predicates() {
+        let registry = crate::operation::Registry::new("localhost".into());
+        let active = registry.connect(1, None).unwrap();
+        let _idle = registry.connect(2, None).unwrap();
+        for (all, count) in [(false, 0), (true, 2)] {
+            let cmd = doc! {"currentOp": 1, "ns": "absent.unused", "$all": all, "$db": "admin"};
+            let _scope = active.begin(&cmd).unwrap();
+            let reply = execute(&cmd, None, false, "currentOp", false).unwrap();
+            assert_eq!(reply.get_array("inprog").unwrap().len(), count);
+        }
+    }
+
     fn unhex(s: &str) -> Vec<u8> {
         s.as_bytes()
             .chunks_exact(2)
