@@ -107,21 +107,13 @@ impl Function {
                 if nullish(value.as_ref()) {
                     return Ok(Some(Value::null()));
                 }
-                let operator = if matches!(self, Self::First(_)) {
-                    "$first"
-                } else {
-                    "$last"
-                };
+                let first = matches!(self, Self::First(_));
+                let operator = if first { "$first" } else { "$last" };
                 let values = array(value.as_ref())
                     .ok_or_else(|| invalid_array(operator, false, value.as_ref()))?;
-                Ok(element(
-                    values,
-                    if matches!(self, Self::First(_)) {
-                        0
-                    } else {
-                        -1
-                    },
-                ))
+                // selection.empty requires a present result even on an empty array.
+                let selected = if first { values.first() } else { values.last() };
+                Ok(Some(selected.cloned().unwrap_or_else(Value::null)))
             }
             Self::Size(operand) => {
                 let value = operand.eval(root, None)?;
@@ -208,6 +200,25 @@ fn invalid_array(operator: &str, first: bool, value: Option<&Value>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_array_end_expressions_return_null_and_offsets_remain_missing() {
+        let root = Value::object(Vec::new());
+        let scope = Scope::new(&root);
+        let empty = || Expression::Constant(Value::array(Vec::new()));
+        for edge in [
+            Function::First(Box::new(empty())),
+            Function::Last(Box::new(empty())),
+        ] {
+            let value = edge.evaluate(&scope).unwrap().expect("selection.empty");
+            assert_eq!(value.scalar(), Some(&Bson::Null));
+        }
+        for index in [0, -1] {
+            let offset = Expression::Constant(Value::from_bson(Bson::Int32(index)).unwrap());
+            let at = Function::At(Box::new([empty(), offset]));
+            assert!(at.evaluate(&scope).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn shared_array_access_size_and_membership_do_not_expand_intermediates() {
