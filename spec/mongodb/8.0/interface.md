@@ -3101,15 +3101,24 @@ the unique identifier or rate one on an ordinary key. Require total
 and sampled counts equal to `|D|`, a positive integral mean size,
 zero orphans when reported, the index's uniqueness flag, one published
 monotonicity category and a distinct count equal to the size of the
-support of `n`. The five most frequent keys must be distinct and have
-the five largest frequencies with multiplicity. Each frequency must
+support of `n`. Return `k = min(5, |support(n)|)` distinct keys with
+the `k` largest frequencies with multiplicity. Each frequency must
 also equal its own `n(v)`. The relation permits ties and any output order.
 
 Standalone use, simultaneous size and rate, a zero rate and a rate
-above one require server rejection. Driver startup and transport errors
+above one require server rejection. Reject an absent, sparse or partial
+supporting index even when the data all meet its predicate.
+Driver startup and transport errors
 cannot satisfy a rejection. Re-read all documents in identifier order
-after every call. Partial samples, distribution metrics, imperfect
-indexes, sharded input and numerical correlation remain open.
+after every call. Partial samples, distribution metrics, compound keys,
+sharded input and numerical correlation remain open.
+
+The [8.0 access control revision](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/#access-control)
+adds `find` on the same collection to `analyzeShardKey` starting at
+8.0.40. Use both privileges for Mako as a conservative boundary for
+exposing concrete key values. The 8.0.38 reference predates this
+requirement. The shell histories have access control disabled and
+give no authorization credit for either version.
 
 ## Query statistics access
 

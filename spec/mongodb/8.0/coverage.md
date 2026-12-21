@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2e1edabb30c29002`. Regenerate with `coverage --matrix`.
+Snapshot `214190ea425795f2`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 135 have a required successful reply, 3 lack a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 |
-| replica | 261 | 4 | 1508 | 5 | 675 | 400 | 2 |
+| replica | 265 | 4 | 1520 | 9 | 675 | 400 | 2 |
 | router | 100 | 0 | 843 | 0 | 151 | 157 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 |
 | secure | 14 | 0 | 15 | 0 | 166 | 134 | 0 |
@@ -118,11 +118,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1508 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 416 | 157 | 4 | 0 | 0 | 0 | 2166 | 0 | 0 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1520 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 424 | 157 | 4 | 0 | 0 | 0 | 2166 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1508 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1520 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -138,7 +138,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
-The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. The model schedules 6 shell calls. These parameters remain separate from raw command option coverage.
+The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. The model schedules 10 shell calls. These parameters remain separate from raw command option coverage.
 
 ### Administration Commands
 
@@ -151,7 +151,7 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 | `compactStructuredEncryptionData` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 3/3 |
 | `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 67 | 4 | 0 | 0 | 0 | 128 | 0 | 0 | 198 | 35 | 35 | 22/22 |
-| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 36 | 0 | 0 | 0 | 0 | 178 | 0 | 2 | 208 | 34 | 42 | 24/24 |
+| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 31 | 36 | 0 | 0 | 0 | 0 | 178 | 0 | 2 | 212 | 34 | 42 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 18 | 0 | 8 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 4 | 3 | 2/2 |
@@ -262,9 +262,9 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 74 | 0 | 0 | 98 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 237 | 84 | 2 | 0 | 0 | 3 | 1440 | 0 | 32 | 1730 | 83 | 503 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 241 | 84 | 2 | 0 | 0 | 3 | 1440 | 0 | 32 | 1734 | 83 | 503 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 211 | 90 | 2 | 0 | 0 | 0 | 891 | 0 | 14 | 1203 | 8 | 371 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 215 | 90 | 2 | 0 | 0 | 0 | 891 | 0 | 14 | 1207 | 8 | 371 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 186 | 0 | 0 | 226 | 1 | 91 | 16/16 |
 
 ### Replication Commands

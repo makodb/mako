@@ -34,8 +34,8 @@ class MatrixTests(unittest.TestCase):
 
     def test_collection_method_calls_cannot_satisfy_the_raw_command(self):
         row = self.data["commands"]["analyzeShardKey"]
-        self.assertEqual(row["helperCalls"], {"replica": 5, "standalone": 1})
-        self.assertEqual(self.report["generated"]["shellCalls"], 6)
+        self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
+        self.assertEqual(self.report["generated"]["shellCalls"], 10)
         self.assertFalse(row["wire"])
         self.assertEqual(row["status"], "open")
         self.assertNotIn("analyzeShardKey", self.report["generated"]["partialCommands"])

@@ -46,7 +46,10 @@ class ShardAnalysis(unittest.TestCase):
                              ["insert", "createIndexes", "analyzeShardKey", "find"])
             step = plan.steps[2]
             self.assertIs(type(step), analysis.Analyze)
-            self.assertEqual(step.expect.fields["success"], plan.name in ("analyze_unique", "analyze_repeated"))
+            self.assertEqual(step.expect.fields["success"],
+                             plan.name in ("analyze_unique", "analyze_repeated", "analyze_few"))
+            if plan.name in ("analyze_missing", "analyze_sparse", "analyze_partial"):
+                self.assertEqual(step.rules, ("analysis.index",))
             raw = Step(step.rules, step.request, step.expect)
             for steps in (plan.steps[:-1], (*plan.steps[:2], raw, plan.steps[3])):
                 with self.assertRaisesRegex(ValueError, "invalid collection method"):
