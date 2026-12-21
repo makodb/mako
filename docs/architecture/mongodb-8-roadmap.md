@@ -145,6 +145,17 @@ Run source, model and independent target gates before assigning credit.
 A catalog entry establishes membership only. Claim data placement or
 movement only after the corresponding data checks pass.
 
+The first bounded cases for all three steps are executable. See
+[membership and placement](../../spec/mongodb/8.0/interface.md#second-shard-membership),
+[collection moves](../../spec/mongodb/8.0/interface.md#unsharded-collection-movement),
+[range migration](../../spec/mongodb/8.0/interface.md#one-interior-chunk-on-a-second-member)
+and [loss of an owner](../../spec/mongodb/8.0/interface.md#one-unavailable-range-owner).
+Keep the next checks separate. Specify mixed-owner write batches with
+ordered errors, range selection by endpoints, loss between cursor
+batches, repeated movement, recovery during handoff and C driver
+behavior for each applicable operation. Require independent evidence
+before expanding the supported deployment profile.
+
 ## Milestone status
 
 The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)

@@ -484,7 +484,7 @@ shell method histories,
 three-voter deployments including active index builds,
 the read-limits suite, the timed query sampling suite,
 the waits for background pre-image deletion and TTL removal,
-the automatic resharding clock, the successful collection move and
+the automatic resharding clock, timed collection moves and
 the two successful key removals. It still checks the canceled
 collection move, cleanup metrics and the `reshard-control` cases.
 `reshard-clock` budgets ten minutes to observe automatic completion.
@@ -493,8 +493,8 @@ collection move, cleanup metrics and the `reshard-control` cases.
 in a deferred area. Run the default suite for checkpoint evidence.
 
 Use up to six workers for independent routers and voting groups
-alongside the foreground checks on the selected target. Give the three
-long replacements and two rejection cases first priority. At most two
+alongside the foreground checks on the selected target. Give the timed
+replacements and two rejection cases first priority. At most two
 workers run three-voter deployments. Each completes its entire group,
 including shutdown, before starting another. A server that misses the zone or collation
 prerequisite could spend the entire replacement interval on the command.
@@ -598,9 +598,24 @@ The [router profile](interface.md#single-config-shard) uses the production
 member and embedded router listeners on Mako. Independent validation
 starts a private config server and a separate `mongos` from the same
 verified 8.0 archive. The report includes the router binary digest.
-Only this profile enables discovery on a single router seed in libmongoc.
+The routed profiles enable discovery on a single router seed in libmongoc.
 The profile tests the 8.0 [config shard](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-config-servers/#config-shards)
-role with one local member. No remote placement is implied.
+role with one local member.
+
+The separate [two-shard profile](interface.md#second-shard-membership)
+uses an independent data member. Each member has a private directory,
+port and replica set. On Mako the approved loopback peer is fixed at
+startup using reciprocal `--makoShard` and `--makoConfig` options.
+Use these test clusters only on a trusted host. They have no
+authentication or TLS. A command cannot select a new network endpoint.
+Run `owners` for placement and `owner-changes` for empty primary moves
+and shard draining. The `collection-move` and `move-recovery` suites
+exercise cancellation, timed completion, a C client and persistence.
+Run `partitions` for blocking migrations, owner checks and cursor reads.
+The [partition-loss](interface.md#one-unavailable-range-owner) suite
+interrupts one private member after a flush. Its persistent case
+restores the same data path and endpoint. The memory profile exercises
+only the loss and checks before restoration.
 
 The [query-analyzer suite](mongo80/query_analyzer.py) checks configuration,
 empty listings, catalog changes and role boundaries. The separate
