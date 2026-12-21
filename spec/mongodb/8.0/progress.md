@@ -2202,6 +2202,18 @@ lack a field table in this inventory. Declarations and options can have
 rejection-only examples. These counts cannot imply encrypted operation
 support, full command coverage or release readiness.
 
+### Deprecated logout
+
+The first repeated logout assumption treated an unchanged anonymous
+identity as an acknowledgment. `2e28c1537` now separates the local
+first-user exception from the post-login access check. Preserve
+`client.logout_denied` for review pending a command-specific source.
+Contract `e0c2acf27c4eb07b` passed all 806 offline checks. Each
+of memory, durable and independent 8.0.38 passed 2 histories and 21
+steps. Their verdicts remain under source review. The histories
+verify identity loss, subsequent denial of a formerly readable
+collection, repetition and a new login on a fresh C client.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
