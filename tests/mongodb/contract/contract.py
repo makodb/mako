@@ -27,7 +27,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults, interrupt, locks, role_cases, secure, topology, user_cases
+from mongo80 import defaults, interrupt, locks, plan_cache, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -322,6 +322,9 @@ def _suites():
     filtered = list(index_conditions.histories())
     index_restarts = [index_conditions.partial(reopen=True), index_conditions.ttl(reopen=True)]
     catalog.extend(filtered)
+    caches = list(plan_cache.histories())
+    cache_reopen = plan_cache.lifecycle("restart", reopen=True)
+    catalog.extend(caches)
     views = list(view_cases.histories())
     view_reopen = view_cases.lifecycle(reopen=True)
     catalog.extend(views)
@@ -393,6 +396,7 @@ def _suites():
     storage.append(view_reopen)
     storage.append(role_restart)
     storage.append(user_restart)
+    storage.append(cache_reopen)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -413,6 +417,8 @@ def _suites():
     clients.extend(secure_clients)
     barrier_clients = list(stable_client.ordinary(locks.clients()))
     clients.extend(barrier_clients)
+    cache_clients = list(stable_client.ordinary(plan_cache.clients()))
+    clients.extend(cache_clients)
     session_clients = list(stable_client.ordinary(session_client.histories()))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -465,6 +471,7 @@ def _suites():
             "secure": encrypted + secure_clients,
             "locks": barriers + barrier_clients,
             "interrupt": interruptions,
+            "cache": caches + cache_clients + [cache_reopen],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

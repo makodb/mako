@@ -1014,6 +1014,33 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Plan cache and index filters
+
+The [plan cache profile](mongo80/plan_cache.py) models a collection
+with distinct single-field indexes. Index filters are
+[deprecated in 8.0](https://www.mongodb.com/docs/v8.0/reference/command/planCacheSetFilter/).
+The filter key consists of a single integer predicate's field
+and operator, the sort, the inclusion projection and the collation.
+Equality and greater-than have different keys. Changing the integer
+alone leaves the key unchanged. Store the latest creation predicate
+and the allowed index names or key patterns for that key.
+
+[`planCacheListFilters`](https://www.mongodb.com/docs/v8.0/reference/command/planCacheListFilters/)
+enumerates exactly that map, ignoring order. For unset components
+accept omission or an empty document as in the
+[removal examples](https://www.mongodb.com/docs/v8.0/reference/command/planCacheClearFilters/).
+For French collation require `fr` and validate any returned options
+against the [locale defaults](https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/).
+Clearing plans preserves filters. Clearing a filter by shape leaves
+other filters intact. Clearing all or restarting empties the filter map.
+
+The `explain` planner reports whether a filter applied. A filter
+restricted to a nonexistent index forces a collection scan for
+the plain find in this domain. An explanation cannot populate the
+cache. Check empty [`$planCacheStats`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/planCacheStats/)
+and reject a later stage position, facet nesting, majority read
+concern and `allHosts: true` on standalone.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed

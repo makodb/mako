@@ -182,6 +182,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite use
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry

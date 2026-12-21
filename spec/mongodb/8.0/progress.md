@@ -539,6 +539,18 @@ after role grants and revocation. The raw case exercises a verified
 TLS connection. The contract has 620 mandatory rules and 63 partially
 covered public C functions.
 
+### Plan cache and index filters
+
+Spec `ad470e100c157f57` covers the four plan cache commands partially
+and witnesses all 17 of their extracted options. The offline suite
+passed 306 tests, and 738 documents and libmongoc reproduced the
+inventory. Memory passed five histories with 78 steps. Durable Mako
+and independent MongoDB 8.0.38 each passed six with 99 steps. The
+collation predicate checks the mandatory locale and the documented
+defaults of any optional fields. This checkpoint covers empty plan
+inventories, filter management and explanation, leaving populated
+entries and eviction for separate checks.
+
 ### Backup locks and operation filters
 
 Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate
