@@ -59,6 +59,7 @@ impl DocumentTransaction<'_> {
         let auto = self.automatic_merging()?;
         let rows = self.routing_rows("collections", |row| {
             row.get_bool("noBalance") != Ok(true)
+                && row.get_bool("permitMigrations") != Ok(false)
                 && row.get_bool("unsplittable") != Ok(true)
                 && !row.contains_key("reshardingFields")
         })?;
@@ -206,6 +207,66 @@ fn compact_ranges(map: &ChunkMap, zones: &[Document]) -> Result<Vec<(usize, usiz
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn both_collection_switches_gate_new_balancer_rounds() -> super::Result<()> {
+        use super::{doc, Limits, Store};
+        use crate::router::{balancing::Change, collection::ShardCollection};
+
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let ns = "round_gate.items";
+        let addr = "example/localhost:27017";
+        let limits = Limits::default();
+        let configure = "configureCollectionBalancing";
+        let allow = "setAllowMigrations";
+        store.transaction(&mut worker, |tx| {
+            tx.init_router(addr)?;
+            tx.activate_shard(addr)?;
+            let shard = doc! {"shardCollection":ns,"key":{"code":1}};
+            tx.shard_collection(&ShardCollection::parse(&shard, "shardCollection")?)?;
+            let start = doc! {"configureCollectionBalancing":ns,"defragmentCollection":true};
+            tx.collection_balancing(&Change::parse(configure, &start)?)?;
+            Ok(())
+        })?;
+        // Prepare a real defragmentation, then close one gate before applying
+        // the plan. A stale round must leave the pending request intact.
+        let plan = store.read_transaction(&mut worker, |tx| {
+            Ok(tx.round_plans(&limits)?.pop().expect("pending work"))
+        })?;
+        store.transaction(&mut worker, |tx| {
+            tx.collection_balancing(&Change::Migrations { ns, allow: false })?;
+            tx.apply_placement(plan)
+        })?;
+        let count = |worker: &mut _| {
+            store.read_transaction(worker, |tx| Ok(tx.round_plans(&limits)?.len()))
+        };
+        assert_eq!(count(&mut worker)?, 0);
+        for (cmd, expected) in [
+            (
+                doc! {"configureCollectionBalancing":ns, "enableBalancing":false},
+                0,
+            ),
+            (doc! {"setAllowMigrations":ns, "allowMigrations":true}, 0),
+            (
+                doc! {"configureCollectionBalancing":ns, "enableBalancing":true},
+                1,
+            ),
+            (doc! {"setAllowMigrations":ns, "allowMigrations":false}, 0),
+            (doc! {"setAllowMigrations":ns, "allowMigrations":true}, 1),
+        ] {
+            let name = if cmd.contains_key(allow) {
+                allow
+            } else {
+                configure
+            };
+            store.transaction(&mut worker, |tx| {
+                tx.collection_balancing(&Change::parse(name, &cmd)?)
+            })?;
+            assert_eq!(count(&mut worker)?, expected);
+        }
+        Ok(())
+    }
+
     use super::*;
     use crate::router::{collection::ShardCollection, zone::Change};
 
