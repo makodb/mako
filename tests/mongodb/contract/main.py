@@ -72,6 +72,7 @@ def main():
                                           "audit",
                                           "time-series",
                                           "clustered",
+                                          "wildcards",
                                           "ttl-removal",
                                           "series-routing",
                                           "voters",

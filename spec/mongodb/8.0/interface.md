@@ -2130,6 +2130,38 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Wildcard index projections
+
+The [projection model](mongo80/wildcards.py) covers ascending or
+descending wildcard terms with named definitions on an ordinary
+collection. A projection needs the all-fields wildcard. Choose
+inclusion or exclusion from the non-identifier paths, with the
+documented exception for `_id`. Never admit unique or TTL properties.
+Treat two all-fields definitions with disjoint inclusion paths as
+different signatures. Repeat, enumerate and remove them independently.
+
+The compound cases apply to **new builds on 8.0.18 and later**.
+The [versioned restrictions](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/reference/restrictions/)
+require one wildcard term, a nonempty supplied projection, no
+inclusion of a regular key, and exclusion of every regular key in
+exclusion mode. Regular keys in this domain are top-level scalars.
+An identifier-only exclusion requires an identifier key. The cases
+leave preexisting definitions on upgrade open.
+
+Extract the [product data and selectors](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/create-wildcard-index-multiple-fields/).
+Add deterministic identifiers. Require hinted scalar and nested
+lookups on covered paths. Outside the projection require the ordinary
+query result. Dropping the index invalidates the named hint. Check
+the projection after a flush and process restart. This verifies
+results and hint acceptance, without inferring a physical access plan.
+
+The [listIndexes rule](https://www.mongodb.com/docs/v8.0/reference/command/listIndexes/)
+requires the submitted projection form in 8.0. This explicit version
+rule governs over the older normalized output illustration in the
+signature example. Check field order and BSON types. The typed
+C create helper sends two index models in one call, then the list
+helper must return the complete catalog including both projections.
+
 ## Clustered collections
 
 The [clustered model](mongo80/clustered.py) tracks absence or one

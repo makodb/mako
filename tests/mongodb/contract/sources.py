@@ -665,6 +665,20 @@ def clustered_rows(text):
         yield {"line": line, "case": i, "fields": fields, "assertion": assertion["name"]}
 
 
+def wildcard_products(docs):
+    text = docs["manual/core/indexes/index-types/index-wildcard/create-wildcard-index-multiple-fields.txt"]
+    records, = re.findall(r"db\.products\.insertMany\(\s*(\[.*?\])\s*\)", text, re.S)
+    products = json.loads(records)
+    projections = [json.loads(p) for p in re.findall(
+        r'db\.products\.createIndex\(\s*\{\s*"\$\*\*" : 1\s*\},\s*\{\s*"wildcardProjection" : (\{[^}]+\})', text)]
+    queries = [json.loads(q) for q in re.findall(r'db\.products\.find\s*\(\s*(\{[^}]+\})', text)]
+    if (len(products) != 3 or any("_id" in p for p in products) or len(queries) != 5
+            or projections != [{"attributes.size": 1, "attributes.color": 1}, {"attributes.memory": 0}]
+            or queries[:2] != queries[4:2:-1] or queries[2] != {"item": "milk"}):
+        raise ValueError("review wildcard products and projections")
+    yield {"products": products, "projections": projections, "queries": queries[:3]}
+
+
 def clustered_dates(docs):
     from mongo80 import calendar
 
@@ -794,6 +808,7 @@ def inventory(offline, write):
                    "clustered": clustered_rows((root / "src/libmongoc/tests/json/collection-management"
                                                 / "clustered-indexes.json").read_text()),
                    "clustered_dates": clustered_dates(docs),
+                   "wildcard_products": wildcard_products(docs),
                    "hashed_keys": hashed_examples(docs),
                    "script_averages": accumulator_examples(docs),
                    "split_events": split_examples(docs),
@@ -868,6 +883,7 @@ def summary():
         "timeSeriesExamples": len(rows("time_series")),
         "clusteredExamples": len(rows("clustered")),
         "clusteredDateExamples": len(rows("clustered_dates")),
+        "wildcardProductExamples": len(rows("wildcard_products")),
         "hashedKeyExamples": len(rows("hashed_keys")),
         "scriptAverages": len(rows("script_averages")),
         "largeChangeExamples": len(rows("split_events")),
