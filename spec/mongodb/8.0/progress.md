@@ -4020,6 +4020,39 @@ The [upstream runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387
 skips two distinct-related examples. These reports concern our
 contract only.
 
+### Full checkpoint through CRUD assertion review
+
+The frozen tree `bf812ce018ae` at `3a61a7385` used contract
+`1afc7a163a6e9804` and harness `eb009f9ff75bdb1`. Each target was
+checked independently. None was blocked.
+
+- Memory passed 2,093 histories and 16,758 steps in 323.298 s.
+  There were 160 additional replica bootstraps. Recovery and voter
+  cases account for 48 exclusions. There are 63 mandatory reviews
+  and 19 other source questions.
+- Durable passed 2,156 histories and 17,657 steps in 336.342 s with
+  175 additional replica bootstraps. There are 64 mandatory reviews
+  and 20 other source questions.
+- MongoDB 8.0.38 passed 2,038 of 2,156 histories and 17,331 of
+  17,657 steps in 671.789 s with 175 additional replica bootstraps.
+  The 118 failed steps touch 60 registered mandatory reviews.
+  There were 208 skipped steps after failures. Every failed step
+  has a mandatory source review.
+- The C driver passed all 16 local programs and 86 of 93 private
+  peer cases. Ordered inserts have three failures, exhaust one and
+  metadata three. All five driver obligations remain mandatory.
+
+This checkpoint predates the 13 published snapshot programs.
+
+### Upstream runner exclusions
+
+At `8bc6a932e9f566fa` the pinned [runner table](inventory/runner_skips.jsonl)
+has 69 selectors, including two duplicate rows and three unmatched
+entries. It excludes 98 distinct published cases, 81 ordinary
+candidates, 15 conditional and two for other versions. Five have
+contract histories. Source verification and 1,102 offline tests
+passed. All 2,087 history digests remained unchanged.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
