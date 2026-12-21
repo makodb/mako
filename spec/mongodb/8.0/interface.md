@@ -2130,6 +2130,42 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Time series collections
+
+The [measurement model](mongo80/measurements.py) tracks a declaration
+and a sequence of documents. It preserves multiplicity, including
+measurements with the same public identifier. Only a successful
+[creation](https://www.mongodb.com/docs/v8.0/reference/command/create/)
+installs the declaration. The public catalog must list type
+`timeseries` and the supplied fields. For a declared metadata field
+require a [compound index](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-index/)
+on metadata followed by time. Require no automatic `_id` index.
+
+| Input | Obligation |
+|---|---|
+| Time field | A field name is required. Every accepted measurement has a BSON date there. |
+| Optional metadata field | Must differ from the time field and `_id`. A measurement can omit metadata. |
+| Granularity | Seconds by default. Seconds, minutes and hours correspond to maximum bucket spans of one hour, one day and 30 days. |
+| Custom span and rounding | Supply both with the same integer in 1 through 31,536,000. Omit granularity. |
+| Invalid declaration or capped option | Reject creation and verify absence by name. |
+| Invalid measurement | Report the original item index. Stop on the first ordered error and continue after unordered errors. |
+| Successful journaled measurements | Require all rows, declaration and index after a process interruption. Accept another measurement with the same identifier. |
+
+The [C driver examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/collection-management/timeseries-collection.json)
+are extracted with their requests and sorted results checked against
+the command events. Give each example a separate collection in the
+test database. Materialize the initial empty collection and use
+`mongoc_database_has_collection` for the existence assertion.
+Preserve expiration, timestamp values, sort order and identifier
+multiplicity. Only the isolated historical measurements profile
+[disables the TTL worker](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.ttlMonitorEnabled).
+This prevents the old dates in a seven-day collection from expiring
+during the check. Never use that profile for production.
+
+The observations cover the public API. Physical bucket layout,
+compression, removal timing, updates, shard placement, extra index
+types and concurrent writes require separate obligations.
+
 ## Capped collections
 
 For the [capped model](mongo80/capped.py), use one writer and an ordered

@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import audit, certificates, lifecycle, rotation
+from mongo80 import audit, certificates, lifecycle, measurements, rotation
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -286,8 +286,13 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
-                                 *replica.SETUPS, *rotation.MODES, replica.CERTS, lifecycle.PROFILE):
+                                 *replica.SETUPS, *rotation.MODES, replica.CERTS, lifecycle.PROFILE,
+                                 measurements.DRIVER):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == measurements.DRIVER or any("client.series_write" in s.rules for s in plan.steps):
+            expected = stable_client.ordinary(measurements.clients(sources.rows("time_series")))
+            if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
+                raise ValueError("unexpected historical measurement deployment")
         if plan.profile == lifecycle.PROFILE or any(
                 s.command == "shutdown" or type(s.expect) is ProcessExit for s in plan.steps):
             allowed = ((*lifecycle.histories(), lifecycle.recovery()) if layer == "wire" else (lifecycle.denied(),))
@@ -734,6 +739,8 @@ def _suites():
     plans.extend(shutdowns)
     audits = [audit.configuration(), audit.no_role()]
     plans.extend(audits)
+    series = list(measurements.histories())
+    plans.extend(series)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -759,6 +766,8 @@ def _suites():
     storage.append(grid_restart)
     clean_restart = lifecycle.recovery()
     storage.append(clean_restart)
+    series_restart = measurements.recovery()
+    storage.append(series_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -796,6 +805,8 @@ def _suites():
     clients.append(shutdown_denied)
     audit_denied = audit.denied()
     clients.append(audit_denied)
+    series_clients = list(stable_client.ordinary(measurements.clients(sources.rows("time_series"))))
+    clients.extend(series_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -947,6 +958,7 @@ def _suites():
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied],
+            "time-series": [*series, *series_clients, series_restart],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

@@ -71,6 +71,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
+| `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `search_indexes` | Arguments, started command and error predicates for 8.0 replica examples | Uses collection commands and aggregation on a self-managed deployment. No hosted success credit. |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
@@ -259,6 +260,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite certificates --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shutdown --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite time-series --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped

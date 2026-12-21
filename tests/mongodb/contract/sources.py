@@ -616,6 +616,55 @@ def schema_rows(docs):
         yield {"keyword": key, "omitted": True, "line": page.count("\n", 0, offset + item.start()) + 1}
 
 
+def time_series_rows(text):
+    """Cross-check every published operation, result and monitored request."""
+    suite = json.loads(text)
+    if (suite["schemaVersion"] != "1.0" or suite["runOnRequirements"] != [{"minServerVersion": "5.0"}]
+            or len(suite["tests"]) != 3):
+        raise ValueError("unreviewed time series suite scope")
+    initial, = suite["initialData"]
+    database, collection = initial["databaseName"], initial["collectionName"]
+    if initial["documents"] or suite["createEntities"] != [
+            {"client": {"id": "client0", "observeEvents": ["commandStartedEvent"]}},
+            {"database": {"id": "database0", "client": "client0", "databaseName": database}},
+            {"collection": {"id": "collection0", "database": "database0", "collectionName": collection}}]:
+        raise ValueError("unreviewed time series setup")
+    for i, test in enumerate(suite["tests"]):
+        if test.get("runOnRequirements") != ([{"minServerVersion": "7.0"}] if i == 2 else None):
+            raise ValueError("unreviewed time series version")
+        drop, create, exists, *data = test["operations"]
+        options = dict(create["arguments"])
+        if (drop != {"name": "dropCollection", "object": "database0", "arguments": {"collection": collection}}
+                or create["name"] != "createCollection" or create["object"] != "database0"
+                or set(create) != {"name", "object", "arguments"} or options.pop("collection") != collection
+                or exists != {"name": "assertCollectionExists", "object": "testRunner",
+                              "arguments": {"databaseName": database, "collectionName": collection}}
+                or len(data) != (2 if i == 1 else 0)):
+            raise ValueError("unreviewed time series operation")
+        commands = [{"drop": collection}, {"create": collection, **options}]
+        documents = result = []
+        if data:
+            insert, find = data
+            documents, result = insert["arguments"]["documents"], find["expectResult"]
+            if (insert != {"name": "insertMany", "object": "collection0", "arguments": {"documents": documents}}
+                    or find != {"name": "find", "object": "collection0", "arguments": {"filter": {}, "sort": {"time": 1}},
+                                "expectResult": result} or len(documents) != 2
+                    or documents[0]["_id"] != documents[1]["_id"]
+                    or sorted(documents, key=lambda d: int(d["time"]["$date"]["$numberLong"])) != result):
+                raise ValueError("inconsistent time series measurements")
+            commands.extend(({"insert": collection, "documents": documents}, {"find": collection, **find["arguments"]}))
+        monitor, = test["expectEvents"]
+        if monitor["client"] != "client0":
+            raise ValueError("unexpected time series client")
+        for command, event in zip(commands, monitor["events"], strict=True):
+            started = event["commandStartedEvent"]
+            if (started["command"] != command or started.get("databaseName", database) != database
+                    or set(started) - {"command", "databaseName"}):
+                raise ValueError("inconsistent time series event")
+        line = text.count("\n", 0, text.index(json.dumps(test["description"]))) + 1
+        yield {"line": line, "case": i, "options": options, "documents": documents, "result": result}
+
+
 def search_index_rows(root):
     """Derive the 8.0 replica request and rejection examples from the pinned unified suites."""
     folder = root / "src/libmongoc/tests/json/index-management"
@@ -670,6 +719,8 @@ def inventory(offline, write):
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
+                   "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"
+                                                    / "timeseries-collection.json").read_text()),
                    "hashed_keys": hashed_examples(docs),
                    "script_averages": accumulator_examples(docs),
                    "split_events": split_examples(docs),
@@ -741,6 +792,7 @@ def summary():
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
+        "timeSeriesExamples": len(rows("time_series")),
         "hashedKeyExamples": len(rows("hashed_keys")),
         "scriptAverages": len(rows("script_averages")),
         "largeChangeExamples": len(rows("split_events")),

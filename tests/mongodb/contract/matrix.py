@@ -146,6 +146,7 @@ def markdown(report):
            "Log-rename and log-reopen observe distinct private file destinations. "
            "TLS-files checks private loopback certificate replacement with no users or data. "
            "Private-shutdown owns one process and its storage directory. "
+           "Historical-series disables the TTL worker only for the published historical driver inputs. "
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "

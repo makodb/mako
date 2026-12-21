@@ -70,6 +70,7 @@ def main():
                                           "certificates",
                                           "shutdown",
                                           "audit",
+                                          "time-series",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
