@@ -42,13 +42,18 @@ class Connection(socketserver.BaseRequestHandler):
             with wire.connect(server.port) as upstream:
                 while (request := frame(self.request)) is not None:
                     name = command(request)
+                    if server.before and name == server.command:
+                        with server.lock:
+                            if server.closed_request is None:
+                                server.closed_request = name
+                                return
                     upstream.sendall(request)
                     if name and request[16] & 2:
                         continue
                     response = frame(upstream)
                     if response is None:
                         raise Violation("upstream closed before a complete reply")
-                    if name == server.command:
+                    if not server.before and name == server.command:
                         with server.lock:
                             if server.discarded is None:
                                 request_id, = struct.unpack_from("<i", request, 4)
@@ -62,11 +67,13 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def discard_first(port, name):
+def discard_first(port, name, *, before=False):
     # No endpoint is taken from a client command or an environment variable.
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
         server.command = name
+        server.before = before
+        server.closed_request = None
         server.lock = threading.Lock()
         server.errors = []
         server.discarded = None

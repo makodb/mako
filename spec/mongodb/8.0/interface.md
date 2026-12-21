@@ -1448,6 +1448,24 @@ Only the transaction statements carry transaction control flags. Abort
 discards the uncommitted insert while retaining the counter and causal
 time. Verify visible documents after closing the session.
 
+### Interrupted first statements
+
+The [fault schedules](mongo80/transaction_faults.py) enable both retry
+options. After receiving the first transaction insert or find, a private
+loopback relay closes that connection without sending the statement
+upstream. Require evidence of the intercepted request, exactly one start
+event for that statement and a failed C call with a socket error. Check
+`TransientTransactionError` on the insert reply or cursor error document.
+A write inside the transaction cannot add `RetryableWriteError` here.
+The read case ends its published observation window before abort. Both
+schedules then check abort on the original session and empty readback.
+
+Use the [session dirtiness rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L670-L676)
+before the fault, after the failure and after abort. Destroy the session
+and require a fresh identity for the next implicit read. This models the
+client-visible close. The server operation to install a failpoint remains
+partial. A lost reply *after* dispatch is a separate fault.
+
 ## Retryable writes
 
 On the replica profile, the [retry transition](mongo80/retry.py) assigns

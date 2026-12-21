@@ -883,6 +883,7 @@ def inventory(offline, write):
         import published_implicit
         import published_commits
         import published_txn_writes
+        import published_txn_faults
         import published_search
         import published_keys
         import published_hints
@@ -918,6 +919,7 @@ def inventory(offline, write):
         audited.extend(published_implicit.extract(root))
         commit_programs = list(vectors(published_commits))
         transaction_writes = list(vectors(published_txn_writes))
+        audited.extend(published_txn_faults.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))

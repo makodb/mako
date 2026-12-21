@@ -275,6 +275,8 @@
 {"suite": "transactions/unified/client-bulkWrite", "testIndex": 1, "history": "driver-txn_writes_client-bulkWrite_1", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/client-bulkWrite", "testIndex": 2, "history": "driver-txn_writes_client-bulkWrite_2", "status": "checked", "assertions": ["operationStatus", "concernConflict"]}
 {"suite": "transactions/unified/retryable-writes", "testIndex": 0, "history": "driver-txn_writes_retryable-writes_0", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/retryable-writes", "testIndex": 1, "history": "driver-txn_connection_insert_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/do-not-retry-read-in-transaction", "testIndex": 0, "history": "driver-txn_connection_find_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}

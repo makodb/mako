@@ -68,7 +68,7 @@ class LossTests(unittest.TestCase):
             contract.validate([replace(plan, retry_writes=False)], contract.rulebook(), "client")
 
     def test_discard_exactly_once_and_forward_other_commands(self):
-        server = SimpleNamespace(lock=Lock(), port=1, command="insert", discarded=None, errors=[])
+        server = SimpleNamespace(lock=Lock(), port=1, command="insert", discarded=None, errors=[], before=False)
 
         def send(request, reply):
             downstream = MagicMock()

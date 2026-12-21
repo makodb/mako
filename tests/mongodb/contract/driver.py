@@ -10,7 +10,7 @@ import build_driver
 import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
-from mongo80 import transaction_writes
+from mongo80 import transaction_faults, transaction_writes
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -48,6 +48,16 @@ def observe(binary, port, plan):
         with client_frames.observe(port) as relay:
             observations = invoke(binary, relay.server_address[1], plan)
         observations[-1]["transport"] = {"handshakes": relay.handshakes, "requests": relay.requests}
+        return observations
+    if any("closeRequest" in s.request for s in plan.steps):
+        if plan not in transaction_faults.histories():
+            raise ValueError("invalid transaction connection loss")
+        (index, name), = ((i, s.request["closeRequest"]) for i, s in enumerate(plan.steps)
+                          if "closeRequest" in s.request)
+        with loss.discard_first(port, name, before=True) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        if relay.closed_request is not None:
+            observations[index]["closedRequest"] = relay.closed_request
         return observations
     drops = [(i, s.request["dropReply"]) for i, s in enumerate(plan.steps) if "dropReply" in s.request]
     if not drops:
