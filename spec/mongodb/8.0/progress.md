@@ -4200,6 +4200,22 @@ succeeded in this run. Repeating an identical configuration failed
 the rejection requirement and one follow-up was skipped. Both
 `maint.same` and `maint.restart` remain mandatory for source review.
 
+### Complete first mapping for write concern errors
+
+At `16cb2d3b5`, specification `f916446873aec3d8` checks 28
+published client programs and a raw map-reduce command program.
+The offline gate passed 1,143 tests. Memory passed 29/29 histories
+and 137/137 steps in 1.050 s. Durable passed 29/29 and 137/137
+in 1.021 s. MongoDB 8.0.38 validation passed 29/29 and 137/137
+in 2.040 s. On upload failure the check distinguishes a chunk
+acknowledgement from an acknowledgement for published file metadata.
+
+Of 70 assertions in this family, 27 have complete source mappings.
+The 28 failpoint installations and five optional helper assertions
+are partial. Ten assertions from five encryption cases are gated.
+Each later extension still needs source evidence and an independent
+execution result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
