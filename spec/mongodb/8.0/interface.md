@@ -2146,7 +2146,10 @@ Run metadata validation separately from every enabled scan option.
 Require a valid result without assuming a document scan. Reject
 combining metadata with another enabled option, repair with explicit
 BSON conformance, and repair on a replica member. Run the background
-case after a successful flush on a quiescent database. Require every
+case after a successful flush on a quiescent database. The manual
+describes the flag without a standalone exclusion. Keep that
+standalone success mandatory under source review and exercise a
+replica member in a separate history. Require every
 original document and both indexes after each raw schedule. Send
 metadata and full requests separately through the C command helper.
 

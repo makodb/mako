@@ -56,8 +56,9 @@ def examine(m, flags, replica=False):
         expect = ok(valid=True, repaired=IfPresent(False), errors=IfPresent([]))
     else:
         rules = ["inspect.identity", "inspect.healthy"]
+        background = "inspect.member_scan" if replica else "inspect.background"
         for flag, rule in (("full", "inspect.full"), ("checkBSONConformance", "inspect.bson"),
-                           ("background", "inspect.background"), ("repair", "inspect.repair")):
+                           ("background", background), ("repair", "inspect.repair")):
             if flags.get(flag):
                 rules.append(rule)
         expect = clean(m.database + "." + m.collection, flags.get("full", False))
@@ -91,6 +92,10 @@ def histories():
     m = setup("replica")
     examine(m, {"repair": True}, replica=True)
     examine(m, {"full": True}, replica=True)
+    yield replace(finish(m), profile="replica")
+    m = setup("member_scan")
+    m.steps.append(admin("storage.flush", {"fsync": 1, "lock": False}, ok()))
+    examine(m, {"background": True}, replica=True)
     yield replace(finish(m), profile="replica")
 
 

@@ -34,7 +34,9 @@ class ValidationTests(unittest.TestCase):
         for plan in checkup.histories():
             self.assertEqual([s.command for s in plan.steps[-2:]], ["find", "listIndexes"])
             for i, step in enumerate(plan.steps):
-                if step.request.get("background") and "inspect.background" in step.rules:
+                if step.request.get("background") and "inspect.conflict" not in step.rules:
+                    key = "inspect.member_scan" if plan.profile == "replica" else "inspect.background"
+                    self.assertIn(key, step.rules)
                     self.assertEqual(plan.steps[i - 1].command, "fsync")
         calls = [s for s in checkup.client().steps if s.command == "validate"]
         self.assertEqual([list(s.request["command"])[1] for s in calls], ["metadata", "full"])
