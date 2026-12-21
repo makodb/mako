@@ -2707,6 +2707,22 @@ version 2 and the two injected ping failures make no server claim.
   75 cases. The outstanding flags and ordered split obligations
   remain mandatory. Pooled handshakes still require their own model.
 
+### Command callback lifetime and pairing
+
+The [monitoring model](interface.md#command-callbacks) on tree
+`901f7ece4f5f` used contract `00239f29fc7b98d5`. Source extraction
+and 1,053 offline tests passed. The two `apm` histories require
+24 calls, including creation, copying, release and clearing of the
+callback table. The coverage matrix tracks 148 nested observations
+across all 33 command getters. It tracks 383 public declarations
+with at least one obligation, of 769 reachable declarations.
+
+MongoDB 8.0.38 passed both histories and 24 steps in 0.917 s.
+Memory passed both and 24 steps in 0.192 s. Durable passed both
+and 24 steps in 0.083 s. The schedules distinguish an individual
+write error from a failed command and correlate connection ids with
+an explicit hello. Topology events and pooled callbacks remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
