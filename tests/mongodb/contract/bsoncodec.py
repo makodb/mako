@@ -7,7 +7,8 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import Binary, Decimal128, FreshPassword, Long, Millis, ObjectId, Regex, Timestamp, Unsupported, Violation
+from mongo80.terms import (Binary, Code, Decimal128, FreshPassword, Long, Millis, ObjectId,
+                           Regex, Timestamp, Unsupported, Violation)
 
 
 def i32(n):
@@ -46,6 +47,12 @@ def element(value):
         return 9, struct.pack("<q", value.value)
     if type(value) is Regex:
         return 11, cstring(value.pattern) + cstring(value.options)
+    if type(value) is Code:
+        payload = element(value.text)[1]
+        if value.scope is None:
+            return 13, payload
+        payload += encode(value.scope)
+        return 15, i32(4 + len(payload)) + payload
     if type(value) is Timestamp:
         return 17, struct.pack("<Q", value.value)
     if type(value) is Decimal128:
@@ -131,6 +138,16 @@ class Reader:
                 return Regex(self.cstring("regex pattern"), self.cstring("regex options"))
             except Unsupported as error:
                 raise Violation(str(error)) from error
+        if tag in (13, 15):
+            start = self.pos
+            length = self.number("i") if tag == 15 else None
+            text = self.value(2, depth)
+            scope = self.document(depth + 1) if tag == 15 else None
+            if length is not None and self.pos != start + length:
+                raise Violation("bad BSON code with scope boundary")
+            if "\0" in text:
+                raise Violation("embedded NUL in JavaScript code")
+            return Code(text, scope)
         if tag == 16:
             return self.number("i")
         if tag == 17:

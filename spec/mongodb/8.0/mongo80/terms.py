@@ -46,6 +46,17 @@ class Decimal128:
 
 
 @dataclass(frozen=True)
+class Code:
+    """A BSON Code scalar, or Code With Scope when a document is supplied."""
+    text: str
+    scope: dict | None = None
+
+    def __post_init__(self):
+        require(type(self.text) is str and "\0" not in self.text, "libbson JavaScript string")
+        require(self.scope is None or type(self.scope) is dict, "document scope")
+
+
+@dataclass(frozen=True)
 class Regex:
     pattern: str
     options: str = ""
@@ -568,6 +579,10 @@ def _match(pattern, value, env, path):
         if (type(value) is str and pattern.fragments and
                 all(type(f) is str and f and f in value for f in pattern.fragments)):
             return
+    elif type(pattern) is Code and type(value) is Code:
+        _match(pattern.text, value.text, env, path + ".code")
+        _match(pattern.scope, value.scope, env, path + ".scope")
+        return
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)
         if type(value) in types and value == pattern.value:

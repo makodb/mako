@@ -48,6 +48,7 @@ def main():
                                           "routing-admin",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "bson-decimal", "schema", "text-search",
+                                          "scripting",
                                           "proximity",
                                           "regions",
                                           "search-indexes",

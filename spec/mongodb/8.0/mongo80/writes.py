@@ -8,7 +8,7 @@ from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
 from .reshape import transform
-from .terms import Binary, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId, Timestamp, fail, ok, require
+from .terms import Binary, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId, Timestamp, fail, ok, require
 
 
 def validate(value):
@@ -21,6 +21,8 @@ def validate(value):
             validate(item)
     elif type(value) is float:
         require(isfinite(value), "non-finite doubles are outside this domain")
+    elif type(value) is Code:
+        validate(value.scope)
     elif type(value) is ObjectId:
         require(len(value.data) == 12, "ObjectId length")
     elif type(value) is Binary:

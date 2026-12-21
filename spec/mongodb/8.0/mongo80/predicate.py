@@ -127,7 +127,10 @@ def operator(name, arg, rules, options):
         if all(k.startswith("$") and k not in LOGIC for k in arg):
             inner = condition(arg, rules)
             return lambda vs: any(inner([v]) for seq in vs if type(seq) is list for v in seq)
-        inner = predicate(arg, rules)
+        inner_rules = set()
+        inner = predicate(arg, inner_rules)
+        require("script.where" not in inner_rules, "top-level script predicate")
+        rules.update(inner_rules)
         return lambda vs: any(inner(v) for seq in vs if type(seq) is list
                               for v in seq if type(v) is dict)
     if name == "$mod":
@@ -155,6 +158,9 @@ def condition(spec, rules):
 
 
 def clause(key, value, rules):
+    if key == "$where":
+        from .scripting import where
+        return where(value, rules)
     if type(value) is dict and ("$geoWithin" in value or "$geoIntersects" in value):
         from .geo import clause as geo_clause
         return geo_clause(key, value, rules)

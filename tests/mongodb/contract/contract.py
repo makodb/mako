@@ -21,6 +21,7 @@ from mongo80 import redistribution
 from mongo80 import routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
+from mongo80 import scripting_cases
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -573,6 +574,8 @@ def _suites():
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     plans.extend(crud_wire)
+    script_wire = list(scripting_cases.histories())
+    plans.extend(script_wire)
     plans.append(shape_local)
     plans.extend(parameter_local)
     roles = list(role_cases.histories())
@@ -706,6 +709,8 @@ def _suites():
     clients.extend(schema_clients)
     text_clients = list(stable_client.ordinary(fulltext_cases.clients()))
     clients.extend(text_clients)
+    script_clients = list(stable_client.ordinary(scripting_cases.clients()))
+    clients.extend(script_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
     clients.extend(proximity_clients)
     regions_clients = list(stable_client.ordinary(geo_cases.clients()))
@@ -766,6 +771,7 @@ def _suites():
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
+            "scripting": script_wire + script_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
             "search-indexes": search_wire + search_clients,
