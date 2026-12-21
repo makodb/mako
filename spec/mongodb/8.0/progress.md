@@ -645,6 +645,18 @@ steps in 48.2 seconds. Durable passed the same schedule in 46.9 seconds.
 Both returned status 3. Four focused Rust tests, crate formatting and
 Clippy passed.
 
+### Array projections
+
+Spec `9354a6e32a65ac1c` adds 13 raw histories and one C history for
+projecting array members, ordering the matched field, taking slices
+and rejecting invalid projections. All 417 offline tests passed and
+the source gate re-extracted 908 documents and libmongoc 2.6.1.
+Memory passed 14 histories and 69 steps in 0.215 s. Durable passed
+all 69 steps in 0.229 s. The independent MongoDB 8.0.38 check passed
+all 69 steps in 1.047 s. All returned status 0. No production change
+was needed for these obligations. Projection expressions, compound
+selection and error details still need review.
+
 ### Change stream image expiration
 
 Spec `792c1fdf04b5df93` adds two private histories covering the
