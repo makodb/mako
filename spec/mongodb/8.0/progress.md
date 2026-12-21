@@ -3131,6 +3131,17 @@ a connection, verifies the primary and the reciprocal configuration
 and waits for the member's own result. A pool, cross-shard operations,
 mixed DDL, distributed transactions and failover need separate work.
 
+### Two-shard interruption and restart
+
+The [two-store recovery case](interface.md#two-shard-recovery)
+at `b6726a11effb66b0` passed two histories including its setup and
+49 steps on durable Mako and separately on MongoDB 8.0. Each was
+interrupted after two independent flushes. The router read the
+original placements, a subsequent remote write succeeded and the
+data was present only on the intended member. Memory has no recovery
+verdict. All 923 offline tests passed, including removal of either
+flush as a counterexample.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
