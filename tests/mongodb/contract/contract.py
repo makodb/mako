@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, owners
+from mongo80 import collection_move, owners, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -433,7 +433,7 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = ((*owners.histories(), owners.recovery(), collection_move.move(),
+            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(), collection_move.move(),
                           collection_move.move(cancel=True), collection_move.move(restart=True)) if layer == "wire"
                          else tuple(stable_client.ordinary([*owners.clients(), collection_move.client()])))
             if plan not in permitted:
@@ -933,6 +933,8 @@ def _suites():
     plans.extend(owners_wire)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
+    split_owners = partitions.histories()
+    plans.extend(split_owners)
     exhaust_wire = exhaust.histories()
     plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
@@ -1262,6 +1264,7 @@ def _suites():
             "owners": [*owners_wire, *owners_clients, owner_restart],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],
+            "partitions": list(split_owners),
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],

@@ -227,6 +227,34 @@ move event, success and the new owner before using fresh handles to
 the same namespace for a multi-batch read, update, delete, count and final read.
 The independent wire histories measure elapsed time and residence.
 
+### One interior chunk on a second member
+
+The [interval model](mongo80/partitions.py) uses scalar integer keys.
+For ascending cuts, the index of the owner is the number of cuts
+less than or equal to the key. Splitting copies the existing owner to
+both new intervals. A move changes one entry of the owner list. The
+global document set stays fixed. See the
+[partitioning rules](https://www.mongodb.com/docs/v8.0/core/sharding-data-partitioning/).
+
+Start on the chosen primary with the balancer stopped, insert the
+initial rows, shard on the ascending identifier and split at 20
+and 0. Read the UUID for this namespace and use it to retrieve the
+[chunk records](https://www.mongodb.com/docs/v8.0/reference/config-database/).
+Check both an unknown destination and a move to east. Run the
+[two selectors](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+on separate clusters, one using exact bounds and one using equality
+at 0. Request blocking deletion and observe only writable primaries.
+Only keys in [0, 20) may appear on the recipient. Require both
+the catalog and member reads to show this partition.
+
+Exercise each side of both cuts. Keep keys fixed across updates.
+Check single inserts, repeated identifiers and deletes on each owner.
+The [router](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-query-router/)
+must return the result of applying each logical query once to the
+union. Check a descending interval, a projected sort with global
+skip and limit, and a cursor with three batches in ascending order.
+Tie breaks use the unique identifier. Repeat after writes.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

@@ -280,7 +280,8 @@ def deployment_groups(plans):
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
             repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False)
-                        or s.command in ("removeShard", "movePrimary", "moveCollection") for s in p.steps)]
+                        or s.command in ("removeShard", "movePrimary", "moveCollection", "moveChunk")
+                        for s in p.steps)]
             ordinary = [p for p in group if p not in repeated]
             if not repeated or len(ordinary) > 1:
                 yield profile, ordinary
