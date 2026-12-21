@@ -3142,6 +3142,24 @@ data was present only on the intended member. Memory has no recovery
 verdict. All 923 offline tests passed, including removal of either
 flush as a counterexample.
 
+### Primary changes and draining barriers
+
+The [owner changes](interface.md#empty-database-moves-and-draining)
+at `302158bf48e8dd43` had eight histories and 110 steps on each
+target. Both Mako runs passed every step with the source-review
+verdict. On MongoDB 8.0.38 seven histories and 105 steps passed.
+`owners_drain_paused` failed step six with four subsequent steps
+skipped. The second removal completed after independent off-state
+checks before each call. The [explicit balancer condition](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/)
+is mandatory under `owners.wait_balancer`. Do not use that result to
+change the requirement.
+
+Eleven filtered Rust tests and 925 offline tests passed. Formatting
+and Clippy passed with the existing vendored warnings. This slice
+has no live collection transfers. It checks primary changes with no
+user collections, a remaining database, paused balancing, admission
+during drain and empty-shard retirement.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
