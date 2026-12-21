@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `8b96e3c9a8e774d5`. Regenerate with `coverage --matrix`.
+Snapshot `2e1edabb30c29002`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 135 have a required successful reply, 3 lack a raw example and 3 were removed.
@@ -11,26 +11,26 @@ The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as depreca
 
 ## Deployment profiles
 
-Standalone uses defaults. Configured uses explicit startup settings. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals.
+Standalone uses defaults. Configured uses explicit startup settings. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals. Shell calls exercise a published collection method. They receive no raw command, option or C event credit.
 
-| Profile | Histories | With recovery | OP_MSG steps | C calls | Required C events | Optional C events |
-|---|---|---|---|---|---|---|
-| certificate-users | 6 | 0 | 21 | 14 | 11 | 0 |
-| configured | 2 | 1 | 30 | 0 | 0 | 0 |
-| historical-series | 1 | 0 | 0 | 6 | 6 | 0 |
-| log-rename | 3 | 0 | 6 | 1 | 1 | 0 |
-| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 |
-| no-scripting | 7 | 0 | 19 | 6 | 6 | 0 |
-| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 |
-| replica | 256 | 4 | 1493 | 675 | 400 | 2 |
-| router | 100 | 0 | 843 | 151 | 157 | 0 |
-| sampling | 3 | 0 | 33 | 0 | 0 | 0 |
-| secure | 14 | 0 | 15 | 166 | 134 | 0 |
-| secure-replica | 25 | 0 | 2 | 669 | 456 | 0 |
-| session-store | 3 | 1 | 24 | 0 | 0 | 0 |
-| standalone | 1061 | 26 | 5004 | 1436 | 1319 | 0 |
-| tls-files | 4 | 0 | 22 | 0 | 0 | 0 |
-| voters | 8 | 1 | 81 | 3 | 3 | 0 |
+| Profile | Histories | With recovery | OP_MSG steps | Shell calls | C calls | Required C events | Optional C events |
+|---|---|---|---|---|---|---|---|
+| certificate-users | 6 | 0 | 21 | 0 | 14 | 11 | 0 |
+| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 |
+| historical-series | 1 | 0 | 0 | 0 | 6 | 6 | 0 |
+| log-rename | 3 | 0 | 6 | 0 | 1 | 1 | 0 |
+| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 |
+| no-scripting | 7 | 0 | 19 | 0 | 6 | 6 | 0 |
+| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 |
+| replica | 261 | 4 | 1508 | 5 | 675 | 400 | 2 |
+| router | 100 | 0 | 843 | 0 | 151 | 157 | 0 |
+| sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 |
+| secure | 14 | 0 | 15 | 0 | 166 | 134 | 0 |
+| secure-replica | 25 | 0 | 2 | 0 | 669 | 456 | 0 |
+| session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 |
+| standalone | 1062 | 26 | 5007 | 1 | 1436 | 1319 | 0 |
+| tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
+| voters | 8 | 1 | 81 | 0 | 3 | 3 | 0 |
 
 ### Source questions
 
@@ -118,11 +118,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1493 | 843 | 33 | 15 | 2 | 24 | 5004 | 22 | 81 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 406 | 157 | 4 | 0 | 0 | 0 | 2164 | 0 | 0 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1508 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 416 | 157 | 4 | 0 | 0 | 0 | 2166 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1493 | 843 | 33 | 15 | 2 | 24 | 5004 | 22 | 81 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1508 | 843 | 33 | 15 | 2 | 24 | 5007 | 22 | 81 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -138,7 +138,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
-The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. These parameters remain separate from raw command option coverage.
+The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. The model schedules 6 shell calls. These parameters remain separate from raw command option coverage.
 
 ### Administration Commands
 
@@ -151,7 +151,7 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 | `compactStructuredEncryptionData` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 3/3 |
 | `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 67 | 4 | 0 | 0 | 0 | 128 | 0 | 0 | 198 | 35 | 35 | 22/22 |
-| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 36 | 0 | 0 | 0 | 0 | 177 | 0 | 2 | 202 | 34 | 42 | 24/24 |
+| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 36 | 0 | 0 | 0 | 0 | 178 | 0 | 2 | 208 | 34 | 42 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 18 | 0 | 8 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 4 | 3 | 2/2 |
@@ -262,9 +262,9 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 74 | 0 | 0 | 98 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 232 | 84 | 2 | 0 | 0 | 3 | 1439 | 0 | 32 | 1724 | 83 | 503 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 237 | 84 | 2 | 0 | 0 | 3 | 1440 | 0 | 32 | 1730 | 83 | 503 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 206 | 90 | 2 | 0 | 0 | 0 | 890 | 0 | 14 | 1197 | 8 | 371 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 211 | 90 | 2 | 0 | 0 | 0 | 891 | 0 | 14 | 1203 | 8 | 371 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 186 | 0 | 0 | 226 | 1 | 91 | 16/16 |
 
 ### Replication Commands

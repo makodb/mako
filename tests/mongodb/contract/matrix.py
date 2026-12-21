@@ -2,6 +2,8 @@
 
 from collections import Counter, defaultdict
 
+from mongo80 import shard_analysis
+
 from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf, ProcessExit
 import sources
 
@@ -52,7 +54,7 @@ def collect(plans, fields):
             "declaration": f"manual/reference/command/{name}.txt#L{row['line']}",
             "index": row["index"], "removed": row["removed"], "listedInV1": name in stable,
             "notices": row.get("notices", {}),
-            "wire": Counter(), "events": Counter(), "optionalEvents": Counter(),
+            "wire": Counter(), "events": Counter(), "optionalEvents": Counter(), "helperCalls": Counter(),
             "outcomes": Counter(), "recoverySteps": 0, "sourceReviews": Counter(),
             "tableCount": len(row["tables"]),
             "helperParameters": [f["path"] for f in items if f["role"] == "helper"],
@@ -86,6 +88,10 @@ def collect(plans, fields):
                     group = "optionalEvents" if optional else "events"
                     rows[name][group][profile] += 1
                     counts[group] += 1
+                continue
+            if type(step) is shard_analysis.Analyze:
+                counts["shellCalls"] += 1
+                rows[step.command]["helperCalls"][profile] += 1
                 continue
             counts["wireSteps"] += 1
             row = rows[step.command]
@@ -155,12 +161,13 @@ def markdown(report):
            "replica with shorter sample refresh, write and retention intervals. Router adds a query "
            "router and one config shard. Secure requires TLS and access "
            "control. Recovery histories require persistent "
-           "storage and are included in the totals.")
+           "storage and are included in the totals. Shell calls exercise a published collection "
+           "method. They receive no raw command, option or C event credit.")
     yield ""
-    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "C calls",
+    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "Shell calls", "C calls",
                       "Required C events", "Optional C events"],
                      ([key, c["histories"], c["recoveryHistories"], c["wireSteps"],
-                       c["clientCalls"], c["events"], c["optionalEvents"]]
+                       c["shellCalls"], c["clientCalls"], c["events"], c["optionalEvents"]]
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"
     yield ""
@@ -197,6 +204,7 @@ def markdown(report):
         if row["helperParameters"]:
             parameters = ", ".join(f"`{key}`" for key in row["helperParameters"])
             yield (f"The `{name}` shell helper describes {parameters}. "
+                   f"The model schedules {sum(row['helperCalls'].values())} shell calls. "
                    "These parameters remain separate from raw command option coverage.")
             yield ""
     sections = defaultdict(dict)

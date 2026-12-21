@@ -8,20 +8,27 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from typing import NamedTuple
 import uuid
 
 import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import certificate_users, lifecycle, replica, rotation
+from mongo80 import certificate_users, lifecycle, replica, rotation, shard_analysis
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
+import shell_client
 import shutdown_target
 import voter_target
 import transport
 import wire
+
+
+class Adapters(NamedTuple):
+    driver: Path | None
+    shell: Path
 
 
 def record(report):
@@ -72,8 +79,9 @@ def execute(target, plans, deployment, report, adapter):
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
-                observations = (driver.invoke(adapter, port, plan, trust=deployment.trust) if secure
-                                else driver.observe(adapter, port, plan))
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
+                                else driver.observe(native, port, plan))
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
                     if logging:
@@ -131,6 +139,9 @@ def execute(target, plans, deployment, report, adapter):
                             matched = certificate_target.perform(deployment, connection, index, step, env)
                         elif type(step.expect) is ProcessExit:
                             matched = shutdown_target.execute(deployment, connection, index, step, env)
+                        elif type(step) is shard_analysis.Analyze:
+                            check(step.expect, shell_client.invoke(adapter.shell, port, step), env, "mongosh")
+                            matched = None
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         else:
@@ -419,6 +430,11 @@ def run(args):
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
+        if any(type(s) is shard_analysis.Analyze for h in plans for s in h.steps):
+            shell = shell_client.prepare(tools, args.offline)
+            report["shellSHA256"] = targets.binary_id(shell)
+            report["shellVersion"] = shell_client.RELEASE["version"]
+            adapter = Adapters(adapter, shell)
         start = time.monotonic()
         report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)

@@ -451,6 +451,19 @@ class Scores:
 
 
 @dataclass(frozen=True)
+class FrequentValues:
+    """Top integer keys with a fixed limit and no assumed tie breaker."""
+    field: str
+    counts: dict
+    limit: int
+
+    def __post_init__(self):
+        require(self.field and self.counts and type(self.limit) is int and self.limit > 0
+                and all(type(k) is int and type(v) is int and v > 0 for k, v in self.counts.items()),
+                "nonempty integer frequencies")
+
+
+@dataclass(frozen=True)
 class Sample:
     """Unordered subset of documents with unique int32 IDs, optionally of fixed size."""
     population: list
@@ -803,6 +816,22 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} expected numeric text scores")
         if any(left < right for left, right in zip(scores, scores[1:])):
             raise Violation(f"{path} scores are not descending")
+        return
+    elif type(pattern) is FrequentValues and type(value) is list:
+        top = sorted(pattern.counts.values(), reverse=True)[:pattern.limit]
+        if len(value) != len(top):
+            raise Violation(f"{path} wrong number of frequent keys")
+        seen = set()
+        for i, item in enumerate(value):
+            key = item.get("value") if type(item) is dict else None
+            k = key.get(pattern.field) if type(key) is dict else None
+            if (type(k) not in (int, Long) or set(key) != {pattern.field} or k in seen
+                    or k not in pattern.counts or pattern.counts[k] < top[-1]):
+                raise Violation(f"{path}[{i}] unexpected or repeated key")
+            seen.add(k)
+            _match(Number(pattern.counts[k], True), item.get("frequency"), env, f"{path}[{i}].frequency")
+        if sorted((pattern.counts[k] for k in seen), reverse=True) != top:
+            raise Violation(f"{path} omitted a more frequent value")
         return
     elif type(pattern) is Sample and type(value) is list:
         if pattern.count is not None and len(value) != pattern.count:

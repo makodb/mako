@@ -7,6 +7,7 @@ server results, literal payloads, command metadata or opaque driver values.
 from collections import Counter
 import re
 
+from mongo80 import shard_analysis
 from mongo80.terms import Contains, IfPresent
 import matrix
 import sources
@@ -199,6 +200,8 @@ def sources_by_role():
 
 
 def commands(step):
+    if type(step) is shard_analysis.Analyze:
+        return
     if "api" not in step.request:
         result = matrix.outcome(step.expect)
         if result == "ok" and "writeErrors" in doc(step.expect):

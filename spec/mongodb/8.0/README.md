@@ -293,6 +293,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite x509 --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite internal-info --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite address-rules --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-analysis
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
@@ -392,6 +393,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
+shell method histories,
 three-voter deployments including active index builds,
 the read-limits suite, the timed query sampling suite,
 the waits for background pre-image deletion and TTL removal,
@@ -428,6 +430,15 @@ digests before and after execution. They identify the rules and the
 code used to evaluate them in each report. For `memory` or `durable`,
 `--staged` also snapshots Rust and native dependencies, including the
 recorded Lion submodule revision. These targets use a separate build cache.
+
+The `shard-analysis` suite and the full run invoke the published
+[`db.collection.analyzeShardKey` method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/).
+The first online run caches the SHA-256 verified
+[mongosh 2.14.4 Linux x64 archive](https://github.com/mongodb-js/mongosh/releases/tag/v2.14.4)
+in the target directory under `mongo-tools`. The runner records the
+shell version and executable digest, disables telemetry, uses a fresh
+home and connects only to the current test port. The `wire`, `client`,
+`fast` and offline model checks have no shell dependency.
 
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo

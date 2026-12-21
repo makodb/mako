@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import fields
+from mongo80 import fields, shard_analysis
 from mongo80.terms import Contains, Number
 import sources
 
@@ -12,7 +12,7 @@ def options(plans, only=None):
     negatives = set()
     for plan in plans:
         for step in plan.steps:
-            if "api" not in step.request:
+            if "api" not in step.request and type(step) is not shard_analysis.Analyze:
                 if step.invalid_type is not None:
                     if (type(step.invalid_type) is not str or not step.invalid_type
                             or type(step.expect) is not Contains or step.expect.fields.get("ok") != Number(0)):

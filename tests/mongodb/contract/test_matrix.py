@@ -16,19 +16,29 @@ class MatrixTests(unittest.TestCase):
         total = self.report["generated"]
         profiles = self.data["profiles"]
         self.assertEqual(sum(p["histories"] for p in profiles.values()), total["histories"])
-        self.assertEqual(sum(p["clientCalls"] + p["wireSteps"] for p in profiles.values()), total["steps"])
+        self.assertEqual(sum(p["clientCalls"] + p["shellCalls"] + p["wireSteps"]
+                             for p in profiles.values()), total["steps"])
         commands = list(self.data["commands"].values())
         apis = list(self.data["publicFunctions"].values())
         self.assertEqual(len(commands), self.report["inventory"]["commandPages"])
         self.assertEqual(len(apis), self.report["inventory"]["publicFunctions"])
         for name, counts in profiles.items():
             self.assertEqual(sum(c["wire"][name] for c in commands), counts["wireSteps"])
+            self.assertEqual(sum(c["helperCalls"][name] for c in commands), counts["shellCalls"])
             for kind in ("events", "optionalEvents"):
                 self.assertEqual(sum(c[kind][name] for c in commands), counts[kind])
             self.assertEqual(sum(api["calls"][name] for api in apis), counts["clientCalls"])
         per_rule = {k: sum(p.values()) for k, p in self.data["ruleWitnesses"].items()}
         self.assertEqual(per_rule, self.report["witnessesByRule"])
         self.assertTrue(set(self.report["sourceReviews"]).isdisjoint(per_rule))
+
+    def test_collection_method_calls_cannot_satisfy_the_raw_command(self):
+        row = self.data["commands"]["analyzeShardKey"]
+        self.assertEqual(row["helperCalls"], {"replica": 5, "standalone": 1})
+        self.assertEqual(self.report["generated"]["shellCalls"], 6)
+        self.assertFalse(row["wire"])
+        self.assertEqual(row["status"], "open")
+        self.assertNotIn("analyzeShardKey", self.report["generated"]["partialCommands"])
 
     def test_command_classification_preserves_removed_and_partial_status(self):
         commands = self.data["commands"]

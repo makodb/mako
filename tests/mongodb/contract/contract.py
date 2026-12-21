@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import shard_analysis
 from mongo80 import address_rules
 from mongo80 import internal_info
 from mongo80 import certificate_users
@@ -323,6 +324,9 @@ def validate(plans, rules, layer="wire"):
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if any(type(s) is shard_analysis.Analyze or s.command == "analyzeShardKey" for s in plan.steps):
+            if layer != "wire" or plan not in shard_analysis.histories():
+                raise ValueError(f"invalid collection method history {plan.name}")
         if plan.profile == replica.X509 or any(
                 s.command == "authenticate" or s.request.get("authMechanism") == certificate_users.MECHANISM
                 or s.command == "createUser" and s.request.get("database") == certificate_users.EXTERNAL
@@ -798,6 +802,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    shard_analysis_wire = list(shard_analysis.histories())
+    plans.extend(shard_analysis_wire)
     address_rules_wire = list(address_rules.histories())
     plans.extend(address_rules_wire)
     internal_info_wire = list(internal_info.histories())
@@ -1052,8 +1058,9 @@ def _suites():
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
     controls = [h for h in changes if not long_replacement(h)]
-    fast = [h for h in plans + clients if h.name not in deferred and h.profile != replica.VOTERS]
-    return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
+    raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
+    fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
+    return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
@@ -1073,6 +1080,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "shard-analysis": [*shard_analysis_wire],
             "address-rules": [*address_rules_wire, *address_rules_clients],
             "internal-info": [*internal_info_wire, *internal_info_clients],
             "x509": [*x509_wire, *x509_clients],
@@ -1173,7 +1181,8 @@ def coverage(details=False, command=None):
         return entries
     operators = ledger.operator_sources(rulebook())
     steps = [step for plan in plans for step in plan.steps]
-    usage = Counter(step.command for step in steps if "api" not in step.request)
+    usage = Counter(step.command for step in steps if "api" not in step.request
+                    and type(step) is not shard_analysis.Analyze)
     apis = sorted({step.request["api"] for step in steps if "api" in step.request})
     ids = Counter(key for step in steps for key in step.rules)
     reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
@@ -1186,6 +1195,7 @@ def coverage(details=False, command=None):
               "sourceReviews": {key: {"witnesses": n, "reason": registry[key]["sourceReview"]}
                                 for key, n in reviews.items()},
               "generated": {"histories": len(plans), "steps": len(steps),
+                            "shellCalls": sum(type(s) is shard_analysis.Analyze for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
                             "withoutHistory": len(commands) - len(usage)}}

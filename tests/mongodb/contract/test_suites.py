@@ -38,7 +38,8 @@ class SuiteTests(unittest.TestCase):
                 for h in plans:
                     self.assertIn(h.name, full)
                     self.assertEqual(h, full[h.name], h.name)
-        expected = Counter(h.name for label in ("wire", "client", "storage") for h in suites[label])
+        expected = Counter(h.name for label in ("wire", "client", "storage", "shard-analysis")
+                           for h in suites[label])
         self.assertEqual(expected, Counter(full.keys()))
 
     def test_fast_keeps_every_other_history_in_full_run_order(self):
@@ -46,6 +47,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add(expiry.observe().name)
         omitted.add(retention.schedule().name)
         omitted.update(h.name for h in contract.compile_plans("query-samples"))
+        omitted.update(h.name for h in contract.compile_plans("shard-analysis"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
         omitted.add(redistribution.automatic().name)

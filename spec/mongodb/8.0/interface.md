@@ -3086,6 +3086,31 @@ an integer or a single decimal digit. Track numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
 
+## Candidate shard key measurements
+
+The [collection method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/)
+has a key argument and an options document. The
+[command reference](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/)
+also presents method syntax. Only the former is called here. The raw
+command shape and its option paths remain open. A pinned shell supplies
+the translation. No message captured from the shell enters the model.
+
+For an indexed key `f` and the unchanged 55 documents `D`, define
+`n(v) = |{d ∈ D : d[f] = v}|`. Use either a full sample by size on
+the unique identifier or rate one on an ordinary key. Require total
+and sampled counts equal to `|D|`, a positive integral mean size,
+zero orphans when reported, the index's uniqueness flag, one published
+monotonicity category and a distinct count equal to the size of the
+support of `n`. The five most frequent keys must be distinct and have
+the five largest frequencies with multiplicity. Each frequency must
+also equal its own `n(v)`. The relation permits ties and any output order.
+
+Standalone use, simultaneous size and rate, a zero rate and a rate
+above one require server rejection. Driver startup and transport errors
+cannot satisfy a rejection. Re-read all documents in identifier order
+after every call. Partial samples, distribution metrics, imperfect
+indexes, sharded input and numerical correlation remain open.
+
 ## Query statistics access
 
 [The stage reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/)
