@@ -1615,6 +1615,22 @@ passed 8 histories and 35 steps, including the interrupted process.
 Independent 8.0.38 validation passed 8 histories and 35 steps. All
 three focused runs returned status 0.
 
+### Authenticated session visibility
+
+Contract `5a5d661a9` binds each local owner to a UUID from a live
+authenticated C cursor. Owner-filtered lists permit additional sessions
+of those owners. Repeated IDs, credential changes, missing cursors and
+foreign owners fail the check. Stored list selectors use an unused UUID
+so access checks remain independent of refresh timing. A separate
+operator can select either user, both users or all users. Neither cursor
+may be invalidated by a denied listing.
+
+All 632 offline tests passed. At `fd5b1938a9b0610b`, memory, durable Mako
+and the independent 8.0.38 check each passed both histories and 58 steps
+in this TLS case. Stored records for multiple authenticated users after
+synchronization and a refresh concurrent with local enumeration remain
+open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
