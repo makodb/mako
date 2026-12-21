@@ -65,10 +65,13 @@ class Series:
                 fields.setdefault("granularity", IfPresent("seconds"))
                 span = SPANS[declared.get("granularity", "seconds")]
                 fields["bucketMaxSpanSeconds"] = IfPresent(Number(span, True))
-            options = {"timeseries": Contains(fields)}
+            absent = () if "metaField" in fields else ("metaField",)
+            options = {"timeseries": Contains(fields, absent)}
             if "expireAfterSeconds" in self.settings:
-                options["expireAfterSeconds"] = Number(self.settings["expireAfterSeconds"], True)
-            rows = [Contains({"name": self.name, "type": "timeseries", "options": Contains(options)})]
+                seconds = self.settings["expireAfterSeconds"]
+                options["expireAfterSeconds"] = IfPresent("off") if seconds == "off" else Number(seconds, True)
+            missing = () if "expireAfterSeconds" in self.settings else ("expireAfterSeconds",)
+            rows = [Contains({"name": self.name, "type": "timeseries", "options": Contains(options, missing)})]
         self.step("series.catalog", {"listCollections": 1, "filter": {"name": self.name}},
                   batch("sensors.$cmd.listCollections", rows))
 

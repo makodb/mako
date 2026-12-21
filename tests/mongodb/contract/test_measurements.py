@@ -32,7 +32,7 @@ class SeriesTests(unittest.TestCase):
 
     def test_only_duplicate_vector_needs_historical_setting(self):
         clients = [p for p in contract.compile_plans("time-series") if "api" in p.steps[0].request]
-        self.assertEqual([p.profile for p in clients], ["standalone", ts.DRIVER, "standalone"])
+        self.assertEqual([p.profile for p in clients], ["standalone", ts.DRIVER, "standalone", "standalone"])
         with self.assertRaisesRegex(ValueError, "historical measurement"):
             contract.validate([replace(clients[1], profile="standalone")], contract.rulebook(), "client")
 

@@ -2162,9 +2162,21 @@ multiplicity. Only the isolated historical measurements profile
 This prevents the old dates in a seven-day collection from expiring
 during the check. Never use that profile for production.
 
+The [mutation model](mongo80/series_changes.py) lengthens named and
+custom bucket spans with dedicated
+[`collMod` requests](https://www.mongodb.com/docs/v8.0/reference/command/collMod/).
+Reject a decrease or a mixed change and read back the prior options.
+Set, change and disable expiration without asserting timing of deletion.
+For [metadata updates](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-limitations/),
+use a metadata predicate, a modifier affecting metadata only, multi
+mode and no upsert. After an invalid update require an error and
+unchanged documents. Check the distinction between matched and modified
+counts. Delete one by time and many by metadata. The typed C client
+also checks surviving rows in timestamp order.
+
 The observations cover the public API. Physical bucket layout,
-compression, removal timing, updates, shard placement, extra index
-types and concurrent writes require separate obligations.
+compression, removal timing, shard placement, extra index types
+and concurrent writes require separate obligations.
 
 ## Capped collections
 

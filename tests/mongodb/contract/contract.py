@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import audit, certificates, lifecycle, measurements, rotation
+from mongo80 import audit, certificates, lifecycle, measurements, rotation, series_changes
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -739,7 +739,7 @@ def _suites():
     plans.extend(shutdowns)
     audits = [audit.configuration(), audit.no_role()]
     plans.extend(audits)
-    series = list(measurements.histories())
+    series = [*measurements.histories(), *series_changes.histories()]
     plans.extend(series)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
@@ -806,6 +806,7 @@ def _suites():
     audit_denied = audit.denied()
     clients.append(audit_denied)
     series_clients = list(stable_client.ordinary(measurements.clients(sources.rows("time_series"))))
+    series_clients.extend(stable_client.ordinary([series_changes.client()]))
     clients.extend(series_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
