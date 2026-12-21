@@ -268,6 +268,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case cursor-lifetime
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite compression
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite legacy-handshake
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
@@ -651,7 +652,9 @@ setup automatically. A failed setup blocks all dependent histories in
 that profile. This profile cannot demonstrate replication to another
 member, an election between voters or failover.
 
-The default target suite runs both raw OP_MSG and the pinned C driver.
+The default target suite runs OP_MSG, the initial OP_QUERY handshake
+exception and the pinned C driver. `legacy-handshake` tests only initial
+greetings and the transition to modern commands on the same connection.
 `--suite wire` skips the driver build. `--suite client` exercises
 [public API histories](mongo80/client.py) through a small
 [libmongoc adapter](../../../tests/mongodb/contract/driver.c). The C

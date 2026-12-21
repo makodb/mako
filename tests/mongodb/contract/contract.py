@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
@@ -325,6 +326,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "wire" and any(isinstance(step, legacy_hello.Greeting)
+                                   or step.command in ("isMaster", "ismaster")
+                                   or "wire.query_hello" in step.rules for step in plan.steps):
+            if plan not in legacy_hello.histories():
+                raise ValueError(f"invalid legacy handshake in {plan.name}")
         if layer == "client" and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
                 or "client.codec_data" in s.rules or "client.codec_hello" in s.rules for s in plan.steps):
@@ -833,6 +839,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    legacy_handshake_wire = list(legacy_hello.histories())
+    plans.extend(legacy_handshake_wire)
     compression_wire = list(wire_compression.histories())
     plans.extend(compression_wire)
     status_options_wire = [status_options.plan(False), status_options.plan(True)]
@@ -1135,6 +1143,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,
             "status-options": [*status_options_wire, *status_options_clients],
@@ -1243,7 +1252,7 @@ def coverage(details=False, command=None):
     operators = ledger.operator_sources(rulebook())
     steps = [step for plan in plans for step in plan.steps]
     usage = Counter(step.command for step in steps if "api" not in step.request
-                    and type(step) is not shard_analysis.Analyze)
+                    and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting))
     apis = sorted({step.request["api"] for step in steps if "api" in step.request})
     ids = Counter(key for step in steps for key in step.rules)
     reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
@@ -1257,6 +1266,7 @@ def coverage(details=False, command=None):
                                 for key, n in reviews.items()},
               "generated": {"histories": len(plans), "steps": len(steps),
                             "shellCalls": sum(type(s) is shard_analysis.Analyze for s in steps),
+                            "legacyHandshakes": sum(type(s) is legacy_hello.Greeting for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
                             "withoutHistory": len(commands) - len(usage)}}

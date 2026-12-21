@@ -16,8 +16,11 @@ class MatrixTests(unittest.TestCase):
         total = self.report["generated"]
         profiles = self.data["profiles"]
         self.assertEqual(sum(p["histories"] for p in profiles.values()), total["histories"])
-        self.assertEqual(sum(p["clientCalls"] + p["shellCalls"] + p["wireSteps"]
+        self.assertEqual(sum(p["clientCalls"] + p["shellCalls"] + p["wireSteps"] + p["legacyHandshakes"]
                              for p in profiles.values()), total["steps"])
+        self.assertEqual(sum(p["legacyHandshakes"] for p in profiles.values()), total["legacyHandshakes"])
+        self.assertEqual(total["legacyHandshakes"], 6)
+        self.assertNotIn("isMaster", total["partialCommands"])
         commands = list(self.data["commands"].values())
         apis = list(self.data["publicFunctions"].values())
         self.assertEqual(len(commands), self.report["inventory"]["commandPages"])

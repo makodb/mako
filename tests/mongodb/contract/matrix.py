@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import shard_analysis
+from mongo80 import legacy_hello, shard_analysis
 
 from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf, ProcessExit
 import sources
@@ -94,6 +94,9 @@ def collect(plans, fields):
                 counts["shellCalls"] += 1
                 rows[step.command]["helperCalls"][profile] += 1
                 continue
+            if type(step) is legacy_hello.Greeting:
+                counts["legacyHandshakes"] += 1
+                continue
             counts["wireSteps"] += 1
             row = rows[step.command]
             row["wire"][profile] += 1
@@ -164,12 +167,13 @@ def markdown(report):
            "router and one config shard. Secure requires TLS and access "
            "control. Recovery histories require persistent "
            "storage and are included in the totals. Shell calls exercise a published collection "
-           "method. They receive no raw command, option or C event credit.")
+           "method. They receive no raw command, option or C event credit. "
+           "The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations.")
     yield ""
-    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "Shell calls", "C calls",
+    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "OP_QUERY handshakes", "Shell calls", "C calls",
                       "Required C events", "Optional C events"],
                      ([key, c["histories"], c["recoveryHistories"], c["wireSteps"],
-                       c["shellCalls"], c["clientCalls"], c["events"], c["optionalEvents"]]
+                       c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["events"], c["optionalEvents"]]
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"
     yield ""

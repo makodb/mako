@@ -1079,6 +1079,26 @@ kind-1 section supplies a named document sequence missing from the body.
 Unknown optional high flag bits are ignored. Unknown required bits make
 a reply invalid. A present checksum covers all bytes before the checksum.
 
+### The 8.0 handshake exception
+
+The [server-only handshake histories](mongo80/legacy_hello.py) use
+the [legacy exception](https://www.mongodb.com/docs/v8.0/legacy-opcodes/#op_query)
+on the first message of a fresh socket. Allow `hello`, `isMaster`
+and `ismaster`. Pair the secondaryOk flag with a return count of
+`-1`, and no flags with a count of `1`. Each OP_QUERY sets the
+namespace to `admin.$cmd`, skips zero documents and omits the selector.
+Require a correlated OP_REPLY without cursor or query errors, a
+closed cursor, position zero and one BSON document consuming the
+remaining payload. Ignore advisory and reserved reply flags.
+
+The modern command requires the writable primary field. For the two
+legacy names use [the driver discovery precedence](https://specifications.readthedocs.io/en/latest/server-discovery-and-monitoring/server-discovery-and-monitoring/)
+and accept the `ismaster` reply field only as a fallback when
+`isWritablePrimary` is absent. Continue with OP_MSG hello and ping
+on that same socket. These checks grant no support for ordinary
+OP_QUERY commands and no command-table credit. The server exception
+does not instruct new drivers to send hello using a legacy opcode.
+
 ### Negotiated message compression
 
 The [connection model](mongo80/wire_compression.py) starts on a new

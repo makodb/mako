@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `0f19b7226cbcdf8f`. Regenerate with `coverage --matrix`.
+Snapshot `c6360c9e655c6a0e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -11,26 +11,26 @@ The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as depreca
 
 ## Deployment profiles
 
-Standalone uses defaults. Configured uses explicit startup settings. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals. Shell calls exercise a published collection method. They receive no raw command, option or C event credit.
+Standalone uses defaults. Configured uses explicit startup settings. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals. Shell calls exercise a published collection method. They receive no raw command, option or C event credit. The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations.
 
-| Profile | Histories | With recovery | OP_MSG steps | Shell calls | C calls | Required C events | Optional C events |
-|---|---|---|---|---|---|---|---|
-| certificate-users | 6 | 0 | 21 | 0 | 14 | 11 | 0 |
-| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 |
-| historical-series | 1 | 0 | 0 | 0 | 6 | 6 | 0 |
-| log-rename | 3 | 0 | 6 | 0 | 1 | 1 | 0 |
-| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 |
-| no-scripting | 7 | 0 | 19 | 0 | 6 | 6 | 0 |
-| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 |
-| replica | 267 | 4 | 1539 | 9 | 675 | 400 | 2 |
-| router | 101 | 0 | 850 | 0 | 151 | 157 | 0 |
-| sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 |
-| secure | 18 | 0 | 30 | 0 | 189 | 153 | 0 |
-| secure-replica | 25 | 0 | 2 | 0 | 669 | 456 | 0 |
-| session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 |
-| standalone | 1086 | 27 | 5143 | 1 | 1547 | 1353 | 0 |
-| tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
-| voters | 10 | 1 | 116 | 0 | 3 | 3 | 0 |
+| Profile | Histories | With recovery | OP_MSG steps | OP_QUERY handshakes | Shell calls | C calls | Required C events | Optional C events |
+|---|---|---|---|---|---|---|---|---|
+| certificate-users | 6 | 0 | 21 | 0 | 0 | 14 | 11 | 0 |
+| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 | 0 |
+| historical-series | 1 | 0 | 0 | 0 | 0 | 6 | 6 | 0 |
+| log-rename | 3 | 0 | 6 | 0 | 0 | 1 | 1 | 0 |
+| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
+| no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
+| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
+| replica | 267 | 4 | 1539 | 0 | 9 | 675 | 400 | 2 |
+| router | 101 | 0 | 850 | 0 | 0 | 151 | 157 | 0 |
+| sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
+| secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
+| secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
+| session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
+| standalone | 1092 | 27 | 5155 | 6 | 1 | 1547 | 1353 | 0 |
+| tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
+| voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
 ### Source questions
 
@@ -118,14 +118,17 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5143 | 22 | 116 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5155 | 22 | 116 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 431 | 159 | 4 | 0 | 0 | 0 | 2222 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5143 | 22 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5155 | 22 | 116 |
+| `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `wire.query_hello` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
+| `wire.query_reply` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.reply_codec` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -242,7 +245,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 1 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 23 | 3 | 0 | — |
+| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 0 | 29 | 3 | 0 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 41 | 2 | 15 | 3/3 |
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 30 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -284,7 +287,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 9 | 4 | 17 | 1 | 2 | 24 | 16 | 11 | 100 | 0 | 3 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 9 | 4 | 17 | 1 | 2 | 30 | 16 | 11 | 106 | 0 | 3 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 17 | 0 | 2 | 2/2 |

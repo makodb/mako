@@ -1,4 +1,4 @@
-"""OP_MSG adapter for one target. Observations live only for the current step."""
+"""OP_MSG and initial OP_QUERY handshakes for one target."""
 
 import socket
 import struct
@@ -7,6 +7,7 @@ import time
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
 from mongo80 import retention
+from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
 
@@ -66,7 +67,30 @@ def read_exact(connection, n):
     return bytes(out)
 
 
+def query_hello(number, step):
+    if (type(step) is not Greeting or step.command not in ("hello", "isMaster", "ismaster")
+            or step.limit not in (1, -1) or type(step.secondary_ok) is not bool):
+        raise Violation("wire.query_hello only supports a single greeting")
+    payload = i32(4 if step.secondary_ok else 0) + cstring("admin.$cmd")
+    payload += i32(0) + i32(step.limit) + encode(step.request)
+    return struct.pack("<iiii", 16 + len(payload), number, 0, 2004) + payload
+
+
+def query_reply(data, number):
+    if not 41 <= len(data) <= MAX_FRAME:
+        raise Violation("wire.query_reply invalid message size")
+    length, _, previous, opcode, flags, cursor, first, count = struct.unpack_from("<iiiiIqii", data)
+    if length != len(data) or previous != number or opcode != 1 or flags & 3:
+        raise Violation("wire.query_reply expected correlated OP_REPLY without failure flags")
+    if cursor != 0 or first != 0 or count != 1:
+        raise Violation("wire.query_reply expected a single closed response")
+    return decode(data[36:])
+
+
 def dispatch(connection, number, step, env):
+    if type(step) is Greeting:
+        connection.sendall(query_hello(number, step))
+        return
     request = prepare_request(resolve(step.request, env))
     msg = frame(number, request, step.sequence, step.flags)
     if type(step) is Packet and step.compressor:
@@ -83,6 +107,12 @@ def receive(connection, number, negotiated=()):
 
 
 def completion(connection, number, step):
+    if type(step) is Greeting:
+        prefix = read_exact(connection, 4)
+        length, = struct.unpack("<i", prefix)
+        if not 41 <= length <= MAX_FRAME:
+            raise Violation("wire.query_reply invalid declared size")
+        return query_reply(prefix + read_exact(connection, length - 4), number)
     if type(step) is Packet:
         return receive(connection, number, step.negotiated)
     # The documented minimum for automatic resharding exceeds ordinary
