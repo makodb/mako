@@ -663,6 +663,20 @@ for all finite nondecimal angle results. All 585 offline checks passed.
 Memory, durable and independent 8.0.38 runs each passed 12/12 histories
 and 61/61 steps. General unrounded accuracy and decimals remain open.
 
+### JSON Schema
+
+Spec `0c01236f49002677` verifies 1,055 documents and the C driver.
+All 593 offline checks passed. Extraction identifies 29 supported
+keywords and six named omissions. The histories include each keyword
+and omission. The model leaves full regex syntax, error tree details,
+nested enum equality and decimal constraints open.
+
+Memory passed 13/13 histories and 115/115 steps. Durable and the
+independent 8.0.38 check each passed 14/14 histories and 133/133
+steps. The checks include failed declarations, matching and negated
+reads, bulk remediation, strict and moderate validation, repair,
+bypass, atomic C errors and recovery of a moderate validator.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
