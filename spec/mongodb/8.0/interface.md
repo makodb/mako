@@ -1576,6 +1576,27 @@ database level, check `aggregate: 1` and a leading inline source,
 including both libmongoc pipeline forms. Multikey foreign paths, sharded
 sources and concurrent changes remain open.
 
+### Recursive lookup
+
+For [`$graphLookup`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/graphLookup/),
+evaluate `startWith` once per input. At depth zero the frontier is
+the resulting scalar or its array elements. At each depth, take the
+unvisited foreign documents whose destination key equals a frontier
+key and whose query filter passes. Record each document by its ID.
+The union of their outgoing keys supplies the next frontier. A node
+that fails the filter contributes no edges. Read a dollar-prefixed
+query operand as a literal. The optional depth field is a BSON int64.
+Stop on exhaustion or after including the maximum depth. Reject
+negative and fractional depth limits.
+
+The [model](mongo80/graph.py) follows the manual's cyclic airport
+example. Check the exact multiset of results without relying on
+traversal order. The [histories](mongo80/graph_cases.py) use integer
+IDs, scalar integer or string destination fields, simple names, fresh
+output fields and quiescent collections in one database. Dotted paths,
+missing and null target keys, sharded data, spills and collations
+remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

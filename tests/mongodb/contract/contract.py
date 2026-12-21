@@ -31,6 +31,7 @@ from mongo80 import reduction_cases
 from mongo80 import series_cases
 from mongo80 import gap_cases
 from mongo80 import quantile_cases
+from mongo80 import graph_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -437,6 +438,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    graph_cases_wire = list(graph_cases.histories())
+    aggregate.extend(graph_cases_wire)
     quantile_cases_wire = list(quantile_cases.histories())
     aggregate.extend(quantile_cases_wire)
     gap_cases_wire = list(gap_cases.histories())
@@ -660,6 +663,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    graph_cases_clients = list(stable_client.ordinary(graph_cases.clients()))
+    clients.extend(graph_cases_clients)
     quantile_cases_clients = list(stable_client.ordinary(quantile_cases.clients()))
     clients.extend(quantile_cases_clients)
     gap_cases_clients = list(stable_client.ordinary(gap_cases.clients()))
@@ -769,6 +774,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "graph": graph_cases_wire + graph_cases_clients,
             "quantiles": quantile_cases_wire + quantile_cases_clients,
             "gaps": gap_cases_wire + gap_cases_clients,
             "series": series_cases_wire + series_cases_clients,
