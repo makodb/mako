@@ -87,7 +87,7 @@ def command_line():
                                           "exhaust",
                                           "boundaries",
                                           "descriptions",
-                                          "driver-settings",
+                                          "driver-settings", "modify-options",
                                           "legacy-handshake",
                                           "compression",
                                           "compression-client",

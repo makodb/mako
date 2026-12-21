@@ -227,7 +227,7 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
 }
 
 static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
-                   const bson_t *req, bson_t *output) {
+                   settings_slot_t settings[2], const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
     if (invoke_session(client, session, req, output)) {
         return;
@@ -342,7 +342,17 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     } else {
         bson_t reply;
         if (!strcmp(api, "mongoc_collection_find_and_modify_with_opts")) {
-            ok = find_modify(coll, req, &filter, &update, &opts, &reply, &error);
+            bson_iter_t it;
+            if (bson_iter_init_find(&it, req, "modifySlot")) {
+                if (!BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) < 0 ||
+                    bson_iter_int32(&it) > 1 || !settings[bson_iter_int32(&it)].modify) {
+                    exit(2);
+                }
+                ok = mongoc_collection_find_and_modify_with_opts(
+                    coll, &filter, settings[bson_iter_int32(&it)].modify, &reply, &error);
+            } else {
+                ok = find_modify(coll, req, &filter, &update, &opts, &reply, &error);
+            }
         } else if (!strcmp(api, "mongoc_collection_command_simple")) {
             bson_t command;
             subdoc(req, "command", &command);
@@ -555,7 +565,7 @@ int main(int argc, char **argv) {
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
-            invoke(actor->client, &actor->session, req, &result);
+            invoke(actor->client, &actor->session, actor->settings, req, &result);
         }
         monitor.events = NULL;
         if (monitor.metadata) {

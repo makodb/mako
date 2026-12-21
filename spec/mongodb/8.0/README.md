@@ -171,6 +171,11 @@ detects attempted connections, even when there is no application
 command event. Exclude discovery and session setup. There is no
 database startup. This focused run grants no additional coverage.
 
+Use `run memory --suite modify-options` for the [findAndModify
+builder](interface.md#reusable-findandmodify-options). This adds
+submission of the same handle across commands and checks the
+resulting data, command options and errors.
+
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
 one passing count boundary. The full command also exercises the

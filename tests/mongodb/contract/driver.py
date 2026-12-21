@@ -33,7 +33,7 @@ def compile_adapter(directory, offline):
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
-        HOME / "driver_owner.c",
+        HOME / "driver_owner.c", HOME / "driver_modify.c",
         "-o", binary, *shlex.split(flags),
     ], check=True, env=env)
     return binary

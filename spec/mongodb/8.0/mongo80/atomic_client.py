@@ -15,7 +15,7 @@ class AtomicClient(Client):
         self.call("write_command_with_opts", {"command": command}, ("client.write_command",),
                   [command], reply=reply)
 
-    def modify(self, method, options):
+    def modify(self, method, options, *, bypass=False):
         names = {"findOneAndUpdate": "update", "findOneAndReplace": "replacement",
                  "findOneAndDelete": None}
         field = names[method]
@@ -47,7 +47,7 @@ class AtomicClient(Client):
         if extra:
             rules.append("client.atomic_options")
             args["opts"] = extra
-        reject = self.catalog.constraint(self.data, set(), False)
+        reject = self.catalog.constraint(self.data, set(), bypass)
         reply = find_and_modify(self.data, {**cmd, **{k: v for k, v in extra.items() if k in ("let", "collation")}},
                                 set(), reject)
         error = {}

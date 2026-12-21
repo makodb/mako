@@ -1449,6 +1449,30 @@ local operations. Reject a changed lifetime schedule before dispatch.
   journaling, omitted zero timeout and a timeout above 32 bits. Keep
   nonzero timeouts as BSON int64 through copies and serialization.
 
+### Reusable findAndModify options
+
+The [builder model](mongo80/client_modify.py) keeps two independent
+handles. Each starts live with no sort, update or fields, an empty
+extra document, flags zero, bypass false and a zero millisecond limit.
+Use the [pinned driver implementation](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-find-and-modify.c)
+for local accessors, including `get_extra`. A non-null document replaces
+one stored value with a copy. A null setter fails and preserves that
+value. Get returns a fresh copy, empty when unset. Append concatenates
+disjoint extras in order, including a successful null no-op. Mutate and
+free the caller's BSON after each set or get. Destruction ends the
+handle lifetime. Exercise the full unsigned range of the time limit
+locally and restrict submissions to signed positive limits or zero.
+
+The [submission](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-collection.c#L2310-L2348)
+takes just the collection, filter and handle. Emit populated documents
+and extra options. Bits 1, 2 and 4 enable remove, upsert and new.
+Disabled flags, false bypass and zero timeout must be absent. Reuse
+the object through success, attempted null replacement, bypass of a
+validator and rejection after clearing bypass. Require the [documented
+image](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/)
+and a subsequent read of all survivors. Duplicate extra names, time
+limit overflow on the wire and conflicting flags are outside this rule.
+
 ### Scope and concern precedence
 
 The [ownership model](mongo80/client_owners.py) tracks the read
