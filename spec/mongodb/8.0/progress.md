@@ -2769,6 +2769,21 @@ disappeared and a new pairing of existing name and version was skipped.
 All three remain mandatory. This is a driver report only. No server
 compatibility verdict follows from it.
 
+### Collection management
+
+Tree `0ce6b85e8ea6`, contract `632f251715607148`, passed 1,073
+offline checks and source verification. All nine [published programs](interface.md#published-collection-management)
+have deployment witnesses. The replica setup adds one history.
+The general conversion diagnostic now requires a named violations
+array on a real conversion. The C case also fixes the two identifiers
+in their published order.
+
+MongoDB 8.0.38 passed 10 histories and 47 steps in 3.921 s for
+`collection-management` and six histories and 70 steps in 3.363 s
+for `index-conversion`. Memory passed 10 and 47 in 0.521 s plus five
+and 55 in 0.149 s. It excludes persistence. Durable passed 10 and 47
+in 0.299 s plus six and 70 in 0.258 s including the restart check.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
