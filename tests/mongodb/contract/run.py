@@ -325,6 +325,11 @@ def deployment_groups(plans):
             if group[0].name != replica.SETUPS[profile]:
                 raise ValueError("replica bootstrap missing or out of order")
             primary, *rest = group
+            if profile == replica.STORE and rest:
+                # Give each local assertion its own observed refresh window.
+                for plan in rest:
+                    yield profile, [primary, plan]
+                continue
             shared, private = [], []
             for plan in rest:
                 isolated = any(step.command in replica.PRIVATE_COMMANDS for step in plan.steps)

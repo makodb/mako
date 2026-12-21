@@ -16,7 +16,18 @@ OWNER = Ref("session_owner", Kind.BINARY)
 
 
 def bootstrap():
-    return replace(replica.bootstrap(), name=replica.STORE_INIT, profile=replica.STORE)
+    # Observe one completed sync before making any assertion about a fresh
+    # local record. An election alone does not establish a cache interval.
+    base = replica.bootstrap()
+    probe = Sessions("cache_epoch")
+    session = probe.start()
+    probe.manage("refreshSessions", session)
+    expected = batch([record(session, Bind(OWNER.name, OWNER.kind))])
+    probe.model.steps.append(Step((*WIRE, "session.sync", "session.stored"), listing(session),
+                                  expected, pending=batch([])))
+    probe.manage("endSessions", session)
+    return replace(base, name=replica.STORE_INIT, profile=replica.STORE,
+                   steps=base.steps + probe.finish().steps)
 
 
 def batch(rows, *, local=False):

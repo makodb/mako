@@ -1,9 +1,11 @@
 import unittest
+from dataclasses import replace
 
 import contract
 import driver_model
+import run
 import sources
-from mongo80 import estimated
+from mongo80 import estimated, replica, session_store
 from mongo80.terms import Long, Violation, check
 
 
@@ -55,6 +57,21 @@ class PublishedReadTests(unittest.TestCase):
             self.assertEqual(last.expect.fields["rows"], [{"dummy": "dummy field"}])
             with self.assertRaises(Violation):
                 check(evt["command"], {**evt["command"].fields, "allowDiskUse": False}, {})
+
+    def test_session_cache_is_synchronized_before_each_local_measurement(self):
+        local = [self.plans[f"driver-local_source_{i}"] for i in range(2)]
+        setup = session_store.bootstrap()
+        self.assertEqual([s.command for s in setup.steps[-4:]],
+                         ["startSession", "refreshSessions", "aggregate", "endSessions"])
+        self.assertEqual(setup.steps[-2].pending, session_store.batch([]))
+        self.assertEqual(list(run.deployments([setup, *local])),
+                         [(replica.STORE, [setup, p]) for p in local])
+        for p in local:
+            self.assertEqual(run.selected("published-reads", p.name), [setup, p])
+            with self.assertRaisesRegex(ValueError, "session store schedule"):
+                contract.validate([replace(p, profile="replica")], contract.rulebook(), "client")
+            with self.assertRaises(Violation):
+                check(p.steps[-1].expect.fields["rows"], [], {})
 
     def test_no_retry_for_count_error_or_close(self):
         for peer in estimated.CASES:

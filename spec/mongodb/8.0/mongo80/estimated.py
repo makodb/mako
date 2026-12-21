@@ -1,8 +1,8 @@
 """Pinned estimated counts, C failure peer and database session projections."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from . import aggregation, view_cases
+from . import aggregation, replica, view_cases
 from .client import Call, Client, ClientHistory, event
 from .session_client import SessionClient
 from .terms import Contains, Kind, Long, require
@@ -72,7 +72,7 @@ def session_case(entry):
                "command": Contains(cmd, () if options else ("allowDiskUse",))}
     expected = Contains({"events": [started], "success": True, "rows": rows}, ("error",))
     c.calls.append(Call(("client.monitor", "client.session_source"), "aggregate", req, expected))
-    return c.finish()
+    return replace(c.finish(), profile=replica.STORE)
 
 
 def histories(vectors):

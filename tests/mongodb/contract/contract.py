@@ -488,9 +488,13 @@ def validate(plans, rules, layer="wire"):
         if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
                 plan.profile != scripting_cases.DISABLED):
             raise ValueError("disabled execution requires --noscripting")
-        if plan.profile == replica.STORE and (layer != "wire" or plan not in (
-                session_store.bootstrap(), session_store.synced(), session_store.synced(True))):
-            raise ValueError("invalid session store schedule")
+        if plan.profile == replica.STORE or any("client.session_source" in s.rules for s in plan.steps):
+            allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True))
+                       if layer == "wire" else stable_client.ordinary(
+                           estimated.session_case(v) for v in sources.rows("published_reads")
+                           if v["suite"] == "db-aggregate"))
+            if plan not in allowed:
+                raise ValueError("invalid session store schedule")
         if plan.profile == replica.SAMPLING and (layer != "wire" or plan not in (
                 observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True))):
             raise ValueError("invalid query sampling schedule")

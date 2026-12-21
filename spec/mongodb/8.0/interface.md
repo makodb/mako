@@ -2913,12 +2913,17 @@ the published error code and connection loss with retries disabled.
 No estimate accuracy claim extends to orphaned data or crash recovery.
 
 The two database-level aggregation examples use an unauthenticated
-replica member. Establish a cached session with an acknowledged
+replica member each. First create a distinct probe session, refresh it
+and wait until its UUID is visible via `$listSessions`. End the probe.
+This places the measurement after an observed [periodic cache
+refresh](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listLocalSessions/).
+In that fresh interval establish a cached session with an acknowledged
 write. Aggregate on `admin` starting with `$listLocalSessions`.
 Select one opaque record, add a constant, and exclude everything
 else in the final projection. The result is independent of the
 session chosen. Check both omission and explicit enablement of
-`allowDiskUse`.
+`allowDiskUse`. An empty projection fails immediately. Only the
+probe's shared-store read can wait for synchronization.
 
 ### Buffered client cursors
 

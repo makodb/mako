@@ -712,7 +712,10 @@ coverage inventory counts each generated history once.
 
 The [session-store suite](mongo80/session_store.py) runs the synchronization
 and restart histories on a private replica with
-`logicalSessionRefreshMillis=1000`. It checks the local session record,
+`logicalSessionRefreshMillis=1000`. Each starts after a dedicated
+probe UUID reaches the shared store. The two database-level
+`published-reads` projections each use a fresh copy of that setup.
+The synchronization suite checks the local session record,
 then polls the documented listing for that UUID. Only an empty, exhausted
 batch can be pending. A 30-second test deadline bounds the wait without
 asserting a server timing guarantee. After synchronization, require the
