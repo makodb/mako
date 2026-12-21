@@ -74,3 +74,34 @@ class SearchIndexTests(unittest.TestCase):
         for domain, message in (("other", "Atlas"), ("server", "wrong syntax")):
             with self.assertRaises(Violation):
                 check(search.CLIENT_ERROR, {"domain": domain, "message": message, "code": 2}, {})
+
+
+class HostedStageTests(unittest.TestCase):
+    def test_self_managed_stages_are_rejection_only(self):
+        plans = contract.compile_plans("search-stages")
+        self.assertEqual(len(plans), 10)
+        self.assertEqual({h.profile for h in plans}, {"replica"})
+        stages = list(search.hosted_stages())
+        self.assertEqual([next(iter(stage)) for stage in stages], ["$search", "$searchMeta", "$vectorSearch"])
+        for plan in plans:
+            self.assertEqual([s.command for s in plan.steps], ["insert", "aggregate", "find"])
+            step = plan.steps[1]
+            if plan.name.startswith("driver-"):
+                request = step.request
+                self.assertIn(request["pipeline"][0], stages)
+                self.assertIs(step.expect.fields["success"], False)
+                self.assertEqual(step.expect.fields["rows"], [])
+                self.assertEqual(step.expect.fields["error"].fields["domain"], "server")
+            else:
+                check(step.expect, {"ok": 0, "code": 1, "errmsg": "unavailable"}, {})
+                for bad in ({"ok": 1}, {"ok": 0, "code": 1, "errmsg": "unavailable", "cursor": {}},
+                            {"ok": 0, "code": True, "errmsg": "error"}, {"ok": 0, "code": 1, "errmsg": ""}):
+                    with self.assertRaises(Violation):
+                        check(step.expect, bad, {})
+
+    def test_placement_restrictions_are_separate_from_stage_availability(self):
+        items = list(search.pipelines())
+        stages = list(search.hosted_stages())
+        self.assertEqual([pipe[0]["$facet"]["results"][0] for rule, pipe in items if rule == "search.facet"], stages)
+        self.assertEqual([pipe[0]["$lookup"]["pipeline"][0] for rule, pipe in items
+                          if rule == "search.vector_lookup"], [stages[2]])

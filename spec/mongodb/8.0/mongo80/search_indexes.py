@@ -54,3 +54,49 @@ def clients():
                    success=False, reply=ERROR, error=CLIENT_ERROR)
         c.find({}, sort={"_id": 1})
         yield replace(c.finish(), profile="replica")
+
+
+# The manual's rank-fusion inputs supply the argument forms. This deployment
+# has no hosted service. No result ordering, scoring or metadata is inferred.
+def hosted_stages():
+    text = {"index": "titles", "text": {"query": "garden", "path": "title"}}
+    yield {"$search": text}
+    yield {"$searchMeta": text}
+    yield {"$vectorSearch": {"index": "directions", "path": "embedding", "queryVector": [0.0, 1.0],
+                             "numCandidates": 500, "limit": 20}}
+
+
+def pipelines():
+    for spec in hosted_stages():
+        yield "search." + next(iter(spec))[1:].lower(), [spec]
+        yield "search.facet", [{"$facet": {"results": [spec]}}]
+        if "$vectorSearch" in spec:
+            yield "search.vector_lookup", [{"$lookup": {"from": "titles", "as": "matches", "pipeline": [spec]}}]
+
+
+def example():
+    return {"_id": 1, "title": "garden", "embedding": [0.0, 1.0]}
+
+
+def stage_histories():
+    for index, (rule, pipeline) in enumerate(pipelines()):
+        name = "hosted_stage_" + str(index)
+        m = Model(name, "titles", "catalog_" + name, profile="replica")
+        m.issue({"insert": m.collection, "documents": [example()]})
+        req = {"aggregate": m.collection, "cursor": {}, "pipeline": pipeline, "$db": m.database}
+        rejected = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY}, ("cursor",))
+        m.steps.append(Step(("wire.frame", "wire.body", rule), req, rejected))
+        m.issue({"find": m.collection, "sort": {"_id": 1}})
+        yield m.finish()
+
+
+def stage_clients():
+    for index, stage in enumerate(hosted_stages()):
+        c = Client("hosted_stage_" + str(index))
+        c.insert([example()])
+        command = {"aggregate": c.collection, "cursor": {}, "pipeline": [stage]}
+        error = Contains({"domain": "server", "code": Kind.INTEGER, "message": Kind.NONEMPTY})
+        c.call("aggregate", {"pipeline": [stage], "opts": {}}, ("client.hosted_stage",), [command],
+               absent=("batchSize",), success=False, error=error, rows=[])
+        c.find({}, sort={"_id": 1})
+        yield replace(c.finish(), profile="replica")

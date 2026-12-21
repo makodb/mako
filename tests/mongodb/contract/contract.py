@@ -534,6 +534,8 @@ def _suites():
     rs.extend(output_levels)
     search_wire = list(search_indexes.histories())
     rs.extend(search_wire)
+    hosted_wire = list(search_indexes.stage_histories())
+    rs.extend(hosted_wire)
     cluster_replica = [cluster_catalog.ordinary(), cluster_catalog.view(), *cluster_catalog.invalid()]
     rs.extend(cluster_replica)
     analyzer_wire = list(query_analyzer.histories())
@@ -736,6 +738,8 @@ def _suites():
     clients.extend(regions_clients)
     search_clients = list(stable_client.ordinary(search_indexes.clients()))
     clients.extend(search_clients)
+    hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
+    clients.extend(hosted_clients)
     cluster_clients = list(stable_client.ordinary(cluster_catalog.clients()))
     clients.extend(cluster_clients)
     analyzer_clients = list(stable_client.ordinary(query_analyzer.clients()))
@@ -796,6 +800,7 @@ def _suites():
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
             "search-indexes": search_wire + search_clients,
+            "search-stages": hosted_wire + hosted_clients,
             "cluster-catalog": cluster_replica + cluster_routed + cluster_clients,
             "query-analyzer": analyzer_wire + analyzer_clients,
             "query-samples": sample_data,

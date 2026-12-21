@@ -54,6 +54,7 @@ def main():
                                           "proximity",
                                           "regions",
                                           "search-indexes",
+                                          "search-stages",
                                           "cluster-catalog",
                                           "session-store",
                                           "query-analyzer",

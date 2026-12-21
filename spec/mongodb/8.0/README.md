@@ -213,6 +213,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite no-
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite map-reduce
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite regions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite search-indexes
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite search-stages
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-analyzer
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
