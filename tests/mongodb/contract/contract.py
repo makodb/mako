@@ -19,7 +19,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
 from mongo80 import redistribution
-from mongo80 import routed_txn, routing_admin
+from mongo80 import pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -432,6 +432,10 @@ def overload_transactions():
     return list(stable_client.ordinary(overload_txn.compile_program(row)[0] for row in sources.rows("overload_txn")))
 
 
+def pinning_cases():
+    return list(stable_client.ordinary(pinning.compile_program(row)[0] for row in sources.rows("pinning")))
+
+
 def published_retry_cases():
     programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
     programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
@@ -457,6 +461,7 @@ def validate(plans, rules, layer="wire"):
     acknowledgements = None
     published_retries = None
     overload_plans = None
+    paired_plans = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -467,8 +472,10 @@ def validate(plans, rules, layer="wire"):
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules for s in plan.steps):
-            permitted = routed_txn.clients(True) if layer == "client" else (routed_txn.bootstrap(),)
-            if plan not in permitted:
+            if paired_plans is None:
+                allowed = (*routed_txn.clients(True), *pinning_cases()) if layer == "client" else (routed_txn.bootstrap(),)
+                paired_plans = {p.name: p for p in allowed}
+            if plan != paired_plans.get(plan.name):
                 raise ValueError(f"invalid two-router schedule in {plan.name}")
         elif plan.name.startswith(("driver-txn_router_", "driver-txn_paired_router_", "transactions-route_")) or any(
                 routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
@@ -1627,6 +1634,8 @@ def _suites():
     clients.extend(router_transaction_clients)
     paired_router_clients = list(routed_txn.clients(True))
     clients.extend(paired_router_clients)
+    pins = pinning_cases()
+    clients.extend(pins)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
     clients.extend(placement_clients)
     routed_series_clients = list(stable_client.ordinary([series_routing.client(), series_routing.client_batches()]))
@@ -1731,6 +1740,7 @@ def _suites():
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
             "two-routers": [routed_txn.bootstrap(), *paired_router_clients],
+            "pinning": [routed_txn.bootstrap(), *pins],
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],

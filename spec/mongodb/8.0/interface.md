@@ -1664,6 +1664,23 @@ profile uses two listeners on one engine. The profile covers client
 selection and transaction ownership on one participant. It leaves
 independent router process loss and cross-shard recovery open.
 
+### Published pin transitions
+
+For the [published session programs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/unified/mongos-unpin.json)
+request a sample of session ownership at each assertion location. Keep
+the expected direction out of the input. The transaction state machine
+predicts the ID. A separate source pass audits the direction and the
+public C accessor against the published operation.
+
+Starting a new transaction after commit clears the prior selection even
+before the next statement. An ordinary read or write with that session
+also clears it. The read has no transaction number. A retryable insert
+increments the shared transaction number. Neither command carries a
+transaction flag or recovery token. Bind each fresh driver-generated
+ObjectId to its outgoing document and the public insert reply. After
+destroying the session, require exactly the committed IDs and documents,
+independent of their order. The abort path leaves an empty collection.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

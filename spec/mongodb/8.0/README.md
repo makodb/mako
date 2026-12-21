@@ -737,6 +737,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bac
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transaction-overload --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router-transactions --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite two-routers --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pinning --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams

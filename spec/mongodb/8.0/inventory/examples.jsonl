@@ -455,6 +455,10 @@
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 0, "status": "checked", "history": "driver-txn_overload_writes_0", "assertions": ["faultPlacement", "operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 1, "status": "checked", "history": "driver-txn_overload_writes_1", "assertions": ["faultPlacement", "operationStatus", "insertResult", "operationError", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 2, "status": "checked", "history": "driver-txn_overload_writes_2", "assertions": ["faultPlacement", "operationStatus", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 1, "status": "checked", "history": "driver-txn_router_mongos_unpin_1", "assertions": ["operationStatus", "sessionOwner"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 4, "status": "checked", "history": "driver-txn_router_mongos_unpin_4", "assertions": ["operationStatus", "sessionOwner"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 5, "status": "checked", "history": "driver-txn_router_mongos_unpin_5", "assertions": ["operationStatus", "sessionOwner"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 6, "status": "checked", "history": "driver-txn_router_mongos_unpin_6", "assertions": ["operationStatus", "sessionOwner"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
