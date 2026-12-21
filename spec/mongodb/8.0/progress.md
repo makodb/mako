@@ -4216,6 +4216,16 @@ are partial. Ten assertions from five encryption cases are gated.
 Each later extension still needs source evidence and an independent
 execution result.
 
+**Writes with lost requests and replies.** Tree `2657b2796dae` froze
+`6440adbde32713c3` after 1,149 offline tests. The `write-retries` suite
+checks 32 published programs plus replica setup. MongoDB 8.0.38 passed
+33 histories and 99 steps. Mako memory passed 33 histories and 99 steps.
+Mako durable passed 33 histories and 99 steps. The checks include retry
+identity and budget, three preimage methods, increment upsert, insert
+ordering and retry exclusions. The harness controls the request or
+acknowledgment at a private connection boundary. Internal commit interruption
+and the failpoint configuration operation remain outside this claim.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
