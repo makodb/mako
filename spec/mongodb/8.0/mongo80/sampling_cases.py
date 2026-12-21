@@ -24,7 +24,9 @@ def histories():
     yield run("random_count", population(), [[draw(n)] for n in (1, 3, 9)])
     yield run("random_filter", population(), [[even(), draw(n)] for n in (2, 5)])
     yield run("random_fraction", population(), [[even(), rate(p)] for p in (0.0, 1.0, 0.25)])
-    yield run("random_size_invalid", population(), [[draw(0)], [draw(-1)]])
+    yield run("random_size_zero", population(), [[draw(0)]])
+    yield run("random_size_invalid", population(), [[draw(-1)]])
+    yield run("random_size_fraction", population(), [[draw(1.5)]])
     yield run("random_rate_invalid", population(), [[rate(-0.1)], [rate(1.5)]])
 
 

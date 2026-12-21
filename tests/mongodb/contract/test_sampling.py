@@ -36,7 +36,9 @@ class SamplingTests(unittest.TestCase):
                 check(pattern, [rows[1]] * len(rows), {})
 
     def test_ambiguous_and_malformed_domains_are_distinct(self):
-        for stage in (draw(0), draw(-1), rate(2.5), rate(-0.125)):
+        reviewed = contract.mandatory_reviews(contract.compile_plans("sampling"), contract.rulebook())
+        self.assertEqual(set(reviewed), {"sample.zero"})
+        for stage in (draw(0), draw(-1), draw(1.5), rate(2.5), rate(-0.125)):
             with self.assertRaises(ExpressionFailure):
                 pipeline(population(), [stage], set())
         for stages in ([draw(10)], [draw(1), even()]):

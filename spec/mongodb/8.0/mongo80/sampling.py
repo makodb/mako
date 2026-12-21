@@ -11,8 +11,12 @@ def choose(name, arg, rows, rules):
     if name == "$sample":
         fields(arg, ["size"])
         n = arg["size"]
+        if type(n) is float and isfinite(n) and n > 0 and not n.is_integer():
+            raise ExpressionFailure("sample.fraction")
         require(type(n) is int, "integer sample size")
-        if n <= 0:
+        if n == 0:
+            raise ExpressionFailure("sample.zero")
+        if n < 0:
             raise ExpressionFailure("sample.invalid_size")
         require(n <= len(rows) <= 100, "random sort selection from a small population")
         rules.add("stage.sample")
