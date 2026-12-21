@@ -46,6 +46,17 @@ class Decimal128:
 
 
 @dataclass(frozen=True)
+class RepeatedText:
+    """Exact large ASCII string, expanded only for BSON transport."""
+    char: str
+    size: int
+
+    def __post_init__(self):
+        require(type(self.char) is str and len(self.char) == 1 and self.char.isascii()
+                and type(self.size) is int and 0 < self.size <= 16 * 1024 * 1024, "bounded repeated text")
+
+
+@dataclass(frozen=True)
 class Code:
     """A BSON Code scalar, or Code With Scope when a document is supplied."""
     text: str
@@ -579,6 +590,10 @@ def _match(pattern, value, env, path):
         if (type(value) is str and pattern.fragments and
                 all(type(f) is str and f and f in value for f in pattern.fragments)):
             return
+    elif type(pattern) is RepeatedText:
+        if type(value) is str and len(value) == pattern.size and value.count(pattern.char) == pattern.size:
+            return
+        raise Violation(f"{path} incorrect repeated {pattern.char!r} payload of length {pattern.size}")
     elif type(pattern) is Code and type(value) is Code:
         _match(pattern.text, value.text, env, path + ".code")
         _match(pattern.scope, value.scope, env, path + ".scope")

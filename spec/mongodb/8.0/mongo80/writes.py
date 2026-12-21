@@ -8,7 +8,8 @@ from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
 from .reshape import transform
-from .terms import Binary, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId, Timestamp, fail, ok, require
+from .terms import (Binary, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId,
+                    RepeatedText, Timestamp, fail, ok, require)
 
 
 def validate(value):
@@ -32,7 +33,7 @@ def validate(value):
         require(-(2**63) <= value.value < 2**63, "datetime range")
     elif type(value) is Timestamp:
         require(value.value != 0, "nonzero timestamp to avoid automatic initialization")
-    elif value is not None and type(value) not in (Long, Decimal128):
+    elif value is not None and type(value) not in (Long, Decimal128, RepeatedText):
         literal(value)
 
 

@@ -8,7 +8,7 @@ import secrets
 import struct
 
 from mongo80.terms import (Binary, Code, Decimal128, FreshPassword, Long, Millis, ObjectId,
-                           Regex, Timestamp, Unsupported, Violation)
+                           Regex, RepeatedText, Timestamp, Unsupported, Violation)
 
 
 def i32(n):
@@ -32,6 +32,8 @@ def element(value):
         return 18, struct.pack("<q", value)
     if type(value) is float:
         return 1, struct.pack("<d", value)
+    if type(value) is RepeatedText:
+        return 2, i32(value.size + 1) + value.char.encode() * value.size + b"\x00"
     if type(value) is str:
         data = value.encode() + b"\x00"
         return 2, i32(len(data)) + data

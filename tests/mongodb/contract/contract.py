@@ -23,6 +23,7 @@ from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
 from mongo80 import scripting_cases
+from mongo80 import stream_split
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -525,6 +526,8 @@ def _suites():
     events = [*streams.histories(), *stream_catalog.histories(), *stream_transaction.histories(),
               *stream_images.histories(), *stream_expanded.histories()]
     expiration = list(expiry.histories())
+    split_wire = list(stream_split.histories())
+    events.extend(split_wire)
     events.extend(expiration)
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     output_levels = list(merge_cases.concern_histories())
@@ -687,6 +690,8 @@ def _suites():
     causal_clients = list(stable_client.ordinary(causal_client.histories()))
     clients.extend(causal_clients)
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
+    split_clients = list(stable_client.ordinary(stream_split.clients()))
+    event_clients.extend(split_clients)
     clients.extend(event_clients)
     plan_clients = list(stable_client.ordinary(explain.clients()))
     meta_clients = list(stable_client.ordinary(metadata.clients()))
@@ -824,6 +829,7 @@ def _suites():
             "snapshot": snapshot_wire + snapshot_clients,
             "causal": causal_wire + causal_clients,
             "streams": events + event_clients,
+            "split-events": split_wire + split_clients,
             "image-expiry": expiration,
             "diagnostics": diagnostic + diag_clients,
             "profiling": profiler + profile_clients,

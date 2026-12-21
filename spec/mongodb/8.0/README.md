@@ -76,6 +76,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
 | `hashed_keys` | A published signed 64-bit key and an equivalence class of numeric inputs | Finite index examples only |
 | `script_averages` | Four groups from the script and built-in average examples | Keep both decimal strings. The sample movie data are outside the contract. |
+| `split_events` | Payload sizes and fragment counts from the manual example and driver test 19 | ASCII strings expand at the BSON boundary. The driver case checks only the two fragment headers and stream calls. |
 | `schema` | JSON Schema keyword names, input types, argument forms, line numbers and named omissions | The integer type omission applies to a type name, separate from the six omitted keywords |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
@@ -294,6 +295,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ret
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite split-events
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite profiling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite explain

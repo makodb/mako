@@ -10,7 +10,8 @@ from .terms import Bind, CollectionOf, Contains, IfPresent, Kind, Long, Namespac
 class WatchClient(Client):
     def __init__(self, name, *, seed=0):
         super().__init__("stream_" + name)
-        self.insert([{"_id": seed}])
+        if seed is not None:
+            self.insert([{"_id": seed}])
         self.lsid = Ref("reader")
         self.cursor = Ref("stream")
         self.opened = False

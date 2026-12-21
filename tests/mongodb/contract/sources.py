@@ -423,6 +423,28 @@ def hashed_examples(docs):
     yield {"equivalent": nums, "whole": int(nums[0])}
 
 
+def split_examples(docs):
+    manual = docs["manual/reference/operator/aggregation/changeStreamSplitLargeEvent.txt"]
+    driver = docs["drivers/change-streams/tests/README.md"].split("19. Validate that large ", 1)[-1]
+    fields = re.findall(r'largeField: "(.)"\.repeat\( (\d+) \* 1024 \* 1024 - (\d+) \)', manual)
+    markers = re.findall(r"splitEvent: \{ fragment: (\d+), of: (\d+) \}", manual)
+    sizes = re.findall(r"^\s*(\d{8})\s*$", manual, re.M)
+    if (len(fields) != 2 or fields[0][1:] != fields[1][1:] or len(sizes) != 1
+            or markers != [("1", "3"), ("2", "3"), ("3", "3")]):
+        raise ValueError("review the manual split-event example")
+    n = int(fields[0][1]) * (1 << 20) - int(fields[0][2])
+    yield {"form": "manual", "chars": [x[0] for x in fields], "size": n, "encoded": int(sizes[0]),
+           "fragments": [dict(fragment=int(i), of=int(total)) for i, total in markers]}
+    fields = re.findall(r'"value": "(.)"\*(\d+)\*1024\*1024', driver)
+    markers = re.findall(r'"fragment": (\d+), "of": (\d+)', driver)
+    if (len(fields) != 2 or fields[0][1] != fields[1][1] or markers != [("1", "2"), ("2", "2")]
+            or ">=7.0" not in driver or "fullDocumentBeforeChange=required" not in driver
+            or '"$changeStreamSplitLargeEvent": {}' not in driver):
+        raise ValueError("review driver change-stream test 19")
+    yield {"form": "driver", "chars": [x[0] for x in fields], "size": int(fields[0][1]) * (1 << 20),
+           "fragments": [dict(fragment=int(i), of=int(total)) for i, total in markers]}
+
+
 def accumulator_examples(docs):
     root = "examples/code-examples/tested/command-line/mongosh/aggregation/accumulators/accumulator/"
     manual = docs["manual/reference/operator/aggregation/accumulator.txt"]
@@ -549,6 +571,7 @@ def inventory(offline, write):
                    "search_indexes": search_index_rows(root),
                    "hashed_keys": hashed_examples(docs),
                    "script_averages": accumulator_examples(docs),
+                   "split_events": split_examples(docs),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
@@ -619,6 +642,7 @@ def summary():
         "searchIndexExamples": len(rows("search_indexes")),
         "hashedKeyExamples": len(rows("hashed_keys")),
         "scriptAverages": len(rows("script_averages")),
+        "largeChangeExamples": len(rows("split_events")),
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
