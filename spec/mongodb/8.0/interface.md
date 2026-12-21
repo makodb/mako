@@ -1628,6 +1628,42 @@ When ineligible, expose the affected counts alongside a write concern
 exception. When eligible, retry once and check verbose per-index maps,
 the original result cursor and the final collection.
 
+## Client backpressure
+
+The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)
+and [C command loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-retryable-cmd.c)
+give a separate retry budget to a command with both `RetryableError` and
+`SystemOverloadedError`. The first domain uses a single directly addressed
+replica member, acknowledged writes, no operation timeout and the default
+two adaptive retries. Code 2 alone confers no retry eligibility here.
+
+For each attempted command start at index `i = 0`. On a supplied failure
+emit a failed completion and leave storage unchanged. Advance to `i + 1`
+only if `i < 2` and the following gate is true.
+
+| Operation | Required options |
+| --- | --- |
+| Reads, including ordinary aggregate | `retryReads` |
+| Writes, multi writes and aggregate ending in `$out` | `retryWrites` |
+| Generic database command | `retryReads` and `retryWrites` |
+
+When the fault prefix ends, forward the next request once and apply its
+ordinary postcondition. After exhaustion require an unsuccessful C call
+with a server error. Check the collection contents in a separate read.
+Numbered writes retain a session and transaction number over the loop.
+Each start requires one completion with the same request ID and command
+name. The observer copies a failed reply before the callback returns.
+Check the [published event groups](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/backpressure)
+after compiling the input program.
+
+The relay consumes only the specified command attempts, after setup.
+It leaves the server's failpoint configuration untouched. The ledger
+marks the failpoint operation partial. For the optional `findOne` helper,
+the C adapter issues a single-batch find limited to one. This checks the
+command events and leaves the helper assertion partial. Backoff duration,
+cross-server retargeting, pool check-in, mixed retry policies and connection
+establishment need further evidence.
+
 ## Retryable reads
 
 For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)

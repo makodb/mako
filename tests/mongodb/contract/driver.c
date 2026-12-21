@@ -15,6 +15,7 @@ typedef struct {
     bool cursor;
     bool write_result;
     bool snapshot;
+    bool attempts;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -36,8 +37,28 @@ static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
     BSON_APPEND_DOCUMENT(array, key, doc);
 }
 
+static void attempt(monitor_t *monitor, const char *phase, const char *name, int64_t request_id,
+                    const bson_t *failure) {
+    if (!monitor->attempts || !monitor->metadata) return;
+    bson_t row = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&row, "phase", phase);
+    BSON_APPEND_UTF8(&row, "commandName", name);
+    BSON_APPEND_INT64(&row, "requestId", request_id);
+    if (failure) BSON_APPEND_DOCUMENT(&row, "failure", failure);
+    append_doc(monitor->metadata, monitor->metadata_count++, &row);
+    bson_destroy(&row);
+}
+
+static void failed(const mongoc_apm_command_failed_t *event) {
+    attempt(mongoc_apm_command_failed_get_context(event), "failed",
+            mongoc_apm_command_failed_get_command_name(event), mongoc_apm_command_failed_get_request_id(event),
+            mongoc_apm_command_failed_get_reply(event));
+}
+
 static void started(const mongoc_apm_command_started_t *event) {
     monitor_t *monitor = mongoc_apm_command_started_get_context(event);
+    attempt(monitor, "started", mongoc_apm_command_started_get_command_name(event),
+            mongoc_apm_command_started_get_request_id(event), NULL);
     if (monitor->events) {
         bson_t row = BSON_INITIALIZER;
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
@@ -74,6 +95,11 @@ static void cursor_metadata(const bson_t *reply, bson_t *fields) {
 
 static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     monitor_t *monitor = mongoc_apm_command_succeeded_get_context(event);
+    if (monitor->attempts) {
+        attempt(monitor, "succeeded", mongoc_apm_command_succeeded_get_command_name(event),
+                mongoc_apm_command_succeeded_get_request_id(event), NULL);
+        return;
+    }
     if (!monitor->metadata) {
         return;
     }
@@ -517,6 +543,7 @@ static bool monitor_client(mongoc_client_t *client, monitor_t *monitor) {
     mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
     mongoc_apm_set_command_started_cb(callbacks, started);
     mongoc_apm_set_command_succeeded_cb(callbacks, succeeded);
+    mongoc_apm_set_command_failed_cb(callbacks, failed);
     bool ok = client && mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2) &&
               mongoc_client_set_apm_callbacks(client, callbacks, monitor);
     mongoc_apm_callbacks_destroy(callbacks);
@@ -674,7 +701,9 @@ int main(int argc, char **argv) {
         monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
-        monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || bson_has_field(req, "observeTimes")
+        monitor.attempts = bson_has_field(req, "observeAttempts");
+        monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
+                           bson_has_field(req, "observeTimes")
                                ? &metadata : NULL;
         monitor.metadata_count = 0;
         monitor.events = &events;
@@ -728,7 +757,7 @@ int main(int argc, char **argv) {
             probe.host = NULL;
         }
         if (monitor.metadata) {
-            const char *key = monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
+            const char *key = monitor.attempts ? "attemptEvents" : monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
                               monitor.snapshot ? "snapshotReplies" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);
             monitor.metadata = NULL;

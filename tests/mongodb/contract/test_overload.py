@@ -1,0 +1,99 @@
+from copy import deepcopy
+from dataclasses import replace
+import unittest
+
+import contract
+import driver
+import loss
+import published_overload as published
+import sources
+from mongo80 import overload as model
+from mongo80.terms import Long, Unsupported, Violation, check
+
+
+class Overload(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.inputs = {(r["suite"], r["testIndex"]): r for r in sources.rows("overload")}
+        cls.plans = {k: model.compile_program(r) for k, r in cls.inputs.items()}
+
+    def test_eligibility_and_limits(self):
+        for key, plan in self.plans.items():
+            step, = (s for s in plan.steps if model.RETRY in s.rules)
+            control = self.inputs[key]["options"]
+            fields = step.expect.fields
+            self.assertEqual(len(fields["attemptEvents"]), 2 if control else 6)
+            self.assertEqual(fields["success"], key[0] == model.LOOP and not control)
+            self.assertEqual(len(fields["events"]) * 2, len(fields["attemptEvents"]))
+            self.assertEqual(fields["overloadApplied"], step.request["overloadFaults"])
+        for i in (15, 16):
+            plan = self.plans[model.LOOP, i]
+            self.assertFalse(plan.retry_reads and plan.retry_writes)
+            self.assertTrue(plan.retry_reads or plan.retry_writes)
+
+    def test_adaptive_policy_not_write_numbering(self):
+        for index in (43, 49):
+            events = self.plans[model.LOOP, index].steps[-2].expect.fields["events"]
+            self.assertEqual(len(events), 3)
+            self.assertTrue(all("txnNumber" in e["command"].absent for e in events))
+        repeated = self.plans[model.LOOP, 37]
+        self.assertEqual(repeated.steps[-1].expect.fields["rows"], [{"_id": 2, "x": 22}])
+        rejected = self.plans[model.LOOP, 38]
+        self.assertEqual(rejected.steps[-1].expect.fields["rows"], [])
+        self.assertIn("txnNumber", rejected.steps[-2].expect.fields["events"][0]["command"].absent)
+
+    def test_correlate_each_callback_and_both_labels(self):
+        plan = self.plans[model.LOOP, 37]
+        expected = plan.steps[-2].expect.fields
+        events = []
+        for i, phase in enumerate(("failed", "failed", "succeeded")):
+            first = {"phase": "started", "commandName": "insert", "requestId": Long(i + 4)}
+            last = {**first, "phase": phase}
+            if phase == "failed":
+                last["failure"] = expected["overloadApplied"][i]["error"]
+            events.extend([first, last])
+        check(expected["attemptEvents"], events, {})
+        for edit in ({"requestId": Long(9)}, {"phase": "succeeded"}, {"failure": {"ok": 0, "code": 2}}):
+            changed = deepcopy(events)
+            changed[1].update(edit)
+            with self.assertRaises(Violation):
+                check(expected["attemptEvents"], changed, {})
+        with self.assertRaises(Violation):
+            check(expected["attemptEvents"], events[:-2], {})
+
+    def test_no_setup_fault_or_effect_on_exhaustion(self):
+        key, = [k for k, row in self.inputs.items() if k[0] == model.MAX and row["operation"] == "insertOne"]
+        plan = self.plans[key]
+        index, relay = driver.attempt_position(plan, "overloadFaults")
+        self.assertEqual(index, 1)
+        self.assertIsNone(relay.next_action("insert"))
+        for _ in range(3):
+            self.assertEqual(relay.next_action("insert")["error"]["code"], 2)
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], self.inputs[key]["documents"])
+        with self.assertRaises(ValueError):
+            loss.Attempts([], ["find"], ["lose"], overload=True)
+
+    def test_no_implicit_eligibility_on_one_label_or_generic_code(self):
+        for patch in ({"errorLabels": ["RetryableError"]}, {"errorLabels": ["SystemOverloadedError"]},
+                      {"errorCode": 91}, {"failCommands": ["drop"]}):
+            row = deepcopy(self.inputs[model.LOOP, 37])
+            row["fault"]["data"].update(patch)
+            with self.assertRaises(Unsupported):
+                model.compile_program(row)
+
+    def test_audit_rejects_unchecked_published_assertions(self):
+        key = model.LOOP, 37
+        row, plan = self.inputs[key], self.plans[key]
+        fault = {"arguments": {"failPoint": row["fault"]}}
+        for op in ({}, {"expectError": {"isError": True, "isClientError": False}}):
+            with self.assertRaises((Violation, ValueError)):
+                published.audit(row, plan, {"operations": [fault, op], "expectEvents": []})
+
+    def test_validation_rejects_scope_and_budget_changes(self):
+        plan = next(p for p in contract.overload_cases() if p.name == "driver-overload_loop_37")
+        with self.assertRaisesRegex(ValueError, "overload program"):
+            contract.validate([replace(plan, retry_writes=False)], contract.rulebook(), "client")
+        altered = deepcopy(plan)
+        altered.steps[-2].request["overloadFaults"].pop()
+        with self.assertRaisesRegex(ValueError, "overload program"):
+            contract.validate([altered], contract.rulebook(), "client")

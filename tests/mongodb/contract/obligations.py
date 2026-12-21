@@ -38,6 +38,14 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if family == "backpressure":
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind in ("success", "error"):
+            return evidence("operationSuccess" if kind == "success" else "serverError",
+                            partial=subject == "findOne")
     if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):
         if event:
             return evidence("commandEvents")

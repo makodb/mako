@@ -31,7 +31,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
-from mongo80 import retry_batches, retry_client_bulk, retry_writes
+from mongo80 import overload, retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -424,6 +424,10 @@ def transaction_write_cases():
     return list(stable_client.ordinary(programs))
 
 
+def overload_cases():
+    return list(stable_client.ordinary(overload.compile_program(row) for row in sources.rows("overload")))
+
+
 def published_retry_cases():
     programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
     programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
@@ -448,6 +452,7 @@ def validate(plans, rules, layer="wire"):
     downloads = None
     acknowledgements = None
     published_retries = None
+    overload_plans = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -455,6 +460,13 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and (plan.name.startswith("driver-overload_") or any(
+                overload.RULES.intersection(s.rules) or {"overloadFaults", "observeAttempts"}.intersection(s.request)
+                or {"attemptEvents", "overloadApplied"}.intersection(s.expect.fields) for s in plan.steps)):
+            if overload_plans is None:
+                overload_plans = {p.name: p for p in overload_cases()}
+            if plan != overload_plans.get(plan.name):
+                raise ValueError(f"invalid overload program in {plan.name}")
         if layer == "client" and (plan.name.startswith("driver-published_retry_")
                                   or any((retry_writes.RULES | retry_batches.RULES | retry_client_bulk.RULES)
                                          .intersection(s.rules)
@@ -489,7 +501,8 @@ def validate(plans, rules, layer="wire"):
             if plan != commits.get(plan.name):
                 raise ValueError(f"invalid commit program in {plan.name}")
         snapshot_error = layer == "client" and any(snapshot_errors.RULE in s.rules
-                                                   or s.request["api"] == "mongoc_database_command_with_opts"
+                                                   or (s.request["api"] == "mongoc_database_command_with_opts"
+                                                       and overload.RUN not in s.rules)
                                                    for s in plan.steps)
         if snapshot_error:
             if rejections is None:
@@ -1465,6 +1478,8 @@ def _suites():
     concern_failures = concern_error_cases()
     clients.extend(concern_failures)
     published_writes = published_retry_cases()
+    overload_programs = overload_cases()
+    clients.extend(overload_programs)
     clients.extend(published_writes)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
     clients.extend(retry_clients)
@@ -1715,6 +1730,7 @@ def _suites():
             "transaction-faults": txn_fault_cases,
             "concern-errors": [map_reduce.increment(), *concern_failures],
             "write-retries": published_writes,
+            "backpressure": overload_programs,
             "commit-programs": commit_examples,
             "transaction-writes": txn_write_examples,
             "callbacks": callbacks,

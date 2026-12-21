@@ -920,6 +920,7 @@ def inventory(offline, write):
         import published_concern_errors
         import published_retry_writes
         import published_retry_bulk
+        import published_overload
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -966,6 +967,7 @@ def inventory(offline, write):
         retry_writes = list(vectors(published_retry_writes))
         retry_batches = list(vectors(published_retry_writes, extractor="extract_batches"))
         retry_client_bulk = list(vectors(published_retry_bulk))
+        overload = list(vectors(published_overload))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -1026,6 +1028,7 @@ def inventory(offline, write):
                    "retry_writes": retry_writes,
                    "retry_batches": retry_batches,
                    "retry_client_bulk": retry_client_bulk,
+                   "overload": overload,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

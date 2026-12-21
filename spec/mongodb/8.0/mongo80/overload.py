@@ -1,0 +1,168 @@
+"""The bounded command retry machine for retryable overload labels."""
+
+from copy import deepcopy
+from dataclasses import replace
+
+from . import api_programs, estimated, retry_writes
+from .atomic_client import AtomicClient
+from .client import Call, event
+from .terms import Bind, Contains, Kind, Long, Ref, ok, require
+
+
+PREFIX = "backpressure/"
+LOOP = "backpressure-retry-loop"
+MAX = "backpressure-retry-max-attempts"
+LABELS = ("RetryableError", "SystemOverloadedError")
+WRITES = (*retry_writes.SINGLE, *retry_writes.MULTI)
+READS = ("find", "findOne", "estimatedDocumentCount", "countDocuments", "aggregate", "distinct")
+RETRY = "client.overload_retry"
+EVENTS = "client.overload_events"
+READ = "client.overload_read"
+WRITE = "client.overload_write"
+RUN = "client.overload_run"
+ONE = "client.overload_one"
+RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE))
+
+
+def schedule(fault, name, enabled):
+    """No other retry policy applies to these synthetic BadValue replies."""
+    mode = fault["mode"]
+    payload = fault["data"]
+    require(set(fault) == {"configureFailPoint", "mode", "data"}
+            and fault["configureFailPoint"] == "failCommand"
+            and payload == {"failCommands": [name], "errorCode": 2, "errorLabels": list(LABELS)}
+            and type(payload["errorCode"]) is int, "labelled command interruption")
+    require(type(enabled) is bool, "explicit retry eligibility")
+    if mode == "alwaysOn":
+        failures = None
+    else:
+        failures = mode["times"]
+        require(type(failures) is int and 1 <= failures <= 2 and mode == {"times": failures},
+                "limited interruption")
+    maximum = 2 if enabled else 0
+    error = {"error": {"ok": 0, "code": payload["errorCode"], "errmsg": "injected command interruption",
+                       "errorLabels": payload["errorLabels"]}}
+    actions = []
+    for attempt in range(1 + maximum):
+        if failures == attempt:
+            return actions, True
+        actions.append(deepcopy(error))
+    return actions, False
+
+
+def notifications(events, actions, offset=0):
+    result = []
+    for i, command in enumerate(events):
+        key = f"overloadRequest{i}"
+        name = command["name"]
+        result.append({"phase": "started", "commandName": name, "requestId": Bind(key, Kind.INT64)})
+        end = {"phase": "succeeded", "commandName": name, "requestId": Ref(key)}
+        if offset <= i < offset + len(actions):
+            end.update(phase="failed", failure=Contains(actions[i - offset]["error"]))
+        result.append(end)
+    return result
+
+
+def transform(step, row, rule):
+    reads, writes = row["options"].get("retryReads", True), row["options"].get("retryWrites", True)
+    enabled = {READ: reads, WRITE: writes, RUN: reads and writes}[rule]
+    actions, success = schedule(row["fault"], step.command, enabled)
+    source, = step.expect.fields["events"]
+    events = []
+    for i in range(len(actions) + int(success)):
+        item = source
+        if row["operation"] in WRITES:
+            numbered = writes and row["operation"] in retry_writes.SINGLE
+            item = retry_writes.attempt(source, i != 0, numbered=numbered)
+        events.append(item)
+    options = {"observeAttempts": True, "overloadFaults": actions}
+    result = {"events": events, "attemptEvents": notifications(events, actions), "overloadApplied": actions}
+    if success:
+        require(step.expect.fields["success"], "valid final operation")
+        outcome = Contains({**step.expect.fields, **result}, step.expect.absent)
+        base = step.rules
+    else:
+        error = Contains({"domain": "server", "message": Kind.NONEMPTY, "code": actions[-1]["error"]["code"]})
+        if "count" in step.expect.fields:
+            result["count"] = Long(-1)
+        if "rows" in step.expect.fields:
+            result["rows"] = []
+        outcome = Contains({"success": False, **result, "error": error})
+        base = ("client.monitor",)
+        if ONE in step.rules:
+            base += (ONE,)
+    return replace(step, request={**step.request, **options}, expect=outcome,
+                   rules=(*base, RETRY, EVENTS, rule))
+
+
+def operation(c, row):
+    name, args = row["operation"], row["arguments"]
+    if row["scope"] == "database":
+        require(name == "runCommand" and args == {"command": {"ping": 1}, "commandName": "ping"},
+                "generic ping")
+        cmd = args["command"]
+        request = {"api": "mongoc_database_command_with_opts", "database": "contract", "command": cmd,
+                   "collection": c.collection}
+        result = Contains({"success": True, "events": [event(cmd)], "reply": ok()}, ("error",))
+        c.calls.append(Call(("client.monitor",), "ping", request, result))
+        return RUN
+    require(row["scope"] == "collection", "collection operation")
+    if name in WRITES:
+        if name == "insertMany":
+            args = {**args, "ordered": True}
+        retry_writes.operation(c, name, args)
+        return WRITE
+    if name == "aggregate":
+        if args["pipeline"]:
+            require(args == {"pipeline": [{"$out": "output"}]}, "output stage")
+            stages = [{"$out": c.collection + "_result"}]
+            cmd = {"aggregate": c.collection, "pipeline": stages, "cursor": {}}
+            c.call("aggregate", {"pipeline": stages, "opts": {}}, ("client.aggregate",), [cmd], rows=[])
+            return WRITE
+        c.aggregate([])
+    elif name == "find":
+        c.find(args["filter"])
+    elif name == "findOne":
+        opts = {"limit": 1, "singleBatch": True}
+        cmd = {"find": c.collection, "filter": args["filter"], **opts}
+        require(args == {"filter": {}}, "unfiltered lookup")
+        c.call("find_with_opts", {"filter": {}, "opts": opts}, (ONE,), [cmd],
+               absent=("batchSize",), rows=list(c.data.values())[:1])
+    elif name == "countDocuments":
+        c.count(args["filter"])
+    elif name == "estimatedDocumentCount":
+        c.calls.append(estimated.estimate(c.collection, args, len(c.data)))
+    elif name == "distinct":
+        api_programs.distinct(c, args, None)
+    else:
+        require(False, "unknown overloaded operation")
+    return READ
+
+
+def compile_program(row):
+    suite = row["suite"]
+    require(suite in (LOOP, MAX) and (row["fault"]["mode"] == "alwaysOn") == (suite == MAX),
+            "bounded overload fixture")
+    opts = row["options"]
+    require(opts in ({}, {"retryReads": False}, {"retryWrites": False})
+            and all(type(v) is bool for v in opts.values()), "published client options")
+    tag = "loop" if suite == LOOP else "max"
+    c = AtomicClient(f"overload_{tag}_{row['testIndex']}")
+    if row["documents"]:
+        c.insert(deepcopy(row["documents"]), many=True)
+    else:
+        cmd = {"create": c.collection}
+        c.call("write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
+    initial = deepcopy(c.data)
+    if suite == MAX:
+        # No request can reach storage. Derive only command shape without
+        # assuming an order or applying a write to the actual seeded rows.
+        c.data = {}
+    rule = operation(c, row)
+    call = transform(c.calls[-1], row, rule)
+    c.calls[-1] = call
+    if not call.expect.fields["success"]:
+        c.data = initial
+    c.find({}, sort={"_id": 1})
+    return replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
+                   retry_writes=opts.get("retryWrites", True))

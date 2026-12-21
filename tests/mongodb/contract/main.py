@@ -68,6 +68,7 @@ def command_line():
                                           "routing-admin",
                                           "transactions", "commit-programs", "transaction-writes", "transaction-faults",
                                           "callbacks", "retry", "snapshot", "concern-errors", "write-retries",
+                                          "backpressure",
                                           "snapshot-programs", "snapshot-errors",
                                           "causal", "causal-programs", "streams",
                                           "split-events",

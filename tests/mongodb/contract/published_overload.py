@@ -1,0 +1,97 @@
+"""Extract fault inputs and audit published overload assertions separately."""
+
+import json
+
+from examples import require_success
+from mongo80 import overload as model
+from mongo80.terms import check
+from unified import eligible
+
+
+def actor(data, op):
+    actors = {spec["id"]: (name, spec) for entry in data["createEntities"] for name, spec in entry.items()}
+    if len(actors) != len(data["createEntities"]):
+        raise ValueError("duplicated actor")
+    scope, obj = actors[op["object"]]
+    if scope == "collection":
+        if obj != {"id": op["object"], "database": obj["database"], "collectionName": "coll"}:
+            raise ValueError("unexpected overload namespace")
+        kind, obj = actors[obj["database"]]
+        if kind != "database":
+            raise ValueError("unknown database")
+    if scope in ("collection", "database"):
+        if obj != {"id": obj["id"], "client": obj["client"], "databaseName": "retryable-writes-tests"}:
+            raise ValueError("unexpected overload database")
+        kind, obj = actors[obj["client"]]
+        if kind != "client":
+            raise ValueError("unknown overload client")
+    base = {"id": obj["id"], "useMultipleMongoses": False, "ignoreCommandMonitoringEvents": ["killCursors"],
+            "observeEvents": ["commandStartedEvent", "commandSucceededEvent", "commandFailedEvent"]}
+    if obj not in (base, {**base, "uriOptions": obj.get("uriOptions", {})}):
+        raise ValueError("unknown overload observer")
+    return scope, obj
+
+
+def inputs(data, suite, index):
+    test = data["tests"][index]
+    gate = eligible(data, test)
+    if gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]:
+        raise ValueError("unexpected overload profile")
+    fault, op = test["operations"]
+    scope, client = actor(data, op)
+    setup = "internal_client" if suite == model.LOOP else "fail_point_client"
+    command = fault["arguments"]["failPoint"]
+    if ({"client": {"id": setup, "useMultipleMongoses": False}} not in data["createEntities"]
+            or fault != {"name": "failPoint", "object": "testRunner",
+                         "arguments": {"client": setup, "failPoint": command}}
+            or set(op) - {"name", "object", "arguments", "expectError"}
+            or set(test) != {"description", "operations", "expectEvents"}):
+        raise ValueError("unexpected overload setup")
+    initial, = data["initialData"]
+    if initial != {"collectionName": "coll", "databaseName": "retryable-writes-tests",
+                   "documents": initial["documents"]}:
+        raise ValueError("unknown overload data")
+    return {"suite": suite, "testIndex": index, "scope": scope, "client": client["id"],
+            "operation": op["name"], "arguments": op.get("arguments", {}), "documents": initial["documents"],
+            "options": client.get("uriOptions", {}), "fault": command}
+
+
+def audit(row, plan, test):
+    call, = (s for s in plan.steps if model.RETRY in s.rules)
+    result = call.expect.fields
+    if (call.request["overloadFaults"] != result["overloadApplied"]
+            or row["fault"] != test["operations"][-2]["arguments"]["failPoint"]):
+        raise ValueError("unverified overload interruption")
+    assertions = ["faultPlacement"]
+    op = test["operations"][-1]
+    if "expectError" in op:
+        if (op["expectError"] != {"isError": True, "isClientError": False} or result["success"] is not False
+                or result["error"].fields["domain"] != "server"
+                or result["error"].fields["code"] != row["fault"]["data"]["errorCode"]):
+            raise ValueError("unverified overload command error")
+        assertions.append("serverError")
+    else:
+        require_success(call)
+        assertions.append("operationSuccess")
+    events = []
+    for item in result["attemptEvents"]:
+        phase = item["phase"]
+        key = "command" + phase.capitalize() + "Event"
+        events.append({key: {"commandName": item["commandName"]}})
+    check([{"client": row["client"], "events": events}], test["expectEvents"], {}, "overload notifications")
+    return [*assertions, "commandEvents"]
+
+
+def extract(root):
+    for suite in (model.LOOP, model.MAX):
+        name = model.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        for index, test in enumerate(data["tests"]):
+            op = test["operations"][-1]
+            if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
+                    or op["name"] == "runCommand"):
+                continue
+            row = inputs(data, suite, index)
+            plan = model.compile_program(row)
+            yield row, {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
+                        "assertions": audit(row, plan, test)}
