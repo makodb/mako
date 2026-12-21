@@ -281,6 +281,7 @@ impl Access {
             | "setDefaultRWConcern"
             | "setUserWriteBlockMode"
             | "shardingState"
+            | "cleanupOrphaned"
             | "getShardMap"
             | "replSetGetStatus"
             | "replSetGetConfig"

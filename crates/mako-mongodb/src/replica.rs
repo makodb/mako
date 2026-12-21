@@ -474,6 +474,7 @@ impl Node {
             name,
             "replSetInitiate"
                 | "appendOplogNote"
+                | "cleanupOrphaned"
                 | "replSetResizeOplog"
                 | "replSetReconfig"
                 | "replSetGetStatus"

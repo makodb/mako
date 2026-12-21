@@ -21,6 +21,12 @@ pub(crate) struct Command {
     secondary: bool,
 }
 
+type Member<'a> = (
+    &'a crate::replica::Node,
+    &'a crate::storage::Store,
+    &'a mut crate::storage::Worker,
+);
+
 impl Command {
     pub fn descriptor(&self) -> Document {
         let mut entry = doc! {"help": self.help, "requiresAuth":self.name != "waitForFailPoint", "secondaryOk": self.secondary,
@@ -94,11 +100,7 @@ impl Command {
         command: &Document,
         raw: Option<&[u8]>,
         sequences: bool,
-        member: Option<(
-            &crate::replica::Node,
-            &crate::storage::Store,
-            &mut crate::storage::Worker,
-        )>,
+        member: Option<Member<'_>>,
     ) -> Result<Document> {
         let name = self.name;
         if name == "waitForFailPoint" {
@@ -149,6 +151,9 @@ impl Command {
             "appendOplogNote" | "setDefaultRWConcern" | "setUserWriteBlockMode" | "cleanupOrphaned"
         );
         crate::operation::set_deadline(request.check_options(self.admin, writes)?);
+        if name == "cleanupOrphaned" {
+            return cleanup(&request, member);
+        }
         if let Some((node, store, worker)) = member {
             if name == "replSetResizeOplog" {
                 if !node.initialized() {
@@ -160,7 +165,6 @@ impl Command {
         }
         match name {
             "shardingState" => Ok(doc! {"enabled":false,"ok":1.0}),
-            "cleanupOrphaned" => cleanup(&request),
             "getShardMap" | "flushRouterConfig" => Err(Error::new(203, "ShardingStateNotInitialized", "Sharding is not enabled")),
             "mergeChunks" => Err(Error::new(203, "ShardingStateNotInitialized",
                 "Cannot accept sharding commands if sharding state has not been initialized with a shardIdentity document")),
@@ -265,7 +269,7 @@ fn require_namespace(ns: &str, merge: bool) -> Result<()> {
     Ok(())
 }
 
-fn cleanup(request: &Request<'_>) -> Result<Document> {
+fn cleanup(request: &Request<'_>, member: Option<Member<'_>>) -> Result<Document> {
     // cleanupOrphaned returns legacy command failures without a numeric code.
     fn invalid(key: &str, value: &Bson, expected: &str) -> Result<Document> {
         let mut text = format!("wrong type for '{key}' field, expected {expected}, found {key}: ")
@@ -290,9 +294,29 @@ fn cleanup(request: &Request<'_>) -> Result<Document> {
             return invalid("startingFromKey", value, "object");
         }
     }
-    Ok(
-        doc! {"ok":0.0, "errmsg":"server is not part of a sharded cluster or the sharding metadata is not yet initialized."},
-    )
+    let Some((node, store, worker)) =
+        member.filter(|(_, store, _)| store.config_server() && !crate::router::active())
+    else {
+        return Ok(
+            doc! {"ok":0.0, "errmsg":"server is not part of a sharded cluster or the sharding metadata is not yet initialized."},
+        );
+    };
+    let (db, collection) = ns.split_once('.').expect("validated namespace");
+    let (address, _) = node.config_address()?;
+    // This deprecated command only waits. Poll new committed snapshots
+    // without holding a transaction while other workers make progress.
+    loop {
+        crate::operation::check_wait()?;
+        node.check_writable_term()?;
+        let done = store.read_transaction(worker, |tx| {
+            tx.orphan_wait_complete(&address, db, collection)
+        })?;
+        node.check_writable_term()?;
+        if done {
+            return Ok(doc! {"ok":1.0});
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
 }
 
 fn shard_key(key: &Document) -> Result<()> {

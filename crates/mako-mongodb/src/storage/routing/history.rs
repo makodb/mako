@@ -204,6 +204,41 @@ impl DocumentTransaction<'_> {
         Ok(Some(format!("{db}.{coll}")))
     }
 
+    /// There is only one data owner. Check the whole namespace, including
+    /// any pending deletion for its current UUID, in a single snapshot.
+    pub(crate) fn orphan_wait_complete(
+        &mut self,
+        address: &str,
+        db: &str,
+        coll: &str,
+    ) -> Result<bool> {
+        let _binary = crate::collation::Collation::default().enter();
+        self.verify_router(address)?;
+        if self.config_shard()?.is_none() {
+            return Err(Error::new(
+                203,
+                "ShardingStateNotInitialized",
+                "No active config shard",
+            ));
+        }
+        let bucket;
+        let physical = if self.physical_bucket_exists(db, coll)? {
+            bucket = format!("{}{coll}", crate::timeseries::PREFIX);
+            bucket.as_str()
+        } else {
+            coll
+        };
+        let Some(row) = self.routing_entry(db, physical)? else {
+            // Ordinary untracked collections have no orphaned ranges.
+            return Ok(true);
+        };
+        self.check_owned_ranges(db, physical)?;
+        let id = row.get("uuid").ok_or_else(invalid)?;
+        Ok(self
+            .routing_rows(TASKS, |task| task.get("collectionUuid") == Some(id))?
+            .is_empty())
+    }
+
     /// This topology cannot own a remote range. Verify local coverage
     /// before accepting the command. No deletion task can be generated
     /// for a complete partition on its sole owner, even for empty ranges.
@@ -241,13 +276,73 @@ impl DocumentTransaction<'_> {
                 return Err(invalid());
             }
             next = chunk.get_document("max").map_err(|_| invalid())?.clone();
-            if !next.keys().eq(key.keys()) {
+            if !next.keys().eq(key.keys())
+                || !crate::compare::compare_documents(lower, &next)?.is_lt()
+            {
                 return Err(invalid());
             }
         }
         if next != bound(key, Bson::MaxKey) {
             return Err(invalid());
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::collection::ShardCollection;
+
+    #[test]
+    fn orphan_wait_checks_activation_generation_and_pending_ranges() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let address = "local/localhost:27018";
+        let ns = "cleanup.items";
+        store.transaction(&mut worker, |tx| tx.init_router(address))?;
+        let complete = |worker: &mut Worker| {
+            store.read_transaction(worker, |tx| {
+                tx.orphan_wait_complete(address, "cleanup", "items")
+            })
+        };
+        assert_eq!(complete(&mut worker).unwrap_err().code, 203);
+        store.transaction(&mut worker, |tx| {
+            tx.activate_shard(address)?;
+            let cmd = doc! {"shardCollection":ns, "key":{"code":1}};
+            tx.shard_collection(&ShardCollection::parse(&cmd, "shardCollection")?)?;
+            Ok(())
+        })?;
+        assert!(complete(&mut worker)?);
+        let pending = |worker: &mut Worker, current: bool| {
+            store.transaction(worker, |tx| {
+                let row = tx.routing_entry("cleanup", "items")?.unwrap();
+                let id = if current {
+                    row["uuid"].clone()
+                } else {
+                    Bson::from(Uuid::new())
+                };
+                let task = doc! {"_id":current, "collectionUuid":id, "nss":ns,
+                "range":{"min":{"code":0},"max":{"code":5}}};
+                tx.internal_write(|tx| tx.insert("config", TASKS, &task).map(|_| ()))
+            })
+        };
+        pending(&mut worker, false)?;
+        assert!(complete(&mut worker)?);
+        pending(&mut worker, true)?;
+        assert!(!complete(&mut worker)?);
+        assert!(!complete(&mut worker)?);
+        store.transaction(&mut worker, |tx| {
+            tx.internal_write(|tx| tx.delete("config", TASKS, &Bson::Boolean(true)).map(|_| ()))
+        })?;
+        assert!(complete(&mut worker)?);
+        store.transaction(&mut worker, |tx| {
+            let row = tx.routing_entry("cleanup", "items")?.unwrap();
+            let mut chunk = tx.routing_chunks(&row)?.pop().unwrap();
+            chunk.insert("shard", "other");
+            tx.update_routing_row("chunks", &chunk)
+        })?;
+        assert!(complete(&mut worker).is_err());
         Ok(())
     }
 }
