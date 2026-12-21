@@ -2448,6 +2448,19 @@ placement setups. The pipeline takes a disk snapshot of input rows.
 Plan controls, joins, write stages and concurrent changes during
 collection of that snapshot remain outside this profile.
 
+### C cursor ownership and reply conversion
+
+Contract `44231f0711b869e9` in `08083fb6e` reached 243 public C
+declarations with witnesses. All 982 offline checks passed. The
+`cursors` suite passed 12 histories and 552 steps separately on
+Mako memory, Mako durable and MongoDB 8.0.38. The server-free C
+suite passed 636 calls in ten histories, including 46 calls on
+supplied command replies. The two obsolete hint entry points lack
+exported symbols in this build. Open-reply continuation, exhaust
+clones and concurrent use remain outside the ownership profile.
+The preceding fast memory check of `884ebe5e844c44b1` passed
+1,698 histories and 13,469 steps with source review still open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
