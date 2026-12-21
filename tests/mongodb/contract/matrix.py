@@ -55,6 +55,7 @@ def collect(plans, fields):
             "wire": Counter(), "events": Counter(), "optionalEvents": Counter(),
             "outcomes": Counter(), "recoverySteps": 0, "sourceReviews": Counter(),
             "tableCount": len(row["tables"]),
+            "helperParameters": [f["path"] for f in items if f["role"] == "helper"],
             "openOptions": [f["path"] for f in options if f["status"] == "open"],
             "suppliedOptions": [f["path"] for f in options if f["status"] == "witnessed"],
         }
@@ -185,6 +186,19 @@ def markdown(report):
            "A dash means no such rows were extracted. See `coverage --command NAME` for source positions "
            "and open paths. The categories come from the manual index.")
     yield ""
+    counts = report["fieldLedger"]
+    yield (f"Requests supply {counts['witnessedArgument']} of {counts['argument']} argument rows and "
+           f"{counts['witnessedOption']} of {counts['option']} option paths. "
+           f"{counts['typeChecked']} rows have type checks. "
+           f"{counts['withoutFieldTable']} pages have no recognized field table. "
+           "A supplied option may have only rejection cases.")
+    yield ""
+    for name, row in rows.items():
+        if row["helperParameters"]:
+            parameters = ", ".join(f"`{key}`" for key in row["helperParameters"])
+            yield (f"The `{name}` shell helper describes {parameters}. "
+                   "These parameters remain separate from raw command option coverage.")
+            yield ""
     sections = defaultdict(dict)
     for name, row in rows.items():
         sections[row["index"] or "Outside the command index"][name] = row

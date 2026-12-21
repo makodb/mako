@@ -174,6 +174,18 @@ This includes required fields and counts repeated array members. The
 offline gate checks supported type labels on positive requests. A single
 occurrence cannot establish defaults, limits, invalid forms or effects.
 
+Direct includes with recognized field tables retain the command page
+line, included file, header position and original cell. The ledger
+requires an explicit interpretation for each such table. It places
+authentication restrictions under each array element and search
+definition fields under their respective create and update paths.
+The [shard key page](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/)
+describes the shell helper. Its five parameters stay separate from
+wire fields. The three included result tables have their own prefixes.
+The result prototype resolves the spelling of `monotonicity.type`.
+Prose, nonstandard headers, nested includes and syntax blocks still
+need review on pages where they supply additional fields.
+
 A raw rejection case may mark one deliberately malformed field path
 with `invalid_type`. The label must have a known type and one actual
 mismatch. A missing, well-typed or unclassified value fails the gate.

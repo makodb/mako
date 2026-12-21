@@ -22,19 +22,32 @@ def options(plans, only=None):
     totals = Counter()
     commands = {}
     known_tables = set()
+    included = set()
     reviewed = set()
     bindings = set()
     for command in sources.rows("commands"):
         name = command["command"]
         records = []
         for table in command["tables"]:
-            known_tables.add((name, table["line"]))
+            shared = "source" in table
+            if shared:
+                anchor = (name, table["includeLine"], table["source"], table["line"])
+                if anchor in included:
+                    raise ValueError(f"duplicate included table {anchor}")
+                included.add(anchor)
+            else:
+                known_tables.add((name, table["line"]))
             for row, symbol in table["rows"].items():
-                role, path = fields.locate(name, table["line"], int(row), symbol)
+                info = {}
+                if shared:
+                    role, path, info = fields.included(anchor, int(row), symbol)
+                else:
+                    role, path = fields.locate(name, table["line"], int(row), symbol)
                 label = table.get("types", {}).get(row)
-                item = {"line": int(row), "role": role, "path": path, "typeLabel": label}
+                item = {"line": int(row), "role": role, "path": path, "typeLabel": label, **info}
+                label = item.get("effectiveType", label)
                 cell = (name, table["line"], int(row), symbol)
-                if cell in fields.ROW_REVIEWS:
+                if not shared and cell in fields.ROW_REVIEWS:
                     bindings.add(cell)
                     _, _, form, *lines = fields.ROW_REVIEWS[cell]
                     item.update(sourceCell=symbol, evidence=[
@@ -47,7 +60,7 @@ def options(plans, only=None):
                         if occurrences:
                             totals["witnessedVariant"] += 1
                 key = (name, int(row), path, label)
-                if key in fields.REFINEMENTS:
+                if not shared and key in fields.REFINEMENTS:
                     reviewed.add(key)
                     label, rule = fields.REFINEMENTS[key]
                     item.update(effectiveType=label, typeRule=rule)
@@ -63,7 +76,8 @@ def options(plans, only=None):
                             item["invalidOccurrences"] = item.get("invalidOccurrences", 0) + 1
                             totals["invalidOccurrences"] += 1
                         elif False in found:
-                            raise ValueError(f"{name}.{path} expected {label} at manual line {row}")
+                            source = table.get("source", "manual")
+                            raise ValueError(f"{name}.{path} expected {label} at {source} line {row}")
                         else:
                             checks.extend(found)
                     item["occurrences"] = len(checks)
@@ -83,6 +97,8 @@ def options(plans, only=None):
         raise ValueError(f"unmatched invalid_type path {sorted(negatives)[0]}")
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:
         raise ValueError("reviewed table locations changed")
+    if included != fields.INCLUDED.keys():
+        raise ValueError("reviewed included table locations changed")
     if reviewed != fields.REFINEMENTS.keys():
         raise ValueError("reviewed field type locations changed")
     if bindings != fields.ROW_REVIEWS.keys():

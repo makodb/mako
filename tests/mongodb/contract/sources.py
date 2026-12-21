@@ -127,7 +127,7 @@ def field_tables(page):
     lines = page.splitlines()
     tables = []
     for i, line in enumerate(lines):
-        header = re.fullmatch(r"(\s*)\* - (?:Fields?|Parameter|Argument)\s*", line, re.I)
+        header = re.fullmatch(r"(\s*)\* - (?:Fields?|Field Name|Parameter|Argument)\s*", line, re.I)
         if not header:
             continue
         indent = header[1]
@@ -154,7 +154,11 @@ def field_tables(page):
             if cell.startswith(".. _"):
                 cell = next((s.strip() for s in lines[j+1:j+5] if s.strip()), "")
             cell = re.sub(r"^:[\w-]+:", "", cell.lstrip("| ")).strip('\x60" ')
-            token = re.fullmatch(r"([\w.$-]+)(?: <[^>]+>)?", cell)
+            if cell.endswith(".") and j + 1 < len(lines):
+                continuation = re.fullmatch(r"\s*\x60\x60(\w+)\x60\x60\s*", lines[j + 1])
+                if continuation:
+                    cell += continuation[1]
+            token = re.fullmatch(r"((?:[\w.$-]|\[n\])+)(?: <[^>]+>)?", cell)
             rows[str(j + 1)] = token[1] if token else None
             if has_types:
                 label = next_column(j)
@@ -212,6 +216,18 @@ def command_notices(docs, path):
     return result
 
 
+def command_tables(page, docs):
+    """Retain both positions for a direct include. The ledger reviews its role."""
+    yield from field_tables(page)
+    for line, match in lines_with_numbers(page, r"\s*\.\. include:: /(includes/\S+)\s*$"):
+        source = "manual/" + match[1]
+        if not Path(source).suffix:
+            source += ".rst"
+        if source in docs:
+            for table in field_tables(docs[source]):
+                yield {**table, "source": source, "includeLine": line}
+
+
 def command_rows(docs):
     index = command_index(docs)
     for path, page in sorted(docs.items()):
@@ -226,7 +242,7 @@ def command_rows(docs):
         notices = command_notices(docs, path)
         yield {"command": name, "line": line, "index": category,
                **({"notices": notices} if notices else {}),
-               "removed": removal[1] if removal else None, "tables": field_tables(page)}
+               "removed": removal[1] if removal else None, "tables": list(command_tables(page, docs))}
     if index:
         raise ValueError(f"missing command pages {sorted(index)}")
 

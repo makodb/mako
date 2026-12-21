@@ -84,7 +84,7 @@ class LedgerTests(unittest.TestCase):
 
     def test_result_tables_do_not_add_command_options(self):
         stats, commands = ledger.options(contract.compile_plans("all"))
-        self.assertEqual(sum(stats[k] for k in ("option", "argument", "variant", "result", "unresolved")),
+        self.assertEqual(sum(stats[k] for k in ("option", "argument", "variant", "result", "unresolved", "helper")),
                          contract.sources.summary()["fieldTableRows"])
         outputs = [f["path"] for f in commands["find"]["fields"] if f["role"] == "result"]
         self.assertEqual(outputs, ["cursor", "ok"])

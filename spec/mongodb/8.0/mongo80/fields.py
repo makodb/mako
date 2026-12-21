@@ -27,6 +27,48 @@ PARENTS = {
     ("update", 171): "updates[].",
 }
 
+# Direct includes can share the same header number on different pages.
+# Anchor each by both source files and both positions. A shell helper's
+# argument names alone cannot establish the raw command envelope.
+RESTRICTIONS = "manual/includes/fact-auth-restrictions-array-contents.rst"
+DEFINITION = "manual/includes/atlas-search-commands/search-index-definition-fields.rst"
+CHARACTERISTICS = "manual/includes/analyzeShardKey-keyCharacteristics.rst"
+INCLUDED = {
+    ("createRole", 122, RESTRICTIONS, 9): ("option", "authenticationRestrictions[]."),
+    ("updateRole", 141, RESTRICTIONS, 9): ("option", "authenticationRestrictions[]."),
+    ("createUser", 180, RESTRICTIONS, 9): ("option", "authenticationRestrictions[]."),
+    ("updateUser", 180, RESTRICTIONS, 9): ("option", "authenticationRestrictions[]."),
+    ("createSearchIndexes", 110, DEFINITION, 29): ("option", "indexes[].definition."),
+    ("updateSearchIndex", 98, DEFINITION, 29): ("option", "definition."),
+    ("analyzeShardKey", 61, "manual/includes/analyzeShardKey-command-fields.rst", 5): ("helper", ""),
+    ("analyzeShardKey", 147, CHARACTERISTICS, 30): ("result", "keyCharacteristics."),
+    ("analyzeShardKey", 159, "manual/includes/analyzeShardKey-readWriteDistribution-read.rst", 5):
+        ("result", "readDistribution."),
+    ("analyzeShardKey", 164, "manual/includes/analyzeShardKey-readWriteDistribution-write.rst", 5):
+        ("result", "writeDistribution."),
+}
+
+
+def included(key, line, symbol):
+    if key not in INCLUDED or not symbol:
+        raise ValueError(f"unreviewed included field at {key} line {line}")
+    role, prefix = INCLUDED[key]
+    command, directive, source, _ = key
+    evidence = [f"manual/reference/command/{command}.txt#L{directive}", f"{source}#L{line}"]
+    path = symbol.replace("[n]", "[]")
+    if source == CHARACTERISTICS and line == 129 and symbol == "monotoncity.type":
+        path = "monotonicity.type"
+        evidence.append(f"{source}#L19-L22")
+    if source == CHARACTERISTICS and line == 105:
+        evidence.append(f"{source}#L105-L106")
+    info = {"source": source, "sourceCell": symbol, "evidence": evidence}
+    if source == RESTRICTIONS:
+        info["effectiveType"] = "array of strings"
+        evidence.append(f"{source}#L13-L28")
+    if role == "helper":
+        info["status"] = "helper only"
+    return role, prefix + path, info
+
 # Unabridged descriptions can explicitly allow additional forms. Keep
 # the extracted label and line in the key so a change requires review.
 REFINEMENTS = {
