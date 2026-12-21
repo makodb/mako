@@ -2949,6 +2949,17 @@ check. All 871 offline tests and source re-extraction passed. At this
 checkpoint 84 entry points have actual call histories. No new
 database behavior is inferred from the additional declarations.
 
+### Server descriptions and advertised limits
+
+The [single-endpoint model](interface.md#advertised-bounds-and-c-server-descriptions)
+`c36cd8c52725274f` covers standalone, replica and router discovery.
+All 875 offline tests and re-extraction passed. Each independent target
+passed 11 histories and 225 steps, including replica and router setup.
+The C adapter compiled with warnings as errors. The combined inventory
+now has 97 of 769 public C declarations with a modeled call. Selection
+and lifetime tests do not cover failover or pooling. Checking the
+advertised bounds alone does not establish boundary enforcement.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
