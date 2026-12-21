@@ -3533,6 +3533,18 @@ nine of 12 cases and exhaust passed eight of nine. The mandatory
 ordered-stop and initial-flag questions remain open. These peer
 results cannot certify a storage target.
 
+### Unified driver program index
+
+Contract `0839323ab321f3d0` in `58c0a65ae` pins the Unified Test
+Format and schema 1.30. All 997 offline checks passed and all 1,269
+documents verified. The [case index](README.md#published-driver-cases)
+contains 1,629 cases across 435 suites, with 3,890 operation nodes.
+At this checkpoint 910 cases qualified for an ordinary 8.0 deployment
+under their declared gates, 523 were conditional, 188 were outside the
+version and eight were marked to skip. Audits checked selected
+assertions for 154 candidates. Two generations reproduced all 1,699
+history digests without changes. This inventory adds no live verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
