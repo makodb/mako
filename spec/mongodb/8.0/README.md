@@ -225,6 +225,23 @@ published conditions in the export. See the
 [Stable API rules](interface.md#stable-api-selection) for the
 distinction between a server version and a declared API version.
 
+### C runner exclusions
+
+The pinned [unified runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L45-L189)
+has a static skip table. Rebuild [its index](inventory/runner_skips.jsonl)
+from the C source, with each selector's line, scope and number of cases.
+Match exact file descriptions first, then test descriptions. Preserve
+duplicate selectors and unbound entries. The case index records the
+first applicable line. Use `coverage --upstream 'sessions/unified/snapshot-sessions.json#1'`
+to see both the published test and its runner exclusion.
+
+These exclusions describe the upstream C runner. A published case can
+still define a requirement for the interface. A public command helper
+can exercise some of these requirements. Check its actual coverage in
+the assertion index. An absent exclusion gives no evidence that an
+upstream test was run. Version requirements, test-level `skipReason`,
+environment checks and private peer profiles have independent meanings.
+
 ### Published assertions
 
 The [assertion index](inventory/assertions.jsonl) uses JSON Pointers

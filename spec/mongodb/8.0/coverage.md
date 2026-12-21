@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e1b1306f866f5301`. Regenerate with `coverage --matrix`.
+Snapshot `8bc6a932e9f566fa`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -453,31 +453,33 @@ Include every page with a scope or deprecation notice and every page lacking rul
 
 The 435 unified files contain 1629 cases and 3890 operation nodes, including callbacks and thread bodies. Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 deployment. Conditional cases require a different topology or additional settings. A source audit checks selected assertions against the model offline. Named history counts audited cases linked to a deployment or a synthetic peer. A link records an executable obligation, independent of its verdict. See [the case index](README.md#published-driver-cases) for scope and source links.
 
-| Suite group | Cases | Candidate | Conditional | Other version | No common topology | Author skip | Source audit | Named history |
-|---|---|---|---|---|---|---|---|---|
-| auth | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
-| backpressure | 103 | 103 | 0 | 0 | 0 | 0 | 0 | 0 |
-| causal_consistency | 18 | 18 | 0 | 0 | 0 | 0 | 18 | 18 |
-| change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 10 | 10 |
-| client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 |
-| collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 9 | 9 |
-| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 | 0 |
-| command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 16 | 16 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 238 | 238 |
-| gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 6 | 6 |
-| index-management | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 13 |
-| load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 | 0 |
-| mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 0 | 0 |
-| retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 0 | 0 |
-| retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 0 |
-| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 0 | 0 |
-| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 0 |
-| sessions | 31 | 28 | 0 | 3 | 0 | 0 | 13 | 13 |
-| transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 |
-| unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
-| versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 365 | 365 |
+| Suite group | Cases | Candidate | Conditional | Other version | No common topology | Author skip | Runner exclusion | Source audit | Named history |
+|---|---|---|---|---|---|---|---|---|---|
+| auth | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
+| backpressure | 103 | 103 | 0 | 0 | 0 | 0 | 9 | 0 | 0 |
+| causal_consistency | 18 | 18 | 0 | 0 | 0 | 0 | 1 | 18 | 18 |
+| change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 0 | 10 | 10 |
+| client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 | 0 |
+| collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | 9 |
+| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 2 | 0 | 0 |
+| command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 | 16 | 16 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 0 | 238 | 238 |
+| gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 2 | 6 | 6 |
+| index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 13 | 13 |
+| load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 4 | 0 | 0 |
+| mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 0 | 0 |
+| retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 0 | 0 |
+| retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 0 | 0 |
+| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 0 | 0 |
+| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 13 | 13 |
+| transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
+| unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
+| versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 365 | 365 |
+
+The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 5 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
 ### Published assertions
 

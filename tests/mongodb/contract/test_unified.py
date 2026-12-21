@@ -2,6 +2,7 @@ import json
 import unittest
 
 import sources
+import runner_skips
 import unified
 
 
@@ -14,6 +15,37 @@ class UnifiedInventoryTests(unittest.TestCase):
     def setUpClass(cls):
         cls.suites = sources.rows("suites")
         cls.rows = sources.rows("unified")
+
+    def test_static_c_exclusions_do_not_change_declared_requirements(self):
+        entries = sources.rows("runner_skips")
+        summary = runner_skips.summarize(self.rows, entries)
+        self.assertEqual(summary["selectors"], 69)
+        self.assertEqual((summary["file"], summary["case"]), (29, 40))
+        self.assertEqual((summary["unmatched"], summary["duplicates"]), (3, 2))
+        self.assertEqual((summary["cases"], summary["candidate"], summary["conditional"],
+                          summary["other-version"]), (98, 81, 15, 2))
+        self.assertGreaterEqual(summary["linked"], 5)
+        example, = unified.lookup("sessions/unified/snapshot-sessions.json#1", self.rows, sources.C_DRIVER)
+        self.assertEqual(example["gate"], "candidate")
+        self.assertEqual(example["runnerSkipLine"], 62)
+        self.assertTrue(example["runnerSkipSource"].endswith("/tests/unified/runner.c#L62"))
+        self.assertEqual(example["history"], "driver-snapshot_program_1")
+
+    def test_exclusions_reject_partial_file_and_fabricated_duplicate(self):
+        entries = sources.rows("runner_skips")
+        file = next(r for r in entries if r["scope"] == "file" and r["cases"] >= 2)
+        rows = [dict(r) for r in self.rows]
+        row = next(r for r in rows if r.get("runnerSkipLine") == file["line"])
+        del row["runnerSkipLine"]
+        updated = [{**r, "cases": r["cases"] - 1} if r == file else r for r in entries]
+        with self.assertRaisesRegex(ValueError, "whole-file"):
+            runner_skips.summarize(rows, updated)
+        revised = [{**r, "duplicateOf": r["line"]} if "duplicateOf" in r else r for r in entries]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            runner_skips.summarize(self.rows, revised)
+        for invalid in ('{"file", OTHER_MACRO},', '{"file"},', 'bad'):
+            with self.assertRaisesRegex(ValueError, "unrecognized"):
+                runner_skips.parse("\n".join([runner_skips.START, invalid, "{0},", "};"]))
 
     def test_case_index_reconciles_nested_operations_and_audited_assertions(self):
         summary = unified.summarize(self.suites, self.rows)["total"]

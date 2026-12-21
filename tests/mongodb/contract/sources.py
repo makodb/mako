@@ -930,6 +930,9 @@ def inventory(offline, write):
         merge_inputs = list(vectors(published_responses))
         sites = []
         unified_rows = list(unified.extract(root, docs, audited, sites=sites))
+        import runner_skips
+        skips = runner_skips.extract(root, unified_rows)
+        runner_skips.summarize(unified_rows, skips)
         import obligations
         obligations.summarize(unified_rows, sites)
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
@@ -942,6 +945,7 @@ def inventory(offline, write):
                    "client": headers, "functions": functions,
                    "options": option_rows(root), "suites": case_rows(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
+                   "runner_skips": skips,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,
                    "published_reads": read_inputs,
@@ -999,6 +1003,7 @@ def rows(kind):
 def summary():
     import unified
     import obligations
+    import runner_skips
 
     verify_inventory()
     files = manifest()
@@ -1040,6 +1045,7 @@ def summary():
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
         "unifiedCases": unified.summarize(suites, programs),
+        "runnerSkips": runner_skips.summarize(programs, rows("runner_skips")),
         "assertions": obligations.summarize(programs, rows("assertions")),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),

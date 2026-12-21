@@ -249,6 +249,8 @@ def summarize(suites, rows):
         group[row["gate"]] += 1
         group["total"] += 1
         group["operations"] += len(row["operations"])
+        if "runnerSkipLine" in row:
+            group["runnerSkip"] += 1
         if row.get("checked"):
             group["checked"] += 1
         if "history" in row:
@@ -268,5 +270,11 @@ def lookup(selector, rows, source):
     matches = [r for r in rows if r["suite"] == suite and (not sep or str(r["testIndex"]) == raw)]
     if not matches:
         raise ValueError("unknown unified suite or index")
-    base = "https://github.com/{repository}/blob/{revision}/src/libmongoc/tests/json/".format(**source)
-    return [{**r, "source": f"{base}{suite}#L{r['lines'][0]}-L{r['lines'][1]}"} for r in matches]
+    base = "https://github.com/{repository}/blob/{revision}/src/libmongoc/tests/".format(**source)
+    result = []
+    for r in matches:
+        item = {**r, "source": f"{base}json/{suite}#L{r['lines'][0]}-L{r['lines'][1]}"}
+        if "runnerSkipLine" in r:
+            item["runnerSkipSource"] = f"{base}unified/runner.c#L{r['runnerSkipLine']}"
+        result.append(item)
+    return result

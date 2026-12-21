@@ -336,10 +336,18 @@ def markdown(report):
     yield ""
     rows = [*corpus["groups"].items(), ("Total", counts)]
     yield from table(["Suite group", "Cases", "Candidate", "Conditional", "Other version",
-                      "No common topology", "Author skip", "Source audit", "Named history"],
+                      "No common topology", "Author skip", "Runner exclusion", "Source audit", "Named history"],
                      ([name, *(c.get(k, 0) for k in ("total", "candidate", "conditional", "other-version",
-                                                     "no-common-topology", "skip", "checked", "linked"))]
+                                                     "no-common-topology", "skip", "runnerSkip", "checked", "linked"))]
                       for name, c in rows))
+    skipped = info["runnerSkips"]
+    yield (f"The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. "
+           f"Of {skipped['selectors']} static selectors, {skipped['duplicates']} repeat an earlier entry "
+           f"and {skipped['unmatched']} have no match in this corpus. "
+           f"The rest cover {skipped['cases']} cases, including {skipped['candidate']} ordinary candidates "
+           f"and {skipped['linked']} cases with a named contract history. "
+           "A runner exclusion leaves the contract obligation in place.")
+    yield ""
     yield "### Published assertions"
     yield ""
     audit = info["assertions"]
