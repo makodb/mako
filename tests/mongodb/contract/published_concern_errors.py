@@ -5,7 +5,9 @@ import json
 from examples import require_success
 from mongo80 import concern_catalog as catalog
 from mongo80 import concern_errors as model
+from mongo80 import concern_files as files
 from mongo80.terms import Long
+from published_grid_ids import decode
 from unified import eligible
 
 
@@ -108,3 +110,59 @@ def extract(root, suites=model.SUITES, compile_program=model.compile_program):
 
 def catalog_examples(root):
     return extract(root, (catalog.COLLECTIONS, catalog.INDEXES), catalog.compile_program)
+
+
+def file_examples(root):
+    for suite in (files.GRID, files.MAP):
+        name = model.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        grid = suite == files.GRID
+        actors = [{"client": {"id": "client0", "useMultipleMongoses": False}},
+                  {"database": {"id": "database0", "client": "client0", "databaseName": model.DATABASE}}]
+        if grid:
+            actors.append({"bucket": {"id": "bucket0", "database": "database0"}})
+            collections = {"fs.files": [files.SEED], "fs.chunks": []}
+        else:
+            actors.append({"collection": {"id": "collection0", "database": "database0", "collectionName": "coll"}})
+            collections = {"coll": files.INPUT}
+        source = [{"databaseName": model.DATABASE, "collectionName": coll, "documents": records}
+                  for coll, records in collections.items()]
+        if data["createEntities"] != actors or decode(data["initialData"]) != source:
+            raise ValueError("unknown file or mapReduce input")
+        for index, test in enumerate(data["tests"]):
+            setup, op = test["operations"]
+            gate = eligible(data, test)
+            if (set(test) != {"description", "operations"} or gate["gate"] != "candidate"
+                    or "single" not in gate["ordinary"] or op["object"] != ("bucket0" if grid else "collection0")
+                    or set(op) != {"name", "object", "arguments", "expectError"}):
+                raise ValueError("unexpected file or mapReduce test")
+            skip = int(grid and index == 1)
+            fault = setup["arguments"]["failPoint"]
+            command, = fault["data"]["failCommands"]
+            control = {"configureFailPoint": "failCommand", "mode": {"skip": 1} if skip else {"times": 1},
+                       "data": {"failCommands": [command], "writeConcernError": model.ERROR}}
+            if setup != {"name": "failPoint", "object": "testRunner",
+                         "arguments": {"client": "client0", "failPoint": control}}:
+                raise ValueError("unknown file or mapReduce failure")
+            vector = {"suite": suite, "testIndex": index, "operation": op["name"], "arguments": op["arguments"],
+                      "command": command, "concern": fault["data"]["writeConcernError"], "skip": skip}
+            plan = files.compile_program(vector)
+            call, = (s for s in plan.steps if model.INJECT in s.rules)
+            response = call.expect.fields
+            if (call.request.get("concernEvent", 0) != skip or len(response["events"]) != skip + 1
+                    or response["events"][skip]["name"] != command or response["success"] is not False
+                    or "beforeConcern" not in response):
+                raise ValueError("incorrect failure location")
+            if op["name"] == "upload":
+                status, = (s for s in plan.steps if "client.grid_wc_status" in s.rules)
+                if response["status"] == 0 or not status.expect.fields["hasError"]:
+                    raise ValueError("upload must fail on close and expose the stream error")
+                response = status.expect.fields
+                scope = "streamStatus"
+            else:
+                scope = "bucketDelete" if op["name"] == "delete" else "fileCommands" if grid else "mapWriteCommand"
+            issue = response["error"].fields
+            if issue["writeConcern"] is not True or op["expectError"] != {"errorCode": int(issue["code"])}:
+                raise ValueError("missing file or mapReduce acknowledgement error")
+            yield vector, {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
+                           "assertions": ["injectConcern", scope]}

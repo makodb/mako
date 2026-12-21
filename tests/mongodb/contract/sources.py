@@ -906,8 +906,8 @@ def inventory(offline, write):
         audited = list(examples.extract(root))
         crud_inputs = list(published_crud.promote(root, audited))
         api_inputs = list(published_api.promote(root, audited, list(stable_rows(docs))))
-        def vectors(module):
-            for vector, audit in module.extract(root):
+        def vectors(module, *, extractor="extract"):
+            for vector, audit in getattr(module, extractor)(root):
                 audited.append(audit)
                 if vector is not None:
                     yield vector
@@ -922,10 +922,8 @@ def inventory(offline, write):
         commit_programs = list(vectors(published_commits))
         transaction_writes = list(vectors(published_txn_writes))
         concern_errors = list(vectors(published_concern_errors))
-        concern_catalog = []
-        for vector, audit in published_concern_errors.catalog_examples(root):
-            concern_catalog.append(vector)
-            audited.append(audit)
+        concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
+        concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
@@ -981,6 +979,7 @@ def inventory(offline, write):
                    "transaction_writes": transaction_writes,
                    "concern_errors": concern_errors,
                    "concern_catalog": concern_catalog,
+                   "concern_files": concern_files,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

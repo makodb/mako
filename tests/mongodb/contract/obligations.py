@@ -41,6 +41,14 @@ def disposition(row, site):
     if row["suite"].startswith("read_write_concern/write-concern-errors/"):
         if kind == "success" and subject == "failPoint":
             return evidence("injectConcern", partial=True)
+        if kind == "error" and row["suite"].endswith("/gridfs.json"):
+            if subject == "upload":
+                return evidence("streamStatus")
+            if subject == "delete":
+                return evidence("bucketDelete")
+            return evidence("fileCommands", partial=True)
+        if kind == "error" and subject == "mapReduce":
+            return evidence("mapWriteCommand", partial=True)
         if kind == "success" and subject in ("dropCollection", "createIndex"):
             return evidence("catalogSetup")
         if kind == "error" and subject == "dropIndexes":

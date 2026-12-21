@@ -48,6 +48,7 @@ static void grid_error(bson_t *output, const bson_error_t *err) {
     BSON_APPEND_BOOL(&issue, "streamSocket", err->domain == MONGOC_ERROR_STREAM &&
                      err->code == MONGOC_ERROR_STREAM_SOCKET);
     BSON_APPEND_BOOL(&issue, "server", err->domain == MONGOC_ERROR_SERVER);
+    BSON_APPEND_BOOL(&issue, "writeConcern", err->domain == MONGOC_ERROR_WRITE_CONCERN);
     BSON_APPEND_DOCUMENT(output, "error", &issue);
     bson_destroy(&issue);
 }
@@ -129,6 +130,18 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
     } else if (!strcmp(api, "mongoc_gridfs_bucket_destroy") && !grid->stream) {
         destroy_grid(grid);
         ok = true;
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_open_upload_stream") && !grid->stream) {
+        bson_value_t generated = {0};
+        subdoc(req, "opts", &opts);
+        grid->stream = mongoc_gridfs_bucket_open_upload_stream(
+            grid->bucket, text(req, "filename"), &opts, &generated, &err);
+        grid->upload = true;
+        ok = grid->stream != NULL;
+        if (ok) {
+            BSON_APPEND_VALUE(output, "id", &generated);
+            bson_value_destroy(&generated);
+        }
+        bson_destroy(&opts);
     } else if (!strcmp(api, "mongoc_gridfs_bucket_open_upload_stream_with_id") && !grid->stream) {
         subdoc(req, "opts", &opts);
         grid->stream = mongoc_gridfs_bucket_open_upload_stream_with_id(

@@ -30,7 +30,7 @@ from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
-from mongo80 import concern_catalog, concern_errors, gridfs, grid_retries
+from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -424,6 +424,7 @@ def transaction_write_cases():
 def concern_error_cases():
     programs = [concern_errors.compile_program(item) for item in sources.rows("concern_errors")]
     programs.extend(concern_catalog.compile_program(item) for item in sources.rows("concern_catalog"))
+    programs.extend(concern_files.compile_program(item) for item in sources.rows("concern_files"))
     return list(stable_client.ordinary(programs))
 
 
@@ -443,8 +444,10 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if layer == "client" and any((concern_errors.RULES | concern_catalog.RULES).intersection(s.rules)
+        if layer == "client" and any((concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
                                      or "injectConcern" in s.request or "beforeConcern" in s.expect.fields
+                                     or "concernEvent" in s.request
+                                     or s.request["api"] == "mongoc_gridfs_bucket_open_upload_stream"
                                      for s in plan.steps):
             if acknowledgements is None:
                 acknowledgements = {p.name: p for p in concern_error_cases()}
@@ -1680,7 +1683,7 @@ def _suites():
             "sessions": session_wire + session_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
-            "concern-errors": concern_failures,
+            "concern-errors": [map_reduce.increment(), *concern_failures],
             "commit-programs": commit_examples,
             "transaction-writes": txn_write_examples,
             "callbacks": callbacks,

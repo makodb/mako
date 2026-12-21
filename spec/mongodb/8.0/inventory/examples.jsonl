@@ -296,6 +296,13 @@
 {"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_index_0", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_index_1", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_index_2", "assertions": ["injectConcern", "concernCode", "catalogSetup", "wildcardConcern"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 0, "status": "checked", "history": "driver-ack_files_0", "assertions": ["injectConcern", "streamStatus"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 1, "status": "checked", "history": "driver-ack_files_1", "assertions": ["injectConcern", "streamStatus"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 2, "status": "checked", "history": "driver-ack_files_2", "assertions": ["injectConcern", "bucketDelete"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 3, "status": "checked", "history": "driver-ack_files_3", "assertions": ["injectConcern", "fileCommands"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 4, "status": "checked", "history": "driver-ack_files_4", "assertions": ["injectConcern", "fileCommands"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs", "testIndex": 5, "status": "checked", "history": "driver-ack_files_5", "assertions": ["injectConcern", "fileCommands"]}
+{"suite": "read_write_concern/write-concern-errors/mapReduce", "testIndex": 0, "status": "checked", "history": "driver-ack_map", "assertions": ["injectConcern", "mapWriteCommand"]}
 {"suite": "transactions/unified/retryable-writes", "testIndex": 1, "history": "driver-txn_connection_insert_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/do-not-retry-read-in-transaction", "testIndex": 0, "history": "driver-txn_connection_find_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}

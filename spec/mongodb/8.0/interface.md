@@ -882,6 +882,26 @@ after the failure. The [wildcard selector](https://www.mongodb.com/docs/v8.0/ref
 is passed to the single-index public function. Give partial credit to
 the optional multi-index helper, which the pinned C runner omits.
 
+The [file and map-reduce cases](mongo80/concern_files.py) cover two
+different points in an upload. Bind the file id generated on open.
+With the default chunk size, five input bytes stay buffered until close.
+Fail the acknowledgement for either the partial chunk or the following
+file document. Require a nonzero close status and check the stored error
+with the bucket stream getter. The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L2812-L2850)
+aborts after the failed close. Check both collections. Abort deletes
+the uploaded chunks. Metadata that was already inserted remains.
+For file deletion by id, stop after the files collection error.
+By-name deletion first queries the matching ids. Rename uses either
+an explicit id equality or a filename for the multi-update.
+
+The [published map-reduce input](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/read_write_concern/write-concern-errors/mapReduce.json)
+emits key zero and the value of `x` plus one per row. Sum the emitted
+values and replace the named output. The raw command must publish
+35 for inputs 11 and 22. The C collection write command must also
+surface the injected acknowledgement failure and preserve the output.
+The [optional helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L147-L156)
+for map-reduce, deleting by name and both rename forms remain partial.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

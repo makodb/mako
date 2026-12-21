@@ -17,6 +17,8 @@ TWICE = "function() { if (this.v > 0) { emit(this.g, this.v); emit(this.g, 1); }
 SCALE = "function() { emit(this.g, this.v * factor); }"
 SUM = "function(key, values) { return values.reduce(function(a, b) { return a + b; }); }"
 OFFSET = "function(key, total) { return total + extra; }"
+INCREMENT = "function inc() { return emit(0, this.x + 1) }"
+ADD = "function sum(key, values) { return values.reduce((acc, x) => acc + x); }"
 INLINE = {"inline": 1}
 WIRE = ("wire.frame", "wire.body")
 
@@ -28,7 +30,8 @@ def input_rows():
 
 def totals(data, request, rules):
     mapper = scripting.source(request["map"])
-    require(mapper in (EMIT, TWICE, SCALE) and scripting.source(request["reduce"]) == SUM,
+    reducer = scripting.source(request["reduce"])
+    require((mapper in (EMIT, TWICE, SCALE) and reducer == SUM) or (mapper, reducer) == (INCREMENT, ADD),
             "known mapper and sum reducer")
     require(len(data) <= 64, "bounded input")
     scope = request.get("scope", {})
@@ -53,6 +56,10 @@ def totals(data, request, rules):
         rules.add("map.select")
     output = {}
     for row in rows:
+        if mapper == INCREMENT:
+            rules.add("map.increment")
+            output[0] = output.get(0, 0) + scripting.scalar(row["x"]) + 1
+            continue
         k, v = scripting.scalar(row["g"]), scripting.scalar(row["v"])
         if mapper == TWICE and v <= 0:
             continue
@@ -92,10 +99,11 @@ def run(o, output, mapper=EMIT, reducer=SUM, **options):
                     and output == dst.collection, "fresh output collection")
             action, result = "replace", output
         else:
-            require(type(output) is dict and dst.state.catalog.exists, "existing named destination")
+            require(type(output) is dict, "named output")
             actions = output.keys() - {"db"}
             require(len(actions) == 1 and actions <= {"replace", "merge", "reduce"}, "one output action")
             action, = actions
+            require(dst.state.catalog.exists or action == "replace", "existing target for merge or reduce")
             require(output[action] == dst.collection and output.get("db", src.database) == dst.database,
                     "private output namespace")
             result = dst.collection
@@ -194,7 +202,16 @@ def invalid(label, key, value):
     return o.finish()
 
 
+def increment():
+    o = Output("map_increment")
+    o.insert(o.source, [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}])
+    run(o, {"replace": o.destination.collection}, Code(INCREMENT), Code(ADD))
+    observe(o)
+    return o.finish()
+
+
 def histories():
+    yield increment()
     yield inline("inline")
     for action in ("fresh", "replace", "merge", "reduce"):
         yield write(action)
