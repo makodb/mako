@@ -84,24 +84,23 @@ pub fn add_date(
         ZoneKind::Offset(seconds) => (std::ptr::null(), *seconds),
         ZoneKind::Named(name) => (name.as_ptr(), 0),
     };
-    let mut result = [0i64; 2];
+    // These intervals are all whole seconds or calendar units. Keep the
+    // remainder nonnegative on both sides of the epoch, including at -1 ms.
+    let seconds = milliseconds.div_euclid(1000);
+    let fraction = milliseconds.rem_euclid(1000);
+    let mut result = 0i64;
     // SAFETY: The named zone CString outlives this call; the interval and result
-    // point to six readable and two writable i64 slots. The adapter owns and
+    // point to six readable and one writable i64 slots. The adapter owns and
     // frees all timelib allocations and retains none of the supplied pointers.
     let status = unsafe {
-        crate::mako_calendar_add_interval(
-            milliseconds,
-            name,
-            fixed,
-            interval.as_ptr(),
-            result.as_mut_ptr(),
-        )
+        crate::mako_calendar_add_seconds(seconds, name, fixed, interval.as_ptr(), &mut result)
     };
     if status != 0 {
         return Err(AddError::Calendar);
     }
-    let whole = result[0].checked_mul(1000).ok_or(AddError::DateOverflow)?;
-    Ok(whole.wrapping_add(result[1] / 1000))
+    // The product alone may cross i64::MIN even when the full instant fits.
+    i64::try_from(i128::from(result) * 1000 + i128::from(fraction))
+        .map_err(|_| AddError::DateOverflow)
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
@@ -128,6 +127,42 @@ fn civil_day(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_intervals_preserve_negative_epoch_fractions() {
+        for zone in [
+            TimeZone::utc(),
+            TimeZone::offset(17100),
+            TimeZone::offset(-19800),
+        ] {
+            for t in [-86400123, -1001, -999, -500, -1, 0, 1, 999] {
+                for (unit, width) in [
+                    (Unit::Second, 1000),
+                    (Unit::Minute, 60000),
+                    (Unit::Hour, 3600000),
+                    (Unit::Day, 86400000),
+                    (Unit::Week, 604800000),
+                ] {
+                    for n in [-1, 0, 1] {
+                        assert_eq!(add_date(t, unit, n, &zone), Ok(t + n * width));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            add_date(-1, Unit::Year, 1, &TimeZone::utc()),
+            Ok(31535999999)
+        );
+        for t in [i64::MIN, i64::MAX] {
+            assert_eq!(add_date(t, Unit::Second, 0, &TimeZone::utc()), Ok(t));
+        }
+        for (t, n) in [(i64::MIN, -1), (i64::MAX, 1)] {
+            assert_eq!(
+                add_date(t, Unit::Second, n, &TimeZone::utc()),
+                Err(AddError::DateOverflow)
+            );
+        }
+    }
 
     #[test]
     fn addition_matches_reference_dates_and_overflows() {

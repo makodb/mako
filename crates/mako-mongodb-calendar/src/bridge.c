@@ -263,9 +263,9 @@ int mako_calendar_offset(int64_t milliseconds, const char *zone,
 
 /* Original adapter for relative timelib intervals. Unit validation, calendar
    month adjustment and overflow decisions belong to the Rust caller. */
-int mako_calendar_add_interval(int64_t milliseconds, const char *zone,
-                              int32_t offset, const int64_t interval[6],
-                              int64_t result[2]) {
+int mako_calendar_add_seconds(int64_t seconds, const char *zone,
+                             int32_t offset, const int64_t interval[6],
+                             int64_t *result) {
     if (!interval || !result) return 4;
     timelib_time *start = timelib_time_ctor();
     timelib_rel_time *relative = timelib_rel_time_ctor();
@@ -275,8 +275,6 @@ int mako_calendar_add_interval(int64_t milliseconds, const char *zone,
         if (relative) timelib_rel_time_dtor(relative);
         return 2;
     }
-    timelib_sll seconds = milliseconds / 1000;
-    if (milliseconds % 1000 < 0) --seconds;
     /* Sub-day intervals in a named zone operate on UTC elapsed time. Larger
        intervals retain the local civil clock across offset transitions. */
     if (zone && (interval[0] || interval[1] || interval[2])) {
@@ -293,14 +291,12 @@ int mako_calendar_add_interval(int64_t milliseconds, const char *zone,
     } else {
         timelib_unixtime2gmt(start, seconds);
     }
-    /* Preserve the observed signed fractional remainder, independently of
-       the floor division used when constructing the calendar fields. */
-    start->us = (milliseconds % 1000) * 1000;
+    start->us = 0;
     relative->y = interval[0]; relative->m = interval[1]; relative->d = interval[2];
     relative->h = interval[3]; relative->i = interval[4]; relative->s = interval[5];
     timelib_time *end = timelib_add(start, relative);
     int status = end ? 0 : 2;
-    if (end) { result[0] = end->sse; result[1] = end->us; }
+    if (end) *result = end->sse;
     if (end) timelib_time_dtor(end);
     timelib_time_dtor(start); timelib_rel_time_dtor(relative);
     if (info) timelib_tzinfo_dtor(info);

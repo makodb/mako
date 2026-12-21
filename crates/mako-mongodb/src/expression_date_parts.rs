@@ -260,10 +260,8 @@ impl Function {
     }
 
     fn date(&self, value: &Value) -> Result<i64> {
-        match value.scalar() {
-            Some(Bson::DateTime(value)) => Ok(value.timestamp_millis()),
-            Some(Bson::Timestamp(value)) => Ok(i64::from(value.time) * 1000),
-            Some(Bson::ObjectId(value)) => Ok(value.timestamp().timestamp_millis()),
+        match value.date_millis() {
+            Some(ms) => Ok(ms),
             _ if self.classic => Err(error(
                 16006,
                 format!(
@@ -521,6 +519,26 @@ mod tests {
                 );
                 let parts = evaluate(doc! { "$dateToParts": {"date": &source} })?;
                 assert_eq!(parts.as_document().unwrap().get_i32("year"), Ok(year));
+                let ms = i64::from(seconds) * 1000;
+                let date = |t| Bson::DateTime(bson::DateTime::from_millis(t));
+                for (op, step) in [("$dateAdd", 1), ("$dateSubtract", -1)] {
+                    assert_eq!(
+                        evaluate(
+                            doc! { (op): {"startDate": &source, "unit": "second", "amount": 1} }
+                        )?,
+                        date(ms + step * 1000)
+                    );
+                }
+                assert_eq!(
+                    evaluate(doc! { "$dateDiff": {
+                        "startDate": date(0), "endDate": &source, "unit": "second"
+                    } })?,
+                    Bson::Int64(i64::from(seconds))
+                );
+                assert_eq!(
+                    evaluate(doc! { "$dateTrunc": {"date": &source, "unit": "second"} })?,
+                    date(ms)
+                );
             }
         }
         Ok(())

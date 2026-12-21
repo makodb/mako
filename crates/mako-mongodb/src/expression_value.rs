@@ -642,6 +642,16 @@ impl Value {
         }
     }
 
+    /// Dates carry signed milliseconds. Both timestamp formats carry unsigned seconds.
+    pub fn date_millis(&self) -> Option<i64> {
+        match self.scalar()? {
+            Bson::DateTime(date) => Some(date.timestamp_millis()),
+            Bson::Timestamp(stamp) => Some(i64::from(stamp.time) * 1000),
+            Bson::ObjectId(oid) => Some(oid.timestamp().timestamp_millis()),
+            _ => None,
+        }
+    }
+
     pub fn check_size(&self, limit: Option<usize>) -> Result<()> {
         if limit.is_some_and(|limit| self.bytes() > limit) {
             return Err(Error::new(

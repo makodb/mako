@@ -18,8 +18,8 @@ mod parsing;
 pub use parsing::{from_string, ParseDiagnostic, ParseError};
 
 unsafe extern "C" {
-    fn mako_calendar_add_interval(
-        milliseconds: i64,
+    fn mako_calendar_add_seconds(
+        seconds: i64,
         zone: *const c_char,
         fixed_offset: i32,
         interval: *const i64,

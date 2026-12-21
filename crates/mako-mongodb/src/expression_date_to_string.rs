@@ -181,10 +181,8 @@ impl Function {
     }
 
     fn date(&self, value: &Value) -> Result<i64> {
-        match value.scalar() {
-            Some(Bson::DateTime(value)) => Ok(value.timestamp_millis()),
-            Some(Bson::Timestamp(value)) => Ok(i64::from(value.time) * 1000),
-            Some(Bson::ObjectId(value)) => Ok(value.timestamp().timestamp_millis()),
+        match value.date_millis() {
+            Some(ms) => Ok(ms),
             _ if self.classic => Err(error(
                 16006,
                 format!(
