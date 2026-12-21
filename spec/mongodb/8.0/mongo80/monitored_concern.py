@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import apm, replica, stable, writes
+from . import apm, client_batches, replica, stable, writes
 from .client import Call, ClientHistory
 from .terms import Bind, Contains, Kind, Long, Number, Ref, ok, require
 
@@ -23,6 +23,10 @@ class Case:
                 "logicalSessionTimeoutMinutes": 30, "connectionId": Long(847),
                 "minWireVersion": 0, "maxWireVersion": 25, "maxWriteBatchSize": 100000,
                 "maxBsonObjectSize": 16777216, "maxMessageSizeBytes": 48000000}
+
+    def reconnect(self):
+        return {"after": 1, "handshake": client_batches.GREETING,
+                "limits": {**self.hello(), "connectionId": Long(848)}}
 
     def compile(self):
         calls = [apm.registration(api) for api in (apm.NEW, *apm.HOOKS, apm.INSTALL, apm.FREE)]
@@ -47,7 +51,9 @@ class Case:
         # A single transition is replayed for the identical logical write.
         ack = Contains({"ok": Number(1), "n": count, "writeConcernError": Contains(error),
                         "errorLabels": concern["errorLabels"]}, ("writeErrors",))
-        callbacks = apm.pair(first, 0, ack, None) + apm.pair(repeat, 0, ok(n=count), None, 1)
+        callbacks = apm.pair(first, 0, ack, None, peer_connection=self.hello()["connectionId"])
+        callbacks += apm.pair(repeat, 0, ok(n=count), None, 1,
+                              peer_connection=self.reconnect()["limits"]["connectionId"])
         reply = Contains({"insertedCount": count.value, "insertedId": document["_id"]},
                          ("writeErrors", "writeConcernErrors", "writeConcernError"))
         req = {"api": API, "database": DB, "collection": COLL, "document": document, "observeApm": True}

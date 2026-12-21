@@ -1474,6 +1474,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-cursor-private.h", "lines": 273}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-cursor.c", "lines": 1628}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-database.c", "lines": 1241}
+{"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-error.c", "lines": 471}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-find-and-modify.c", "lines": 216}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-find-and-modify.h", "lines": 88}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-gridfs-bucket-file.c", "lines": 493}

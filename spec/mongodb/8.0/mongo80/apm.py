@@ -19,7 +19,7 @@ def registration(api, **options):
                 Contains({"events": [], "success": True}, ("error",)))
 
 
-def pair(event, i, reply, failure, index=0):
+def pair(event, i, reply, failure, index=0, *, peer_connection=None):
     request_id = f"request{i}" if not index else f"request{i}_{index}"
     operation = f"operation{i}"
     connection = Ref("connection", Kind.POSITIVE)
@@ -34,6 +34,9 @@ def pair(event, i, reply, failure, index=0):
                   "server_id": Bind(server.name, server.kind) if first and not i and not index else server,
                   "server_connection_id_int64": (Bind(connection.name, connection.kind)
                                                  if first and not i and not index else connection)}
+        if peer_connection is not None:
+            require(type(peer_connection) is Long and peer_connection > 0, "known peer connection id")
+            fields["server_connection_id_int64"] = peer_connection
         if first:
             fields["command"] = event["command"]
         else:

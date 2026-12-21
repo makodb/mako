@@ -2,6 +2,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+import contract_export
 import sources
 from mongo80 import apm, monitored_concern, private_events
 from mongo80.terms import Binary, Kind, Long, Ref, Violation, check
@@ -70,6 +71,25 @@ class MonitorPeerTests(unittest.TestCase):
             check(getter(d, "reply"), exchanges[0][1], {})
         with self.assertRaises(Violation):
             check(getter(b, "reply"), exchanges[1][1], {})
+
+    def test_shutdown_retires_the_first_connection_before_retry(self):
+        case, = monitored_concern.CASES
+        plan, exchanges = case.compile()
+        exported = contract_export.publish(plan, contract.rulebook(), case, exchanges)["driverPeer"]
+        self.assertEqual(exported["reconnect"], contract_export.term(case.reconnect()))
+        self.assertEqual(case.reconnect()["after"], 1)
+        self.assertEqual(contract_export.term(case.reconnect()["handshake"]), exported["handshake"])
+        first, second = case.hello()["connectionId"], case.reconnect()["limits"]["connectionId"]
+        self.assertEqual((first, second), (Long(847), Long(848)))
+        insert, = (s for s in plan.steps if s.command == "insert")
+        a, b, c, d = insert.expect.fields["callbacks"]
+        for event, expected, stale in ((a, first, second), (b, first, second),
+                                       (c, second, first), (d, second, first)):
+            term = getter(event, "server_connection_id_int64")
+            check(term, expected, {})
+            with self.assertRaises(Violation):
+                check(term, stale, {})
+        self.assertNotEqual(getter(a, "request_id").name, getter(c, "request_id").name)
 
     def test_session_and_transaction_reuse_before_cleanup(self):
         case, = monitored_concern.CASES

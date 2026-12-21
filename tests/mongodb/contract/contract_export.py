@@ -80,6 +80,8 @@ def publish(plan, rules, case=None, exchanges=()):
                               "limits": term(case.hello()), "exchanges": term(exchanges)}
         if getattr(case, "parameters", None):
             data["driverPeer"]["sourceParameters"] = term(case.parameters)
+        if hasattr(case, "reconnect"):
+            data["driverPeer"]["reconnect"] = term(case.reconnect())
     return data
 
 

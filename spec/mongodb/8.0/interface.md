@@ -2874,8 +2874,14 @@ attempt uses the same session, transaction number, operation id
 and document. Both commands succeed from the monitoring perspective.
 The first event carries the write concern error, the second omits
 it and the public call reports one inserted document. Require the
-same session in the final cleanup. This checks the client protocol
-only. No server failpoint is installed.
+same session in the final cleanup.
+
+Apply [discovery error handling](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1022-L1044)
+to the embedded write concern error. Its code 91 signals a shutdown.
+The [driver retires the connection](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L106-L122).
+Require EOF, a fresh handshake and a new connection id before the
+retry. The callbacks for each attempt must identify its connection.
+This checks the client protocol only. No server failpoint is installed.
 
 ## Stable API selection
 

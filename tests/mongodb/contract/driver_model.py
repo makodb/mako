@@ -188,40 +188,47 @@ class Peer(socketserver.BaseRequestHandler):
         peer.connections += 1
         self.request.settimeout(10)
         try:
-            if peer.connections != 1:
+            handshake, limits, script = peer.handshake, peer.limits, peer.script
+            if peer.connections == 1:
+                if peer.reconnect:
+                    script = script[:peer.reconnect["after"]]
+            elif peer.connections == 2 and peer.reconnect and peer.received == peer.reconnect["after"]:
+                handshake, limits = peer.reconnect["handshake"], peer.reconnect["limits"]
+                script = script[peer.received:]
+            else:
                 raise Violation("unexpected reconnect")
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(peer.handshake, client_frames.greeting(first), {}, "greeting")
-            legacy = peer.handshake.fields["opcode"] == 2004
-            self.request.sendall(reply(first, 1, peer.limits, greeting=legacy))
+            check(handshake, client_frames.greeting(first), {}, "greeting")
+            legacy = handshake.fields["opcode"] == 2004
+            self.request.sendall(reply(first, 1, limits, greeting=legacy))
             if peer.exhaust:
-                peer.received, peer.pushed = cursor_exchange(self.request, peer.script)
+                peer.received, peer.pushed = cursor_exchange(self.request, script)
             else:
-                for number, (event, result) in enumerate(peer.script, 2):
+                for number, (event, result) in enumerate(script, 2):
                     message = loss.frame(self.request)
                     if message is None:
                         raise Violation(f"missing {event['name']} request {number - 1}")
                     if peer.session_script:
-                        verify_transaction(message, event, peer.limits, peer.bindings)
+                        verify_transaction(message, event, limits, peer.bindings)
                     elif peer.visibility:
-                        verify_command(message, event, peer.limits, peer.bindings, private_events.PRIVATE + private_events.HELLO)
+                        verify_command(message, event, limits, peer.bindings, private_events.PRIVATE + private_events.HELLO)
                     elif peer.versioned:
-                        verify_command(message, event, peer.limits, peer.bindings,
+                        verify_command(message, event, limits, peer.bindings,
                                        ("ping", "testVersion2", "testDeprecationInVersion2"))
                     elif peer.estimate:
-                        verify_command(message, event, peer.limits, peer.bindings, ("count",))
+                        verify_command(message, event, limits, peer.bindings, ("count",))
                     elif peer.bulk:
-                        verify_bulk(message, event, peer.limits, peer.bindings)
+                        verify_bulk(message, event, limits, peer.bindings)
                     elif peer.write_error:
                         verb = event["name"]
                         section = {"insert": "documents", "update": "updates", "delete": "deletes"}[verb]
-                        verify_sequences(message, event, peer.limits, peer.bindings, verb, {section})
+                        verify_sequences(message, event, limits, peer.bindings, verb, {section})
                     elif peer.silent_hint:
-                        verify_hint_write(message, event, peer.limits)
+                        verify_hint_write(message, event, limits)
                     else:
-                        verify_batch(message, event, peer.limits)
+                        verify_batch(message, event, limits)
                     peer.received += 1
                     if peer.silent_hint:
                         if result is not None:
@@ -248,6 +255,7 @@ def exercise(binary, case, plan, replies):
         peer.versioned = isinstance(case, api_peer.Case)
         peer.visibility = isinstance(case, private_events.Case)
         peer.handshake = client_batches.greeting(case)
+        peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, write_responses.Case)
@@ -267,7 +275,8 @@ def exercise(binary, case, plan, replies):
             server.join()
     if peer.errors:
         raise Violation(peer.errors[0])
-    if peer.connections != 1 or peer.received + peer.pushed != len(events) + int(peer.session_script):
+    if (peer.connections != 1 + int(bool(peer.reconnect))
+            or peer.received + peer.pushed != len(events) + int(peer.session_script)):
         raise Violation("incomplete driver conversation")
     bindings = {}
     for step, value in zip(plan.steps, observations, strict=True):
@@ -275,7 +284,7 @@ def exercise(binary, case, plan, replies):
     if peer.concern:
         if peer.bindings != {"logical": bindings["logical"]}:
             raise Violation("retry session differs from the command callback")
-        return {"requests": peer.received, "attempts": len(events)}
+        return {"requests": peer.received, "connections": peer.connections, "attempts": len(events)}
     if peer.transaction:
         if len(bindings) != 1 or bindings != peer.bindings:
             raise Violation("logical session on the wire differs from the application handle")
