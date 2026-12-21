@@ -1,6 +1,6 @@
 """One input snapshot per partition. Window order does not order the result."""
 
-from . import selections, series
+from . import quantiles, selections, series
 from .accumulators import fold
 from .expressions import MISSING, value
 from .predicate import NUMBERS
@@ -11,7 +11,7 @@ from .terms import Long, Millis, require
 RANKS = {"$rank", "$denseRank", "$documentNumber"}
 IMPLICIT = RANKS | {"$shift"}
 SELECTIONS = selections.SLICES | selections.EXTREMA | selections.RANKED
-FOLDS = {"$count", "$first", "$last", "$push", "$addToSet"} | SELECTIONS | REDUCTIONS
+FOLDS = {"$count", "$first", "$last", "$push", "$addToSet"} | SELECTIONS | REDUCTIONS | quantiles.OPS
 UNITS = {"millisecond": 1, "second": 1000, "minute": 60000, "hour": 3600000}
 
 
@@ -120,7 +120,7 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         return result
     members = frame(rows, pos, window, sort, rules)
     if not members:
-        require(op not in SELECTIONS, "empty selection window outside this domain")
+        require(op not in SELECTIONS | quantiles.OPS, "empty selection window outside this domain")
         rules.add("window.empty")
         if op in ("$count", "$sum"):
             return 0

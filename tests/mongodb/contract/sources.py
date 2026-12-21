@@ -361,6 +361,31 @@ def derivative_examples(docs):
         yield {"start": float(a), "end": float(b), "milliseconds": elapsed, "hourly": float(speed)}
 
 
+def score_examples(docs):
+    from mongo80 import quantiles
+    from mongo80.terms import check
+
+    base = "examples/code-examples/tested/command-line/mongosh/aggregation/expressions/"
+    median, pct = base + "median/", base + "percentile/"
+    query = docs[pct + "score-percentiles-per-student.js"]
+    if ("$median:" not in docs[median + "median-test-scores.js"] or "$percentile:" not in query
+            or docs[median + "load-data.js"] != docs[pct + "load-data.js"]):
+        raise ValueError("review score examples")
+    ps = json.loads(re.search(r"\bp: (\[[^\]]+\])", query)[1])
+    scores = dict(re.findall(r'studentId: "(\d+)", scores: (\[[^\]]+\])', docs[pct + "load-data.js"]))
+    central = dict(re.findall(r"studentId: '(\d+)', testMedians: (\d+)", docs[median + "median-test-scores-output.sh"]))
+    quartiles = dict(re.findall(r"studentId: '(\d+)', testPercentiles: (\[[^\]]+\])",
+                                docs[pct + "score-percentiles-per-student-output.sh"]))
+    if len(scores) != 5 or not scores.keys() == central.keys() == quartiles.keys():
+        raise ValueError("unexpected score rows")
+    for key, text in scores.items():
+        data = json.loads(text)
+        result = json.loads(quartiles[key])
+        check(quantiles.calculate("$median", [0.5], data), int(central[key]), {})
+        check(quantiles.calculate("$percentile", ps, data), result, {})
+        yield {"scores": data, "p": ps, "median": int(central[key]), "percentiles": result}
+
+
 def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -384,7 +409,8 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
-                   "oid_times": oid_examples(root), "derivative": derivative_examples(docs)}
+                   "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
+                   "scores": score_examples(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():
@@ -453,5 +479,6 @@ def summary():
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
         "hourlyDerivativeExamples": len(rows("derivative")),
+        "scoreExamples": len(rows("scores")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
     }

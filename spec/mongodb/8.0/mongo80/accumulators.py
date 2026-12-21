@@ -1,6 +1,6 @@
 """Finite numeric reductions and ordered group folds."""
 
-from . import selections
+from . import quantiles, selections
 from .expressions import MISSING, value
 from .object_expressions import merge
 from .query import fields, nat, simple
@@ -17,6 +17,10 @@ def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
         return len(rows)
     if name in selections.RANKED:
         return selections.ranked(name, arg, rows, rules, scope)
+    if name in quantiles.OPS:
+        ps = quantiles.probabilities(name, arg)
+        items = [value(arg["input"], row, rules, scope) for row in rows]
+        return quantiles.calculate(name, ps, items, approximate=role == "acc")
     if name in selections.SLICES | selections.EXTREMA:
         fields(arg, ["input", "n"])
         n = nat(arg["n"])

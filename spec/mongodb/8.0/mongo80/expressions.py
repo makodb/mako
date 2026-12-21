@@ -5,6 +5,7 @@ from enum import Enum
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .predicate import NUMBERS, equals
+from . import quantiles
 from .query import fields, simple
 from .terms import Bag, Kind, Long, Regex, require
 
@@ -113,6 +114,9 @@ def value(expr, row, rules, scope=None):
         return date_math.calculate(name, arg, evaluate, rules)
     if name in reductions.REDUCTIONS:
         return reductions.expression(name, arg, evaluate)
+    if name in quantiles.OPS:
+        ps = quantiles.probabilities(name, arg)
+        return quantiles.calculate(name, ps, evaluate(arg["input"]))
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:

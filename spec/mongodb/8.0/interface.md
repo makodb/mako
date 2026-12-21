@@ -1379,6 +1379,31 @@ holds. The [cases](mongo80/reduction_cases.py) use bounded integer
 and half-integer data. Decimal reductions, inexact roots, nonfinite
 inputs and general array ordering remain open.
 
+### Medians and percentiles
+
+Require the method name `approximate` for all three roles. A
+[`$median`](https://www.mongodb.com/docs/v8.0/reference/expression/median/)
+returns one value. A
+[`$percentile`](https://www.mongodb.com/docs/v8.0/reference/expression/percentile/)
+returns an array with one entry per probability in caller order,
+including repetitions. Require a nonempty list for this model.
+Reject missing probabilities, nonnumeric literals and probabilities
+outside the closed interval from zero to one.
+
+Sort the numeric inputs, ignoring other values. For arrays and
+windows with `n` observations, check endpoints and quartiles when
+`(n - 1) * p` is an integer. Use that zero-based position. The
+[score inventory](inventory/scores.jsonl) checks the two worked
+examples for the same five students. In groups, the
+[approximate algorithm](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/)
+allows variation. Only check constant distributions, where every
+probability selects the common value. Compare numeric values without
+requiring a particular BSON numeric width. The
+[cases](mongo80/quantile_cases.py) include nested operand expressions,
+partitions and rolling windows. Accuracy bounds for general groups,
+interpolation, empty numeric inputs, decimals, nonfinite data and
+computed probability lists remain open.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

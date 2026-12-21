@@ -68,6 +68,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
 | `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
+| `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior
@@ -223,6 +224,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite dat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reductions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gaps
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite quantiles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins
