@@ -9,6 +9,14 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class RangeTests(unittest.TestCase):
+    def test_hashed_clear_requires_bounds_even_without_a_jumbo_chunk(self):
+        case = next(h for h in range_cases.histories() if h.name == "place_chunks_hashed")
+        step, = (s for s in case.steps if "chunk.clear_hashed" in s.rules)
+        self.assertEqual(step.request["find"], {"code": 4})
+        check(step.expect, {"ok": 0, "code": 72}, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {"ok": 1}, {})
+
     def test_adjacent_and_disjoint_intervals_exclude_upper_bound(self):
         z = Zones("adjacent")
         for name in ("North", "South"):
