@@ -1937,6 +1937,21 @@ Both separate plain rotations and the C driver case passed. Retain
 `log.comment` and resolve its scope against the documented timing
 and destination before any release claim.
 
+### Live certificate replacement
+
+Commit `5310fcf6f` checks the [private TLS schedules](interface.md#live-tls-certificate-replacement).
+Contract `a71f0c99e5a5b7eb`, harness `039fd9313955d3b`,
+passed 739 offline tests with 1,172 documents and the pinned C driver.
+Independent 8.0 validation passed 5 histories and 35 steps in 5.510 s.
+Mako memory passed 5 and 35 in 1.656 s. Durable passed 5 and 35
+in 1.383 s. No server change was required.
+
+Replacement, missing and empty bundles, repair, connection continuity
+and a custom message use a private loopback deployment without user
+accounts. Authorization is tested on a separate authenticated TLS
+standalone through the C driver. These results do not cover concurrent
+reloads, full logging, revocation or an authority change.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
