@@ -4324,6 +4324,35 @@ the replica setup. These are client observations with bounded errors supplied
 by the relay. The assertion ledger adds 361 modeled and 58 partial sites,
 including the 55 simulated failpoints and three optional helper calls.
 
+`cbc67d053` adds the two continuation cases. On `5c22d05d49784716`,
+1,180 offline checks passed. The focused suite passed 58/58 histories
+and 175/175 steps in memory, 58/58 and 175/175 on durable Mako, and
+58/58 and 175/175 on MongoDB 8.0.38. The ledger verifies 383 assertions
+in this family and keeps 60 partial.
+
+### Full checkpoint through native BSON
+
+Tree `a9ed739c68d5` at `a1ac1db9b` froze contract `9f9fb6d4f0d80ce1`
+and adapter `eb7e94a6080aa00`. This run includes the session preparation
+and immediate compaction review. The overload histories landed later.
+
+- Memory passed all 2,265 applicable histories and 18,419 steps in
+  370.969 seconds. There were 49 exclusions and 160 extra bootstraps.
+  Its source-review verdict includes 65 mandatory reviews and 19 other
+  open questions.
+- Durable Mako passed all 2,329 histories and 19,369 steps in 389.983
+  seconds. There were 175 extra bootstraps. Its source-review verdict
+  includes 66 mandatory reviews and 20 other open questions.
+- MongoDB 8.0.38 passed 2,210 of 2,329 histories and 19,041 of 19,369
+  steps in 671.800 seconds. The 119 failures involve 60 mandatory
+  reviews. The runner skipped 209 dependent steps. There were 175
+  extra bootstraps, 66 mandatory reviews and 20 other open questions.
+  No deployment was blocked in any of these runs.
+- Private driver checks ran in 17.741 seconds including 10.707 seconds
+  of shared preparation. All 16 local programs passed. Of 98 peer cases,
+  91 passed. Seven failed across the five existing source reviews for
+  command splitting, exhaust and metadata.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -86,16 +86,16 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through retryable writes](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-retryable-writes)
+Use the [full checkpoint through native BSON](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-native-bson)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-At `cc8e415d5`, 510 of 910 ordinary 8.0 candidates and four conditional
+At `cbc67d053`, 567 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes and read/write concerns have an initial mapping.
-Of 8,705 individual assertion sites, 1,962 have a complete source mapping,
-172 have a partial check, 2,725 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 2,345 have a complete source mapping,
+232 have a partial check, 2,282 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -106,7 +106,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    in selectors, output, ordering and persistent indexes. Cover migration
    from deprecated values and the 8.0 change to null equality.
 2. **Track state across calls.** Extend change stream resumption, cursor
-   ownership, router selection, backpressure and transaction pinning.
+   ownership, router selection, [backpressure](../../spec/mongodb/8.0/interface.md#client-backpressure)
+   and transaction pinning.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
