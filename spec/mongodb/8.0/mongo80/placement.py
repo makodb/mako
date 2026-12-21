@@ -6,7 +6,8 @@ from . import replica
 from .histories import read_all
 from .model import Model
 from .routing import SHARD, WIRE, admin
-from .terms import Bag, Bind, Contains, History, IfPresent, Kind, Long, Metric, Number, Ref, Step, fail, ok, require
+from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Long, Metric, Number, OneOf,
+                    Ref, SourceReview, Step, fail, ok, require)
 
 
 DEFAULT_SIZE = 128
@@ -41,6 +42,7 @@ class Placement:
         self.db, self.c = self.m.database, self.m.collection
         self.ns = self.db + "." + self.c
         self.key = None
+        self.presplit_index = None
         self.size = DEFAULT_SIZE
         self.collated = collated
         spec = {"collation": {"locale": "fr", "strength": 2}} if collated else {}
@@ -79,6 +81,8 @@ class Placement:
             reason = "placement.hashed_unique"
         elif presplit:
             reason = "placement.no_zones"
+            if not support and not self.m.state.data:
+                self.presplit_index = key
         elif self.collated and not simple:
             reason = "placement.collation"
         elif self.m.state.data and support is None:
@@ -114,13 +118,28 @@ class Placement:
         else:
             request = {"listIndexes": self.c, "$db": self.db}
             rule = "placement.indexes"
-        self.m.steps.append(Step((*WIRE, rule), request, cursor(Bag(expected), self.ns)))
+        reply = cursor(Bag(expected), self.ns)
+        review = None
+        if self.presplit_index and self.key != self.presplit_index:
+            require(not stats, "list indexes after rejected presplit")
+            # The manual places automatic index creation before sharding. It
+            # does not specify the ordering relative to zone validation.
+            possible = Contains({"name": Kind.NONEMPTY, "key": self.presplit_index, "unique": IfPresent(False)})
+            early = cursor(Bag([*expected, possible]), self.ns)
+            review = SourceReview("placement.rollback", reply)
+            # A later successful range shard guarantees the range index in
+            # both cases. A hashed prerequisite remains distinguishable.
+            agreement = "presplit_index" if self.presplit_index == HASH else None
+            reply = OneOf((reply, early), agreement=agreement)
+            rule = "placement.prerequisite"
+        self.m.steps.append(Step((*WIRE, rule), request, reply, review=review))
 
     def distribution(self):
-        require(self.key is not None and self.m.state.data, "populated sharded collection")
+        require(self.key is not None, "sharded collection")
         stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": self.ns}}]
         stats = Contains({"shardName": SHARD, "numOwnedDocuments": Number(len(self.m.state.data), True),
-                          "numOrphanedDocs": Number(0, True), "ownedSizeBytes": Kind.POSITIVE,
+                          "numOrphanedDocs": Number(0, True),
+                          "ownedSizeBytes": Kind.POSITIVE if self.m.state.data else Number(0, True),
                           "orphanedSizeBytes": Number(0, True)})
         rows = [Contains({"ns": self.ns, "shards": [stats]})]
         self.m.steps.append(admin("placement.distribution", {"aggregate": 1, "pipeline": stages, "cursor": {}},

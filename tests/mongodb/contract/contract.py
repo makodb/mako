@@ -33,7 +33,7 @@ from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_cli
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
-from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
+from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
 
@@ -309,8 +309,15 @@ def validate(plans, rules, layer="wire"):
                         identities.add(term.name)
         for positions in agreements.values():
             i, arity = positions[0]
-            if positions != [(i, arity), (i + 1, arity)]:
-                raise ValueError(f"expected consecutive outcome agreement in {plan.name}")
+            if len(positions) != 2 or positions[1][1] != arity:
+                raise ValueError(f"expected paired outcome agreement in {plan.name}")
+            # The observations may straddle one unconditional command. No
+            # restart, scheduling dependency or handle can join the pair.
+            gap = plan.steps[i + 1:positions[1][0]]
+            if len(gap) > 1 or any(
+                    type(s.expect) is not Contains or s.review or s.pending or s.reopen_before
+                    or s.flags or s.start_before or s.on_member or list(handles((s.request, s.expect))) for s in gap):
+                raise ValueError(f"invalid intervening command in {plan.name}")
         if silent:
             raise ValueError(f"{plan.name} no response after silent request")
     expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}

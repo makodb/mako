@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import replica
 from .client import simple_commands
 from .histories import read_all
-from .placement import DEFAULT_SIZE, HASH, WIRE, Placement, balancer, compliance, consistency, migrations
+from .placement import DEFAULT_SIZE, HASH, WIRE, Placement, balancer, compliance, consistency, cursor, migrations
 from .terms import History, Step, fail
 
 
@@ -65,6 +65,7 @@ def admission():
         p.shard(key, **opts)
         p.indexes()
         p.shard()
+        p.indexes()
         p.insert((1, 4))
         read_all(p.m)
         yield p.finish()
@@ -95,6 +96,24 @@ def histories():
     yield from admission()
     yield balancer()
     yield controls("sizing").finish()
+    p = normal("migrations")
+    p.m.steps.extend([migrations(p.ns, False), migrations(p.ns, True)])
+    read_all(p.m)
+    yield p.finish()
+
+    p = Placement("distribution")
+    stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": p.ns}}]
+    cmd = {"aggregate": 1, "pipeline": stages, "cursor": {}, "$db": "admin"}
+    p.m.steps.append(Step((*WIRE, "placement.unsharded"), cmd, cursor([])))
+    p.shard()
+    p.distribution()
+    p.insert((1, 4))
+    p.m.steps.append(Step((*WIRE, "placement.scope"), {**cmd, "$db": p.db}, fail()))
+    p.distribution()
+    p.m.issue({"delete": p.c, "deletes": [{"q": {}, "limit": 0}]})
+    p.distribution()
+    yield p.finish()
+
     p = normal("balance_flag")
     p.configure(enableBalancing=False)
     p.configure(enableBalancing=True)
@@ -135,4 +154,6 @@ def clients():
             p.distribution()
             read_all(p.m)
         plan = simple_commands(p.m.name, "client.placement", p.finish().steps)
-        yield replace(plan, profile=replica.ROUTER)
+        calls = tuple(replace(call, rules=(*call.rules, "client.chunk_size"))
+                      if call.command == "balancerCollectionStatus" else call for call in plan.steps)
+        yield replace(plan, steps=calls, profile=replica.ROUTER)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 import unittest
 
 import contract
@@ -40,7 +41,7 @@ class PlacementTests(unittest.TestCase):
         with self.assertRaises(Unsupported):
             p.shard()
 
-    def test_incompatible_options_leave_only_the_primary_index(self):
+    def test_incompatible_options_do_not_establish_a_shard_key(self):
         for key, opts, reason in ((HASH, {"unique": True}, "hashed_unique"),
                                   (HASH, {"presplit": True}, "no_zones"),
                                   (RANGE, {"presplit": True}, "no_zones")):
@@ -54,6 +55,45 @@ class PlacementTests(unittest.TestCase):
         self.assertIn("placement.collation", p.m.steps[-1].rules)
         p.shard(simple=True)
         self.assertEqual(p.key, RANGE)
+
+    def test_presplit_prerequisite_is_the_only_uncertain_index(self):
+        case = next(h for h in cases.admission() if h.name == "place_no_zones")
+        a, b = (s for s in case.steps if s.command == "listIndexes")
+        primary = {"name": "_id_", "key": {"_id": 1}}
+        hashed = {"name": "auto", "key": HASH}
+        ranged = {"name": "other", "key": RANGE}
+
+        def reply(*indexes):
+            return {"ok": 1, "cursor": {"ns": a.request["$db"] + ".items",
+                                        "id": Long(0), "firstBatch": [primary, *indexes]}}
+
+        check(a.review.expect, reply(), {})
+        with self.assertRaises(Violation):
+            check(a.review.expect, reply(hashed), {})
+        for wrong in (ranged, {**hashed, "unique": True}):
+            with self.assertRaises(Violation):
+                check(a.expect, reply(wrong), {})
+        for early, later in (([], [ranged]), ([hashed], [hashed, ranged])):
+            env = {}
+            check(a.expect, reply(*early), env)
+            check(b.expect, reply(*later), env)
+            with self.assertRaises(Violation):
+                check(b.expect, reply(*([ranged] if early else [ranged, hashed])), env)
+        middle = case.steps[3]
+        for gap in ((middle, middle), (replace(a, expect=a.expect.choices[0]),)):
+            with self.assertRaisesRegex(ValueError, "intervening"):
+                contract.validate([replace(case, steps=(a, *gap, b))], contract.rulebook())
+
+    def test_empty_sharded_collection_owns_no_bytes(self):
+        p = Placement("empty")
+        p.shard()
+        p.distribution()
+        row = p.m.steps[-1].expect.fields["cursor"].fields["firstBatch"][0].fields["shards"][0]
+        zero = {"shardName": "config", "numOwnedDocuments": 0, "numOrphanedDocs": 0,
+                "ownedSizeBytes": Long(0), "orphanedSizeBytes": Long(0)}
+        check(row, zero, {})
+        with self.assertRaises(Violation):
+            check(row, {**zero, "ownedSizeBytes": 1}, {})
 
     def test_distribution_requires_exact_ownership_after_delete(self):
         first = next(cases.admission())
@@ -72,6 +112,8 @@ class PlacementTests(unittest.TestCase):
         p = cases.controls("test")
         checks = [s.expect for s in p.m.steps if s.command == "balancerCollectionStatus"]
         self.assertEqual([c.fields["chunkSize"].value for c in checks], [128, 256, 256, 512, 128])
+        with self.assertRaises(Violation):
+            check(checks[-1], {"ok": 1, "chunkSize": 128.0, "balancerCompliant": True}, {})
         with self.assertRaises(Violation):
             check(checks[-1], {"ok": 1, "chunkSize": 128, "balancerCompliant": True,
                                "firstComplianceViolation": "chunksImbalance"}, {})

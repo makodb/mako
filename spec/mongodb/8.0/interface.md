@@ -77,6 +77,16 @@ omission of simple collation on a collection with a non-simple default.
 No prior `enableSharding` call is necessary. Names chosen for automatic
 indexes stay opaque. Check the index keys independently of catalog order.
 
+For a rejected presplit on an empty collection, [the index prerequisite](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/)
+can precede sharding. Its ordering relative to zone validation and
+rollback is unspecified. Keep the original unchanged-index predicate
+under separate review. Require the prior catalog or exactly one new
+supporting index. After a successful range request, the range key must
+be indexed. A possible hashed index must agree across both observations.
+These paired alternatives can straddle one unconditional command without
+handles or a restart. All requests are fixed before evaluating either
+observation.
+
 In a settled collection with a single owner and no migration, the
 filtered [distribution stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardedDataDistribution/)
 reports ownership of every live row, positive owned size, no orphans and
@@ -87,7 +97,9 @@ cluster, database and collection with no known anomalies.
 
 The [histories](mongo80/placement_cases.py) set a per-collection chunk
 size, preserve it through unrelated changes and reset it to the global
-128 MiB default with zero. The `enableBalancing` option is scoped to
+128 MiB default with zero. Require an integer as prescribed by
+[balancerCollectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/).
+The `enableBalancing` option is scoped to
 [8.0.10 and later](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/).
 Check admission of the migration switch and persistence of application
 data. On isolated deployments require off and full modes after stopping

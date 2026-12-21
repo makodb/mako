@@ -80,7 +80,7 @@ class MetadataTests(unittest.TestCase):
         check(listing.review.expect, before, {})
         with self.assertRaises(Violation):
             check(create.review.expect, built, {})
-        with self.assertRaisesRegex(ValueError, "consecutive"):
+        with self.assertRaisesRegex(ValueError, "paired"):
             contract.validate([replace(plan, steps=plan.steps[:-1])], contract.rulebook())
         with self.assertRaisesRegex(ValueError, "top-level"):
             list(contract.handles([listing.expect]))
