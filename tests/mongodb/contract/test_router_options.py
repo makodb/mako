@@ -5,6 +5,13 @@ from mongo80.terms import Long, Violation, check
 
 
 class RouterOptionTests(unittest.TestCase):
+    def test_throttling_has_a_default_concern_but_no_converse(self):
+        for flag in (True, False, None):
+            self.assertTrue(opts.valid_concern(flag, False))
+            self.assertEqual(opts.valid_concern(flag, True), flag is True)
+        with self.assertRaises(ValueError):
+            opts.valid_concern(1, True)
+
     def test_complete_batches_on_every_healthy_read(self):
         steps = [s for s in opts.reads().steps if "partial.complete" in s.rules]
         self.assertEqual([s.command for s in steps], ["find", "getMore"] * 3)

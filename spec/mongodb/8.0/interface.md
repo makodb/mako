@@ -250,7 +250,9 @@ The [routing option histories](mongo80/router_options.py) repeat the
 missing recipient cases with each documented spelling of the throttle
 flag, with and without a jumbo override. Enable deletion waiting for
 one chunk attempt and specify a write concern on each throttled
-attempt. Independently reject a chunk write concern with throttling
+attempt. The option grammar permits enabled throttling with its
+default concern. A supplied concern requires enabled throttling.
+Independently reject a chunk write concern with throttling
 explicitly disabled. The manual gives this requirement without an
 exception for a destination that already owns the chunk. Keep that
 interpretation under mandatory review pending a source on the order

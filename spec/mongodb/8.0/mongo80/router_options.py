@@ -84,10 +84,18 @@ def range_flags():
     return retained(p)
 
 
+def valid_concern(throttle, supplied):
+    require(throttle is None or type(throttle) is bool, "optional boolean throttle")
+    require(type(supplied) is bool, "presence of migration concern")
+    return not supplied or throttle is True
+
+
 def throttle_conflict():
     p = migration("chunk_concern")
     cmd = {"moveChunk": p.ns, "find": point(4), "to": SHARD, "_secondaryThrottle": False,
            "writeConcern": {"w": 2, "wtimeout": 100}}
+    require(not valid_concern(cmd["_secondaryThrottle"], "writeConcern" in cmd),
+            "only an incompatible concern requires this rejection")
     p.m.steps.append(admin("migration.throttle", cmd, fail()))
     return retained(p)
 
