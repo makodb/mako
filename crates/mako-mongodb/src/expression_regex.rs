@@ -397,6 +397,20 @@ fn native_pattern(
     .map(Some)
 }
 
+pub(super) fn replacement_pattern(pattern: &[u8], flags: &[u8]) -> Result<Regex> {
+    compile("$replaceOne", pattern, flags, 51111)
+}
+
+pub(super) fn replacement_span(
+    regex: &Regex,
+    input: &[u8],
+) -> Result<Option<std::ops::Range<usize>>> {
+    let found = regex
+        .find(input)
+        .map_err(|e| matching_error("$replaceOne", true, e))?;
+    Ok(found.map(|m| m.start()..m.end()))
+}
+
 fn compile(name: &str, pattern: &[u8], flags: &[u8], code: i32) -> Result<Regex> {
     let mut builder = RegexBuilder::new();
     builder.utf(true);
