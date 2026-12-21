@@ -2187,6 +2187,21 @@ tests passed. Memory, durable and independent 8.0.38 runs each passed
 31 histories and 109 steps including setup. The self-managed replica
 profile provides only rejection evidence for the hosted commands.
 
+### Encrypted metadata boundaries
+
+Contract `f2443adab53691ba` at `c5905aff4` checks two incomplete
+declarations and unauthorized compaction and bulk writes. After
+separating driver and raw catalogs, each target passed 5 histories
+and 41 steps. The initial shared catalog broke a fresh-name precondition.
+`de7875970` adds a scheduler check for reused private catalogs.
+All 804 offline tests passed including the overlap counterexample.
+
+The field ledger now witnesses 437 option paths and 92 argument rows.
+Only 497 of those rows have type checks. Forty-five command pages
+lack a field table in this inventory. Declarations and options can have
+rejection-only examples. These counts cannot imply encrypted operation
+support, full command coverage or release readiness.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
