@@ -1689,6 +1689,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/client-bulkWrite.json", "lines": 592}
 {"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/commit.json", "lines": 1250}
 {"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/do-not-retry-read-in-transaction.json", "lines": 115}
+{"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/mongos-pin-auto.json", "lines": 5474}
 {"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/mongos-unpin.json", "lines": 383}
 {"source": "libmongoc/src/libmongoc/tests/json/transactions/unified/retryable-writes.json", "lines": 472}
 {"source": "libmongoc/src/libmongoc/tests/json/versioned_api/crud-api-version-1-strict.json", "lines": 1109}

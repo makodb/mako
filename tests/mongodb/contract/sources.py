@@ -923,6 +923,7 @@ def inventory(offline, write):
         import published_overload
         import published_overload_txn
         import published_pinning
+        import published_pin_statements
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -972,6 +973,7 @@ def inventory(offline, write):
         overload = list(vectors(published_overload))
         overload_txn = list(vectors(published_overload_txn))
         pinning = list(vectors(published_pinning))
+        pin_statements = list(vectors(published_pin_statements))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -1035,6 +1037,7 @@ def inventory(offline, write):
                    "overload": overload,
                    "overload_txn": overload_txn,
                    "pinning": pinning,
+                   "pin_statements": pin_statements,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

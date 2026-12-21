@@ -19,7 +19,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
 from mongo80 import redistribution
-from mongo80 import pinning, routed_txn, routing_admin
+from mongo80 import pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -433,7 +433,9 @@ def overload_transactions():
 
 
 def pinning_cases():
-    return list(stable_client.ordinary(pinning.compile_program(row)[0] for row in sources.rows("pinning")))
+    programs = [pinning.compile_program(row)[0] for row in sources.rows("pinning")]
+    programs.extend(pin_statements.compile_program(row)[0] for row in sources.rows("pin_statements"))
+    return list(stable_client.ordinary(programs))
 
 
 def published_retry_cases():

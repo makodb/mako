@@ -1704,6 +1704,33 @@ read proves visibility only. It cannot prove participant cleanup. Keep
 server error labeling and failpoint administration separate from this
 conditional client check. Count each targeted fault as partial.
 
+#### Second-statement error and reselection
+
+The [published pinning programs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/unified/mongos-pin-auto.json)
+begin with two documents and a staged third insert. Generate the second
+statement on an isolated copy of that state. Interrupt it before dispatch.
+Require a single failed attempt with the original server, transaction
+number and session. No second statement can consume a new start flag
+or replace the first recovery token.
+
+| Input on that router | Public error | Next session sample |
+| --- | --- | --- |
+| Interrupted without labels | Server code 11601 without a transient label | Original server ID |
+| ShutdownInProgress with a transient label | Server code 91 with that label | Zero |
+| Connection closed before dispatch | Stream error with a driver-added transient label | Zero |
+
+After release, abort can select either server. Bind its request and
+server IDs again. Correlate the completion even when abort suppresses
+a command error. Retain the last successful transaction token. Require
+the two seed documents after abort. A successful commit after Interrupted
+adds only the first insert. The actual disposition of these errors on a
+server implementing failpoints remains outside this relay profile.
+
+The C driver's [unified result checker](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/result.c#L433-L454)
+disables the code-name check pending CDRIVER-3147. A failed command
+event preserves that field. Report the published insert error with
+`errorCodeName` as partial even when the event and public labels pass.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

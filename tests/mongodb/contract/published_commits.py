@@ -107,6 +107,12 @@ def audit_events(owner, source, test, plan, observed):
                 raise ValueError("unexpected transaction number or integer width")
             del published["txnNumber"]
         concern = published.get("readConcern", {})
+        if "recoveryToken" in published:
+            from mongo80 import pinning
+            if (name not in ("commitTransaction", "abortTransaction")
+                    or published.pop("recoveryToken") != {"$$exists": True}
+                    or cmd.fields.get("recoveryToken") != pinning.TOKEN):
+                raise ValueError("expected a bound recovery token")
         if concern.get("afterClusterTime") == {"$$exists": True}:
             if type(cmd.fields["readConcern"]["afterClusterTime"]) is not Ref:
                 raise ValueError("expected bound operation time")

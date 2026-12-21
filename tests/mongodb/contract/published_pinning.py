@@ -82,6 +82,14 @@ def fault_placement(step, op):
     return "targetedFault"
 
 
+def audit_owner(op, step):
+    value = routed_txn.SERVER if op["name"] == "assertSessionPinned" else Long(0)
+    if (step.request != {"api": "mongoc_client_session_get_server_id"}
+            or step.expect.fields["value"] != value):
+        raise ValueError("missing published session ownership check")
+    return "sessionOwner"
+
+
 def audit(plan, offsets, test):
     checked = []
     ops = list(test["operations"])
@@ -94,11 +102,7 @@ def audit(plan, offsets, test):
             continue
         require_success(step)
         if op["name"] in OBSERVATIONS:
-            value = routed_txn.SERVER if op["name"] == "assertSessionPinned" else Long(0)
-            if (step.request != {"api": "mongoc_client_session_get_server_id"}
-                    or step.expect.fields["value"] != value):
-                raise ValueError("missing published session ownership check")
-            checked.append("sessionOwner")
+            checked.append(audit_owner(op, step))
         else:
             checked.append("operationStatus")
     return list(dict.fromkeys(checked))
