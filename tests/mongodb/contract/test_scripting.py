@@ -65,3 +65,43 @@ class ScriptingTests(unittest.TestCase):
         output = plans["driver-script_projection"].steps[-1].expect.fields
         self.assertEqual([e["name"] for e in output["events"]], ["aggregate", "getMore", "getMore"])
         check(output["rows"][0], {"_id": 1, "triple": -6, "negative": 4, "constant": 7}, {})
+
+
+class AccumulatorTests(unittest.TestCase):
+    def test_published_examples_are_distinct_textual_measurements(self):
+        import sources
+        values = sources.rows("script_averages")
+        self.assertEqual({row["rating"] for row in values}, {"G", "PG", "PG-13", "R"})
+        self.assertEqual(values[0]["script"], "6.628092243186578")
+        self.assertEqual(values[0]["builtin"], "6.6280922431865825")
+
+    def test_exact_state_and_order_independence(self):
+        from mongo80 import aggregation
+        rows = cases.ratings()
+        for data in (rows, rows[::-1], rows[::2] + rows[1::2]):
+            result = aggregation.pipeline(data, cases.group(), set())
+            expected = [{"_id": 1, "state": {"n": 2, "total": 5}, "mean": 2.5},
+                        {"_id": 2, "state": {"n": 2.0, "total": 14}, "mean": 7.0}]
+            check(result, expected, {})
+            for bad in ({"n": 1, "total": 5}, {"n": 2, "total": True}, {"total": 5}):
+                with self.assertRaises(Violation):
+                    check(result, [{**expected[0], "state": bad}, expected[1]], {})
+            weights = aggregation.pipeline(data, cases.group(dynamic=True), set())
+            check(weights, [{"_id": 1, "value": 10}, {"_id": 2, "value": 14}], {})
+
+    def test_automatic_buckets_allow_only_constant_init_values(self):
+        from mongo80 import aggregation
+        rows = cases.ratings()
+        expected = aggregation.pipeline(rows, cases.bucket(automatic=True), set())
+        check(expected, [{"_id": {"min": 1, "max": 2}, "weighted": 10, "mean": 2.5},
+                         {"_id": {"min": 2, "max": 2}, "weighted": 28, "mean": 7}], {})
+        with self.assertRaises(Unsupported):
+            aggregation.pipeline(rows, cases.bucket(automatic=True, key="$g"), set())
+
+    def test_arbitrary_code_cannot_enter_arithmetic_model(self):
+        from mongo80 import aggregation
+        for key in ("accumulate", "init", "merge", "finalize"):
+            stages = cases.group()
+            stages[0]["$group"]["mean"]["$accumulator"][key] = Code("unknown")
+            with self.assertRaises(Unsupported):
+                aggregation.pipeline(cases.ratings(), stages, set())

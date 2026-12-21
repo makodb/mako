@@ -8,10 +8,15 @@ from .reductions import REDUCTIONS, reduce_values
 from .terms import Bag, require
 
 
-def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
+def fold(rows, accumulator, ordered, rules, scope, *, role="acc", group_key=None):
     require(type(accumulator) is dict and len(accumulator) == 1, "one accumulator per field")
     name, arg = next(iter(accumulator.items()))
     rules.add(role + "." + name[1:].lower())
+    if name == "$accumulator":
+        from . import scripting
+        require(role == "acc", "script accumulators require a group or bucket")
+        return scripting.accumulator(arg, rows, lambda expr, row: value(expr, row, rules, scope),
+                                     group_key, rules)
     if name == "$count":
         fields(arg, [])
         return len(rows)
@@ -63,6 +68,6 @@ def group(rows, spec, ordered, rules, scope):
         item = {"_id": key}
         for field, expression in spec.items():
             if field != "_id":
-                item[simple(field)] = fold(members, expression, ordered, rules, scope)
+                item[simple(field)] = fold(members, expression, ordered, rules, scope, group_key=spec["_id"])
         output.append(item)
     return output

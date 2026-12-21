@@ -83,6 +83,7 @@ def histories():
     # An invalid predicate must leave the name free for an ordinary create.
     m.issue({"create": m.collection})
     yield m.finish()
+    yield from reductions()
 
 
 def clients():
@@ -98,3 +99,62 @@ def clients():
     c.insert(rows(), many=True)
     c.aggregate(functions(), batchSize=2)
     yield c.finish()
+    c = Client("script_means")
+    c.insert(ratings(), many=True)
+    c.aggregate(group(), wrapped=True)
+    c.aggregate(bucket(automatic=False))
+    yield c.finish()
+
+
+def ratings():
+    return [{"_id": i, "g": (i + 1) // 2, "v": v} for i, v in enumerate((-2, 7, 5, 9), 1)]
+
+
+def mean(final=True):
+    spec = {"init": Code(js.INIT), "accumulate": js.ADD, "accumulateArgs": ["$v"],
+            "merge": Code(js.MERGE), "lang": "js"}
+    if final:
+        spec["finalize"] = js.MEAN
+    return {"$accumulator": spec}
+
+
+def weighted(key):
+    return {"$accumulator": {"init": js.WEIGHT, "initArgs": [key, 1], "accumulate": Code(js.WEIGH),
+                             "accumulateArgs": ["$v"], "merge": js.COMBINE,
+                             "finalize": Code(js.TOTAL), "lang": "js"}}
+
+
+def group(*, dynamic=False):
+    outputs = {"value": weighted("$g")} if dynamic else {"mean": mean(), "state": mean(False)}
+    return [{"$group": {"_id": "$g", **outputs}}, {"$sort": {"_id": 1}}]
+
+
+def bucket(*, automatic, key=1):
+    output = {"weighted": weighted(key), "mean": mean()}
+    if automatic:
+        return [{"$bucketAuto": {"groupBy": "$g", "buckets": 2, "output": output}}]
+    return [{"$bucket": {"groupBy": "$g", "boundaries": [1, 2, 3], "output": output}}]
+
+
+def reductions():
+    for label, stages in (("means", group()), ("dynamic", group(dynamic=True)),
+                          ("bucket", bucket(automatic=False)), ("automatic", bucket(automatic=True))):
+        m = seed(label, ratings())
+        m.issue(aggregate(m.collection, stages))
+        m.issue(aggregate(m.collection, [{"$sort": {"_id": -1}}, *stages]))
+        yield m.finish()
+    cases = [("auto_init", bucket(automatic=True, key="$g"))]
+    for field, value in (("init", 2), ("lang", "other"), ("merge", None), ("accumulate", 3),
+                         ("accumulateArgs", 1), ("finalize", True), ("initArgs", 3)):
+        spec = mean()["$accumulator"]
+        if value is None:
+            del spec[field]
+        else:
+            spec[field] = value
+        cases.append((field, [{"$group": {"_id": "$g", "v": {"$accumulator": spec}}}]))
+    for label, stages in cases:
+        m = seed("invalid_acc_" + label, ratings())
+        reject(m, "script.auto_init" if label == "auto_init" else "script.acc_shape",
+               aggregate(m.collection, stages))
+        read_all(m)
+        yield m.finish()

@@ -423,6 +423,26 @@ def hashed_examples(docs):
     yield {"equivalent": nums, "whole": int(nums[0])}
 
 
+def accumulator_examples(docs):
+    root = "examples/code-examples/tested/command-line/mongosh/aggregation/accumulators/accumulator/"
+    manual = docs["manual/reference/operator/aggregation/accumulator.txt"]
+    tables = []
+    for label, op in (("implement-avg", "$accumulator"), ("avg-equivalent", "$avg")):
+        script, result = (label + ".snippet." + label + ".js", label + "-output.sh")
+        text = docs[root + script]
+        if (script not in manual or result not in manual or op + ":" not in text
+                or '"$imdb.rating"' not in text or '_id: "$rated"' not in text):
+            raise ValueError("review the published average pipeline")
+        values = re.findall(r"_id: '([^']+)',\s+avgRating: (\d+\.\d+)", docs[root + result])
+        if len(values) != 4 or len(dict(values)) != 4:
+            raise ValueError("review the published rating groups")
+        tables.append(dict(values))
+    # Preserve the exact published digits of both examples. The movie data
+    # are external and the examples make no bitwise equality guarantee.
+    for rating, mean in tables[0].items():
+        yield {"rating": rating, "script": mean, "builtin": tables[1][rating]}
+
+
 def score_examples(docs):
     from mongo80 import quantiles
     from mongo80.terms import check
@@ -528,6 +548,7 @@ def inventory(offline, write):
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
                    "hashed_keys": hashed_examples(docs),
+                   "script_averages": accumulator_examples(docs),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
@@ -597,6 +618,7 @@ def summary():
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
         "hashedKeyExamples": len(rows("hashed_keys")),
+        "scriptAverages": len(rows("script_averages")),
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),

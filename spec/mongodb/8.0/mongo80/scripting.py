@@ -39,3 +39,46 @@ def function(options, evaluate):
         return Number(7)
     require(body == SCALE and len(args) == 2, "expected the multiplication example")
     return Number(scalar(args[0]) * scalar(args[1]))
+
+
+# Use exact integer states and a commutative monoid. No ordering, number of
+# partitions or invocation of a merge on a particular server is assumed.
+INIT = "function() { return {n:0, total:0}; }"
+ADD = "function(s,x) { return {n:s.n+1, total:s.total+x}; }"
+MERGE = "function(p,q) { return {n:p.n+q.n, total:p.total+q.total}; }"
+MEAN = "function(s) { return s.total / s.n; }"
+WEIGHT = "function(key,w) { return {k:key === w ? 2 : 1, total:0}; }"
+WEIGH = "function(s,x) { return {k:s.k, total:s.total+s.k*x}; }"
+COMBINE = "function(p,q) { return {k:p.k, total:p.total+q.total}; }"
+TOTAL = "function(s) { return s.total; }"
+
+
+def accumulator(options, rows, evaluate, group_key, rules):
+    required = {"init", "accumulate", "accumulateArgs", "merge", "lang"}
+    require(type(options) is dict and required <= set(options) <= required | {"initArgs", "finalize"}
+            and options["lang"] == "js", "valid accumulator shape")
+    functions = tuple(source(options[k]) for k in ("init", "accumulate", "merge"))
+    finish = source(options["finalize"]) if "finalize" in options else None
+    require(0 < len(rows) <= 64, "bounded nonempty group")
+    numbers = []
+    for row in rows:
+        args = evaluate(options["accumulateArgs"], row)
+        require(type(args) is list and len(args) == 1, "one argument")
+        numbers.append(scalar(args[0]))
+    initial = options.get("initArgs", [])
+    if functions == (INIT, ADD, MERGE):
+        require(initial == [] and finish in (None, MEAN), "published sum/count reduction")
+        count, total = len(numbers), sum(numbers)
+        if finish is None:
+            return {"n": Number(count), "total": Number(total)}
+        require(count & (count - 1) == 0, "exact binary means only")
+        return Number(total / count)
+    require(functions == (WEIGHT, WEIGH, COMBINE) and finish == TOTAL and type(initial) is list
+            and len(initial) == 2 and type(initial[1]) is int, "weighted group reduction")
+    key, preferred = initial
+    if type(key) is str:
+        require(key == group_key and key.startswith("$") and "." not in key, "group key for initArgs")
+        rules.add("script.group_init")
+        key = evaluate(key, rows[0])
+    weight = 2 if scalar(key) == scalar(preferred) else 1
+    return Number(weight * sum(numbers))
