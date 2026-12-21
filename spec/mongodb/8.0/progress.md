@@ -632,6 +632,24 @@ durable and independent 8.0.38 runs each passed 7/7 histories and
 29/29 steps, including monitored aggregate calls with command
 variables and a batched cursor.
 
+### Random selection
+
+Spec `c04c13ff7d74aed6` checks size, uniqueness and membership of
+samples and both probability endpoints on filtered populations. The
+offline tests enumerate all draws of three from five and all subsets
+of four inputs at three rates. All 582 offline tests passed.
+`ef0aa5f95` enforces positive integral sizes and evaluates a top-level
+`$match` sample rate through the documented random expression.
+Five targeted Rust tests, formatting and Clippy passed. Error numbers
+are local choices. Nested rate predicates and distribution quality
+remain open.
+
+Memory and durable each passed 8/8 histories and 33/33 steps with
+mandatory review. Independent 8.0.38 validation passed 6/8 histories
+and 29/33 steps. The zero and fractional size rejections failed and
+two later checks were skipped. Keep both published constraints under
+review.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
