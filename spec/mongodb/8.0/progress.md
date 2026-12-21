@@ -2136,6 +2136,28 @@ passed 12/12 and 109/109 in 4.296 s. This includes cross-database
 reads on the renamed C handle, UUID preservation within a database,
 replacement and cursor invalidation. No server change was needed.
 
+### Validation modes and replica repair
+
+The [inspection suite](interface.md#inspecting-a-clean-collection)
+at `08abd8038` found a replica member accepting a standalone-only
+repair request in Mako. Independent 8.0.38 validation failed the
+standalone background prediction. The manual describes background
+scans without identifying an exclusion for this deployment.
+
+At `e1474c4f2` the original obligation remains under mandatory review.
+A separate member scan checks the available replica profile. Contract
+`40afdd1f36c9ffee` and harness `540ab3c88171865` passed 791 offline
+tests and the 1,234-document source audit with libmongoc 2.6.1.
+Independent 8.0.38 validation passed 14/15 histories and 88/91 steps
+in 3.154 s, with one failure on `inspect.background` and two skips.
+
+Commit `bfb999dfd` prohibits replica repair. The background scan uses
+a committed read snapshot without a write to refresh index metadata.
+All seven focused Rust tests, formatting and Clippy passed. Memory
+passed 15/15 histories and 91/91 steps in 0.423 s. Durable passed
+15/15 and 91/91 in 0.326 s. Both retain status 3. Inspection of a
+clean collection does not establish repair of damaged storage.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
