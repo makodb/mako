@@ -166,7 +166,9 @@ bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     }
     BSON_APPEND_ARRAY(output, "rows", &array);
     bson_destroy(&array);
-    bool ok = !mongoc_cursor_error(cursor, error);
+    const bson_t *error_reply = NULL;
+    bool ok = !mongoc_cursor_error_document(cursor, error, &error_reply);
+    if (!ok && error_reply) BSON_APPEND_DOCUMENT(output, "errorReply", error_reply);
     mongoc_cursor_destroy(cursor);
     return ok;
 }

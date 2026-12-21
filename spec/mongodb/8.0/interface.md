@@ -2899,6 +2899,26 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Raw write error documents
+
+For a single insert, update or delete command rejected with code
+8, [the C write implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L1136-L1140)
+retains the raw document in `errorReplies`. Require one element
+with all sent fields intact and an unsuccessful public return.
+For the one-insert collection bulk, require server ID zero. Each
+script accepts one application request with the named payload
+sequence and no retry on the standalone profile.
+
+For the [database aggregation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/aggregate-merge-errorResponse.json#L43-L87),
+seed two rows and generate a single inline document with the
+second identifier. Use `whenMatched: "fail"`. Require code 11000,
+the primary key pattern and that second key value in the command
+failure. In the C history iterate the cursor to exhaustion, require
+zero rows and inspect the [cursor's error document](https://mongoc.org/libmongoc/current/mongoc_cursor_error_document.html)
+before destruction. Each history requires its complete initial
+state on readback. This single-input rule makes no rollback
+claim for earlier writes in a multi-input pipeline.
+
 ### Client bulk error programs
 
 The [published errors](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-errors.json)

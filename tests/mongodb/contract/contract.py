@@ -44,6 +44,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
+from mongo80 import write_responses
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -737,6 +738,7 @@ def validate(plans, rules, layer="wire"):
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
+                 "write-errors": (write_responses, {"insert", "delete", "update"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
@@ -745,9 +747,10 @@ def driver_cases(rules):
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     cases, entries = {}, {}
     for suite, (model, commands) in DRIVER_SUITES.items():
-        if model.API not in exports:
+        apis = model.APIS if hasattr(model, "APIS") else (model.API,)
+        if not apis or set(apis) - exports:
             raise ValueError("missing driver-model entry point")
-        entries[suite] = {"api": model.API, "cases": [case.name for case in model.CASES]}
+        entries[suite] = {"api": ", ".join(apis), "cases": [case.name for case in model.CASES]}
         for case in model.CASES:
             if case.name in cases or not case.rules:
                 raise ValueError("missing or duplicate driver-model case")
@@ -947,6 +950,9 @@ def _suites():
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
+    collision, = sources.rows("merge_collision")
+    collision_wire = write_responses.wire(collision)
+    plans.append(collision_wire)
     plans.extend(crud_wire)
     script_wire = list(scripting_cases.histories())
     plans.extend(script_wire)
@@ -1279,6 +1285,8 @@ def _suites():
     clients.extend(published_updates)
     failed_clients = list(stable_client.ordinary(bulk_failures.histories(sources.rows("bulk_failures"))))
     clients.extend(failed_clients)
+    collision_client, = stable_client.ordinary([write_responses.cursor(collision)])
+    clients.append(collision_client)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1491,6 +1499,7 @@ def _suites():
             "stored-keys": key_cases,
             "published-updates": published_updates,
             "bulk-errors": failed_bulks + failed_clients,
+            "merge-collision": [collision_wire, collision_client],
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

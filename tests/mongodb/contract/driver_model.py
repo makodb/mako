@@ -16,6 +16,7 @@ import contract_export
 import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
+from mongo80 import write_responses
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -71,13 +72,17 @@ def verify_batch(message, event, limits, bindings=None):
 
 
 def verify_bulk(message, event, limits, bindings):
-    """Verify two independent Kind 1 sequences before projecting the command event."""
+    verify_sequences(message, event, limits, bindings, "bulkWrite", {"ops", "nsInfo"})
+
+
+def verify_sequences(message, event, limits, bindings, verb, names):
+    """Check the section boundary before reconstructing the started event."""
     if not message or len(message) < 26 or len(message) > limits["maxMessageSizeBytes"]:
-        raise Violation("invalid bulkWrite request size")
+        raise Violation("invalid write request size")
     reader = bsoncodec.Reader(message)
     size, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if size != len(message) or previous or opcode != 2013 or flags:
-        raise Violation("invalid bulkWrite OP_MSG header")
+        raise Violation("invalid write OP_MSG header")
     body, sequences = None, {}
     while reader.pos < reader.end:
         kind = reader.number("B")
@@ -87,22 +92,22 @@ def verify_bulk(message, event, limits, bindings):
             length = reader.number("i")
             section = bsoncodec.Reader(reader.take(length - 4))
             name = section.cstring("sequence")
-            if name not in ("ops", "nsInfo") or name in sequences:
-                raise Violation("unexpected bulkWrite sequence")
+            if name not in names or name in sequences:
+                raise Violation("unexpected write sequence")
             rows = sequences[name] = []
             while section.pos < section.end:
                 start = section.pos
                 rows.append(section.document())
                 if section.pos - start > limits["maxBsonObjectSize"] or len(rows) > limits["maxWriteBatchSize"]:
-                    raise Violation("bulkWrite document or batch too large")
+                    raise Violation("write document or batch too large")
         else:
-            raise Violation("expected one bulkWrite body and two sequences")
-    if (not body or next(iter(body)) != "bulkWrite" or event["name"] != "bulkWrite"
-            or set(sequences) != {"ops", "nsInfo"} or set(body).intersection(sequences)):
-        raise Violation("invalid bulkWrite section names")
+            raise Violation("expected one write body and named sequences")
+    if (not body or next(iter(body)) != verb or event["name"] != verb
+            or set(sequences) != names or set(body).intersection(sequences)):
+        raise Violation("invalid write section names")
     expected = event["command"]
     check(Contains({**expected.fields, "$db": event["database"]}, expected.absent),
-          {**body, **sequences}, bindings, "bulkWrite")
+          {**body, **sequences}, bindings, verb)
 
 
 def verify_command(message, event, limits, bindings, names):
@@ -195,6 +200,10 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, peer.limits, peer.bindings, ("count",))
                     elif peer.bulk:
                         verify_bulk(message, event, peer.limits, peer.bindings)
+                    elif peer.write_error:
+                        verb = event["name"]
+                        section = {"insert": "documents", "update": "updates", "delete": "deletes"}[verb]
+                        verify_sequences(message, event, peer.limits, peer.bindings, verb, {section})
                     else:
                         verify_batch(message, event, peer.limits)
                     peer.received += 1
@@ -216,6 +225,7 @@ def exercise(binary, case, plan, replies):
         peer.transaction = isinstance(case, client_commit.Case)
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
+        peer.write_error = isinstance(case, write_responses.Case)
         peer.bindings = {}
         peer.script = replies if peer.exhaust or peer.transaction else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
@@ -244,6 +254,8 @@ def exercise(binary, case, plan, replies):
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}
+    if peer.write_error:
+        return {"requests": peer.received, "errorReplies": len(replies)}
     if peer.bulk:
         if bindings != peer.bindings:
             raise Violation("generated identifier in event differs from sent operation")

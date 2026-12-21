@@ -280,6 +280,10 @@ Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
 
+Use `driver-model --offline --suite write-errors` for raw collection
+write failures. Run `run memory --suite merge-collision` for the
+[database cursor and duplicate details](interface.md#raw-write-error-documents).
+
 Use `driver-model --offline --suite bulk-errors` for the three
 [client bulk error scripts](interface.md#client-bulk-error-programs).
 Run `run memory --suite bulk-errors` for the independent deployment

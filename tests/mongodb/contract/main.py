@@ -51,7 +51,7 @@ def command_line():
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "bulk-handles", "collection-bulk", "bulk-api",
                                           "published-bulk", "published-reads", "stored-keys", "published-updates",
-                                          "bulk-errors",
+                                          "bulk-errors", "merge-collision",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

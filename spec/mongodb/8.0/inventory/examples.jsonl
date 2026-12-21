@@ -298,3 +298,8 @@
 {"suite": "client-bulkWrite-update-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_clientBulkWrite_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
 {"suite": "client-bulkWrite-update-validation", "testIndex": 1, "status": "checked", "history": "driver-reject_clientBulkWrite_1", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
 {"suite": "client-bulkWrite-update-validation", "testIndex": 2, "status": "checked", "history": "driver-reject_clientBulkWrite_2", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "insertOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_insertOne", "assertions": ["errorCode", "errorReply"]}
+{"suite": "updateOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_updateOne", "assertions": ["errorCode", "errorReply"]}
+{"suite": "deleteOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_deleteOne", "assertions": ["errorCode", "errorReply"]}
+{"suite": "bulkWrite-errorResponse", "testIndex": 0, "status": "checked", "history": "response_bulkWrite", "assertions": ["errorCode", "errorReply"]}
+{"suite": "aggregate-merge-errorResponse", "testIndex": 0, "status": "checked", "history": "driver-merge_collision", "assertions": ["errorCode", "errorReply"]}
