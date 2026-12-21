@@ -281,7 +281,19 @@ impl Node {
         error
     }
 
-    pub(super) fn status(&self, store: &Store, p: &Member, role: Role) -> Result<Document> {
+    pub(super) fn status(
+        &self,
+        store: &Store,
+        p: &Member,
+        role: Role,
+        leader: Option<u16>,
+    ) -> Result<Document> {
+        let (source, source_id) = self
+            .peers
+            .as_ref()
+            .filter(|_| role.state() != 1)
+            .and_then(|peers| peers.upstream(peers.local, leader))
+            .unwrap_or(("", -1));
         let voters = self.voters() as i32;
         let majority = voters / 2 + 1;
         let stamp = self.last();
@@ -303,7 +315,7 @@ impl Node {
         "uptime":self.started.elapsed().as_secs().min(i32::MAX as u64) as i32,
         "optime":&op,"optimeDate":wall,"optimeWritten":op,"optimeWrittenDate":wall,
         "lastAppliedWallTime":wall,"lastDurableWallTime":wall,"lastWrittenWallTime":wall,
-        "syncSourceHost":"","syncSourceId":-1,"infoMessage":"","electionTime":p.election,
+        "syncSourceHost":source,"syncSourceId":source_id,"infoMessage":"","electionTime":p.election,
         "electionDate":elected,"configVersion":p.version,"configTerm":p.term,
         "self":true,"lastHeartbeatMessage":""};
         if role.state() != 1 {
@@ -341,9 +353,13 @@ impl Node {
                     Some(r) if r.applied.index == 0 => (1.0, 5, "STARTUP2", String::new()),
                     Some(_) => (1.0, 2, "SECONDARY", String::new()),
                 };
+                let (remote_source, remote_id) = peer
+                    .filter(|r| !r.is_leader)
+                    .and_then(|r| peers.upstream(r.node, r.leader))
+                    .unwrap_or(("", -1));
                 let mut remote = doc! {"_id":id as i32,"name":host,"health":health,"state":state,
                 "stateStr":name,"lastHeartbeat":DateTime::now(),"lastHeartbeatMessage":message,
-                "infoMessage":"","syncSourceHost":"","syncSourceId":-1};
+                "infoMessage":"","syncSourceHost":remote_source,"syncSourceId":remote_id};
                 // Only equal applied prefixes establish the remote MongoDB
                 // timestamp. Do not substitute the local opTime for a lagging peer.
                 if peer.is_some_and(|r| r.applied == local) {
@@ -358,7 +374,7 @@ impl Node {
             members.sort_by_key(|m| m.get_i32("_id").unwrap_or_default());
         }
         let mut status = doc! {"set":&self.name,"date":DateTime::now(),"myState":role.state(),"term":i64::from(p.term),
-        "syncSourceHost":"","syncSourceId":-1,"heartbeatIntervalMillis":heartbeat,
+        "syncSourceHost":source,"syncSourceId":source_id,"heartbeatIntervalMillis":heartbeat,
         "majorityVoteCount":majority,"writeMajorityCount":majority,"votingMembersCount":voters,"writableVotingMembersCount":voters,
         "optimes":times,"lastStableRecoveryTimestamp":stamp,"electionCandidateMetrics":election,
         "members":members,"ok":1.0};

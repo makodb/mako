@@ -371,14 +371,47 @@ impl Node {
                         "I cannot sync from myself",
                     ));
                 }
-                if self
-                    .peers
-                    .as_ref()
-                    .is_some_and(|p| p.hosts.contains(&address))
-                {
-                    return Err(Error::unsupported(
-                        "the Mako Raft leader determines the synchronization source",
-                    ));
+                if let Some(peers) = self.peers.as_ref().filter(|p| p.hosts.contains(&address)) {
+                    // Raft already follows its leader. A request to keep
+                    // following that same upstream needs no configuration
+                    // change. Never acknowledge a different source.
+                    let requested = state
+                        .group
+                        .leader
+                        .filter(|&id| {
+                            state.role.secondary()
+                                && peers
+                                    .upstream(peers.local, Some(id))
+                                    .is_some_and(|(source, _)| source == address)
+                        })
+                        .ok_or_else(|| {
+                            Error::unsupported(
+                                "the Mako Raft leader determines the synchronization source",
+                            )
+                        })?;
+                    let term = state.member.as_ref().ok_or_else(uninitialized)?.term;
+                    drop(state);
+                    let group = store.group().ok_or_else(invalid_state)?;
+                    let reports = group.peers(Duration::from_millis(700))?;
+                    let local = group.status();
+                    if local.is_leader
+                        || local.failure.is_some()
+                        || local.leader != Some(requested)
+                        || i32::try_from(local.term) != Ok(term)
+                        || !reports.iter().any(|peer| {
+                            peer.node == requested
+                                && peer.is_leader
+                                && peer.term == local.term
+                                && !peer.recovering
+                        })
+                    {
+                        return Err(Error::new(
+                            125,
+                            "CommandFailed",
+                            "Requested sync source is unavailable",
+                        ));
+                    }
+                    return Ok(doc! {"ok": 1.0});
                 }
                 return Err(Error::new(
                     74,

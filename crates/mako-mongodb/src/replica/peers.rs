@@ -39,6 +39,14 @@ impl Peers {
         Self::client_endpoint(self.hosts.get(usize::from(id))?).ok()
     }
 
+    /// The fixed Raft configuration uses the same index for a member's
+    /// MongoDB ID and its client endpoint. Leaders have no upstream.
+    pub(super) fn upstream(&self, node: u16, leader: Option<u16>) -> Option<(&str, i32)> {
+        let id = leader.filter(|&id| id != node)?;
+        let host = self.hosts.get(usize::from(id))?;
+        Some((host.as_str(), i32::from(id)))
+    }
+
     pub(super) fn report_bootstrap(&self) -> bool {
         self.bootstrap.is_some()
             && std::env::var("MAKO_MONGODB_REPORT_RAFT_LEADER").as_deref() == Ok("1")
@@ -160,6 +168,18 @@ impl Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_source_uses_the_leaders_member_id_and_client_endpoint() {
+        let pairs = "localhost:2001@127.0.0.1:3001,localhost:2002@127.0.0.1:3002,localhost:2003@127.0.0.1:3003";
+        let peers = Peers::parse(pairs, "127.0.0.1:2002", Some(44)).unwrap();
+        assert_eq!(peers.upstream(1, Some(0)), Some(("localhost:2001", 0)));
+        assert_eq!(peers.upstream(1, Some(2)), Some(("localhost:2003", 2)));
+        assert_eq!(peers.upstream(2, Some(1)), Some(("localhost:2002", 1)));
+        assert_eq!(peers.upstream(1, Some(1)), None);
+        assert_eq!(peers.upstream(1, None), None);
+        assert_eq!(peers.upstream(1, Some(3)), None);
+    }
 
     #[test]
     fn voter_client_hostnames_keep_loopback_identity_and_distinct_ports() {

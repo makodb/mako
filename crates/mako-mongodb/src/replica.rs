@@ -544,15 +544,19 @@ impl Node {
         if name == "setDefaultRWConcern" {
             return self.set_defaults(store, worker, cmd);
         }
-        let (primary, role) = {
+        let (primary, role, leader) = {
             let state = self.lock()?;
-            (state.member.clone().ok_or_else(uninitialized)?, state.role)
+            (
+                state.member.clone().ok_or_else(uninitialized)?,
+                state.role,
+                state.group.leader,
+            )
         };
         match name {
             "analyzeShardKey" => store.analyze_shard_key(worker, cmd),
             "appendOplogNote" => self.note(store, worker, cmd),
             "setUserWriteBlockMode" => store.set_user_write_block(worker, self, cmd),
-            "replSetGetStatus" => self.status(store, &primary, role),
+            "replSetGetStatus" => self.status(store, &primary, role, leader),
             "replSetGetConfig" => {
                 let mut result = doc! {"config":&primary.config};
                 let commitment=match cmd.get("commitmentStatus"){
