@@ -321,6 +321,12 @@ under mandatory review. The initial Mako memory run failed these
 rules. Inspection found that missing input bypassed the null branch
 and a non-object input reached the ordinary key lookup.
 
+After `1060954e6`, Mako memory and durable each passed all 11
+histories and 46 steps with exit status 3. Both reviews remain
+open. The implementation uses TypeMismatch for the scalar error.
+The specification leaves the numeric code open. A focused Rust
+test, formatting and crate Clippy passed.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
