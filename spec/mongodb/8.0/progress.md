@@ -2689,6 +2689,33 @@ skipping 162 dependent steps. All failures were within the recorded
 review set. A further 20 source questions apply across the persistent
 profiles. Neither type of open review permits a release.
 
+### Collection options and routing checkpoint
+
+Frozen commit `8c1964edc`, tree `bcb4e6ac1659`, used contract
+`311b9d6fb26c4bdb` and harness `335fe468bf83bd1`. All 797 offline
+checks passed. Re-extraction verified 1,237 documents and libmongoc
+2.6.1. The encrypted metadata and logout cases are subsequent work.
+
+There were 1,469 distinct histories, 10,568 steps, 1,622 mandatory
+rules and 77 exercised C entry points. Of 161 command pages, 131 had
+a required success, 17 had only rejections, two had other outcomes,
+eight lacked a raw history and three were removed. Requests exercised
+434 of 437 option paths and 91 of 92 argument rows. Rules cited 318
+of 320 operator pages.
+
+| Independent target | Histories passed | Mandatory steps passed | Deployments | Run time with startup | Verdict |
+|---|---:|---:|---:|---:|---|
+| Mako memory | 1,549 / 1,549 | 10,665 / 10,665 | 212 | 300.291 s | Source review |
+| Mako durable | 1,598 / 1,598 | 11,218 / 11,218 | 229 | 303.600 s | Source review |
+| MongoDB 8.0.38 | 1,493 / 1,598 | 10,922 / 11,218 | 229 | 465.677 s | Failed |
+
+Memory omitted 41 histories and repeated 121 setups. Persistent runs
+repeated 129 setups. No deployment was blocked. The independent 8.0.38
+check failed 105 steps on 55 of the 56 mandatory rules under review
+and skipped 191 dependent steps. Every failure fell within the
+recorded review set. A further 20 distinct source questions applied
+to persistent profiles. Both classes of review block release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
