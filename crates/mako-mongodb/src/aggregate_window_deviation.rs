@@ -1,7 +1,7 @@
 //! Moving standard deviation for document windows with a finite lower bound.
 //! The centered sum of squares changes by (n*x - sum)^2 / (n*n')
 //! when count n becomes n'. Use the sign of the count change and
-//! compensated summation to retain the reference rounding across removals.
+//! compensated summation to limit roundoff across removals.
 use crate::{
     arithmetic::{as_double, Sum},
     expression_value::Value,
@@ -59,8 +59,31 @@ impl MovingDeviation {
         let squared = as_double(&self.squares.value()).unwrap();
         if squared < 0.0 || self.count == 1 {
             self.squares = Sum::new(None);
-            return Bson::Int32(0);
+            return Bson::Double(0.0);
         }
         Bson::Double((squared / degrees as f64).sqrt())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_deviation_returns_double_zero_for_one_observation() {
+        let first = Value::from_bson(Bson::Int32(2)).unwrap();
+        let last = Value::from_bson(Bson::Double(6.0)).unwrap();
+        let mut state = MovingDeviation::new();
+        assert_eq!(state.value(false), Bson::Null);
+        state.change(&first, true);
+        assert_eq!(state.value(true), Bson::Null);
+        assert_eq!(state.value(false), Bson::Double(0.0));
+        state.change(&last, true);
+        assert_eq!(state.value(false), Bson::Double(2.0));
+        state.change(&first, false);
+        assert_eq!(state.value(false), Bson::Double(0.0));
+        assert_eq!(state.value(true), Bson::Null);
+        state.change(&last, false);
+        assert_eq!(state.value(false), Bson::Null);
     }
 }
