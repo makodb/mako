@@ -2561,6 +2561,23 @@ Keep `client.id_dotted` open irrespective of the execution
 results. These cases cover the documented bounded names,
 one embedded identifier at a time and complete readbacks.
 
+### Published update pipelines and local validation
+
+Contract `af3825709e46fb92` adds five successful pipeline programs
+and nine validation failures. Re-extraction verified 1,271 documents
+and libmongoc 2.6.1. The offline suite passed 1,017 tests. The
+two compiler seeds yielded the same 1,785 digests. Four earlier
+wire histories also cite the clarified pipeline identity rule.
+
+- The memory profile passed all 14 histories and 120 steps.
+- Durable passed all 14 histories and 120 steps.
+- MongoDB 8.0.38 passed all 14 histories and 120 steps.
+
+The negative cases check the direct, collection bulk and client
+bulk APIs separately. Successful array encoding and the preservation
+of existing identity after promotion do not establish upsert
+semantics or support for arbitrary changes of identity.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
