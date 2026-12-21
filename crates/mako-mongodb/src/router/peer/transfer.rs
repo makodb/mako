@@ -262,3 +262,74 @@ fn first_batch(reply: &Document) -> Result<&[Bson]> {
     }
     Ok(cursor.get_array("firstBatch").map_err(|_| invalid())?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::{Context, Engine};
+    use std::net::TcpListener;
+
+    #[test]
+    fn cancellation_and_publication_have_one_winner() {
+        let peer = Peer::parse("data/localhost:27019", false).unwrap();
+        std::thread::scope(|scope| {
+            let lease = peer.transfer.register("db.a").unwrap();
+            assert!(peer.transfer.register("db.b").is_err());
+            assert!(!peer.abort_move("db.b").unwrap());
+            let waiter = scope.spawn(|| peer.abort_move("db.a"));
+            assert_eq!(
+                peer.transfer
+                    .wait(Instant::now() + Duration::from_secs(2))
+                    .unwrap_err()
+                    .code,
+                341
+            );
+            assert!(peer.transfer.start_publish().is_err());
+            drop(lease);
+            assert!(waiter.join().unwrap().unwrap());
+            let _next = peer.transfer.register("db.a").unwrap();
+            peer.transfer.start_publish().unwrap();
+            assert_eq!(peer.abort_move("db.a").unwrap_err().code, 117);
+        });
+        assert!(!peer.transfer.active().unwrap());
+    }
+
+    // Exercise the real memory member and OP_MSG path independently of
+    // the timer. No external deployment or recorded reply is involved.
+    #[test]
+    fn recipient_checks_bytes_and_refuses_an_existing_destination() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let member = std::thread::spawn(move || {
+            let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut id = 0;
+            while let Some(request) = wire::read_request(&mut socket).unwrap() {
+                id += 1;
+                let reply = ctx.execute(&request.command, 1);
+                wire::write_response(&mut socket, &request, id, &reply).unwrap();
+            }
+        });
+        let s = Source {
+            db: "moving",
+            coll: "docs",
+            peer: "",
+            owner: "data",
+        };
+        let mut session = Session::open(address).unwrap();
+        let mut copy = Copy {
+            uuid: Uuid::new(),
+            rows: vec![
+                codec::encode(&doc! {"_id":2_i64,"v":[1,2]}).unwrap(),
+                codec::encode(&doc! {"_id":1,"name":"last"}).unwrap(),
+            ],
+        };
+        let uuid = session.replicate(&s, &copy).unwrap();
+        assert_eq!(session.identity(s.db, s.coll).unwrap(), Some(uuid));
+        assert_eq!(session.replicate(&s, &copy).unwrap_err().code, 48);
+        copy.rows[0] = codec::encode(&doc! {"_id":2,"v":[1,2]}).unwrap();
+        assert!(session.verify_rows(s.db, s.coll, &copy).is_err());
+        drop(session);
+        member.join().unwrap();
+    }
+}

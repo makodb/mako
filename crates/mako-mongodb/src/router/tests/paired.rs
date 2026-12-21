@@ -275,3 +275,71 @@ fn primary_changes_and_draining_commit_as_catalog_operations() {
     assert_eq!(dbs[0]["primary"].as_str(), Some("config"));
     assert_eq!(dbs[0]["version"]["lastMod"].as_i32(), Some(2));
 }
+
+#[test]
+fn stale_or_rolled_back_collection_copy_keeps_the_donor_and_placement() {
+    use crate::storage::routing::movement::Source;
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        let s = Source {
+            db: "sample",
+            coll: "books",
+            owner: "east",
+            peer: "data/localhost:20364",
+        };
+        let id = store
+            .transaction(&mut worker, |tx| {
+                tx.register_data_shard(s.peer, s.owner)?;
+                tx.assign_database(s.db, Some("config"))?;
+                tx.insert(s.db, s.coll, &doc! {"_id":12})?;
+                tx.move_source(&s)
+            })
+            .unwrap();
+        let copy = store
+            .read_transaction(&mut worker, |tx| tx.copy_source(&s, id))
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| tx.insert(s.db, s.coll, &doc! {"_id":13}))
+            .unwrap();
+        let other = bson::Uuid::new();
+        let stale = store.transaction(&mut worker, |tx| tx.publish_copy(&s, &copy, other));
+        assert_eq!(stale.unwrap_err().code, 117);
+        let current = store
+            .read_transaction(&mut worker, |tx| tx.copy_source(&s, id))
+            .unwrap();
+        assert_eq!(current.rows.len(), 2);
+        let rollback: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.publish_copy(&s, &current, other)?;
+            assert_eq!(
+                tx.remote_target(s.db, Some(s.coll))?,
+                Some((s.peer.into(), true))
+            );
+            Err(Error::bad_value("rollback"))
+        });
+        assert_eq!(rollback.unwrap_err().code, 2);
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.remote_target(s.db, Some(s.coll))?.is_none());
+                assert_eq!(tx.copy_source(&s, id)?.rows, current.rows);
+                tx.publish_copy(&s, &current, other)
+            })
+            .unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                assert!(tx.scan(s.db, s.coll, None, 1)?.is_empty());
+                assert_eq!(
+                    tx.remote_target(s.db, Some(s.coll))?,
+                    Some((s.peer.into(), true))
+                );
+                assert!(tx.remote_target(s.db, Some("sibling"))?.is_none());
+                assert!(tx.remote_database(s.db)?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+}
