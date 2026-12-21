@@ -2784,6 +2784,18 @@ for `index-conversion`. Memory passed 10 and 47 in 0.521 s plus five
 and 55 in 0.149 s. It excludes persistence. Durable passed 10 and 47
 in 0.299 s plus six and 70 in 0.258 s including the restart check.
 
+### Self-managed search index rejections
+
+Tree `3b219af566ed`, contract `b88cf65f5893fe6b`, passed 1,075
+offline checks and source verification. The 13 [index-management
+examples](interface.md#hosted-search-indexes-on-a-self-managed-replica)
+resolve to nine C histories. Each checks the selected namespace and
+the assembled command. The full `search-indexes` suite includes
+additional option cases, raw requests and replica setup. MongoDB
+8.0.38 passed 41 histories and 144 steps in 1.945 s. Memory passed
+41 and 144 in 0.574 s. Durable passed 41 and 144 in 0.668 s. Hosted
+execution and search results remain outside this profile.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
