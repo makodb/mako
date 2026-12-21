@@ -131,6 +131,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `unified` | Source lines, requirements, operation sequence, expectation counts and the audited assertions of each published case | A candidate still needs a model and independent execution |
+| `collection_batches` | Initial documents and arguments for selected collection bulk cases | The model computes the expected effects and rebinds each namespace |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `clustered` and `clustered_dates` | Three C collection-management cases and the manual's dated orders | Cross-check declarations, command events, result types and the strict date predicate |
 | `wildcard_products` | The 8.0 manual's product documents, projections and selectors | Add explicit identifiers, check hinted and ordinary reads, repeat after restart |
@@ -500,6 +501,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bul
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-handles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-bulk
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-api
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge

@@ -190,6 +190,8 @@ def extract(root, docs, examples):
                     raise ValueError("driver audit profile mismatch")
                 else:
                     row["checked"] = audit["assertions"]
+                    if "history" in audit:
+                        row["history"] = audit["history"]
             yield row
     if audits:
         raise ValueError("driver examples missing from unified inventory")

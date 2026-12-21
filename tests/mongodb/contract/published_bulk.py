@@ -1,0 +1,102 @@
+"""Check unified assertions against the pure model and retain only source inputs."""
+
+import json
+
+from mongo80 import collection_bulk
+from mongo80.terms import Violation, check
+from examples import applicable, implies
+
+
+SUFFIXES = ("arrayFilters", "comment", "delete-hint", "deleteMany-let", "deleteOne-let",
+            "replaceOne-let", "replaceOne-sort", "update-hint", "updateMany-let", "updateOne-let",
+            "updateOne-sort")
+COUNTS = {"deletedCount": "nRemoved", "insertedCount": "nInserted", "matchedCount": "nMatched",
+          "modifiedCount": "nModified", "upsertedCount": "nUpserted"}
+
+
+def compare(vector, plan, initial, test):
+    execute, = (s for s in plan.steps if s.request["api"] == collection_bulk.PREFIX + "execute")
+    fields = execute.expect.fields
+    counts = fields["reply"].fields
+    name = plan.name
+    group, = test["expectEvents"]
+    started = [e["commandStartedEvent"] for e in group["events"] if "commandStartedEvent" in e]
+    succeeded = [e["commandSucceededEvent"] for e in group["events"] if "commandSucceededEvent" in e]
+    if len(started) + len(succeeded) != len(group["events"]) or not started:
+        raise ValueError("unsupported collection batch events")
+    for required, event in zip(started, fields["events"], strict=True):
+        command = event["command"]
+        kind = event["name"]
+        if (set(required) - {"command", "databaseName", "commandName"}
+                or required.get("commandName", kind) != kind
+                or required.get("databaseName", initial["databaseName"]) != initial["databaseName"]):
+            raise ValueError("incorrect published command target")
+        if command.fields[kind] != execute_collection(plan):
+            raise ValueError("incorrect rebinding of the model collection")
+        mapped = {**command.fields, kind: initial["collectionName"]}
+        implies(required["command"], mapped, name + ".started")
+    checks = ["startedFields"]
+    if succeeded:
+        if len(started) != 1 or len(vector["arguments"]["requests"]) != 1 or counts["writeErrors"]:
+            raise ValueError("only a single successful update permits inferring the affected count")
+        implies(succeeded, [{"commandName": "update", "reply": {"ok": 1, "n": counts["nMatched"] +
+                                                                 counts["nUpserted"]}}], name + ".n")
+        checks.append("successReplyCounts")
+    wanted = test["operations"][0].get("expectResult")
+    if wanted is not None:
+        if not COUNTS.keys() <= wanted.keys() or set(wanted) - {*COUNTS, "insertedIds", "upsertedIds"}:
+            raise ValueError("unrecognized collection batch result")
+        implies({key: wanted[key] for key in COUNTS}, {key: counts[v] for key, v in COUNTS.items()},
+                name + ".counts")
+        checks.append("resultCounts")
+    outcome, = test["outcome"]
+    if any(initial[k] != outcome[k] for k in ("collectionName", "databaseName")):
+        raise ValueError("incorrect collection batch outcome target")
+    check(outcome["documents"], plan.steps[-1].expect.fields["rows"], {}, name + ".final")
+    return [*checks, "finalDocuments"]
+
+
+def execute_collection(plan):
+    return next(s.request["collection"] for s in plan.steps if s.request["api"] == collection_bulk.CREATE)
+
+
+def audit(suite, data, index):
+    test = data["tests"][index]
+    initial, = data["initialData"]
+    operation, = test["operations"]
+    collection, = (e["collection"] for e in data["createEntities"] if "collection" in e)
+    database, = (e["database"] for e in data["createEntities"] if "database" in e)
+    if (operation["name"] != "bulkWrite" or operation["object"] != collection["id"]
+            or set(operation) - {"object", "name", "arguments", "expectResult"}
+            or "skipReason" in test or collection["database"] != database["id"]
+            or initial["collectionName"] != collection["collectionName"]
+            or initial["databaseName"] != database["databaseName"]):
+        raise ValueError("unsupported published collection bulk setup")
+    vector = {"suite": suite, "testIndex": index, "documents": initial["documents"],
+              "arguments": operation["arguments"]}
+    # Every alternative is generated before consulting expected outputs.
+    branches = collection_bulk.programs(vector)
+    matches, errors = [], []
+    for plan in branches:
+        try:
+            matches.append(compare(vector, plan, initial, test))
+        except (ValueError, Violation) as error:
+            errors.append(str(error))
+    if len(matches) != 1:
+        raise ValueError(f"{suite}[{index}] requires exactly one published outcome, {errors}")
+    return vector, matches[0]
+
+
+def extract(root):
+    folder = root / "src/libmongoc/tests/json/crud/unified"
+    for suffix in SUFFIXES:
+        suite = "bulkWrite-" + suffix
+        data = json.loads((folder / (suite + ".json")).read_text())
+        for index, test in enumerate(data["tests"]):
+            source = {"suite": suite, "testIndex": index}
+            if not applicable(data) or not applicable(test):
+                yield None, {**source, "status": "other-version"}
+                continue
+            vector, assertions = audit(suite, data, index)
+            plan = collection_bulk.published(vector)
+            yield vector, {**source, "status": "checked", "assertions": assertions, "history": plan.name}

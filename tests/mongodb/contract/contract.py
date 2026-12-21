@@ -2,7 +2,7 @@
 
 import ast
 from collections import Counter
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from functools import cache, lru_cache
 import hashlib
 import json
@@ -343,9 +343,26 @@ def paired_schedules(layer):
                                          partition_atomic.client(), partition_reduce.client()]))
 
 
+def published_collection_bulks():
+    vectors = sources.rows("collection_batches")
+    return list(stable_client.ordinary(collection_bulk.published(row) for row in vectors))
+
+
+def collection_choice(step, index, agreements):
+    """Validate a ground branch on a C result without making it a request handle."""
+    key = {"update": "reply", "find": "rows"}.get(step.command)
+    choice = step.expect.fields.get(key)
+    if (type(choice) is not OneOf or choice.agreement != collection_bulk.CHOICE
+            or list(handles(choice, allow_agreement=True))):
+        raise ValueError("invalid collection selection agreement")
+    agreements.setdefault(choice.agreement, []).append((index, len(choice.choices)))
+    return replace(step.expect, fields={**step.expect.fields, key: replace(choice, agreement=None)})
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
+    batches = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
@@ -390,9 +407,12 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if plan not in bulk_handles.histories():
                 raise ValueError(f"invalid bulk handle lifetime in {plan.name}")
-        elif layer == "client" and any(s.request["api"] == collection_bulk.CREATE or
+        elif layer == "client" and any("client.collection_choice" in s.rules or
+                                       s.request["api"] == collection_bulk.CREATE or
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
-            if plan not in collection_bulk.histories():
+            if batches is None:
+                batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks())}
+            if batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
@@ -661,7 +681,9 @@ def validate(plans, rules, layer="wire"):
                 if (rule["layer"] == "client") != (layer == "client"):
                     raise ValueError(f"wrong layer {key}")
                 used[key] += 1
-            for term in (*handles(step.request), *handles(step.expect, allow_agreement=layer == "wire")):
+            predicate = (collection_choice(step, index, agreements)
+                         if layer == "client" and "client.collection_choice" in step.rules else step.expect)
+            for term in (*handles(step.request), *handles(predicate, allow_agreement=layer == "wire")):
                 if type(term) is Ref:
                     if term.name not in bound:
                         raise ValueError(f"{plan.name} uses unbound handles {term.name}")
@@ -677,9 +699,15 @@ def validate(plans, rules, layer="wire"):
             i, arity = positions[0]
             if len(positions) != 2 or positions[1][1] != arity:
                 raise ValueError(f"expected paired outcome agreement in {plan.name}")
+            gap = plan.steps[i + 1:positions[1][0]]
+            if layer == "client":
+                if ([s.request["api"] for s in gap] != [collection_bulk.PREFIX + "get_server_id",
+                                                        collection_bulk.PREFIX + "destroy"]
+                        or any(s.command or s.expect.fields["events"] for s in gap)):
+                    raise ValueError(f"unexpected calls between write and readback in {plan.name}")
+                continue
             # The observations may straddle one unconditional command. No
             # restart, scheduling dependency or handle can join the pair.
-            gap = plan.steps[i + 1:positions[1][0]]
             if len(gap) > 1 or any(
                     type(s.expect) is not Contains or s.review or s.pending or s.reopen_before
                     or s.flags or s.start_before or s.on_member or list(handles((s.request, s.expect))) for s in gap):
@@ -1225,7 +1253,8 @@ def _suites():
     clients.extend(bulk_option_calls)
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
-    collection_batches = list(collection_bulk.histories())
+    published_batches = published_collection_bulks()
+    collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
     merge_clients = list(stable_client.ordinary(merge_cases.clients()))
@@ -1432,6 +1461,7 @@ def _suites():
             "bulk-options": bulk_options + bulk_option_calls,
             "bulk-handles": handle_calls,
             "collection-bulk": collection_batches,
+            "published-bulk": published_batches,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

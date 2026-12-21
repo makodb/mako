@@ -4188,6 +4188,29 @@ the retained server id, and the first error code. Successful calls
 return the server id. Always require a write error array. This
 profile excludes retries, size splits, concern errors and transactions.
 
+The [published inputs](inventory/collection_batches.jsonl) start
+from the C driver's unified JSON files. Rebind each collection to
+a private namespace, preserving documents, request order and all
+options. Retain each primary index hint in the submitted command.
+Apply the selected write through the existing document model.
+Check the resulting rows in ascending `_id` order. During source
+extraction [audit the predictions](../../../tests/mongodb/contract/published_bulk.py)
+against the constrained command fields, count fields and final
+documents. For a single sorted update, also check the published
+success count against the model's matched and upserted totals.
+
+In the [unsorted array example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/bulkWrite-arrayFilters.json#L64-L171)
+both documents match the empty filter. Collection order is
+[unspecified](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-sort-consistency.rst#L1-L4).
+Compute both choices before connecting. Each has one matched
+document. Only the first input contains an eligible array element.
+Its branch requires one modification and a changed element. The
+other branch requires zero modifications and unchanged data. The
+write summary and readback must pick the same branch. The branch
+index is private to the checker and never enters an operation.
+One permitted branch must satisfy the published example. The
+execution contract retains both.
+
 #### Bulk options
 
 Apply each item's array filters, collation and primary index hint to

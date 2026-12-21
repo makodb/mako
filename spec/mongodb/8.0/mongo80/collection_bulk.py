@@ -1,12 +1,13 @@
 """C collection bulks translate to contiguous groups of ordinary writes."""
 
 from copy import deepcopy
+from dataclasses import replace
 from itertools import groupby
 
 from . import bulk_client, descriptions, stable_client, writes
 from .client import Call, Client, ClientHistory, event
 from .session_client import SessionClient
-from .terms import Contains, Kind, Long, require
+from .terms import Contains, Kind, Long, OneOf, require
 
 
 PREFIX = "mongoc_bulk_operation_"
@@ -63,10 +64,12 @@ class CollectionBulk(SessionClient):
         self.calls.append(Call(("client.collection_" + rule,), None, req,
                                Contains({"events": [], **out}, ("error", *absent))))
 
-    def configure(self, *, comment, variables, bypass=False):
+    def configure(self, *, comment=None, variables=None, bypass=False):
         require(self.complete and not self.executed and not self.operations, "options precede all models")
-        self.comment, self.let, self.bypass = deepcopy(comment), deepcopy(variables), bypass
+        self.comment, self.let, self.bypass = deepcopy(comment), deepcopy(variables or {}), bypass
         for name, value in (("comment", comment), ("let", variables), ("bypass_document_validation", bypass)):
+            if value is None:
+                continue
             self.record("set_" + name, "settings", {"value": value})
             self.record("get_" + name, "settings", value=value)
 
@@ -76,7 +79,8 @@ class CollectionBulk(SessionClient):
         simple = opts is None
         options = deepcopy(opts or {})
         require(type(match) is dict if kind != "insert" else match is None, "filter for update or delete")
-        require(type(doc) is dict if kind != "delete" else doc is None, "insert or change document")
+        pipeline = type(doc) is list and method in ("update_one", "update_many")
+        require(type(doc) is dict or pipeline if kind != "delete" else doc is None, "insert or change document")
         require(not upsert or kind == "update" and simple, "boolean upsert for plain updates only")
         api = method.removesuffix("_many") if simple else method + "_with_opts"
         args = {}
@@ -105,7 +109,7 @@ class CollectionBulk(SessionClient):
         else:
             self.record(api, "invalid", args, queued=False, **INVALID)
 
-    def dispatch(self):
+    def dispatch(self, *, first=None):
         groups = groupby(self.operations, key=lambda item: item[0])
         events, errors, upserts = [], [], []
         totals = {"nInserted": 0, "nMatched": 0, "nModified": 0, "nRemoved": 0, "nUpserted": 0}
@@ -126,7 +130,21 @@ class CollectionBulk(SessionClient):
                 cmd["lsid"] = {"id": self.active}
             excluded = ("txnNumber", "comment", "let", "bypassDocumentValidation")
             events.append(event(cmd, tuple(key for key in excluded if key not in cmd)))
-            result = APPLY[kind](self.data, write, set()).fields
+            # Hints here are restricted to the always present primary index.
+            # Keep the original statements in command monitoring.
+            if kind != "insert":
+                effect = deepcopy(write)
+                for stmt in effect[ARRAYS[kind]]:
+                    if "hint" in stmt:
+                        require(stmt.pop("hint") in ("_id_", {"_id": 1}), "primary index hint")
+                    if first is not None:
+                        require(len(self.operations) == 1 and kind == "update" and not stmt["multi"]
+                                and "sort" not in stmt and stmt["q"] == {} and first in self.data,
+                                "choose one candidate of the unsorted empty-filter update")
+                        stmt["q"] = {"_id": first}
+            else:
+                effect = write
+            result = APPLY[kind](self.data, effect, set()).fields
             n = result["n"].value
             if kind == "update":
                 count = len(result.get("upserted", []))
@@ -159,14 +177,14 @@ class CollectionBulk(SessionClient):
         self.calls.append(Call(rules, events[0]["name"], {"api": PREFIX + "execute"}, Contains(fields, absent)))
         self.record("get_server_id", "settings", value=descriptions.IDENTITY)
 
-    def submit(self):
+    def submit(self, *, first=None):
         require(not self.executed and self.local == (not self.operations), "one execution in its proper profile")
         self.executed = True
         profile = "replica" if self.active else "standalone"
         if self.local:
             self.record("execute", "empty", server=Long(0), reply={}, **INVALID)
         else:
-            self.dispatch()
+            self.dispatch(first=first)
         self.record("destroy", "batch")
         if self.active:
             self.end()
@@ -233,3 +251,58 @@ def grouped(ordered):
 def histories():
     yield from local()
     yield from stable_client.ordinary([mixed(), grouped(True), grouped(False)])
+
+ACTIONS = {"insertOne": "insert", "replaceOne": "replace_one", "updateOne": "update_one",
+           "updateMany": "update_many", "deleteOne": "remove_one", "deleteMany": "remove_many"}
+CHOICE = "collection_first"
+
+
+def programs(vector):
+    """Produce all allowed branches from published inputs, without any expected output."""
+    require(set(vector) == {"suite", "testIndex", "documents", "arguments"}, "input vector only")
+    args = vector["arguments"]
+    require(set(args) <= {"comment", "let", "requests", "ordered"} and args.get("ordered", True) is True,
+            "small ordered example")
+    b = CollectionBulk("published_" + vector["suite"] + "_" + str(vector["testIndex"]))
+    seed = Client(b.name)
+    seed.insert(vector["documents"], many=True)
+    b.data = seed.data
+    b.calls.extend(seed.calls)
+    if "comment" in args or "let" in args:
+        b.configure(comment=args.get("comment"), variables=args.get("let"))
+    for request in args["requests"]:
+        [(name, model)] = request.items()
+        opts = dict(model)
+        selector = opts.pop("filter", None)
+        key = {"insertOne": "document", "replaceOne": "replacement"}.get(name, "update")
+        doc = opts.pop(key, None)
+        require(set(opts) <= {"hint", "arrayFilters", "sort"}, "unexpected per-operation field")
+        b.append(ACTIONS[name], selector, doc, opts)
+    if vector["suite"] == "bulkWrite-arrayFilters" and vector["testIndex"] == 0:
+        require(len(b.data) == 2, "two possible first matches")
+        return [deepcopy(b).submit(first=key) for key in sorted(b.data)]
+    return [b.submit()]
+
+
+def published(vector):
+    plans = programs(vector)
+    steps = []
+    for group in zip(*(plan.steps for plan in plans), strict=True):
+        call = group[0]
+        if call.request["api"] == PREFIX + "execute":
+            call = replace(call, rules=(*call.rules, "client.collection_examples"))
+        if len(plans) > 1 and call.command in ("update", "find"):
+            field = "reply" if call.command == "update" else "rows"
+            choices = tuple(step.expect.fields[field] for step in group)
+            require(choices[0] != choices[1], "distinct write outcomes")
+            for other in group[1:]:
+                fields = {**other.expect.fields, field: choices[0]}
+                require(replace(other, expect=replace(other.expect, fields=fields)) == group[0],
+                        "branch-independent inputs and events")
+            values = {**call.expect.fields, field: OneOf(choices, agreement=CHOICE)}
+            call = replace(call, rules=(*call.rules, "client.collection_choice"),
+                           expect=replace(call.expect, fields=values))
+        else:
+            require(all(step == group[0] for step in group), "only write summary and rows can vary")
+        steps.append(call)
+    return replace(plans[0], steps=tuple(steps))
