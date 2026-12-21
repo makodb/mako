@@ -27,8 +27,9 @@ def reader():
     user.administer(user.accounts.create, "viewer", roles=["view"])
     user.connect("viewer")
     user.read()
-    for _ in range(2):
-        user.send("client.logout", db, {"logout": 1}, ok())
+    for authenticated in (True, False):
+        rule = "client.logout" if authenticated else "client.logout_denied"
+        user.send(rule, db, {"logout": 1}, ok() if authenticated else fail(13), allowed=authenticated)
         user.principal = None
         user.grants.clear()
         user.send("client.logout", "admin", {"connectionStatus": 1}, anonymous())

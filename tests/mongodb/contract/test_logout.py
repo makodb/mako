@@ -25,6 +25,10 @@ class LogoutTests(unittest.TestCase):
         for offset in (0, 3):
             logout_call, status, read = results[offset:offset + 3]
             self.assertEqual(logout_call.request["database"], calls[viewer].request["authSource"])
+            self.assertIs(logout_call.expect.fields["success"], offset == 0)
+            if offset:
+                self.assertIn("client.logout_denied", logout_call.rules)
+                self.assertEqual(logout_call.expect.fields["reply"].fields["code"].value, 13)
             self.assertEqual(status.expect.fields["reply"], logout.anonymous())
             self.assertFalse(read.expect.fields["success"])
             self.assertEqual(read.expect.fields["reply"].fields["code"].value, 13)

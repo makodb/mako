@@ -577,11 +577,17 @@ remain open. Certificate replacement has a separate schedule.
 
 The [logout histories](mongo80/logout.py) cover the
 [deprecated command](https://www.mongodb.com/docs/v8.0/reference/command/logout/).
-On an anonymous TLS connection require no change of identity. On an
+On an anonymous TLS connection before account creation require a
+successful no-op under the localhost exception. On an
 authenticated C connection first verify the user's read privilege.
 Issue logout against the authentication database. Before opening any
 new client, require empty user and role lists and denial of the same
-read, then repeat. A fresh client may still log in as the reader.
+read, then repeat. After the first logout the caller has no grants and
+the localhost exception has ended. For a repeated attempt predict
+denial under the [general access rule](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--auth).
+Keep the reply under mandatory review. The [method specification](https://www.mongodb.com/docs/v8.0/reference/method/db.logout/)
+defines the identity effect without specifying the status for this
+case. A fresh client may still log in as the reader.
 This case checks the documented example and no-op behavior. Use
 connection closure in new applications.
 
