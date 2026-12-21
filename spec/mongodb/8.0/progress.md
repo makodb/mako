@@ -2422,6 +2422,19 @@ a full payload on targeted reads. The router still sorts before
 returning the first batch. Concurrent growth, cursor interruption
 and spills under pressure remain separate work.
 
+### Targeted atomic writes
+
+Rules `bd68b39fc205530d` in `0ad12a7dc` precede routing
+implementation `ab6a211f3`. All 974 offline checks passed.
+Each `partition-atomic` run passed four histories and 125 steps on
+memory, durable storage and MongoDB 8.0.38 independently. A wire
+history inspects both members after each operation. A C history
+checks command monitoring and return images. There are two isolated
+bootstraps. Clippy and 25 Rust checks passed. The earlier
+`3d43db5b8ac69126` shard-loss suite passed 100 steps on durable
+storage after the scan change. Its fast memory run passed 1,690
+histories and 13,246 steps, with source review still open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
