@@ -389,6 +389,16 @@ MongoDB 8.0.38 validation passed 63 steps in 2.951 s. Both returned 0.
 Durable passed this family in the full checkpoint. Every indexed update
 operator page now has a citation. None is considered exhausted.
 
+### Bitwise predicates and expressions
+
+Spec `cb79d7e7a1f02ba6` adds 17 histories and 116 steps. The offline
+gate passed 430 tests. Re-extraction verified 917 documents and
+libmongoc. Memory passed 116 steps in 0.331 s, durable passed 116 in
+0.418 s and the independent 8.0.38 check passed 116 in 1.094 s. All
+returned 0. No production change was necessary. The cases include
+bit 200, signed and binary extension, type preservation, C filters and
+write effects. Empty masks and array traversal remain outside this slice.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
