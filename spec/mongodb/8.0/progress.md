@@ -1599,6 +1599,22 @@ steps. Its integer check for the configured MiB size failed. The
 field table specifies an integer. `cluster_catalog.balance` remains
 mandatory and under source review in `3e4e621ee`.
 
+### Synchronized session records
+
+At `ac44ee8be7c1ef28`, contract `8674ce882` adds the private refresh
+profile, a constrained wait for the original session UUID and owner,
+stored records with BSON dates, and an immediate durable restart. It
+checks the first-stage, transaction and Stable API restrictions and
+a libmongoc cursor over an unused UUID. The configured interval is a
+fixture setting. The tests do not constrain the exact refresh instant,
+the last use clock value, expiry, or replication to other members.
+
+All 630 offline tests passed. Extraction verified 1,095 documents and
+libmongoc 2.6.1. Memory passed 7 histories and 23 steps. Durable Mako
+passed 8 histories and 35 steps, including the interrupted process.
+Independent 8.0.38 validation passed 8 histories and 35 steps. All
+three focused runs returned status 0.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
