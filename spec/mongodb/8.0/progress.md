@@ -3097,6 +3097,22 @@ All 913 offline tests passed and verification reproduced the
 inventory from 1,261 documents and the pinned driver. Driver-only
 results have no effect on a deployment verdict.
 
+### Independent shard membership
+
+Contract `88e4b28f436af44a` passed all 918 offline tests and source
+verification with 1,262 documents. The [membership profile](interface.md#second-shard-membership)
+passed three histories with 22 steps each on the memory backend,
+durable Mako and a separate MongoDB 8.0 deployment. Seven focused
+Rust tests passed including rejection of a nonempty candidate and a
+peer with the wrong set name. Formatting and Clippy passed with the
+existing vendored BSON lifetime warnings.
+
+Mako uses reciprocal startup addresses on IPv4 loopback, one process
+per replica set and distinct local directories. This first profile
+excludes authentication, TLS and automatic discovery of new endpoints.
+Membership is read from the authoritative config catalog. Placement
+checks follow separately.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
