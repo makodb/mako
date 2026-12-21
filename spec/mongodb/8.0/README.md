@@ -219,12 +219,14 @@ even if the current deployment meets the disputed requirement. See the
 open reviews for [Stable API](progress.md#4-sessions-and-deployments),
 [hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation),
 [merge actions](progress.md#merge-action-combinations),
-[standard views](progress.md#standard-views) and
+[standard views](progress.md#standard-views),
+[plan cache versions](progress.md#plan-cache-and-index-filters) and
 [global concern defaults](progress.md#global-concern-defaults).
 For a direct source conflict with no documented alternative, a
 `mandatoryReview` keeps the original rule in the required set. Its
 failure returns 1. A run that passes the rule still returns 3 while
-the conflict is open. See [capped collections](progress.md#capped-collections)
+the conflict is open. See [capped collections](progress.md#capped-collections),
+[operation filters](progress.md#backup-locks-and-operation-filters)
 and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.

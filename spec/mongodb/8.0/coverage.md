@@ -1,45 +1,49 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ca24ef1a534f2eae`. Regenerate with `coverage --matrix`.
+Snapshot `9f7c768c2476b9a5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 55 have a required successful reply, 100 lack a raw example and 3 were removed.
+Of 161 command pages, 79 have a required successful reply, 76 lack a raw example and 3 were removed.
 Another 3 have only rejections and 0 have other checks without required success.
 No command is certified complete.
 
 ## Deployment profiles
 
-Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting member. Recovery histories require persistent storage and are included in the totals.
+Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting member. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals.
 
 | Profile | Histories | With recovery | OP_MSG steps | C calls | Required C events | Optional C events |
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 117 | 0 | 789 | 569 | 300 | 2 |
-| standalone | 330 | 10 | 1907 | 548 | 396 | 0 |
+| secure | 2 | 0 | 1 | 31 | 24 | 0 |
+| standalone | 360 | 13 | 2200 | 597 | 445 | 0 |
 
 ### Source questions
 
 - `api.required` has 4 checks under review. The named InvalidOptions error did not pass the independent 8.0 source check. Keep the documented identity under review and enforce rejection and state preservation separately.
+- `cache.version` has 6 checks under review. The field definition and prototypes use numbers but the worked 8.0 inventory uses quoted engine identifiers. The numeric predicate did not validate independently. Test it separately while limiting mandatory values to version 1 or 2 in the two documented representations.
 - `defaults.omission` has 5 checks under review. The getter describes absent fields, while the 8.0 reset example displays the implicit level after removing a global read default. The omission condition did not validate independently. Keep the condition separate from origin and value checks until the distinction is resolved.
 - `diagnostic.host_scope` has 1 check under review. The hostInfo page directs the caller to admin without defining enforcement. Mandatory rejection outside admin failed independent 8.0 validation. Preserve the probe pending explicit evidence of server behavior.
 - `merge.inert_accept` has 1 check under review. The stage manual lists keepExisting and discard separately without specifying whether this combination is admissible. The independent MongoDB 8.0.38 check did not validate acceptance. Retain the prediction until authoritative documentation defines the pairing.
 - `metadata.sparse` has 2 checks under review. The pinned 8.0 command manual excludes sparse but the independent strict creation check did not validate rejection. The separate strict hint rule remains mandatory.
 - `view.natural` has 1 check under review. The prohibition in the views extract is not included in the published list of view restrictions. Its rejection claim did not validate independently. Retain that predicate pending confirmation of its applicability.
 - `view.single_accept` has 1 check under review. The view note guarantees no open cursor. It does not explicitly state the admission conditions for this combination without a limit. The independent acceptance check failed. The driver findOne shape has an explicit limit.
+- `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
 
 ### Wire rules
 
-| Rule | configured | replica | standalone |
-|---|---|---|---|
-| `wire.body` | 30 | 789 | 1907 |
-| `wire.bson` | 3 | 247 | 906 |
-| `wire.checksum` | 0 | 0 | 1 |
-| `wire.frame` | 30 | 789 | 1907 |
-| `wire.optional` | 0 | 0 | 1 |
-| `wire.sequence` | 0 | 13 | 48 |
-| `wire.silence` | 0 | 0 | 8 |
+| Rule | configured | replica | secure | standalone |
+|---|---|---|---|---|
+| `wire.body` | 30 | 789 | 1 | 2200 |
+| `wire.bson` | 3 | 247 | 0 | 929 |
+| `wire.checksum` | 0 | 0 | 0 | 1 |
+| `wire.frame` | 30 | 789 | 1 | 2200 |
+| `wire.optional` | 0 | 0 | 0 | 1 |
+| `wire.sequence` | 0 | 13 | 0 | 48 |
+| `wire.silence` | 0 | 0 | 0 | 8 |
+| `wire.tls` | 0 | 0 | 1 | 0 |
 
 ## Command obligations
 
@@ -49,234 +53,234 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 ### Administration Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `cloneCollectionAsCapped` | partial | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 11 | 26 | 29 | 8 | 12 | — |
-| `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `convertToCapped` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 15 | 51 | 58 | 8 | 5 | 12/22 |
-| `createIndexes` | partial | 0 | 9 | 70 | 67 | 11 | 8 | 12/24 |
-| `currentOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `drop` | partial | 0 | 8 | 6 | 14 | 0 | 1 | 2/2 |
-| `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `dropDatabase` | partial | 0 | 2 | 2 | 4 | 0 | 0 | 2/2 |
-| `dropIndexes` | partial | 0 | 4 | 7 | 11 | 0 | 1 | 3/3 |
-| `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 0 | 8 | 8 | 0 | 0 | 1/3 |
-| `fsyncUnlock` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getDefaultRWConcern` | partial | 0 | 27 | 0 | 27 | 0 | 3 | 2/2 |
-| `getParameter` | partial | 20 | 0 | 37 | 56 | 1 | 0 | 2/2 |
-| `killCursors` | partial | 0 | 29 | 5 | 34 | 0 | 18 | 2/2 |
-| `killOp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `listCollections` | partial | 0 | 18 | 67 | 85 | 0 | 9 | 4/4 |
-| `listDatabases` | partial | 0 | 1 | 5 | 6 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 6 | 66 | 72 | 0 | 7 | 2/2 |
-| `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `renameCollection` | partial | 0 | 1 | 2 | 2 | 1 | 0 | 2/4 |
-| `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `setAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `setClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `setDefaultRWConcern` | partial | 0 | 14 | 0 | 9 | 5 | 2 | 4/4 |
-| `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `setParameter` | partial | 6 | 0 | 20 | 22 | 4 | 0 | — |
-| `setQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
-| `setUserWriteBlockMode` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `cloneCollectionAsCapped` | partial | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
+| `collMod` | partial | 0 | 11 | 0 | 26 | 29 | 8 | 12 | — |
+| `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `convertToCapped` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
+| `create` | partial | 0 | 15 | 0 | 51 | 58 | 8 | 5 | 12/22 |
+| `createIndexes` | partial | 0 | 9 | 0 | 77 | 74 | 11 | 9 | 12/24 |
+| `currentOp` | partial | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
+| `drop` | partial | 0 | 8 | 0 | 6 | 14 | 0 | 1 | 2/2 |
+| `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `dropDatabase` | partial | 0 | 2 | 0 | 2 | 4 | 0 | 0 | 2/2 |
+| `dropIndexes` | partial | 0 | 4 | 0 | 7 | 11 | 0 | 1 | 3/3 |
+| `filemd5` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `fsync` | partial | 0 | 0 | 0 | 19 | 19 | 0 | 2 | 3/3 |
+| `fsyncUnlock` | partial | 0 | 0 | 0 | 8 | 8 | 0 | 2 | — |
+| `getAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getDefaultRWConcern` | partial | 0 | 27 | 0 | 0 | 27 | 0 | 3 | 2/2 |
+| `getParameter` | partial | 20 | 0 | 0 | 37 | 56 | 1 | 0 | 2/2 |
+| `killCursors` | partial | 0 | 29 | 0 | 5 | 34 | 0 | 18 | 2/2 |
+| `killOp` | partial | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 2/2 |
+| `listCollections` | partial | 0 | 18 | 0 | 67 | 85 | 0 | 9 | 4/4 |
+| `listDatabases` | partial | 0 | 1 | 0 | 5 | 6 | 0 | 4 | 4/4 |
+| `listIndexes` | partial | 0 | 6 | 0 | 67 | 73 | 0 | 7 | 2/2 |
+| `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `reIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `removeQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `renameCollection` | partial | 0 | 1 | 0 | 2 | 2 | 1 | 0 | 2/4 |
+| `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `setAuditConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `setClusterParameter` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `setDefaultRWConcern` | partial | 0 | 14 | 0 | 0 | 9 | 5 | 2 | 4/4 |
+| `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| `setParameter` | partial | 6 | 0 | 0 | 20 | 22 | 4 | 0 | — |
+| `setQuerySettings` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
+| `setUserWriteBlockMode` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
 ### Aggregation Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 53 | 110 | 127 | 35 | 67 | 12/12 |
-| `count` | partial | 0 | 1 | 13 | 13 | 1 | 0 | 8/8 |
-| `distinct` | partial | 0 | 9 | 18 | 26 | 1 | 0 | 7/7 |
-| `mapReduce` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `aggregate` | partial | 0 | 53 | 0 | 129 | 142 | 39 | 67 | 12/12 |
+| `count` | partial | 0 | 1 | 0 | 13 | 13 | 1 | 0 | 8/8 |
+| `distinct` | partial | 0 | 9 | 0 | 18 | 26 | 1 | 0 | 7/7 |
+| `mapReduce` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
 ### Atlas Search
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `createSearchIndexes` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `dropSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `updateSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `createSearchIndexes` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `dropSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `updateSearchIndex` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
 ### Auditing Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `logApplicationMessage` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `logApplicationMessage` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Authentication Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `authenticate` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `logout` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `authenticate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `logout` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Diagnostic Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `buildInfo` | partial | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `collStats` | partial | 0 | 0 | 18 | 18 | 0 | 0 | 1/1 |
-| `connPoolStats` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `connectionStatus` | partial | 0 | 0 | 4 | 4 | 0 | 4 | 1/1 |
-| `dataSize` | partial | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
-| `dbHash` | partial | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
-| `dbStats` | partial | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
-| `explain` | partial | 0 | 0 | 61 | 57 | 4 | 6 | 2/2 |
-| `getCmdLineOpts` | partial | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `getLog` | partial | 0 | 0 | 8 | 7 | 1 | 0 | — |
-| `hostInfo` | partial | 0 | 0 | 3 | 2 | 0 | 1 | — |
-| `listCommands` | partial | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `lockInfo` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `ping` | partial | 0 | 0 | 9 | 6 | 3 | 0 | — |
-| `profile` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `serverStatus` | partial | 0 | 9 | 0 | 9 | 0 | 0 | — |
-| `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `top` | partial | 0 | 0 | 7 | 7 | 0 | 0 | — |
-| `validate` | partial | 0 | 0 | 1 | 1 | 0 | 0 | 1/5 |
-| `validateDBMetadata` | partial | 0 | 0 | 11 | 11 | 0 | 2 | 3/3 |
-| `whatsmyuri` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `buildInfo` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `collStats` | partial | 0 | 0 | 0 | 18 | 18 | 0 | 0 | 1/1 |
+| `connPoolStats` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `connectionStatus` | partial | 0 | 0 | 0 | 4 | 4 | 0 | 11 | 1/1 |
+| `dataSize` | partial | 0 | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
+| `dbHash` | partial | 0 | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
+| `dbStats` | partial | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
+| `explain` | partial | 0 | 0 | 0 | 67 | 63 | 4 | 6 | 2/2 |
+| `getCmdLineOpts` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `getLog` | partial | 0 | 0 | 0 | 8 | 7 | 1 | 0 | — |
+| `hostInfo` | partial | 0 | 0 | 0 | 3 | 2 | 0 | 1 | — |
+| `listCommands` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `lockInfo` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ping` | partial | 0 | 0 | 0 | 9 | 6 | 3 | 0 | — |
+| `profile` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| `serverStatus` | partial | 0 | 9 | 0 | 0 | 9 | 0 | 0 | — |
+| `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `top` | partial | 0 | 0 | 0 | 7 | 7 | 0 | 0 | — |
+| `validate` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 1/5 |
+| `validateDBMetadata` | partial | 0 | 0 | 0 | 11 | 11 | 0 | 2 | 3/3 |
+| `whatsmyuri` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Outside the command index
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 122 | 44 | 156 | 10 | 119 | 4/4 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getMore` | partial | 0 | 122 | 0 | 44 | 156 | 10 | 119 | 4/4 |
 
 ### Query Plan Cache Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `planCacheClear` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/5 |
-| `planCacheClearFilters` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/5 |
-| `planCacheListFilters` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `planCacheSetFilter` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/6 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `planCacheClear` | partial | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
+| `planCacheClearFilters` | partial | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
+| `planCacheListFilters` | partial | 0 | 0 | 0 | 24 | 24 | 0 | 8 | 1/1 |
+| `planCacheSetFilter` | partial | 0 | 0 | 0 | 15 | 15 | 0 | 4 | 6/6 |
 
 ### Query and Write Operation Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 1 | 18 | 19 | 0 | 24 | 20/21 |
-| `delete` | partial | 0 | 21 | 68 | 86 | 0 | 33 | 10/10 |
-| `find` | partial | 3 | 125 | 609 | 716 | 19 | 159 | 21/22 |
-| `findAndModify` | partial | 0 | 9 | 22 | 25 | 6 | 9 | 15/15 |
-| `insert` | partial | 1 | 124 | 329 | 445 | 4 | 135 | 6/6 |
-| `update` | partial | 0 | 30 | 155 | 181 | 1 | 53 | 16/16 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `bulkWrite` | partial | 0 | 1 | 0 | 18 | 19 | 0 | 24 | 20/21 |
+| `delete` | partial | 0 | 21 | 0 | 68 | 86 | 0 | 33 | 10/10 |
+| `find` | partial | 3 | 125 | 0 | 622 | 729 | 19 | 165 | 21/22 |
+| `findAndModify` | partial | 0 | 9 | 0 | 22 | 25 | 6 | 9 | 15/15 |
+| `insert` | partial | 1 | 124 | 0 | 342 | 455 | 4 | 140 | 6/6 |
+| `update` | partial | 0 | 30 | 0 | 155 | 181 | 1 | 53 | 16/16 |
 
 ### Replication Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `appendOplogNote` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `applyOps` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `hello` | partial | 0 | 10 | 2 | 12 | 0 | 0 | — |
-| `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetGetConfig` | partial | 0 | 13 | 0 | 13 | 0 | 2 | 2/2 |
-| `replSetGetStatus` | partial | 0 | 9 | 0 | 9 | 0 | 1 | — |
-| `replSetInitiate` | partial | 0 | 1 | 0 | 1 | 0 | 0 | — |
-| `replSetMaintenance` | rejection only | 0 | 2 | 0 | 0 | 2 | 0 | — |
-| `replSetReconfig` | partial | 0 | 4 | 0 | 2 | 2 | 0 | 2/2 |
-| `replSetResizeOplog` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `replSetStepDown` | rejection only | 0 | 1 | 0 | 0 | 1 | 0 | 2/2 |
-| `replSetSyncFrom` | rejection only | 0 | 1 | 0 | 0 | 1 | 0 | — |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `appendOplogNote` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `applyOps` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `hello` | partial | 0 | 10 | 1 | 2 | 13 | 0 | 0 | — |
+| `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `replSetGetConfig` | partial | 0 | 13 | 0 | 0 | 13 | 0 | 2 | 2/2 |
+| `replSetGetStatus` | partial | 0 | 9 | 0 | 0 | 9 | 0 | 1 | — |
+| `replSetInitiate` | partial | 0 | 1 | 0 | 0 | 1 | 0 | 0 | — |
+| `replSetMaintenance` | rejection only | 0 | 2 | 0 | 0 | 0 | 2 | 0 | — |
+| `replSetReconfig` | partial | 0 | 4 | 0 | 0 | 2 | 2 | 0 | 2/2 |
+| `replSetResizeOplog` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `replSetStepDown` | rejection only | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 2/2 |
+| `replSetSyncFrom` | rejection only | 0 | 1 | 0 | 0 | 0 | 1 | 0 | — |
 
 ### Role Management Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `createRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/5 |
-| `dropAllRolesFromDatabase` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `dropRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `grantPrivilegesToRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `grantRolesToRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `invalidateUserCache` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `revokePrivilegesFromRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `revokeRolesFromRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `rolesInfo` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `updateRole` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/5 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `createRole` | partial | 0 | 0 | 0 | 16 | 12 | 4 | 6 | 5/5 |
+| `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
+| `dropRole` | partial | 0 | 0 | 0 | 3 | 3 | 0 | 0 | 2/2 |
+| `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 3/3 |
+| `grantRolesToRole` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `invalidateUserCache` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 0 | — |
+| `revokePrivilegesFromRole` | partial | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 3/3 |
+| `revokeRolesFromRole` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `rolesInfo` | partial | 0 | 0 | 0 | 31 | 31 | 0 | 6 | 4/4 |
+| `updateRole` | partial | 0 | 0 | 0 | 6 | 5 | 1 | 2 | 5/5 |
 
 ### Session Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `abortTransaction` | partial | 0 | 3 | 0 | 3 | 0 | 1 | — |
-| `commitTransaction` | partial | 0 | 19 | 0 | 17 | 2 | 7 | — |
-| `endSessions` | partial | 0 | 32 | 0 | 32 | 0 | 0 | — |
-| `killAllSessions` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `killAllSessionsByPattern` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `killSessions` | partial | 0 | 2 | 0 | 2 | 0 | 0 | — |
-| `refreshSessions` | partial | 0 | 2 | 0 | 2 | 0 | 0 | — |
-| `startSession` | partial | 0 | 41 | 0 | 41 | 0 | 0 | — |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `abortTransaction` | partial | 0 | 3 | 0 | 0 | 3 | 0 | 1 | — |
+| `commitTransaction` | partial | 0 | 19 | 0 | 0 | 17 | 2 | 7 | — |
+| `endSessions` | partial | 0 | 32 | 0 | 0 | 32 | 0 | 0 | — |
+| `killAllSessions` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `killAllSessionsByPattern` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `killSessions` | partial | 0 | 2 | 0 | 0 | 2 | 0 | 0 | — |
+| `refreshSessions` | partial | 0 | 2 | 0 | 0 | 2 | 0 | 0 | — |
+| `startSession` | partial | 0 | 41 | 0 | 0 | 41 | 0 | 0 | — |
 
 ### Sharding Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `abortMoveCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `abortReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `abortUnshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `addShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `addShardToZone` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `balancerCollectionStatus` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `balancerStart` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `balancerStatus` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `balancerStop` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `checkMetadataConsistency` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `cleanupOrphaned` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `clearJumboFlag` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `commitReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `configureCollectionBalancing` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `configureQueryAnalyzer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `enableSharding` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `flushRouterConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getShardMap` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `isdbgrid` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `listShards` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `mergeAllChunksOnShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `mergeChunks` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `moveChunk` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
-| `moveCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `movePrimary` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `moveRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/6 |
-| `refineCollectionShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `removeShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `removeShardFromZone` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `reshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
-| `setAllowMigrations` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `shardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/8 |
-| `shardingState` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `split` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `transitionFromDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `transitionToDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `unsetSharding` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `unshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `updateZoneKeyRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `abortMoveCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `abortReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `abortUnshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `addShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `addShardToZone` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `balancerCollectionStatus` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `balancerStart` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `balancerStatus` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `balancerStop` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `checkMetadataConsistency` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `cleanupOrphaned` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `clearJumboFlag` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `commitReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `configureCollectionBalancing` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `configureQueryAnalyzer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `enableSharding` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `flushRouterConfig` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getShardMap` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `isdbgrid` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `listShards` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `mergeAllChunksOnShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `mergeChunks` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `moveChunk` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
+| `moveCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `movePrimary` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `moveRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/6 |
+| `refineCollectionShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `removeShard` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `removeShardFromZone` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `reshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/7 |
+| `setAllowMigrations` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `shardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/8 |
+| `shardingState` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `split` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| `transitionFromDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `transitionToDedicatedConfigServer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `unsetSharding` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `unshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `updateZoneKeyRange` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
 ### User Management Commands
 
-| Command | Status | configured | replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|
-| `createUser` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/9 |
-| `dropAllUsersFromDatabase` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `dropUser` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `grantRolesToUser` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `revokeRolesFromUser` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `updateUser` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/8 |
-| `usersInfo` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0/6 |
+| Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|
+| `createUser` | partial | 0 | 0 | 0 | 12 | 11 | 1 | 5 | 9/9 |
+| `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 6 | 6 | 0 | 1 | 2/2 |
+| `dropUser` | partial | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
+| `grantRolesToUser` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `revokeRolesFromUser` | partial | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `updateUser` | partial | 0 | 0 | 0 | 10 | 8 | 2 | 2 | 8/8 |
+| `usersInfo` | partial | 0 | 0 | 0 | 40 | 38 | 2 | 6 | 6/6 |
 
 ## Operator pages
 
@@ -284,7 +288,7 @@ A citation can support a related rule. It does not establish complete operator s
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 45 | 163 |
+| aggregation | 47 | 161 |
 | projection | 0 | 3 |
 | query | 20 | 18 |
 | update | 21 | 1 |
@@ -302,7 +306,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 8 | 37 |
+| `mongoc-client.h` | 9 | 36 |
 | `mongoc-collection.h` | 19 | 24 |
 | `mongoc-cursor.h` | 12 | 8 |
 | `mongoc-database.h` | 6 | 20 |

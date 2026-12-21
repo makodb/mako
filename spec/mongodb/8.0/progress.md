@@ -559,6 +559,15 @@ example in the [interface](interface.md#plan-cache-and-index-filters).
 Before implementation work, Mako memory failed `cache.initial`.
 The first inventory after a find with two usable indexes was empty.
 
+Mako commit `cb5369a57` implements the unsorted find trial from
+`933010e97` for competing ordinary scalar single-field indexes.
+The in-memory populated case passed 21 steps and the durable cache
+suite passed 120. Both returned status 3 due to `cache.version`.
+The focused Rust regression covered 260 documents, cursor batches,
+changed bounds, projection, skip and limit. Formatting and Clippy
+passed for the crate with the existing six vendored BSON warnings.
+Mixed index families and general cost-based planning remain open.
+
 ### Backup locks and operation filters
 
 Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate
@@ -802,6 +811,31 @@ first failed assertion. The remaining seven source questions are
 `api.required`, `defaults.omission`, `diagnostic.host_scope`,
 `merge.inert_accept`, `metadata.sparse`, `view.natural` and
 `view.single_accept`. No command has a completeness claim.
+
+### Full checkpoint at `9f7c768c2476b9a5`
+
+The [matrix](coverage.md) counts 481 unique histories, 4,217 steps
+and 657 mandatory rules. Of 161 command pages, 79 have a required
+success, three have only rejection cases, 76 lack raw histories and
+three cover removed commands. There are partial cases for 63 C entry
+points and 290 of 437 candidate option paths. The rules cite 88 of
+271 operator pages. The 308 offline tests and source reproduction
+from 748 documents and libmongoc 2.6.1 passed.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 476/476 | 4,078/4,078 | 23.4 s | source review |
+| Mako durable | 490/490 | 4,253/4,253 | 22.4 s | source review |
+| MongoDB 8.0.38 source check | 485/490 | 4,242/4,253 | 90.9 s | failed three mandatory rules |
+
+Runs add nine four-step replica setups. Memory excludes 14 recovery
+histories. Timings exclude source verification, builds and offline tests.
+The independent check failed `backup.all` once, `capped.exempt` once
+and `explain.output` three times. Six further steps were skipped by
+the stop-on-first-failure rule in each affected history. The eight
+separate questions are `api.required`, `cache.version`,
+`defaults.omission`, `diagnostic.host_scope`, `merge.inert_accept`,
+`metadata.sparse`, `view.natural` and `view.single_accept`.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

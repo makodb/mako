@@ -88,3 +88,15 @@ each review checkpoint. Read target verdicts separately in the
 [milestone log](../../spec/mongodb/8.0/progress.md).
 The old checkpoint's pending `dbCheck` and `waitForFailPoint` work must
 also pass through source review before receiving any credit.
+
+## Milestone status
+
+The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)
+identifies each tested contract by digest. The source inventory is
+reproducible. The selected standalone core has passed in its applicable
+profiles. Document semantics and deployment work continue in parallel
+with the release audit. The matrix now includes authenticated TLS,
+process restart, the private single-member replica and an interrupted
+write on a second connection. A row with a successful case still needs
+option, failure, state and deployment review. No whole command or
+deployment has cleared the release gate.
