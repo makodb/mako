@@ -1452,6 +1452,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-stream-gridfs-upload.c", "lines": 128}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-stream.c", "lines": 477}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-topology-scanner.c", "lines": 1913}
+{"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-topology.c", "lines": 2091}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-uri.c", "lines": 3880}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-util.c", "lines": 1250}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-write-command.c", "lines": 1236}

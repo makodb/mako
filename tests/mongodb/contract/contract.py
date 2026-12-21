@@ -42,7 +42,7 @@ from mongo80 import collection_move, interval_moves, outage, owners, partition_b
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
-from mongo80 import callback_client
+from mongo80 import callback_client, client_commit
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -667,7 +667,8 @@ def validate(plans, rules, layer="wire"):
     return used
 
 
-DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"})}
+DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
+                 "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
 def driver_cases(rules):

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `7dce32e000b58c02`. Regenerate with `coverage --matrix`.
+Snapshot `bfa1398f10d16b81`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,13 +22,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
-| replica | 275 | 4 | 1566 | 0 | 9 | 748 | 407 | 2 |
+| replica | 286 | 4 | 1566 | 0 | 9 | 887 | 457 | 2 |
 | router | 109 | 0 | 877 | 0 | 0 | 224 | 164 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1125 | 27 | 5234 | 6 | 1 | 2345 | 1401 | 0 |
+| standalone | 1127 | 27 | 5234 | 6 | 1 | 2443 | 1401 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 32 | 2 | 668 | 0 | 0 | 52 | 63 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -283,9 +283,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 63 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 360 | 45 | 2149 | 90 | 545 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 360 | 45 | 2149 | 90 | 555 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 34 | 16 | 21 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 48 | 18 | 1308 | 9 | 399 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 48 | 18 | 1308 | 9 | 424 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 94 | 16/16 |
 
 ### Replication Commands
@@ -325,8 +325,8 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 1 | — |
-| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 2 | 7 | — |
+| `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 9 | — |
+| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 2 | 14 | — |
 | `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 47 | 0 | 0 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 2 | — |
 | `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 12 | — |
@@ -450,10 +450,11 @@ Include every page with a scope or deprecation notice and every page lacking rul
 
 ## C driver entry points
 
-The separate `driver-model` check has 21 cases covering 8 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 30 cases covering 12 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
+| commit | `mongoc_client_session_with_transaction` | 9 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |
 | insert_many | `mongoc_collection_insert_many` | 12 |
 
@@ -468,7 +469,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-bulkwrite.h` | 1 | 67 |
 | `mongoc-change-stream.h` | 4 | 0 |
 | `mongoc-client-pool.h` | 0 | 16 |
-| `mongoc-client-session.h` | 12 | 29 |
+| `mongoc-client-session.h` | 41 | 0 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
 | `mongoc-client.h` | 25 | 20 |
 | `mongoc-collection.h` | 31 | 12 |

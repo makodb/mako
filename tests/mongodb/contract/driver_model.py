@@ -15,7 +15,7 @@ import contract
 import contract_export
 import driver
 import loss
-from mongo80 import client_batches, client_exhaust
+from mongo80 import client_batches, client_commit, client_exhaust
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -31,7 +31,7 @@ def reply(request, sequence, document, *, greeting=False, more=False):
     return struct.pack("<iiii", 16 + len(payload), sequence, ident, opcode) + payload
 
 
-def verify_batch(message, event, limits):
+def verify_batch(message, event, limits, bindings=None):
     if len(message) > limits["maxMessageSizeBytes"]:
         raise Violation("insert exceeds advertised message limit")
     reader = bsoncodec.Reader(message)
@@ -55,7 +55,8 @@ def verify_batch(message, event, limits):
     expected = event["command"]
     fields = {k: v for k, v in expected.fields.items() if k != "documents"}
     fields["$db"] = event["database"]
-    check(Contains(fields, ("documents", *expected.absent)), body, {}, "insert")
+    pending = {} if bindings is None else dict(bindings)
+    check(Contains(fields, ("documents", *expected.absent)), body, pending, "insert")
     documents = expected.fields["documents"]
     if not 0 < len(documents) <= limits["maxWriteBatchSize"]:
         raise Violation("batch outside advertised count")
@@ -65,6 +66,25 @@ def verify_batch(message, event, limits):
             raise Violation(f"wrong document bytes at index {index}")
     if sequence.pos != sequence.end:
         raise Violation("unexpected documents after batch")
+    if bindings is not None:
+        bindings.update(pending)
+
+
+def verify_transaction(message, event, limits, bindings):
+    name = event["name"]
+    if not message or len(message) < 26 or len(message) > limits["maxMessageSizeBytes"]:
+        raise Violation(f"missing or invalid {name} request")
+    if name == "insert":
+        verify_batch(message, event, limits, bindings)
+        return
+    length, _, previous, opcode, flags = struct.unpack_from("<iiiiI", message)
+    if length != len(message) or previous or opcode != 2013 or flags or message[20] != 0:
+        raise Violation(f"invalid {name} frame")
+    body = bsoncodec.decode(message[21:])
+    if name not in ("commitTransaction", "endSessions") or next(iter(body), None) != name:
+        raise Violation(f"expected {name} on session socket")
+    pattern = event["command"]
+    check(Contains({**pattern.fields, "$db": event["database"]}, pattern.absent), body, bindings, name)
 
 
 def verify_cursor_request(message, turn):
@@ -129,8 +149,11 @@ class Peer(socketserver.BaseRequestHandler):
                 for number, (event, result) in enumerate(peer.script, 2):
                     message = loss.frame(self.request)
                     if message is None:
-                        raise Violation(f"missing insert batch {number - 1}")
-                    verify_batch(message, event, peer.limits)
+                        raise Violation(f"missing {event['name']} request {number - 1}")
+                    if peer.transaction:
+                        verify_transaction(message, event, peer.limits, peer.bindings)
+                    else:
+                        verify_batch(message, event, peer.limits)
                     peer.received += 1
                     self.request.sendall(reply(message, number, result))
             extra = loss.frame(self.request)
@@ -145,7 +168,9 @@ def exercise(binary, case, plan, replies):
     events = [e for step in plan.steps for e in step.expect.fields["events"]]
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
         peer.exhaust = isinstance(case, client_exhaust.Case)
-        peer.script = replies if peer.exhaust else list(zip(events, replies, strict=True))
+        peer.transaction = isinstance(case, client_commit.Case)
+        peer.bindings = {}
+        peer.script = replies if peer.exhaust or peer.transaction else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
         peer.errors = []
         peer.connections = peer.received = peer.pushed = 0
@@ -158,10 +183,16 @@ def exercise(binary, case, plan, replies):
             server.join()
     if peer.errors:
         raise Violation(peer.errors[0])
-    if peer.connections != 1 or peer.received + peer.pushed != len(events):
+    if peer.connections != 1 or peer.received + peer.pushed != len(events) + int(peer.transaction):
         raise Violation("incomplete driver conversation")
+    bindings = {}
     for step, value in zip(plan.steps, observations, strict=True):
-        check(step.expect, value, {}, step.request["api"])
+        check(step.expect, value, bindings, step.request["api"])
+    if peer.transaction:
+        if len(bindings) != 1 or bindings != peer.bindings:
+            raise Violation("logical session on the wire differs from the application handle")
+        return {"requests": peer.received, "commits": len(case.commits),
+                "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
     return {"batches": peer.received, "inputs": case.count}

@@ -242,6 +242,11 @@ Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
 
+Use `driver-model --offline --suite commit` for the [session-capable
+peer](interface.md#commit-results-from-a-synthetic-peer). These cases
+exercise retry decisions when the peer returns a commit error. They
+need no database deployment.
+
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
 one passing count boundary. The full command also exercises the

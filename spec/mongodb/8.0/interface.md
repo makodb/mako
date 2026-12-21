@@ -1533,6 +1533,29 @@ Count one to three attempts, then verify completion state and
 read the collection. Network failure during commit, timeout exhaustion
 and the precise jitter distribution require separate checks.
 
+### Commit results from a synthetic peer
+
+The [commit programs](mongo80/client_commit.py) provide a local
+session-capable router description, an acknowledged insert per
+attempt and finite replies. Use the [transaction error labels](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L720-L784)
+and [convenient API](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L172-L191).
+The driver's interpretation of these replies is the subject of
+the checks. They establish no durability or server error generation.
+
+* For a write concern timeout on commit, retry just the commit on
+  the same number with majority and a 10,000 ms write timeout.
+  Preserve the distinct 20,000 ms commit limit. Include two such
+  errors in succession.
+* For a transient label on commit, begin the next attempt with the
+  original options. Test both orders of transient and unknown results.
+* Propagate an authorization error without retry. Even with an
+  unknown result label, propagate `MaxTimeMSExpired` without retry,
+  including on the second commit.
+* Check the public return, command-started events, OP_MSG fields and
+  exact insert sequence. Bind one session UUID at the first wire
+  request and another through the session API. Require equality and
+  exactly one matching `endSessions` on admin at clean client teardown.
+
 ### Scope and concern precedence
 
 The [ownership model](mongo80/client_owners.py) tracks the read
