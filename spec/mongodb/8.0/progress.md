@@ -3160,6 +3160,31 @@ has no live collection transfers. It checks primary changes with no
 user collections, a remaining database, paused balancing, admission
 during drain and empty-shard retirement.
 
+### Full checkpoint through two-store recovery
+
+Frozen commit `5232d3c9d`, tree `9e1cd5c8966b`, contract
+`b6726a11effb66b0`. The source inventory reproduced 1,264 documents
+and the pinned C driver. Its header check validated 769 public
+declarations with 767 available symbols. The generator had 1,601
+histories, 12,163 steps, 1,755 mandatory rules and 193 explicitly
+modeled C entry points. All 923 offline checks passed. Scheduled
+counts below include independent setup histories.
+
+| Target | Histories passed | Steps passed | Seconds including deployment | Verdict |
+| --- | --- | --- | --- | --- |
+| Mako memory | 1,677 / 1,677 | 12,179 / 12,179 | 311.339 | Source review |
+| Mako durable | 1,733 / 1,733 | 12,847 / 12,847 | 327.415 | Source review |
+| MongoDB 8.0.38 | 1,616 / 1,733 | 12,526 / 12,847 | 504.796 | Failed |
+
+Memory excluded 45 histories and carried 61 mandatory review IDs
+and 19 separate source questions. Both persistent runs carried 62
+mandatory review IDs and 20 separate questions. All 117 failing
+MongoDB steps involve 59 of the mandatory review IDs. Another 204
+steps were skipped after failures. There were no blocked histories.
+This snapshot predates the empty-primary change, draining profile
+and disabled-balancer review. The synthetic driver peer has its own
+results and contributes no deployment credit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
