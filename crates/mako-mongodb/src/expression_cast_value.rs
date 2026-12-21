@@ -210,10 +210,11 @@ fn integer(value: &Bson, narrow: bool) -> Result<i64> {
         Bson::Boolean(value) => i64::from(*value),
         Bson::DateTime(value) if !narrow => value.timestamp_millis(),
         Bson::Double(value) if narrow => {
-            if !value.is_finite() || *value < i32::MIN as f64 || *value > i32::MAX as f64 {
+            let truncated = value.trunc();
+            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&truncated) {
                 return Err(diagnostic::integer(&Bson::Double(*value)));
             }
-            *value as i64
+            truncated as i64
         }
         value if value.as_string_bytes().is_some() => {
             let text = text(value)?;
@@ -553,4 +554,28 @@ fn validate_utf8(mut bytes: &[u8]) -> Result<()> {
         bytes = &bytes[width..];
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int32_conversion_checks_the_truncated_double() -> Result<()> {
+        let convert = |number| integer(&Bson::Double(number), true);
+        for (limit, direction) in [(i32::MIN, -1.0), (i32::MAX, 1.0)] {
+            for fraction in [0.0, 0.5, 0.999] {
+                assert_eq!(
+                    convert(f64::from(limit) + direction * fraction)?,
+                    i64::from(limit)
+                );
+            }
+            assert_eq!(convert(f64::from(limit) + direction).unwrap_err().code, 241);
+        }
+        for invalid in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            assert_eq!(convert(invalid).unwrap_err().code, 241);
+        }
+        assert_eq!(convert(-0.999)?, 0);
+        Ok(())
+    }
 }
