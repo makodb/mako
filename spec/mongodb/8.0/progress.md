@@ -2974,6 +2974,20 @@ passed 26 of 38 total steps. The six mandatory failures are tracked
 by `capacity.depth_root` and `capacity.depth_excess`. A separate
 8.0.38 run cannot decide the scope of the published storage limit.
 
+### Stored depth profile
+
+Revision `3b736f83d` applies the profile in contract `e7b97096ca902f1d`
+to new and changed documents. The root and empty containers count.
+A pre-existing deeper document can be trimmed or left untouched.
+The wire decoder has a separate safety bound. This is a deliberate
+constraint on writes that extend beyond the documented depth.
+All 881 offline checks, source verification, four filtered Rust tests,
+formatting and Clippy passed. Each Mako backend passed all 13 capacity
+histories and 52 steps under source review. On 8.0.38 the ten depth
+rejection checks remain unresolved with 32 of 52 steps passed.
+The manual and C visitor support the selected interpretation. They do
+not establish the point at which a particular server rejects a write.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
