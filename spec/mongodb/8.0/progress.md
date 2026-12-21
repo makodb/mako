@@ -2811,6 +2811,21 @@ Memory passed six and 48 in 0.256 s. Durable passed six and 48 in
 0.181 s. The source ledger now links 330 of 910 ordinary cases to
 specific assertions and four conditional cases to protected peers.
 
+### Published causal writes
+
+Tree `d67f127e0340`, contract `0791259558e4e937`, passed source
+verification and 1,084 offline checks. The 18 [published programs](interface.md#published-causal-writes)
+exercise all ten write commands in the pinned causal allowlist.
+Restoring the former command scopes in a separate offline export
+reproduced the complete preceding 2,056-history manifest. No previous
+input or result predicate changed.
+
+The `causal-programs` suite adds replica setup. MongoDB 8.0.38 passed
+19 histories and 259 steps in 1.960 s. Memory passed 19 and 259 in
+0.489 s. Durable passed 19 and 259 in 0.500 s. The optional plural
+index helper is still absent. Its command is checked through the
+wildcard. The ledger now links 348 of the 910 ordinary candidates.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
