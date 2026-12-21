@@ -182,3 +182,47 @@ def reductions():
                aggregate(m.collection, stages))
         read_all(m)
         yield m.finish()
+
+
+DISABLED = "no-scripting"
+
+
+def prohibited(name):
+    from . import map_reduce as mr
+    yield find(name, js.EXPRESSION)
+    yield aggregate(name, functions())
+    yield aggregate(name, group())
+    yield mr.command(name, mr.INLINE)
+
+
+def disabled():
+    for index, cmd in enumerate(prohibited("items")):
+        name = "script_off_" + str(index)
+        m = Model(name, "items", "catalog_" + name)
+        m.issue({"insert": m.collection, "documents": ratings()})
+        reject(m, "script.disabled", cmd)
+        read_all(m)
+        yield replace(m.finish(), profile=DISABLED)
+    m = seed("off_types", scripts())
+    read_all(m)
+    yield replace(m.finish(), profile=DISABLED)
+    from . import map_reduce as mr
+    o = mr.example("off")
+    o.insert(o.destination, [{"_id": 8, "value": 10}])
+    cmd = mr.command(o.source.collection, {"replace": o.destination.collection})
+    o.steps.append(Step((*mr.WIRE, "script.disabled"), {**cmd, "$db": o.source.database}, fail()))
+    o.read(o.destination)
+    o.read(o.source)
+    yield o.finish(DISABLED)
+
+
+def disabled_clients():
+    from .terms import Contains, Kind
+    c = Client("no_script")
+    c.insert(ratings(), many=True)
+    for cmd in prohibited(c.collection):
+        c.call("command_simple", {"command": cmd}, ("client.no_script",), [cmd],
+               success=False, reply=fail(),
+               error=Contains({"domain": "server", "message": Kind.NONEMPTY, "code": Kind.INTEGER}))
+    c.find({}, sort={"_id": 1})
+    yield replace(c.finish(), profile=DISABLED)

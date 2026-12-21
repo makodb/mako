@@ -260,6 +260,8 @@ def server(target, binary, data, profile, replica_port=None):
                 args.extend(["--setParameter", f"{key}={value}"])
     elif profile == "configured":
         args.extend(configured.arguments())
+    elif profile == "no-scripting":
+        args.append("--noscripting")
     elif profile == "secure":
         args.extend(transport.arguments(data))
     elif profile != "standalone":

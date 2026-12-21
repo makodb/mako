@@ -49,7 +49,7 @@ def main():
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "bson-decimal", "schema", "text-search",
                                           "map-reduce",
-                                          "scripting",
+                                          "scripting", "no-scripting",
                                           "proximity",
                                           "regions",
                                           "search-indexes",

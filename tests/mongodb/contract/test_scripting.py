@@ -131,3 +131,37 @@ class AccumulatorTests(unittest.TestCase):
             check(first.expect, reply(9), {})
         with self.assertRaises(Violation):
             check(first.review.expect, reply(5), {})
+
+
+class DisabledTests(unittest.TestCase):
+    def test_disabled_deployment_is_required_and_commands_stay_live(self):
+        from dataclasses import replace
+        import run
+        plans = contract.compile_plans("no-scripting")
+        profile, = {profile for profile, _ in run.deployments(plans)}
+        self.assertEqual(profile, "no-scripting")
+        first, *others = plans
+        with self.assertRaisesRegex(ValueError, "requires --noscripting"):
+            contract.validate([replace(first, profile="standalone")], contract.rulebook())
+        denied = [s for p in plans for s in p.steps if "script.disabled" in s.rules]
+        self.assertCountEqual([s.command for s in denied], ["find", "aggregate", "aggregate",
+                                                            "mapReduce", "mapReduce"])
+        for step in denied:
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1}, {})
+        publication = next(p for p in plans if p.name == "output_map_off")
+        destination, source = publication.steps[-2:]
+        self.assertEqual(destination.expect.fields["cursor"].fields["firstBatch"], [{"_id": 8, "value": 10}])
+        self.assertEqual(source.request["find"], "source")
+        stored = next(p for p in plans if p.name == "script_off_types")
+        self.assertEqual(stored.steps[-1].expect.fields["cursor"].fields["firstBatch"], cases.scripts())
+
+    def test_client_reports_errors_then_can_read(self):
+        plan, = cases.disabled_clients()
+        self.assertEqual(plan.profile, cases.DISABLED)
+        for call in plan.steps[1:-1]:
+            result = call.expect.fields
+            self.assertIs(result["success"], False)
+            self.assertEqual(result["error"].fields["domain"], "server")
+            self.assertEqual(result["events"][0]["name"], call.command)
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], cases.ratings())

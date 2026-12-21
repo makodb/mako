@@ -241,8 +241,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "secure", *replica.SETUPS):
+        if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, *replica.SETUPS):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
+                plan.profile != scripting_cases.DISABLED):
+            raise ValueError("disabled execution requires --noscripting")
         if plan.profile == replica.STORE and (layer != "wire" or plan not in (
                 session_store.bootstrap(), session_store.synced(), session_store.synced(True))):
             raise ValueError("invalid session store schedule")
@@ -580,6 +583,8 @@ def _suites():
     plans.extend(crud_wire)
     script_wire = list(scripting_cases.histories())
     plans.extend(script_wire)
+    disabled_wire = list(scripting_cases.disabled())
+    plans.extend(disabled_wire)
     plans.append(shape_local)
     plans.extend(parameter_local)
     roles = list(role_cases.histories())
@@ -718,6 +723,8 @@ def _suites():
     clients.extend(mapreduce_clients)
     script_clients = list(stable_client.ordinary(scripting_cases.clients()))
     clients.extend(script_clients)
+    disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
+    clients.extend(disabled_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
     clients.extend(proximity_clients)
     regions_clients = list(stable_client.ordinary(geo_cases.clients()))
@@ -780,6 +787,7 @@ def _suites():
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
             "scripting": script_wire + script_clients,
+            "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
             "search-indexes": search_wire + search_clients,
