@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, owners, partitions
+from mongo80 import collection_move, outage, owners, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -433,12 +433,13 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(), collection_move.move(),
+            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(),
+                          outage.loss(), outage.loss(restore=True), collection_move.move(),
                           collection_move.move(cancel=True), collection_move.move(restart=True)) if layer == "wire"
                          else tuple(stable_client.ordinary([*owners.clients(), collection_move.client()])))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
-        elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, owners.DataStep)
+        elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
                 or any(k.startswith("owners.") or k == "client.owners" for k in s.rules)
                 for s in plan.steps)):
             raise ValueError("second data member requires a two-shard profile")
@@ -564,6 +565,7 @@ def validate(plans, rules, layer="wire"):
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or "transfer.active" in step.rules
+                                            or type(step) is outage.RestoreData and "outage.restore" in step.rules
                                             or "owners.restart" in step.rules and type(step) is owners.DataStep
                                             and step.command == "hello"):
                             raise ValueError("invalid two-shard wait")
@@ -935,6 +937,8 @@ def _suites():
     plans.extend(moves)
     split_owners = partitions.histories()
     plans.extend(split_owners)
+    loss = outage.loss()
+    plans.append(loss)
     exhaust_wire = exhaust.histories()
     plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
@@ -983,6 +987,8 @@ def _suites():
     storage.append(owner_restart)
     move_restart = collection_move.move(restart=True)
     storage.append(move_restart)
+    rejoin = outage.loss(restore=True)
+    storage.append(rejoin)
     storage.append(schema_restart)
     storage.append(text_restart)
     maintenance_restart = maintenance.background(reopen=True)
@@ -1265,6 +1271,7 @@ def _suites():
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],
             "partitions": list(split_owners),
+            "partition-loss": [loss, rejoin],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],

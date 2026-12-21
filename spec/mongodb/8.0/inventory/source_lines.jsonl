@@ -1235,6 +1235,7 @@
 {"source": "manual/reference/system-users-collection.txt", "lines": 175}
 {"source": "manual/reference/text-search-languages.txt", "lines": 83}
 {"source": "manual/reference/write-concern.txt", "lines": 600}
+{"source": "manual/sharding.txt", "lines": 391}
 {"source": "manual/tutorial/change-oplog-size.txt", "lines": 121}
 {"source": "manual/tutorial/configure-ssl.txt", "lines": 1048}
 {"source": "manual/tutorial/configure-x509-client-authentication.txt", "lines": 58}

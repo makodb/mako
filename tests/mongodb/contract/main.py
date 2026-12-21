@@ -81,7 +81,7 @@ def command_line():
                                           "clustered",
                                           "wildcards",
                                           "owners",
-                                          "collection-move", "move-recovery", "partitions",
+                                          "collection-move", "move-recovery", "partitions", "partition-loss",
                                           "owner-changes",
                                           "exhaust",
                                           "boundaries",

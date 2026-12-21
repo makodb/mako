@@ -434,6 +434,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite col
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite collection-move
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite move-recovery
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite partitions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite partition-loss
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement

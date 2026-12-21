@@ -221,6 +221,31 @@ class Deployment:
             raise ValueError("no test CA in this profile")
         return self.data / "transport" / "ca.pem"
 
+    def transition_data(self, *, restore):
+        """Interrupt or reopen only this deployment's private data member."""
+        if self.profile != replica.SHARDS or restore != self.shard.interrupted:
+            raise ValueError("invalid data member event")
+        proc = self.shard.proc
+        if not restore:
+            if proc.poll() is not None:
+                raise StartupError("data member exited before interruption")
+            proc.kill()
+            if proc.wait(timeout=15) != -signal.SIGKILL:
+                raise StartupError("expected controlled data member interruption")
+            self.shard.interrupted = True
+            return
+        if self.target == "memory" or proc.poll() != -signal.SIGKILL:
+            raise ValueError("data member recovery requires an interrupted persistent process")
+        port = self.data_port
+        try:
+            self.shard = self.stack.enter_context(server(
+                self.target, self.binary, self.data / "shard", self.profile, port,
+                peer_port=self.port, data_member=True))
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            raise StartupError("data member failed to reopen") from error
+        if self.data_port != port:
+            raise StartupError("data member changed address")
+
     def reopen(self):
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")

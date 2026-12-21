@@ -255,6 +255,31 @@ union. Check a descending interval, a projected sort with global
 skip and limit, and a cursor with three batches in ascending order.
 Tie breaks use the unique identifier. Repeat after writes.
 
+### One unavailable range owner
+
+The [loss histories](mongo80/outage.py) use the same split. First
+check a complete query, flush the data member, close test sockets
+and interrupt only that process. Keep the config member and router
+live. Require a successful read and an increment at 20 on the
+[available shard](https://www.mongodb.com/docs/v8.0/sharding/).
+A read of 0 and a broadcast read with the default policy must
+each return a command error with no cursor. The transport budget for
+an outage read is two minutes. A timeout fails the history.
+
+For a broadcast [find](https://www.mongodb.com/docs/v8.0/reference/command/find/)
+with allowPartialResults set to true, require all five available rows
+in order, including the edited row. The cursor must be exhausted
+and carry partialResultsReturned set to true. A successful empty
+reply, an unmarked subset and stale remote rows all fail.
+
+On a persistent target reopen only the interrupted member from its
+own directory at its previous port. Check its identity and primary
+state before querying 0 through the router again. Require the full
+union, no positive partial flag, the original collection UUID, the
+same chunk boundaries and owners, and exclusive residence of all
+eleven rows. Loss after the first batch and election of another
+member of the affected set are outside these histories.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

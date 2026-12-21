@@ -173,12 +173,13 @@ def completion(connection, number, step):
         return receive(connection, number, step.negotiated)
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.
-    if step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
+    outage = bool({"outage.required", "outage.partial", "outage.restore"}.intersection(step.rules))
+    if not outage and step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
                              "abortReshardCollection", "moveCollection", "abortUnshardCollection"):
         return receive(connection, number)
     previous = connection.gettimeout()
     try:
-        connection.settimeout(600)
+        connection.settimeout(120 if outage else 600)
         return receive(connection, number)
     finally:
         connection.settimeout(previous)

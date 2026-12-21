@@ -15,7 +15,7 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import certificate_users, descriptions, exhaust, lifecycle, owners, replica, rotation, shard_analysis
+from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -115,6 +115,12 @@ def execute(target, plans, deployment, report, adapter):
                             if "log.activity" in step.rules:
                                 sockets.close()
                                 connections.clear()
+                        if type(step) in (outage.StopData, outage.RestoreData):
+                            if inflight or pending or plan.profile != replica.SHARDS:
+                                raise ValueError("invalid private member transition")
+                            sockets.close()
+                            connections.clear()
+                            deployment.transition_data(restore=type(step) is outage.RestoreData)
                         if step.reopen_before:
                             sockets.close()
                             deployment.reopen()
@@ -130,7 +136,7 @@ def execute(target, plans, deployment, report, adapter):
                                 connections.clear()
                                 deployment.transition(step)
                             port = deployment.select(step, env)
-                        elif type(step) is owners.DataStep:
+                        elif isinstance(step, owners.DataStep):
                             port = deployment.data_port
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
@@ -443,7 +449,7 @@ def run(args):
     excluded = []
     if args.target == "memory":
         excluded = [p.name for p in plans if p.profile == replica.VOTERS
-                    or any(getattr(s, "reopen_before", False) for s in p.steps)]
+                    or any(getattr(s, "reopen_before", False) or type(s) is outage.RestoreData for s in p.steps)]
         plans = [p for p in plans if p.name not in excluded]
         if not plans or excluded and all(p.name in replica.SETUPS.values() for p in plans):
             raise ValueError("recovery and three-voter histories require a persistent target")
