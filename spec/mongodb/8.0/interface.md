@@ -1397,7 +1397,10 @@ windows with `n` observations, check endpoints and quartiles when
 examples for the same five students. In groups, the
 [approximate algorithm](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/)
 allows variation. Only check constant distributions, where every
-probability selects the common value. Compare numeric values without
+probability selects the common value. Require this invariant at the
+upper endpoint even for negative and zero samples. This interpretation
+of the [definition](https://www.mongodb.com/docs/v8.0/reference/glossary/#std-term-percentile)
+remains under mandatory source review. Compare numeric values without
 requiring a particular BSON numeric width. The
 [cases](mongo80/quantile_cases.py) include nested operand expressions,
 partitions and rolling windows. Accuracy bounds for general groups,

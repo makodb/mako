@@ -20,6 +20,8 @@ def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
     if name in quantiles.OPS:
         ps = quantiles.probabilities(name, arg)
         items = [value(arg["input"], row, rules, scope) for row in rows]
+        if role == "acc" and 1 in ps:
+            rules.add("quantile.maximum")
         return quantiles.calculate(name, ps, items, approximate=role == "acc")
     if name in selections.SLICES | selections.EXTREMA:
         fields(arg, ["input", "n"])

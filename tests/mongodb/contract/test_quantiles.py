@@ -33,6 +33,16 @@ class QuantileTests(unittest.TestCase):
             with self.assertRaisesRegex(ExpressionFailure, "quantile.probability"):
                 quantiles.probabilities("$percentile", {"input": "$v", "method": "approximate", **extra})
 
+    def test_constant_endpoints_include_nonpositive_values(self):
+        for x in (0, -3, -0.25, 7):
+            answer = quantiles.calculate("$percentile", [1, 0], [x, None, x], approximate=True)
+            check(answer, [x, x], {})
+            with self.assertRaises(Violation):
+                check(answer, [x + 1, x], {})
+        plans = contract.compile_plans("quantiles")
+        self.assertEqual(set(contract.mandatory_reviews(plans, contract.rulebook())),
+                         {"quantile.maximum", "client.quantile_maximum"})
+
     def test_approximate_and_interpolation_domains_stay_distinct(self):
         with self.assertRaisesRegex(Unsupported, "nonconstant"):
             pipeline(cases.samples(), cases.grouped(), set())

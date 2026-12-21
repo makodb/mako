@@ -1,5 +1,7 @@
 """Exact quartile positions, caller order, and degenerate group distributions."""
 
+from dataclasses import replace
+
 from .aggregate_cases import run
 from .array_cases import project
 from .client import Client
@@ -30,8 +32,9 @@ def constants():
         (1, 5), (2, -3), (1, 5), (1, None), (2, -3), (1, "ignored"), (2, -3), (3, 2.5)], 1)]
 
 
-def grouped():
-    return [{"$group": {"_id": "$part", **operands("$v", [1, 0.1, 0, 0.95])}}, {"$sort": {"_id": 1}}]
+def grouped(ps=None):
+    return [{"$group": {"_id": "$part", **operands("$v", [1, 0.1, 0, 0.95] if ps is None else ps)}},
+            {"$sort": {"_id": 1}}]
 
 
 def window():
@@ -42,6 +45,8 @@ def histories():
     yield run("percentile_arrays", arrays(), [project(**operands("$v")), project(**operands("$v", [0.5]))])
     yield run("percentile_fields", docs(9, 1, 0), [project(**operands(["$v", 3, 5, 7, 1]))])
     yield run("percentile_group", constants(), [grouped()])
+    yield run("percentile_group_zero", [{"_id": i, "part": 1, "v": 0} for i in range(2)], [grouped()])
+    yield run("percentile_group_inner", constants(), [grouped([0.9, 0.2, 0, 0.5, 0.2])])
     yield run("percentile_window", samples(), [window()])
     yield run("percentile_rolling", constants(), [
         ordered(stage({k: {**v, "window": {kind: [-4, 0]}} for k, v in operands("$v").items()},
@@ -64,4 +69,8 @@ def clients():
         c = Client(name)
         c.insert(data, many=True)
         c.aggregate(pipe, batchSize=5)
-        yield c.finish()
+        h = c.finish()
+        if name == "quantile_acc":
+            call = h.steps[1]
+            h = replace(h, steps=(h.steps[0], replace(call, rules=(*call.rules, "client.quantile_maximum"))))
+        yield h
