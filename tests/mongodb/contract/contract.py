@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import encrypted_metadata
 from mongo80 import router_options
 from mongo80 import inspection
 from mongo80 import renames
@@ -782,6 +783,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    encrypted_metadata_wire = list(encrypted_metadata.histories())
+    plans.extend(encrypted_metadata_wire)
     router_options_wire = list(router_options.histories())
     plans.extend(router_options_wire)
     inspection_wire = list(inspection.histories())
@@ -873,6 +876,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    encrypted_metadata_clients = [*stable_client.ordinary([encrypted_metadata.declare()]), encrypted_metadata.restricted()]
+    clients.extend(encrypted_metadata_clients)
     router_options_clients = list(stable_client.ordinary([router_options.client()]))
     clients.extend(router_options_clients)
     inspection_clients = list(stable_client.ordinary([inspection.client()]))
@@ -1037,6 +1042,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "encrypted-metadata": [*encrypted_metadata_wire, *encrypted_metadata_clients],
             "router-options": [*router_options_wire, *router_options_clients],
             "inspection": [*inspection_wire, *inspection_clients],
             "renames": [*renames_wire, *renames_clients, renames_restart],

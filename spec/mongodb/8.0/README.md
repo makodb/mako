@@ -270,6 +270,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite eng
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite renames --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite inspection --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router-options --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite encrypted-metadata --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples

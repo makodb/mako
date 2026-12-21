@@ -2634,6 +2634,31 @@ for nonpoint coverings, with both endpoints in [0, 30]. The wire cases
 exercise the selection result for points and leave the
 choice of query plan open.
 
+### Queryable Encryption declaration and access boundaries
+
+These [schedules](mongo80/encrypted_metadata.py) use synthetic metadata
+and an ordinary collection. They contain no keys, encrypted data or
+external service. Under [create](https://www.mongodb.com/docs/v8.0/reference/command/create/),
+omit either the required field path or key identifier. Require rejection,
+an empty name lookup before and after, then successful ordinary creation
+under that name. Use the generic C command. The dedicated database
+helper has a separate workflow involving auxiliary collections.
+
+With access control enabled, check an unauthenticated connection and
+then a disposable user with find alone. Neither can invoke
+[metadata compaction](https://www.mongodb.com/docs/v8.0/reference/command/compactStructuredEncryptionData/)
+or insert through [bulkWrite](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/).
+Send an empty compaction map. Use the same ordinary insert with and
+without a schema on the namespace entry. The C driver's published
+command example supplies the envelope shape. The bulk command grammar
+determines its placement. Check the C failure event and response and
+read the original document after each attempt. An unavailable command
+or rejected input can mask privilege enforcement.
+
+These checks supply rejection witnesses only. Valid encrypted collection
+setup, automatic and explicit encryption, encrypted queries, compaction
+effects and the dedicated C helpers remain open.
+
 ### Hosted search indexes on a self-managed replica
 
 Extract the replica cases shipped in libmongoc's index management

@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "encrypted-metadata",
                                           "router-options",
                                           "inspection",
                                           "renames",
