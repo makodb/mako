@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, collation, crud_options, joins, query, reads, writes
+from . import aggregation, catalog, collation, crud_options, joins, query, reads, schema, writes
 from .catalog import Catalog
 from .expressions import ExpressionFailure
 from .query import fields, nat, simple
@@ -85,7 +85,14 @@ class Model:
                 if opts:
                     size = nat(opts["batchSize"])
                     require(size > 0, "positive index batch")
-            expect = state.catalog.transition(source, self.database, self.collection, state.data, rules)
+            try:
+                expect = state.catalog.transition(source, self.database, self.collection, state.data, rules)
+            except schema.Invalid as error:
+                require(command in ("create", "collMod"), "schema declaration")
+                state = deepcopy(self.state)
+                rules.discard("catalog.create")
+                rules.add(str(error))
+                expect = fail()
             handle = None
             if size is not None:
                 members = tuple(expect.fields["cursor"].fields["firstBatch"].members)
@@ -212,7 +219,11 @@ class Model:
             return result, None
         rows = list(state.data.values())
         if command == "find":
-            values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids, default)
+            try:
+                values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids, default)
+            except schema.Invalid as error:
+                rules.add(str(error))
+                return fail(), None
             if values is None:
                 return fail(), None
             rules.add("find.read")

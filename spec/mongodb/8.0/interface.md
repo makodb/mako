@@ -2002,6 +2002,44 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### JSON Schema and validation levels
+
+The [schema predicate](mongo80/schema.py) follows the
+[`$jsonSchema` keyword table](https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonSchema/)
+and its linked [validation draft](https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt).
+Compile every subschema before visiting an instance, even under
+absent properties and unused alternatives. Reject the six named
+omissions, unknown keys and JSON type `integer`. The BSON extension
+distinguishes `int` and `long`. A type test applies to the instance
+as a whole. Missing fields fail a required check. A present null
+is a value. Other type-specific constraints apply only to instances
+of the relevant type.
+
+Conjoin keywords. For objects match all applicable named and pattern
+schemas per field. Check the additional-properties rule only when
+neither matched. Property dependencies require the named keys.
+Schema dependencies test the whole object. A single item schema
+applies to every element. Tuple schemas constrain existing positions,
+with overflow handled by `additionalItems`. Check scalar uniqueness
+by BSON numeric equality, keeping booleans distinct. Count Unicode
+characters and use the bounded regex language. Numeric bounds and
+multiples use exact eighths. Check the number of passing branches
+for `allOf`, `anyOf` and `oneOf`, and invert `not`.
+
+Use the same predicate for finds, match stages, multi-update and
+delete selection and collection constraints. On invalid declarations,
+leave the namespace and previous validator unchanged. Apply
+[strict validation](https://www.mongodb.com/docs/v8.0/core/schema-validation/specify-validation-level/)
+on inserts and updates. For moderate validation, an update to an
+already invalid document may leave it invalid. Once repaired, its
+next update must satisfy the schema. Check the prior image at each
+write. Bypass applies only to the requesting operation.
+
+The [histories](mongo80/schema_cases.py) include negated migration
+queries, atomic errors and a durable restart. Decimal bounds,
+object and array enum equality, full error trees, broader regular
+expressions and non-simple collation remain open.
+
 ### Standard views
 
 The [view catalog](mongo80/views.py) stores a source name, a pipeline

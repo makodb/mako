@@ -155,6 +155,9 @@ def condition(spec, rules):
 
 
 def clause(key, value, rules):
+    if key == "$jsonSchema":
+        from .schema import compile_schema
+        return compile_schema(value, rules)
     if key in LOGIC:
         require(type(value) is list and value, "expected nonempty logical clauses")
         rules.add("query.logic")

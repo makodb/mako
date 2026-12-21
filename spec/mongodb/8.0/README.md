@@ -196,6 +196,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case curs
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tail
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reads

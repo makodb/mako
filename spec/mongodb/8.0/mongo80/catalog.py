@@ -32,6 +32,7 @@ class Catalog:
     exists: bool = False
     indexes: dict = field(default_factory=primary)
     validator: dict | None = None
+    level: str = "strict"
     action: str = "error"
     images: bool = False
     generation: int = 0
@@ -47,13 +48,15 @@ class Catalog:
         rules.add("catalog.images")
 
     def configure(self, request, rules):
-        require(request.get("validationLevel", "strict") == "strict", "strict validators only")
+        level = request.get("validationLevel", self.level)
+        require(level in ("strict", "moderate"), "strict or moderate validation")
         action = request.get("validationAction", self.action)
         require(action in ("warn", "error"), "unsupported validation action")
         if "validator" in request:
             # Parse the complete predicate even on a new collection.
-            predicate(request["validator"], set())
+            predicate(request["validator"], rules if "$jsonSchema" in request["validator"] else set())
             self.validator = deepcopy(request["validator"])
+        self.level = level
         self.action = action
         rules.add("validation.configure")
 
@@ -63,7 +66,12 @@ class Catalog:
         test = predicate(self.validator, set()) if self.validator is not None else None
 
         def reject(row):
-            if test is not None and not bypass and not test(row):
+            enforce = test is not None and not bypass
+            if enforce and self.level == "moderate":
+                rules.add("validation.moderate")
+                before = data.get(row["_id"])
+                enforce = before is None or test(before)
+            if enforce and not test(row):
                 if self.action == "error":
                     rules.add("validation.reject")
                     return Rejection(121, {"errInfo": Contains({"failingDocumentId": row["_id"],
@@ -228,6 +236,7 @@ class Catalog:
             self.exists = False
             self.indexes = primary()
             self.validator = None
+            self.level = "strict"
             self.action = "error"
             self.images = False
             self.default_collation = None
