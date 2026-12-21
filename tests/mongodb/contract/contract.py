@@ -26,7 +26,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
-from mongo80 import join_cases, view_cases
+from mongo80 import bucket_cases, join_cases, view_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
@@ -346,6 +346,8 @@ def _suites():
     aggregate = list(aggregate_histories())
     facets = list(facet_cases.histories())
     aggregate.extend(facets)
+    buckets = list(bucket_cases.histories())
+    aggregate.extend(buckets)
     joins = list(join_cases.histories())
     aggregate.extend(joins)
     outputs = list(output.histories())
@@ -473,6 +475,8 @@ def _suites():
     clients.extend(view_clients)
     facet_clients = list(stable_client.ordinary(facet_cases.clients()))
     clients.extend(facet_clients)
+    bucket_clients = list(stable_client.ordinary(bucket_cases.clients()))
+    clients.extend(bucket_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
     validate(clients, rules, "client")
@@ -509,6 +513,7 @@ def _suites():
             "index-conditions": filtered + index_restarts + filtered_clients,
             "views": views + [view_reopen] + view_clients,
             "facet": facets + facet_clients,
+            "buckets": buckets + bucket_clients,
             "joins": joins + join_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}

@@ -286,6 +286,15 @@ and independent MongoDB 8.0.38 runs passed eight histories and 53 steps.
 These include C database and collection pipelines, nested variable
 scope, duplicate retention, source selection errors and readbacks.
 
+### Fixed and automatic buckets
+
+Spec `7afb290b82a934b1` adds eight histories for interval assignment,
+explicit folds, invalid configurations, four preferred edge examples
+and C cursor use. The source gate and 328 offline tests passed. The
+memory, durable and independent MongoDB 8.0.38 runs each passed 52
+steps. Uneven automatic cuts, ties crossing a cut and general preferred
+series generation remain outside this model.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

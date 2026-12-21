@@ -240,8 +240,12 @@ class Model:
                 return fail(), None
             rules.add("aggregate.read")
             mode = collation.operation(request, default, rules)
-            values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
-                                          sources=sources)
+            try:
+                values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
+                                              sources=sources)
+            except aggregation.buckets.InvalidBucket as error:
+                rules.add(str(error))
+                return fail(), None
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):

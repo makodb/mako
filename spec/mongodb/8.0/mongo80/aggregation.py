@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import collation, joins
+from . import buckets, collation, joins
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -98,7 +98,7 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
     if let is not None:
         rules.add("aggregate.let")
         scope = bindings(let, None, rules, {})
-    for stage in stages:
+    for position, stage in enumerate(stages):
         require(type(stage) is dict and len(stage) == 1, "one stage per document")
         name, arg = next(iter(stage.items()))
         require(not mode or name in ("$match", "$sort", "$count") and not (type(arg) is dict and "$expr" in arg),
@@ -124,6 +124,10 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             ordered = False
         elif name in ("$lookup", "$unionWith"):
             rows = joins.expand(name, arg, rows, rules, scope, sources, pipeline)
+            ordered = False
+        elif name in ("$bucket", "$bucketAuto"):
+            require(name != "$bucketAuto" or position + 1 == len(stages), "automatic bounds are terminal predicates")
+            rows = buckets.separate(name, rows, arg, ordered, rules, scope)
             ordered = False
         elif name == "$group":
             rows = group(rows, arg, ordered, rules, scope)

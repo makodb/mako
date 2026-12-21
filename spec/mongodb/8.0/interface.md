@@ -616,6 +616,28 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### Interval partitions
+
+For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),
+the [partition model](mongo80/buckets.py) sends each scalar key `v`
+to the unique lower bound `a` with `a ≤ v < b` for successive edges
+`a, b`. Mixed numeric boundaries share one comparison domain. Unmatched
+values require an explicit default outside the covered intervals.
+Count only nonempty groups. An explicit output list replaces count.
+Reuse the group folds on each bucket, preserving input order for
+ordered push after a total sort.
+
+For [`$bucketAuto`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/)
+use equal-size sorted partitions with unambiguous cuts, singleton
+groups when keys are distinct and scarce, and one group for constant
+keys. The last upper bound is inclusive. For the manual's zero through
+99 example, use the published series edges and calculate membership
+and counts. Match the output as an unordered collection of intervals.
+The automatic partition is terminal. General granularity rounding,
+uneven cuts, array keys, spill and resource limits remain open.
+The driver histories use both accepted pipeline containers and
+continue an explicitly sorted fixed partition across cursor batches.
+
 ### Array expansion and facets
 
 [`$unwind`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unwind/)
