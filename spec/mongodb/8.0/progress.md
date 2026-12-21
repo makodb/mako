@@ -4140,6 +4140,14 @@ Including replica setup, the memory run passed 39/39 histories and
 357/357 steps in 13.557 s. Durable passed 39/39 and 357/357 in 13.610 s.
 MongoDB 8.0.38 validation passed 39/39 and 357/357 in 16.527 s.
 
+**Acknowledgement failures on applied writes.** Snapshot
+`6a41bcf5331508bd` from `25899c3ce` passed 1,133 offline tests.
+Fourteen published operations check the C error surface, original
+command success and a subsequent read. The fourteen server failpoint
+setups remain partial. The memory run passed 14/14 histories and 44/44
+steps in 0.599 s. Durable passed 14/14 and 44/44 in 0.473 s. The MongoDB
+8.0.38 validation run passed 14/14 and 44/44 in 1.312 s.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
