@@ -4122,6 +4122,14 @@ passed 5/5 and 82/82 in 0.235 s. The MongoDB 8.0.38 validation run passed
 5/5 and 82/82 in 1.948 s. Interrupted transactions require separate
 transport obligations.
 
+**Connection loss in a transaction.** Contract `8095335d3` passed
+1,123 offline tests. The schedules cover 11 published assertions and
+two partial setup sites. A private connection close covers the client
+fault only. Memory passed 3/3 histories and 38/38 steps in 1.175 s.
+Durable passed 3/3 and 38/38 in 1.123 s. MongoDB 8.0.38 validation
+passed 3/3 and 38/38 in 2.109 s. All include replica setup, dirty-session
+checks, abort and the subsequent read on a different session.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
