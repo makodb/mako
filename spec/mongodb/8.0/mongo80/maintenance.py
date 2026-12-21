@@ -78,6 +78,7 @@ def topology(profile):
             m.steps.append(Step((*WIRE, "maint.router"), cmd, fail()))
         m.steps.append(admin("maint.router", {"autoCompact": True}, fail()))
     else:
+        compact(m)
         compact(m, force=False)
         compact(m, force=True)
     observe(m)
@@ -141,11 +142,22 @@ def background(*, reopen=False, driver=False):
     return b.finish()
 
 
+def unchanged_options():
+    b = Background("same_options")
+    b.start()
+    b.start()
+    step = b.model.steps[-1]
+    b.model.steps[-1] = replace(step, rules=(*WIRE, "maint.same"))
+    b.stop()
+    return b.finish()
+
+
 def histories():
     yield foreground()
     yield topology("replica")
     yield topology(replica.ROUTER)
     yield background()
+    yield unchanged_options()
     b = Background("once")
     b.start(once=True)
     # Completion is asynchronous. Do not assert the moment of return to idle.

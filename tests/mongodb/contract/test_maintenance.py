@@ -23,7 +23,7 @@ class MaintenanceTests(unittest.TestCase):
             for step in h.steps:
                 if step.command not in {"compact", "reIndex", "autoCompact"}:
                     continue
-                if step.command == "compact" and profile == "replica" and step.request["force"]:
+                if step.command == "compact" and profile == "replica" and step.request.get("force"):
                     check(step.expect, {"ok": 1, "bytesFreed": 0}, {})
                 else:
                     with self.assertRaises(Violation):
@@ -63,7 +63,7 @@ class MaintenanceTests(unittest.TestCase):
         plans = run.selected("maintenance", None)
         private = [g for profile, g in run.deployments(plans) if profile == "standalone"
                    and any(s.command == "autoCompact" for h in g for s in h.steps)]
-        self.assertEqual(len(private), 4)
+        self.assertEqual(len(private), 5)
         self.assertTrue(all(len(group) == 1 for group in private))
         for profile, group in run.deployments(contract.compile_plans("all")):
             if any(s.command == "autoCompact" for h in group for s in h.steps):
@@ -87,3 +87,11 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(len(seen), 12)
         self.assertEqual({pair for pair, allowed in seen.items() if allowed}, {
             ("local", "compact"), ("build", "reIndex"), ("host", "autoCompact")})
+
+    def test_unchanged_active_request_is_a_separate_claim(self):
+        start, again, stop = m.unchanged_options().steps[-3:]
+        self.assertEqual(start.request, again.request)
+        self.assertIn("maint.same", again.rules)
+        self.assertFalse(stop.request["autoCompact"])
+        with self.assertRaises(Violation):
+            check(again.expect, {"ok": 1}, {})
