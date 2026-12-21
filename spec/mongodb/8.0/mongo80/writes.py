@@ -24,7 +24,8 @@ def validate(value):
     elif type(value) is ObjectId:
         require(len(value.data) == 12, "ObjectId length")
     elif type(value) is Binary:
-        require(value.subtype == 0, "generic binary only")
+        require(value.subtype == 0 or value.subtype == 4 and len(value.data) == 16,
+                "generic binary or standard UUID")
     elif type(value) is Millis:
         require(-(2**63) <= value.value < 2**63, "datetime range")
     elif value is not None and type(value) not in (Long, Decimal128):

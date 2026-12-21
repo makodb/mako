@@ -1,4 +1,5 @@
 4e9151e7e83b05fd29acb76e5870c7447258035b56d636ec981751bc71615b8f  drivers/auth/auth.md
+5836d1afe9ae87ec0f3a080470c3d3ca37968d5e1833c44ea3fd68fa88fdc7b4  drivers/bson-binary-uuid/uuid.md
 59f071adfba56693be16d1f9d494fdfb5721031de4c58b9004009b46b6c73401  drivers/bson-corpus/bson-corpus.md
 48c4910200cf97ea2de9d4fedf0e297655c279d2cf5237d3dd215ef4cd9fe5f8  drivers/bson-decimal128/decimal128.md
 5a741090011c6d25bce1846d6f1a2fc8c68b0b08c08cbd950fd3f472f58ba454  drivers/causal-consistency/causal-consistency.md

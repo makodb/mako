@@ -1091,6 +1091,24 @@ uses exactly 24 hexadecimal digits. Date-to-number conversion uses
 milliseconds. More general floating-point rounding, nonfinite number
 conversions and unlisted text grammars remain open.
 
+### Binary conversions
+
+[Binary rules](mongo80/binary_conversion.py) use generic subtype 0 by
+default and subtype 4 for standard UUIDs. Compare the sixteen payload
+bytes in [standard order](https://specifications.readthedocs.io/en/latest/bson-binary-uuid/uuid/).
+Check UTF-8, hex, canonical base64 and base64url with full three-byte
+groups. Check only numeric hex output digits where letter case would be
+unspecified. With `$toString`, generic bytes produce base64 and UUIDs
+produce hyphenated hexadecimal text. An already binary value retains
+its original subtype in the selected 8.0 conversion.
+
+The [UUID shorthand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toUUID/)
+calls non-string inputs errors and defines an equivalent conversion.
+The latter propagates null. Isolate explicit null as an error-or-null
+probe, and review null propagation separately. Missing fields, legacy
+UUID layouts, arbitrary binary subtypes, malformed UTF-8 and URL-safe
+padding conventions remain open.
+
 ### UTF-8 strings and BSON lengths
 
 The [text model](mongo80/text_units.py) treats a valid string as a

@@ -2,14 +2,14 @@
 
 from math import isfinite
 
-from . import decimal128
+from . import binary_conversion as binary, decimal128
 from .query import fields
 from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
 
 
 TYPES = {1: "double", 2: "string", 7: "objectId", 8: "bool", 16: "int", 18: "long", 19: "decimal"}
 NAMES = {"$to" + kind[0].upper() + kind[1:]: kind for kind in TYPES.values()}
-OPS = {"$convert", *NAMES}
+OPS = {"$convert", "$toUUID", *NAMES}
 
 
 class InvalidConversion(ValueError):
@@ -142,28 +142,58 @@ def cast(n, target, rules):
 def calculate(op, arg, evaluate, rules):
     from .expressions import ExpressionFailure, MISSING
 
+    subtype = 0
+    form = None
     if op == "$convert":
-        fields(arg, ["input", "to"], ["onNull", "onError"])
+        fields(arg, ["input", "to"], ["onNull", "onError", "format"])
         target = evaluate(arg["to"])
-        if type(target) is int and target in TYPES:
+        if type(target) is dict:
+            fields(target, ["type"], ["subtype"])
+            subtype = target.get("subtype", 0)
+            target = target["type"]
+            require(target in ("binData", 5), "binary target document")
+        if type(target) is int and target in (*TYPES, 5):
             rules.add("convert.numeric_id")
-            target = TYPES[target]
-        require(type(target) is str and target in TYPES.values(), "known type identifier")
-        rules.add("expr.to" + target.lower())
+            target = "binData" if target == 5 else TYPES[target]
+        require(type(target) is str and target in (*TYPES.values(), "binData"), "known type identifier")
+        if target != "binData":
+            rules.add("expr.to" + target.lower())
+        if "format" in arg:
+            form = arg["format"]
+            require(target in ("binData", "string") and type(form) is str and form in binary.FORMATS,
+                    "known binary format")
     else:
-        require(op in NAMES, "shorthand conversion")
-        target = NAMES[op]
+        require(op in OPS, "shorthand conversion")
+        if op == "$toUUID":
+            form, subtype, target = "uuid", 4, "binData"
+        else:
+            target = NAMES[op]
         if type(arg) is list:
             require(len(arg) == 1, "one conversion operand")
             arg = arg[0]
         arg = {"input": arg}
     n = evaluate(arg["input"])
     if n is MISSING or n is None:
-        rules.add("convert.null")
+        if op == "$toUUID":
+            require(n is None, "explicit null UUID probe only")
+            rules.add("convert.uuid_null")
+        else:
+            rules.add("convert.null")
         return evaluate(arg.get("onNull"))
     try:
+        if target == "binData":
+            require(op != "$toUUID" or type(n) in (str, int), "string UUID input or integer error")
+            return binary.decode(n, form, subtype, rules)
+        if target == "string" and type(n) is Binary:
+            if op == "$toString":
+                rules.add("convert.shorthand_binary")
+                form = "uuid" if n.subtype == 4 else "base64"
+            return binary.encode(n, form, rules)
+        require(form is None, "format without binary operand")
         return cast(n, target, rules)
-    except InvalidConversion as error:
+    except (InvalidConversion, binary.InvalidFormat) as error:
+        if type(error) is binary.InvalidFormat:
+            rules.add(error.rule)
         if "onError" in arg:
             rules.add("convert.fallback")
             return evaluate(arg["onError"])
