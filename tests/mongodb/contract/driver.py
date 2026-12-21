@@ -54,7 +54,24 @@ def concern_position(plan):
     return index, call, skip
 
 
+def attempt_position(plan):
+    (index, call), = ((i, s) for i, s in enumerate(plan.steps) if "writeFaults" in s.request)
+    prefix = [e["name"] for s in plan.steps[:index] for e in s.expect.fields["events"]]
+    names = [e["name"] for e in call.expect.fields["events"]]
+    return index, loss.Attempts(prefix, names, call.request["writeFaults"])
+
+
 def observe(binary, port, plan):
+    if any("writeFaults" in s.request for s in plan.steps):
+        from contract import published_retry_cases
+        if plan not in published_retry_cases():
+            raise ValueError("invalid retryable write schedule")
+        index, attempts = attempt_position(plan)
+        with loss.discard_first(port, "", attempts=attempts) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        observations[index]["writeFaultsApplied"] = attempts.applied
+        observations[index]["lostWriteReplies"] = attempts.replies
+        return observations
     if any("client.codec_data" in s.rules for s in plan.steps):
         if plan not in client_compression.histories():
             raise ValueError("unexpected C compression schedule")

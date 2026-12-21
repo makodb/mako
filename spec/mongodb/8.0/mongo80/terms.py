@@ -120,6 +120,7 @@ class Kind(Enum):
     NONNEGATIVE_NUMBER = "finite nonnegative number"
     FINITE_NUMBER = "finite number"
     COUNTER = "nonnegative int64"
+    TXN_NUMBER = "positive int64"
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
     INT64 = "int64"
@@ -176,6 +177,8 @@ class Kind(Enum):
             return type(value) is Long and value != 0
         if self is Kind.COUNTER:
             return type(value) is Long and value >= 0
+        if self is Kind.TXN_NUMBER:
+            return type(value) is Long and value > 0
         if type(value) not in (int, Long):
             return False
         return (self is Kind.INTEGER or (self is Kind.POSITIVE and value > 0)

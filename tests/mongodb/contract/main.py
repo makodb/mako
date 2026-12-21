@@ -67,7 +67,7 @@ def command_line():
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "routing-admin",
                                           "transactions", "commit-programs", "transaction-writes", "transaction-faults",
-                                          "callbacks", "retry", "snapshot", "concern-errors",
+                                          "callbacks", "retry", "snapshot", "concern-errors", "write-retries",
                                           "snapshot-programs", "snapshot-errors",
                                           "causal", "causal-programs", "streams",
                                           "split-events",

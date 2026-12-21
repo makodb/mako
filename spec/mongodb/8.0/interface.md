@@ -1550,6 +1550,33 @@ and the expected counts. The driver must emit two command events
 with the same session and number, produce the correct public result and
 leave exactly one data effect. No captured bytes are saved or sent again.
 
+### Published writes with implicit sessions
+
+The [C driver inputs](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_writes/unified)
+define the setup documents, method, options and interruption schedule.
+The [write model](mongo80/retry_writes.py) computes the state and public
+return value before the extractor audits result, event and outcome assertions.
+Bind the first attempt's UUID and positive BSON int64 number. Require both
+again on its sole retry. A setup insert can consume a transaction number
+and must complete before interruption becomes possible.
+
+Use the [published interruption semantics](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L14-L39)
+for a replica set without a client operation timeout. Let a valid operation
+on state S yield state T and response R. A disconnect before dispatch leaves S.
+One such loss followed by success yields T and R. Two such losses leave S,
+produce a labeled network error and exhaust the retry budget. A disconnect
+after receipt of R leaves T. Check R privately, then require the retry to
+produce the original result and leave T. Check the entire collection in
+identifier order. For sorted removals, require unique integral sort keys in
+the matching set. For the increment upsert, include both integer equalities
+in the base document. Check the inserted identifier in both responses.
+
+Multi-document updates and deletes, output pipelines and unacknowledged
+inserts omit the transaction number. The unacknowledged insert also omits
+the session. Its subsequent ordered read checks the effect. The loopback
+relay observes command boundaries only. Server failpoint configuration
+and internal commit timing remain partial in the assertion inventory.
+
 ## Retryable reads
 
 For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)

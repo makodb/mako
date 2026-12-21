@@ -38,6 +38,14 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject == "failPoint":
+            return evidence("connectionLoss", partial=True)
+        if kind in ("success", "result", "error", "outcome"):
+            return evidence({"success": "writeSuccess", "result": "writeResult",
+                             "error": "writeError", "outcome": "finalDocuments"}[kind])
     if row["suite"].startswith("read_write_concern/write-concern-errors/"):
         if kind == "success" and subject == "failPoint":
             return evidence("injectConcern", partial=True)

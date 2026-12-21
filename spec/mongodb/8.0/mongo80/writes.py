@@ -173,7 +173,9 @@ def choose(data, selector, spec, multi, rules, scope=None, mode=None):
         selected = [row for row in data.values() if match(row)]
     if spec is not None:
         require(not multi, "sort cannot be used with multi")
-        selected = order(selected, spec, rules, mode)[:1]
+        # A write over integral keys can prove uniqueness from the preimage.
+        # order() still rejects duplicate sort keys before selecting a row.
+        selected = order(selected, spec, rules, mode, allow_unique=not mode)[:1]
     require(multi or len(selected) <= 1, "single update requires unique selection")
     return selected
 
@@ -274,7 +276,11 @@ def update(data, request, rules, reject=None, default=None):
         if multi:
             rules.add("update.multi")
         if upsert:
-            fields(op["q"], ["_id"])
+            fields(op["q"], ["_id"], ["x"])
+            if "x" in op["q"]:
+                require(type(op["q"]["x"]) is int and type(op["u"]) is dict and set(op["u"]) == {"$inc"},
+                        "integer equality and increment upsert")
+                require(op["q"]["_id"] not in data or selected, "conflicting upsert key")
             require(type(op["q"]["_id"]) is int, "upsert requires int32 _id equality")
             rules.add("update.upsert")
         if not selected and upsert:

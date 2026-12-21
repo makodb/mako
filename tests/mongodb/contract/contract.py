@@ -31,6 +31,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
+from mongo80 import retry_writes
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -421,6 +422,10 @@ def transaction_write_cases():
     return list(stable_client.ordinary(programs))
 
 
+def published_retry_cases():
+    return list(stable_client.ordinary(retry_writes.compile_program(item) for item in sources.rows("retry_writes")))
+
+
 def concern_error_cases():
     programs = [concern_errors.compile_program(item) for item in sources.rows("concern_errors")]
     programs.extend(concern_catalog.compile_program(item) for item in sources.rows("concern_catalog"))
@@ -437,6 +442,7 @@ def validate(plans, rules, layer="wire"):
     commits = None
     downloads = None
     acknowledgements = None
+    published_retries = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -444,6 +450,14 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and (plan.name.startswith("driver-published_retry_")
+                                  or any(retry_writes.RULES.intersection(s.rules) or "writeFaults" in s.request
+                                         or {"writeFaultsApplied", "lostWriteReplies"}.intersection(s.expect.fields)
+                                         for s in plan.steps)):
+            if published_retries is None:
+                published_retries = {p.name: p for p in published_retry_cases()}
+            if plan != published_retries.get(plan.name):
+                raise ValueError(f"invalid retryable write program in {plan.name}")
         if layer == "client" and any((concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
                                      or "injectConcern" in s.request or "beforeConcern" in s.expect.fields
                                      or "concernEvent" in s.request
@@ -1436,6 +1450,8 @@ def _suites():
     clients.extend(txn_fault_cases)
     concern_failures = concern_error_cases()
     clients.extend(concern_failures)
+    published_writes = published_retry_cases()
+    clients.extend(published_writes)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
     clients.extend(retry_clients)
     snapshot_clients = list(stable_client.ordinary(snapshot_client.histories()))
@@ -1684,6 +1700,7 @@ def _suites():
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
             "concern-errors": [map_reduce.increment(), *concern_failures],
+            "write-retries": published_writes,
             "commit-programs": commit_examples,
             "transaction-writes": txn_write_examples,
             "callbacks": callbacks,

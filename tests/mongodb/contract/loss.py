@@ -48,6 +48,30 @@ def command(msg):
     return msg[26:end].decode("utf8")
 
 
+class Attempts:
+    """Finite, ordered client command faults. Setup requests are forwarded."""
+
+    def __init__(self, prefix, names, actions):
+        if (not 1 <= len(actions) <= len(names) <= 64 or len(prefix) > 64
+                or not set(names) <= {"insert", "update", "delete", "findAndModify", "bulkWrite"}
+                or any(action not in ("close", "lose", "send") for action in actions)):
+            raise ValueError("invalid write fault sequence")
+        self.prefix = [(key, None) for key in prefix if key in names]
+        self.script = list(zip(names, actions))
+        self.applied = []
+        self.replies = []
+
+    def next_action(self, name):
+        # The lock spans all connections, including the one selected for a retry.
+        pending = self.prefix or self.script
+        if not pending or name != pending[0][0]:
+            return None
+        _, action = pending.pop(0)
+        if action is not None:
+            self.applied.append(action)
+        return action
+
+
 class Connection(socketserver.BaseRequestHandler):
     def intercept(self, request):
         """Return close, replied, or forward. Supply no data from the endpoint."""
@@ -76,6 +100,14 @@ class Connection(socketserver.BaseRequestHandler):
             with wire.connect(server.port) as upstream:
                 while (request := frame(self.request)) is not None:
                     name = command(request)
+                    action = None
+                    if server.attempts:
+                        with server.lock:
+                            action = server.attempts.next_action(name)
+                        if action and request[16] & 2:
+                            raise Violation("faults require acknowledged operations")
+                        if action == "close":
+                            return
                     if server.before and name == server.command:
                         result = self.intercept(request)
                         if result == "close":
@@ -88,6 +120,11 @@ class Connection(socketserver.BaseRequestHandler):
                     response = frame(upstream)
                     if response is None:
                         raise Violation("upstream closed before a complete reply")
+                    if action == "lose":
+                        request_id, = struct.unpack_from("<i", request, 4)
+                        with server.lock:
+                            server.attempts.replies.append(wire.reply(response, request_id))
+                        return
                     if not server.before and name == server.command:
                         with server.lock:
                             if server.skip:
@@ -106,7 +143,9 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def discard_first(port, name, *, before=False, find_faults=(), concern=None, skip=0):
+def discard_first(port, name, *, before=False, find_faults=(), concern=None, skip=0, attempts=None):
+    if attempts is not None and (type(attempts) is not Attempts or name or before or find_faults or concern or skip):
+        raise ValueError("a write attempt script runs in isolation")
     if type(skip) is not int or skip < 0 or (skip and concern is None):
         raise ValueError("only a write concern fault can skip earlier commands")
     if concern is not None and (before or find_faults or type(concern) is not dict):
@@ -117,6 +156,7 @@ def discard_first(port, name, *, before=False, find_faults=(), concern=None, ski
     # No endpoint is taken from a client command or an environment variable.
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
+        server.attempts = attempts
         server.command = name
         server.before = before
         server.concern = concern
