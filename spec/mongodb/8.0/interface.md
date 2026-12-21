@@ -2899,6 +2899,28 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Published update programs
+
+In an [update pipeline](https://www.mongodb.com/docs/v8.0/reference/command/update/#update-with-an-aggregation-pipeline)
+run every stage on the previous stage's output. A promoted subdocument
+can lack an identifier. For an existing document, preserve the original
+`_id` when the final output omits it. The identifier stays absent
+through intervening stages. An explicit change of identity and an
+upsert missing its identity remain outside this transition. The
+[five programs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/updateWithPipelines.json)
+exercise ordinary updates, find-and-modify and collection bulk writes.
+The driver must send a BSON array for each pipeline.
+
+For a nonempty document in the [validation cases](mongo80/update_programs.py),
+the first key must start with `$` for an update and must lack that
+prefix for a replacement. The direct call reports a local invalid
+argument. A rejected append leaves the builder empty. Destroy the
+builder without executing it. All nine cases require zero monitored
+commands between the acknowledged seed and the final sorted read.
+Besides the namespace binding, preserve the predicates and document
+arguments exactly. Check the complete original collection after
+rejection, including rows outside the predicate.
+
 ### Literal keys in stored documents
 
 Treat a stored BSON name as one string. Apply the [field-name

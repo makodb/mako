@@ -274,3 +274,17 @@
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateWithPipelines", "testIndex": 0, "status": "checked", "history": "driver-pipeline_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateWithPipelines", "testIndex": 1, "status": "checked", "history": "driver-pipeline_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateWithPipelines", "testIndex": 2, "status": "checked", "history": "driver-pipeline_2", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateWithPipelines", "testIndex": 3, "status": "checked", "history": "driver-cb_published_updateWithPipelines_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateWithPipelines", "testIndex": 4, "status": "checked", "history": "driver-cb_published_updateWithPipelines_4", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateOne-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_updateOne_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "updateMany-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_updateMany_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "replaceOne-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_replaceOne_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "bulkWrite-update-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_bulkWrite_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "bulkWrite-update-validation", "testIndex": 1, "status": "checked", "history": "driver-reject_bulkWrite_1", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "bulkWrite-update-validation", "testIndex": 2, "status": "checked", "history": "driver-reject_bulkWrite_2", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "client-bulkWrite-update-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_clientBulkWrite_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "client-bulkWrite-update-validation", "testIndex": 1, "status": "checked", "history": "driver-reject_clientBulkWrite_1", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "client-bulkWrite-update-validation", "testIndex": 2, "status": "checked", "history": "driver-reject_clientBulkWrite_2", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}

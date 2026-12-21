@@ -193,6 +193,10 @@ def pipeline(stages, rules, scope):
             output = transform(output, name, arg, rules, scope)
             rules.add("stage." + name[1:].lower())
         [doc] = output
+        if "_id" not in doc and not inserting:
+            # The final update replaces an existing row. An intermediate
+            # $replaceRoot can drop its key without changing its identity.
+            doc = {"_id": row["_id"], **doc}
         validate(doc, stored=True)
         require(type(doc.get("_id")) is int and doc["_id"] == row["_id"], "preserve identifier")
         return deepcopy(doc)

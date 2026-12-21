@@ -77,6 +77,7 @@ class CollectionBulk(SessionClient):
         require(self.complete and not self.executed and method in METHODS, "open collection bulk")
         kind = METHODS[method]
         simple = opts is None
+        invalid_rule = "invalid"
         options = deepcopy(opts or {})
         require(type(match) is dict if kind != "insert" else match is None, "filter for update or delete")
         pipeline = type(doc) is list and method in ("update_one", "update_many")
@@ -102,12 +103,17 @@ class CollectionBulk(SessionClient):
         else:
             multi = method == "update_many"
             valid = options.pop("multi", multi) is multi
+            if not simple and type(doc) is dict:
+                modifier = bool(doc) and next(iter(doc)).startswith("$")
+                if modifier == (method == "replace_one"):
+                    valid = False
+                    invalid_rule = "bad_form"
             op = {"q": match, "u": doc, "upsert": options.pop("upsert", upsert), "multi": multi, **options}
         if valid:
             self.operations.append((kind, deepcopy(op)))
             self.record(api, "append", args, absent=CLEAN, **({} if simple else {"queued": True}))
         else:
-            self.record(api, "invalid", args, queued=False, **INVALID)
+            self.record(api, invalid_rule, args, queued=False, **INVALID)
 
     def dispatch(self, *, first=None):
         groups = groupby(self.operations, key=lambda item: item[0])

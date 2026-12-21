@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `4f9939578f6a9372`. Regenerate with `coverage --matrix`.
+Snapshot `af3825709e46fb92`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 5 | 1 | 28 | 0 | 0 | 10 | 4 | 0 |
-| standalone | 1207 | 27 | 5234 | 6 | 1 | 3536 | 1611 | 0 |
+| standalone | 1221 | 27 | 5234 | 6 | 1 | 3656 | 1644 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -284,10 +284,10 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 0 | 19 | 2 | 30 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 71 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 630 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 42 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 515 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 132 | 16/16 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 644 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 43 | 15/15 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 529 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 136 | 16/16 |
 
 ### Replication Commands
 
@@ -463,7 +463,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 179 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 193 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
@@ -477,7 +477,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 224 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 238 |
 
 ## C driver entry points
 
