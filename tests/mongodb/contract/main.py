@@ -88,6 +88,7 @@ def command_line():
                                           "owners",
                                           "collection-move", "move-recovery", "partitions", "partition-loss",
                                           "partition-batches", "intervals", "partition-growth",
+                                          "partition-atomic",
                                           "owner-changes",
                                           "exhaust",
                                           "boundaries",

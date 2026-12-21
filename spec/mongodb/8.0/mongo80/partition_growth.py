@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from . import owners, partitions, replica, routing
-from .client import Client, simple_commands
+from . import owners, partitions, replica
+from .client import Client
 from .model import Model
-from .terms import History, RepeatedText, ok
+from .terms import History, RepeatedText
 
 
 def grow(remote, large):
@@ -55,18 +55,7 @@ def histories():
 def client():
     c = Client("grown_client")
     db = "route_" + c.name
-    ns = db + "." + c.collection
-    _, select = owners.assignment(db, routing.SHARD)
-    calls = list(simple_commands("select", "client.owners_assign", [select]).steps)
-    c.insert([partitions.row(k) for k in (-1, 0, 1, 1000)], many=True)
-    calls.extend(owners.in_database(c.calls, db))
-    c.calls.clear()
-    commands = [{"balancerStop": 1}, {"shardCollection": ns, "key": {"_id": 1}},
-                {"split": ns, "middle": {"_id": 1000}}, {"split": ns, "middle": {"_id": 0}},
-                {"moveChunk": ns, "bounds": [{"_id": 0}, {"_id": 1000}], "to": owners.SHARD,
-                 "_waitForDelete": True}]
-    setup = [routing.admin("client.partition", cmd, ok()) for cmd in commands]
-    calls.extend(simple_commands("split", "client.partition", setup).steps)
+    calls = partitions.client_setup(c, db, upper=1000)
     for side in (True, False):
         c.insert(grow(side, False), many=True)
     c.find({}, sort={"rank": 1, "_id": -1}, projection={"rank": 1}, batchSize=61)

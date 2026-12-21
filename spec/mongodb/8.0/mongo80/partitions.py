@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from . import owners, placement, replica, routing
+from .client import simple_commands
 from .model import Model
 from .terms import Bind, History, Kind, Ref, Step, fail, ok, require
 
@@ -139,3 +140,19 @@ def movement(*, equality):
 
 def histories():
     return (movement(equality=True), movement(equality=False))
+
+
+def client_setup(c, db, upper=20):
+    ns = db + "." + c.collection
+    _, select = owners.assignment(db, routing.SHARD)
+    calls = list(simple_commands("select", "client.owners_assign", [select]).steps)
+    c.insert([row(k) for k in (-1, 0, 1, upper)], many=True)
+    calls.extend(owners.in_database(c.calls, db))
+    c.calls.clear()
+    commands = [{"balancerStop": 1}, {"shardCollection": ns, "key": {"_id": 1}},
+                {"split": ns, "middle": {"_id": upper}}, {"split": ns, "middle": {"_id": 0}},
+                {"moveChunk": ns, "bounds": [{"_id": 0}, {"_id": upper}], "to": owners.SHARD,
+                 "_waitForDelete": True}]
+    setup = [routing.admin("client.partition", cmd, ok()) for cmd in commands]
+    calls.extend(simple_commands("split", "client.partition", setup).steps)
+    return calls

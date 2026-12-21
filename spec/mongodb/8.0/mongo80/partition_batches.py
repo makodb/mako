@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from . import owners, partitions, replica, routing
-from .client import Client, simple_commands
+from . import owners, partitions, replica
+from .client import Client
 from .model import Model
-from .terms import Bag, History, ok
+from .terms import Bag, History
 
 
 def documents(ordered):
@@ -61,18 +61,7 @@ def client(ordered):
     name = "mixed_client_" + ("ordered" if ordered else "unordered")
     db = "route_" + name
     c = Client(name)
-    ns = db + "." + c.collection
-    _, select = owners.assignment(db, routing.SHARD)
-    calls = list(simple_commands("select", "client.owners_assign", [select]).steps)
-    c.insert([partitions.row(k) for k in (-1, 0, 1, 20)], many=True)
-    calls.extend(owners.in_database(c.calls, db))
-    c.calls.clear()
-    commands = [{"balancerStop": 1}, {"shardCollection": ns, "key": {"_id": 1}},
-                {"split": ns, "middle": {"_id": 20}}, {"split": ns, "middle": {"_id": 0}},
-                {"moveChunk": ns, "bounds": [{"_id": 0}, {"_id": 20}], "to": owners.SHARD,
-                 "_waitForDelete": True}]
-    setup = [routing.admin("client.partition", cmd, ok()) for cmd in commands]
-    calls.extend(simple_commands("split", "client.partition", setup).steps)
+    calls = partitions.client_setup(c, db)
     c.insert(documents(ordered), many=True, ordered=ordered)
     attempt = c.calls[-1]
     fields = attempt.expect.fields

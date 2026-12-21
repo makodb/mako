@@ -302,6 +302,25 @@ the applicable insertedCount and the original item errors from
 Check the resulting global order through a cursor. This profile
 excludes retries, transactions and a failure during dispatch.
 
+### Atomic writes on a range owner
+
+For [these histories](mongo80/partition_atomic.py), direct equality
+or a single `$eq` on the full integer identifier identifies one
+owner. The [findAndModify command](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/#sharded-collections)
+must test the remaining predicates on that owner before changing
+anything. Exercise 0 at the lower end of the moved interval and 20
+at its exclusive upper end. Read both members after every command.
+
+At each cut check an increment with its original image, a projected
+postimage, a conditional miss, an upsert on a new nearby key and a
+replacement preserving that key. Remove the document at the cut and
+repeat to require a miss. Check the upsert identifier, match status,
+the unchanged owner map and an ordered union. The C version submits
+the same operation forms using stored collection handles. Moving a
+document to a different shard by modifying its shard key, queries
+without full equality, retry deduplication and multi-shard
+transactions remain outside this profile.
+
 ### Growth after a range move
 
 The [growth histories](mongo80/partition_growth.py) move the interval
