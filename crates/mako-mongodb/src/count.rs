@@ -64,6 +64,59 @@ fn object<'a>(
 }
 
 impl<'a> Request<'a> {
+    pub(crate) fn distributed(
+        store: &crate::storage::Store,
+        worker: &mut crate::storage::Worker,
+        namespace: (&str, &str),
+        command: &'a Document,
+        context: &crate::expression::Context,
+    ) -> Result<Option<Document>> {
+        let empty = Document::new();
+        let filter = command.get_document("query").unwrap_or(&empty);
+        let gathered = crate::router::peer::gather(
+            store,
+            worker,
+            namespace,
+            filter,
+            false,
+            || {
+                let request = Self::parse(command, context)?;
+                if request.hint.explicit() || request.query.text().is_some() {
+                    return Err(Error::unsupported(
+                        "Distributed counts require an ordinary predicate",
+                    ));
+                }
+                Ok((request, [0_u64; 2]))
+            },
+            |(request, counts), doc, remote| {
+                let _scope = request.ordering.enter();
+                if request.query.matches(&doc)? {
+                    counts[usize::from(remote)] += 1;
+                }
+                Ok(())
+            },
+        )?;
+        let Some(rows) = gathered else {
+            return Ok(None);
+        };
+        let (request, counts) = rows.output;
+        let limit = request.limit.unwrap_or(i64::MAX as u64);
+        let cap = request.skip.saturating_add(limit).min(i64::MAX as u64);
+        let local = counts[0].min(cap);
+        let remote = counts[1].min(cap);
+        let mut shards = Document::new();
+        if rows.target != Some(true) {
+            shards.insert("config", crate::capped::number(local as i64));
+        }
+        if rows.target != Some(false) {
+            shards.insert(rows.owner, crate::capped::number(remote as i64));
+        }
+        let n = (local + remote).saturating_sub(request.skip).min(limit);
+        Ok(Some(
+            bson::doc! {"shards":shards,"n":crate::capped::number(n as i64),"ok":1.0},
+        ))
+    }
+
     /// A shard counts up to skip + limit. Only the router consumes skip.
     pub(crate) fn route(&mut self) -> u64 {
         if !crate::router::active() {

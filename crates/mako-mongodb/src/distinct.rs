@@ -118,6 +118,42 @@ fn object<'a>(
 }
 
 impl<'a> Request<'a> {
+    pub(crate) fn distributed(
+        store: &crate::storage::Store,
+        worker: &mut crate::storage::Worker,
+        namespace: (&str, &str),
+        command: &'a Document,
+        context: &crate::expression::Context,
+        raw: Option<&[u8]>,
+    ) -> Result<Option<Vec<Bson>>> {
+        let empty = Document::new();
+        let filter = command.get_document("query").unwrap_or(&empty);
+        let gathered = crate::router::peer::gather(
+            store,
+            worker,
+            namespace,
+            filter,
+            false,
+            || {
+                let request = Self::parse(command, context, raw)?;
+                if request.hint.explicit() || request.requires_text_index() {
+                    return Err(Error::unsupported(
+                        "Distributed distinct requires an ordinary predicate",
+                    ));
+                }
+                Ok((request, values::Values::default()))
+            },
+            |(request, values), doc, _| {
+                let _scope = request.ordering.enter();
+                if request.query.matches(&doc)? {
+                    values.document(&doc, &request.path)?;
+                }
+                Ok(())
+            },
+        )?;
+        gathered.map(|rows| rows.output.1.finish()).transpose()
+    }
+
     pub fn parse(
         command: &'a Document,
         context: &crate::expression::Context,

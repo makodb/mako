@@ -57,7 +57,9 @@ impl Peer {
 }
 
 fn unsupported() -> Error {
-    Error::unsupported("This operation requires a single targeted _id write or a distributed find")
+    Error::unsupported(
+        "This operation requires a targeted _id write or a supported distributed read",
+    )
 }
 
 fn point(filter: &Document) -> Option<&Bson> {
@@ -78,7 +80,8 @@ pub(super) fn route(
         return Err(unsupported());
     }
     let field = match name {
-        "find" | "getMore" | "killCursors" => return Ok(None),
+        "find" | "getMore" | "killCursors" | "count" | "distinct" => return Ok(None),
+        "aggregate" if read_pipeline(cmd) => return Ok(None),
         "findAndModify" => {
             // Dispatch the complete operation, including extra predicates,
             // projection and return image, to the owner of the immutable key.
@@ -122,6 +125,30 @@ pub(super) fn destinations(map: &Distributed, name: &str, items: &[Bson]) -> Res
             map.remote(id)
         })
         .collect()
+}
+
+fn read_pipeline(cmd: &Document) -> bool {
+    !cmd.contains_key("explain")
+        && !cmd.contains_key("hint")
+        && cmd.get_array("pipeline").is_ok_and(|stages| {
+            stages.iter().all(|stage| {
+                stage.as_document().is_some_and(|d| {
+                    d.len() == 1
+                        && matches!(
+                            d.keys().next().and_then(bson::FieldName::as_str),
+                            Some(
+                                "$match"
+                                    | "$group"
+                                    | "$sort"
+                                    | "$skip"
+                                    | "$limit"
+                                    | "$project"
+                                    | "$count"
+                            )
+                        )
+                })
+            })
+        })
 }
 
 // This is a fetch size. The sender's migration copy budget is unrelated to
@@ -193,6 +220,8 @@ pub(crate) struct Gathered<T> {
     pub generation: [u8; 12],
     pub output: T,
     pub partial: bool,
+    pub owner: String,
+    pub target: Option<bool>,
 }
 
 // A known member being unreachable can make a broadcast incomplete.
@@ -216,7 +245,7 @@ pub(crate) fn gather<T>(
     filter: &Document,
     allow_partial: bool,
     start: impl FnOnce() -> Result<T>,
-    mut visit: impl FnMut(&mut T, Document) -> Result<()>,
+    mut visit: impl FnMut(&mut T, Document, bool) -> Result<()>,
 ) -> Result<Option<Gathered<T>>> {
     let (db, coll) = namespace;
     let key = point(filter);
@@ -230,7 +259,7 @@ pub(crate) fn gather<T>(
         if let Some(id) = key {
             if target == Some(false) {
                 if let Some(row) = tx.get(db, coll, id)? {
-                    visit(&mut output, row)?;
+                    visit(&mut output, row, false)?;
                 }
             }
         } else {
@@ -241,7 +270,7 @@ pub(crate) fn gather<T>(
                 for (_, doc) in batch.rows {
                     operation::check_wait()?;
                     if !map.remote(doc.get("_id").ok_or_else(invalid)?)? {
-                        visit(&mut output, doc)?;
+                        visit(&mut output, doc, false)?;
                     }
                 }
                 if !batch.has_more {
@@ -252,6 +281,7 @@ pub(crate) fn gather<T>(
                 }
             }
         }
+        let owner = map.owner.clone();
         Ok(Some((
             map,
             target,
@@ -259,6 +289,8 @@ pub(crate) fn gather<T>(
                 generation,
                 output,
                 partial: false,
+                owner,
+                target,
             },
         )))
     })?
@@ -277,7 +309,7 @@ pub(crate) fn gather<T>(
             .and_then(|mut peer| {
                 peer.range_rows(db, coll, key, |doc| {
                     if map.remote(doc.get("_id").ok_or_else(invalid)?)? {
-                        visit(&mut rows.output, doc)?;
+                        visit(&mut rows.output, doc, true)?;
                     }
                     Ok(())
                 })
@@ -290,6 +322,29 @@ pub(crate) fn gather<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_pipeline_never_executes_a_write_or_opens_a_foreign_collection() {
+        for key in [
+            "$out",
+            "$merge",
+            "$lookup",
+            "$unionWith",
+            "$changeStream",
+            "$collStats",
+            "$documents",
+        ] {
+            let stage = doc! {key:"other"};
+            assert!(!read_pipeline(&doc! {"pipeline":[{"$match":{}},stage]}));
+        }
+        assert!(!read_pipeline(
+            &doc! {"pipeline":[{"$match":{}, "$out":"other"}]}
+        ));
+        assert!(!read_pipeline(&doc! {"pipeline":[],"hint":"_id_"}));
+        assert!(read_pipeline(
+            &doc! {"pipeline":[{"$match":{}},{"$group":{"_id":1,"n":{"$sum":1}}}]}
+        ));
+    }
 
     #[test]
     fn a_single_immutable_id_targets_an_atomic_write_even_with_residual_conditions() {

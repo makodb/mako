@@ -7,6 +7,7 @@ use crate::{codec, compare::compare_documents as compare, router::chunk::ChunkMa
 pub(crate) struct Distributed {
     map: ChunkMap,
     pub address: String,
+    pub owner: String,
 }
 
 fn unsupported() -> Error {
@@ -75,14 +76,20 @@ impl DocumentTransaction<'_> {
                 return Err(invalid());
             }
         }
-        let Some(owner) = owner else { return Ok(None) };
+        let Some(owner) = owner.map(str::to_owned) else {
+            return Ok(None);
+        };
         let peer = self
-            .get("config", "shards", &Bson::String(owner.into()))?
+            .get("config", "shards", &Bson::String(owner.clone()))?
             .ok_or_else(invalid)?;
         let address = peer.get_str("host").map_err(|_| invalid())?.to_owned();
         let map = ChunkMap::from_sorted(row, chunks)?;
         validate(&map)?;
-        Ok(Some(Distributed { map, address }))
+        Ok(Some(Distributed {
+            map,
+            address,
+            owner,
+        }))
     }
 
     pub(crate) fn prepare_range(

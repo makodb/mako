@@ -1704,6 +1704,23 @@ impl Context {
             .expression_context()
             .with_database(database);
         let context = aggregation_context.for_query();
+        if self.routed {
+            if let crate::index_catalog::Target::Name(name) = &target {
+                if let Some(values) = crate::distinct::Request::distributed(
+                    &self.engine.store,
+                    &mut self.worker,
+                    (database, name),
+                    command,
+                    &context,
+                    raw,
+                )? {
+                    if deferred_concern {
+                        crate::read_metadata::collection_concern(command, "distinct", raw)?;
+                    }
+                    return Ok(doc! {"values":values,"ok":1.0});
+                }
+            }
+        }
         let (values, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
             if let crate::index_catalog::Target::Name(name) = &target {
                 if let Some(view) = tx.view_definition(database, name)? {
@@ -1768,6 +1785,19 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let context = aggregation_context.for_query();
+        if self.routed {
+            if let crate::index_catalog::Target::Name(name) = &target {
+                if let Some(result) = crate::count::Request::distributed(
+                    &self.engine.store,
+                    &mut self.worker,
+                    (database, name),
+                    command,
+                    &aggregation_context.for_count_query(),
+                )? {
+                    return Ok(result);
+                }
+            }
+        }
         let (count, is_view, skip) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 if let crate::index_catalog::Target::Name(name) = &target {
@@ -2919,7 +2949,51 @@ impl Context {
         )?;
         let collection_stats =
             crate::collection_source::source(values, collection, &context, allow_disk)?;
-        let document_source = if let Some(pipeline) = query_source {
+        // Materialize a bounded-memory input stream for the existing pipeline.
+        // Never hold a local storage transaction across a remote getMore.
+        let mut distributed_generation = None;
+        let distributed = if let Some(name) = collection.filter(|_| self.routed && !empty_source) {
+            let predicate = values
+                .first()
+                .and_then(Bson::as_document)
+                .and_then(|s| s.get_document("$match").ok())
+                .unwrap_or(&empty);
+            let rows = crate::router::peer::gather(
+                &self.engine.store,
+                &mut self.worker,
+                (database, name),
+                predicate,
+                false,
+                || {
+                    if output.is_some() || hint.explicit() || explain.is_some() {
+                        return Err(Error::unsupported(
+                            "Distributed aggregation requires a read pipeline",
+                        ));
+                    }
+                    Ok((
+                        crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?,
+                        crate::catalog::SnapshotWriter::new()?,
+                    ))
+                },
+                |(_, writer), row, _| writer.push(&row),
+            )?;
+            if let Some(rows) = rows {
+                distributed_generation = Some(rows.generation);
+                let (pipeline, writer) = rows.output;
+                Some((
+                    name,
+                    pipeline,
+                    DocumentInput::Snapshot(Box::new(writer.finish()?)),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let document_source = if distributed.is_some() {
+            distributed
+        } else if let Some(pipeline) = query_source {
             let stage = values[0].as_document().expect("validated query source");
             let input = if let Ok(options) = stage.get_document(crate::query_source::SETTINGS) {
                 DocumentInput::QuerySettings(crate::query_settings::Listing::open(
@@ -3069,7 +3143,7 @@ impl Context {
                 api: command::ApiParameters::from_validated(command),
                 collation: crate::collation::current(),
                 session: crate::session::Metadata::parse(command)?.id,
-                generation: None,
+                generation: distributed_generation,
                 identifier: None,
                 source: CursorSource::Documents {
                     pipeline: Box::new(pipeline),
@@ -3525,7 +3599,7 @@ impl Context {
                         remaining.and_then(|n| n.checked_add(skip)),
                     ))
                 },
-                |sorter, row| {
+                |sorter, row, _| {
                     if query.matches(&row)? {
                         sorter.push(row, &projection)?;
                     }
