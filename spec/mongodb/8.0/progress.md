@@ -4353,6 +4353,13 @@ and immediate compaction review. The overload histories landed later.
   91 passed. Seven failed across the five existing source reviews for
   command splitting, exhaust and metadata.
 
+The catalog and database reads in `1486d1f85` bring the suite to
+78 specified programs. Contract `de364122f8f56789` passed 1,181 offline
+checks. With one setup, memory passed 79/79 histories and 238/238 steps.
+Durable Mako passed 79/79 and 238/238. MongoDB 8.0.38 passed 79/79 and
+238/238 independently. The three calls to the optional index-name helper
+use a listing and remain partial.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
