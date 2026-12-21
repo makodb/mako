@@ -51,6 +51,7 @@ def main():
                                           "proximity",
                                           "regions",
                                           "search-indexes",
+                                          "cluster-catalog",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

@@ -2028,6 +2028,26 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Cluster catalog on 8.0.10 and later
+
+The manual explicitly calls this stage unsupported and warns that
+its format can change. Exercise selected documented fields in the
+pinned patch profile. Accept extra fields. Do not infer guarantees
+for a different patch. Use a database aggregate with this stage first
+and match a private namespace. A database lists its own collections.
+Admin can see the selected namespace across databases. A dropped
+namespace disappears. A new collection with the same name acquires
+a new UUID. Use the identifier already bound by listCollections for
+each ordinary collection. Check the current source, pipeline and
+read-only status of a view after modification.
+
+In the router profile the one config shard holds the collection.
+After sharding require the current shard key and retain the UUID.
+Only request the shard array explicitly. For the balancing option
+observe changes to the collection switch, automatic merging and
+chunk size. Require the documented integer MiB value. Leave physical
+distribution across multiple shards, authorization and time series open.
+
 ### Proximity and measured distances
 
 For each document with one indexed point satisfying the residual predicate,

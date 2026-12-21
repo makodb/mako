@@ -168,6 +168,10 @@ class Placement:
         self.m.steps.append(Step((*WIRE, "placement.stats"), request, cursor([row], self.ns)))
 
     def configure(self, **opts):
+        self.set_options(**opts)
+        self.m.steps.append(compliance(self.ns, self.size))
+
+    def set_options(self, **opts):
         require(self.key and opts and not set(opts) - {"chunkSize", "defragmentCollection",
                                                       "enableAutoMerger", "enableBalancing"},
                 "known options on a sharded namespace")
@@ -182,7 +186,6 @@ class Placement:
             self.size = opts["chunkSize"] or DEFAULT_SIZE
         self.balancing = opts.get("enableBalancing", self.balancing)
         self.auto_merge = opts.get("enableAutoMerger", self.auto_merge)
-        self.m.steps.append(compliance(self.ns, self.size))
 
 
 def balancer():
