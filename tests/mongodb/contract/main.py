@@ -76,6 +76,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "boundaries",
                                           "descriptions",
                                           "legacy-handshake",
                                           "compression",

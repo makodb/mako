@@ -6,7 +6,7 @@ import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
-from mongo80 import retention
+from mongo80 import boundaries, retention
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -21,13 +21,17 @@ def crc32c(data):
     return value ^ 0xffff_ffff
 
 
-def frame(request_id, request, sequence=None, flags=0):
+def frame(request_id, request, sequence=None, flags=0, *, copies=0):
     body = dict(request)
     tail = b""
     names = (sequence,) if type(sequence) is str else sequence or ()
     for name in names:
         documents = body.pop(name)
         payload = cstring(name) + b"".join(encode(d) for d in documents)
+        if copies:
+            if name != "documents" or len(documents) != 3 or not 0 < copies <= boundaries.BATCH:
+                raise Violation("invalid repeated sequence")
+            payload += encode(documents[-1]) * copies
         tail += b"\x01" + i32(len(payload) + 4) + payload
     payload = b"\x00" + encode(body) + tail
     length = 20 + len(payload) + (4 if flags & 1 else 0)
@@ -92,7 +96,8 @@ def dispatch(connection, number, step, env):
         connection.sendall(query_hello(number, step))
         return
     request = prepare_request(resolve(step.request, env))
-    msg = frame(number, request, step.sequence, step.flags)
+    copies = step.count - len(request["documents"]) if type(step) is boundaries.Batch else 0
+    msg = frame(number, request, step.sequence, step.flags, copies=copies)
     if type(step) is Packet and step.compressor:
         msg = wrap(msg, step.compressor)
     connection.sendall(msg)

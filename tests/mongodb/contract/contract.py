@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import boundaries
 from mongo80 import descriptions
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
@@ -327,6 +328,12 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "wire" and any(type(s) is boundaries.Batch
+                                   or "capacity.batch" in s.rules or "wire.batch_size" in s.rules
+                                   or "capacity.document" in s.rules or "capacity.depth" in s.rules
+                                   for s in plan.steps):
+            if plan not in boundaries.histories():
+                raise ValueError(f"invalid capacity history in {plan.name}")
         if layer == "client" and (type(plan) is descriptions.View
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if plan not in descriptions.clients():
@@ -846,6 +853,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    boundaries_wire = boundaries.histories()
+    plans.extend(boundaries_wire)
     descriptions_wire = list(descriptions.histories())
     plans.extend(descriptions_wire)
     legacy_handshake_wire = list(legacy_hello.histories())
@@ -1154,6 +1163,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],

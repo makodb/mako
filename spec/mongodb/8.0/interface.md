@@ -1106,6 +1106,31 @@ handles. Do not free the borrowed URI, hello response or host record.
 Selection and discovery issue no application command events. Multi-node
 selection, refresh while observing, failover and pooling remain open.
 
+### Document and batch boundaries
+
+The [boundary model](mongo80/boundaries.py) exercises three
+[published limits](https://www.mongodb.com/docs/v8.0/reference/limits/)
+on a standalone. It checks stored state separately after an error.
+
+* One document contains int32 `_id`, int32 `n` and an ASCII string
+  `v`. Its encoded length is `5 + 9 + 7 + 8 + len(v)` bytes. Choose
+  the payload for exactly 16 MiB. Permit a change of `n` to another
+  int32. Changing it to an empty string would add one byte. Require
+  an item error, zero modifications and the same `n` and
+  [BSON size](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/).
+* Count the root object and 99 nested containers. Exercise object
+  paths and alternating objects and arrays. Modify the scalar leaf
+  with a dotted update and reject the addition of one more object.
+  Read the complete document after each attempt.
+* Encode 100,000 and 100,001 documents in separate OP_MSG sequences.
+  The first two documents share one identifier. All later documents
+  use another identifier. The last document in the compact plan
+  repeats to fill the declared sequence. At the limit an ordered
+  insert stops on the second document with its first write intact.
+  Above it require rejection before the first write. This does not
+  establish successful execution of 100,000 distinct writes or the
+  client's splitting behavior.
+
 ### The 8.0 handshake exception
 
 The [server-only handshake histories](mongo80/legacy_hello.py) use

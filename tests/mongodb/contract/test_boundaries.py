@@ -1,0 +1,68 @@
+from dataclasses import replace
+import struct
+import unittest
+from unittest.mock import Mock
+
+import bsoncodec
+import contract
+from mongo80 import boundaries
+from mongo80.terms import Unsupported, Violation, check
+import wire
+
+
+class CapacityBoundaryTests(unittest.TestCase):
+    def test_exact_document_and_one_byte_delta(self):
+        seed, _, change, _, failure, _ = boundaries.document().steps
+        initial = seed.request["documents"][0]
+        self.assertEqual(len(bsoncodec.encode(initial)), 16_777_216)
+        for step, size in ((change, 16_777_216), (failure, 16_777_217)):
+            candidate = {**initial, **step.request["updates"][0]["u"]["$set"]}
+            self.assertEqual(len(bsoncodec.encode(candidate)), size)
+        error = {"index": 0, "code": 1, "errmsg": "size"}
+        result = {"ok": 1, "nModified": 0, "writeErrors": [error]}
+        check(failure.expect, result, {})
+        for bad in ({"nModified": 1}, {"writeErrors": [{**error, "index": 1}]}, {"writeErrors": []}):
+            with self.assertRaises(Violation):
+                check(failure.expect, {**result, **bad}, {})
+
+    def test_dotted_change_visits_each_container_once(self):
+        for mixed in (False, True):
+            seed, _, update, after, overflow, final = boundaries.depth(mixed).steps
+            (path, value), = update.request["updates"][0]["u"]["$set"].items()
+            current = seed.request["documents"][0]
+            parts = path.split(".")
+            self.assertEqual(len(parts), 100)
+            self.assertEqual("0" in parts, mixed)
+            for key in parts:
+                current = current[int(key)] if isinstance(current, list) else current[key]
+            self.assertEqual((current, value), (1, 2))
+            self.assertEqual(overflow.request["updates"][0]["u"]["$set"], {path: {"extra": 1}})
+            self.assertEqual(after, final)
+
+    def test_repeated_sequence_is_a_single_complete_message(self):
+        for count in (100_000, 100_001):
+            step, _ = boundaries.batch(count).steps
+            socket = Mock()
+            wire.dispatch(socket, 17, step, {})
+            socket.sendall.assert_called_once()
+            data = socket.sendall.call_args.args[0]
+            self.assertEqual(struct.unpack_from("<iiiiI", data), (len(data), 17, 0, 2013, 0))
+            self.assertLess(len(data), wire.MAX_FRAME)
+            read = bsoncodec.Reader(data[21:])
+            self.assertNotIn("documents", read.document())
+            self.assertEqual(read.take(1), b"\x01")
+            self.assertEqual(read.end - read.pos, read.number("i"))
+            self.assertEqual(read.cstring("sequence"), "documents")
+            self.assertEqual([read.document(), read.document()], [{"_id": 1}, {"_id": 1}])
+            last = bsoncodec.encode({"_id": 2})
+            self.assertEqual(read.take(read.end - read.pos), last * (count - 2))
+
+    def test_large_count_requires_exact_postcondition(self):
+        plan = boundaries.batch(100_000)
+        first, read = plan.steps
+        with self.assertRaises(Unsupported):
+            replace(first, count=1_000_000_000)
+        with self.assertRaisesRegex(ValueError, "capacity history"):
+            contract.validate([replace(plan, steps=(replace(first, count=100_001), read))], contract.rulebook())
+        with self.assertRaises(Violation):
+            check(boundaries.batch(100_001).steps[0].expect, {"ok": 1, "n": 1}, {})

@@ -289,6 +289,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wir
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite compression
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite legacy-handshake
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite descriptions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite boundaries
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
