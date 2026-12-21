@@ -2796,6 +2796,21 @@ additional option cases, raw requests and replica setup. MongoDB
 41 and 144 in 0.574 s. Durable passed 41 and 144 in 0.668 s. Hosted
 execution and search results remain outside this profile.
 
+### GridFS literal file identity
+
+Tree `2c61916403c6`, contract `f52f1d63fe9eae54`, passed 1,080
+offline checks and source verification including the matching GridFS
+examples in the pinned driver and specification sources. The six
+[identifier histories](interface.md#literal-gridfs-identifiers) check
+both collections. Four use C bucket operations. Two use single updates
+for the published rename operation. A bucket-level error on rename
+remains open because the C driver has no corresponding method.
+
+MongoDB 8.0.38 passed all six histories and 48 steps in 1.008 s.
+Memory passed six and 48 in 0.256 s. Durable passed six and 48 in
+0.181 s. The source ledger now links 330 of 910 ordinary cases to
+specific assertions and four conditional cases to protected peers.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
