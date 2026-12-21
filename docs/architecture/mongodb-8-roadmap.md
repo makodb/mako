@@ -86,8 +86,9 @@ read-limit workloads, automatic resharding, successful key removal
 and the background purge wait. Exercise those directly when touching
 the relevant rules. Keep the default full runs on each applicable
 target for checkpoints. Use the frozen Git index for long runs.
-Automatic resharding and each full key removal get independent
-deployments so the five-minute waits can overlap.
+Automatic resharding, both full key removals and the zone and
+collation rejection cases get independent deployments. Overlap
+potential five-minute waits without changing suite membership.
 
 Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
 runnable commands, covered domains, exclusions and the next open work.

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e012410e06aa5995`. Regenerate with `coverage --matrix`.
+Snapshot `7b05dae977c602d9`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
@@ -20,12 +20,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | router | 78 | 0 | 705 | 123 | 125 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
 | secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
-| standalone | 496 | 13 | 2799 | 670 | 537 | 0 |
+| standalone | 670 | 14 | 3402 | 725 | 639 | 0 |
 
 ### Source questions
 
 - `api.required` has 4 checks under review. The named InvalidOptions error did not pass the independent 8.0 source check. Keep the documented identity under review and enforce rejection and state preservation separately.
 - `cache.version` has 6 checks under review. The field definition and prototypes use numbers but the worked 8.0 inventory uses quoted engine identifiers. The numeric predicate did not validate independently. Test it separately while limiting mandatory values to version 1 or 2 in the two documented representations.
+- `convert.uuid_default` has 1 check under review. The UUID page calls non-string input an error while specifying shorthand for a conversion that propagates null. Probe the null reading separately and restrict alternatives to this explicit null case.
 - `defaults.omission` has 5 checks under review. The getter describes absent fields, while the 8.0 reset example displays the implicit level after removing a global read default. The omission condition did not validate independently. Keep the condition separate from origin and value checks until the distinction is resolved.
 - `diagnostic.host_scope` has 1 check under review. The hostInfo page directs the caller to admin without defining enforcement. Mandatory rejection outside admin failed independent 8.0 validation. Preserve the probe pending explicit evidence of server behavior.
 - `merge.inert_accept` has 1 check under review. The stage manual lists keepExisting and discard separately without specifying whether this combination is admissible. The independent MongoDB 8.0.38 check did not validate acceptance. Retain the prediction until authoritative documentation defines the pairing.
@@ -37,20 +38,27 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `read_limit.default` has 4 checks under review. Access control is disabled by default. The manual describes unrestricted access without specifying how an unnamed caller receives bypassDefaultMaxTimeMS. Keep the configured limit prediction, which failed independent 8.0.38 validation, separate from authenticated reader and bypass checks.
 - `read_limit.wait` has 7 checks under review. The snapshot reference describes a lagging member. It does not establish that a solitary primary must accept an unissued logical time. The original expiration prediction failed independent 8.0.38 validation. Check rejection without data and retain the prediction separately from actual budget enforcement.
 - `text.negative_error` has 1 check under review. The negative-start example returns -1 while the behavior section prescribes an error. Check the prose separately and limit the alternative to that exact input.
+- `text.trim_characters` has 1 check under review. The 8.0.22 length note specifies characters while its error example uses bytes. Preserve both readings only for the isolated multibyte probe.
 - `view.natural` has 1 check under review. The prohibition in the views extract is not included in the published list of view restrictions. Its rejection claim did not validate independently. Retain that predicate pending confirmation of its applicability.
 - `view.single_accept` has 1 check under review. The view note guarantees no open cursor. It does not explicitly state the admission conditions for this combination without a limit. The independent acceptance check failed. The driver findOne shape has an explicit limit.
 - `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
 - `block.release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
+- `calendar.unsigned` remains mandatory during review. The manual uses the ObjectId timestamp and the driver specification explicitly requires unsigned epoch seconds. Independent 8.0.38 validation failed for high-bit ObjectIds in both conversion and extraction. Preserve the unsigned requirement pending version-specific clarification.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 - `chunk.clear_hashed` remains mandatory during review. The manual forbids using find on a hashed key and directs the caller to use bounds. Interpreting this prohibition as mandatory command rejection did not validate independently on 8.0.38. Retain the predicate pending clarification of server enforcement.
 - `client.block_release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `client.chunk_size` remains mandatory during review. The field definition explicitly requires an integer and the examples use BSON Long. This type failed the independent 8.0.38 check. Retain the integer requirement pending authoritative clarification.
+- `client.oid_unsigned` remains mandatory during review. The C source tests explicitly include the 2038 and 2106 dates. The high-bit calendar conversion did not validate independently on 8.0.38. Keep the aggregate cursor check under the same review as calendar.unsigned.
 - `client.pattern_survives` remains mandatory during review. The documented user and role selectors restrict owners. At the first continuation of an unrelated session this rule failed the independent 8.0.38 check. Keep the restriction pending clarification.
+- `client.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
 - `client.profiling` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.
 - `client.router_map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
 - `client.session_pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `cluster.single` remains mandatory during review. The setter reference limits a request to one parameter. The two-setting rejection failed independent 8.0.38 validation. Keep it mandatory pending source clarification.
 - `cluster.standalone` remains mandatory during review. The 8.0 setter reference explicitly excludes standalone deployments. Rejection did not validate independently on 8.0.38. Keep the restriction and verify deployment identity first.
+- `convert.binary_identity` remains mandatory during review. The 8.0-specific note states that the original value and subtype are retained. This qualifies the earlier strings-only constraint. The generic-to-UUID probe failed independent 8.0.38 validation. Preserve the versioned rule pending clarification.
+- `convert.double_edge` remains mandatory during review. The toInt and convert pages both state that the truncated double must fit in int32. The two boundary fractions and the guarded conversion did not validate independently on 8.0.38. Retain range checks after truncation pending clarification.
+- `date.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
@@ -63,19 +71,23 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `text.legacy_start` remains mandatory during review. The deprecated alias explicitly specifies a negative start while the byte operator requires a nonnegative index. Independent 8.0.38 validation failed the combined legacy projection. Keep the ASCII requirement and evaluate it separately.
+- `text.replace_pattern` remains mandatory during review. The pinned 8.0 page explicitly permits a regex and gives a whole-word example. Its independent validation failed on 8.0.38. Retain this narrower requirement pending version-specific clarification.
+- `text.split_null` remains mandatory during review. The behavior section explicitly requires an error for non-string inputs. Neither explicit null probe validated independently on 8.0.38. Preserve both assertions while reviewing whether the constraint has a null exception.
 - `text.substring_type` remains mandatory during review. The included text for both operators explicitly prescribes errors. The numeric-input rejection did not validate independently on 8.0.38. Retain rejection while reviewing the scope of scalar conversions.
 
 ### Wire rules
 
 | Rule | configured | replica | router | secure | secure-replica | standalone |
 |---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 2799 |
-| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1238 |
+| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 3402 |
+| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1554 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 2799 |
+| `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 8 |
+| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 3402 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
+| `wire.regex` | 0 | 0 | 0 | 0 | 0 | 13 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
-| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 127 |
+| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 275 |
 | `wire.silence` | 0 | 0 | 0 | 0 | 0 | 8 |
 | `wire.tls` | 0 | 0 | 0 | 1 | 1 | 0 |
 
@@ -95,7 +107,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 17 | 54 | 0 | 0 | 51 | 114 | 8 | 13 | 12/22 |
+| `create` | partial | 0 | 17 | 54 | 0 | 0 | 53 | 116 | 8 | 13 | 12/22 |
 | `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 77 | 113 | 14 | 14 | 12/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 8 | 0 | 0 | 0 | 6 | 14 | 0 | 1 | 2/2 |
@@ -133,7 +145,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 331 | 335 | 147 | 112 | 12/12 |
+| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 613 | 527 | 235 | 142 | 12/12 |
 | `count` | partial | 0 | 4 | 0 | 0 | 0 | 17 | 19 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
@@ -190,7 +202,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 45 | 162 | 22 | 162 | 4/4 |
+| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 45 | 162 | 22 | 209 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -207,10 +219,10 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 22 | 5 | 0 | 0 | 69 | 93 | 0 | 39 | 10/10 |
-| `find` | partial | 3 | 189 | 69 | 0 | 0 | 826 | 1039 | 45 | 251 | 21/22 |
+| `find` | partial | 3 | 189 | 69 | 0 | 0 | 988 | 1201 | 45 | 256 | 21/22 |
 | `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 34 | 32 | 12 | 11 | 15/15 |
-| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 455 | 673 | 4 | 194 | 6/6 |
-| `update` | partial | 0 | 45 | 2 | 0 | 0 | 160 | 203 | 1 | 62 | 16/16 |
+| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 609 | 827 | 4 | 214 | 6/6 |
+| `update` | partial | 0 | 45 | 2 | 0 | 0 | 163 | 206 | 1 | 62 | 16/16 |
 
 ### Replication Commands
 
@@ -328,7 +340,7 @@ The manual has 317 role-specific declarations. The MQL indexes and shared tables
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 121 | 87 |
+| aggregation | 167 | 41 |
 | expression | 9 | 8 |
 | projection | 3 | 0 |
 | query | 24 | 14 |

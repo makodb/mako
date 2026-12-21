@@ -32,7 +32,17 @@ class RedistributionTests(unittest.TestCase):
 
     def test_long_private_runs_overlap_without_sharing_verdict_state(self):
         groups = list(run.deployments(run.selected("redistribution", None)))
-        rendezvous = Barrier(4, timeout=10)
+        scheduled = [g[1] for _, g in groups if run.private_replacement(g[1])]
+        self.assertEqual(len(scheduled), 5)
+        controls = [h for h in scheduled if not contract.long_replacement(h)]
+        self.assertEqual(len(controls), 2)
+        self.assertEqual({rule for h in controls for s in h.steps for rule in s.rules
+                          if rule in ("reshape.zone", "reshape.collation")},
+                         {"reshape.zone", "reshape.collation"})
+        for h in controls:
+            self.assertIn(h, contract.compile_plans("fast"))
+        foreground = next(g[1] for _, g in groups if g[1] not in scheduled)
+        rendezvous = Barrier(len(scheduled) + 1, timeout=10)
         seen = []
 
         def evaluate(target, binary, profile, group, report, adapter):
@@ -40,7 +50,7 @@ class RedistributionTests(unittest.TestCase):
             self.assertEqual(first.name, replica.ROUTER_INIT)
             self.assertEqual(report, run.empty_counts())
             seen.append(report)
-            if case is groups[0][1][1] or contract.long_replacement(case):
+            if case is foreground or run.private_replacement(case):
                 rendezvous.wait()
             report["passedSteps"] = len(first.steps)
             report["passedHistories"] = 1

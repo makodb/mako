@@ -280,8 +280,11 @@ It still checks cleanup metrics and the `reshard-control` cases.
 `redistribution` includes all three suites. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 
-The three long replacements can run alongside the foreground checks
-on up to three additional private deployments of the selected target.
+The three long replacements and two rejection cases can run alongside
+the foreground checks on up to five additional private deployments
+of the selected target. A server that misses the zone or collation
+prerequisite could spend the entire replacement interval on the command.
+The rejection cases remain in the fast suite.
 They have distinct directories, processes, ports and results. The
 report merges counts in plan order and includes every bootstrap.
 Each Mako run takes a private executable copy before hashing it.

@@ -218,11 +218,18 @@ def empty_counts():
             "failures": [], "sourceReviews": [], "blocked": []}
 
 
+def private_replacement(plan):
+    # Even an expected rejection can reach a full copy if its prerequisite
+    # is missed. Keep both negative histories in the fast and control suites.
+    return contract.long_replacement(plan) or any(
+        {"reshape.zone", "reshape.collation"}.intersection(step.rules) for step in plan.steps)
+
+
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap only independent, long-running replacements with the foreground."""
     long = set()
     for i, (profile, group) in enumerate(groups):
-        if any(contract.long_replacement(h) for h in group):
+        if any(private_replacement(h) for h in group):
             if profile != replica.ROUTER or len(group) != 2 or group[0].name != replica.ROUTER_INIT:
                 raise ValueError("long replacement requires a private router")
             long.add(i)
@@ -233,7 +240,7 @@ def evaluate_groups(target, binary, groups, adapter):
         profile, group = groups[i]
         run_group(target, binary, profile, group, results[i], adapter)
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         futures = [pool.submit(evaluate, i) for i in sorted(long)]
         for i in range(len(groups)):
             if i not in long:
