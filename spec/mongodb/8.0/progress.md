@@ -2272,6 +2272,45 @@ to require rejection. No hosted service was contacted.
 The ledger at `af3ac703300282f8` witnesses 461 option paths and
 92 argument rows. 521 rows have type checks.
 
+### Unsharded movement and post-move recovery
+
+Contract `a36c54054f4871a8` from `d59d52494` defines online edits,
+cancellation, the five-minute minimum for completion and collection
+placement. The initial Mako run replied too soon in both histories.
+Implementation `81f0159ac` uses the approved peer, a private staging
+collection, byte verification and a flush before catalog publication.
+The donor is rechecked inside the publication transaction.
+Commit `42cfa1168` adds fast tests for cancellation, publication,
+rollback and copy integrity. Fourteen focused tests passed. A live
+working-tree run was discarded when the specification changed. Only
+the frozen rerun counts here.
+
+| Independent run | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory | 4 / 4 | 106 / 106 | 300.367 |
+| Mako durable | 4 / 4 | 106 / 106 | 300.354 |
+| MongoDB 8.0.38 | 4 / 4 | 106 / 106 | 334.480 |
+
+Contract `5fc8caa1725a789a` at `96f5fe9c3` adds a C simple
+command move and a separate recovery history. The recovery case
+interrupts both members after explicit flushes, reopens their stores
+and verifies ownership and new writes. All 932 offline tests passed.
+
+| Independent run | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory, C history and bootstrap | 2 / 2 | 28 / 28 | 300.381 |
+| Mako durable | 4 / 4 | 103 / 103 | 300.538 |
+| MongoDB 8.0.38 | 4 / 4 | 103 / 103 | 338.732 |
+
+Both suites passed without pending source questions. Recovery does
+not apply to the memory backend. Current Mako scope is an ordinary
+untracked collection moving from the config shard to the paired
+member, default identifier index, up to 256 documents and 4 MiB.
+No reverse transfer, custom-index preservation, in-flight recovery
+or guarantee on write blocking duration is claimed. A failure after
+a remote rename may leave an unpublished copy on the recipient.
+The original donor remains authoritative until the catalog commits.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
