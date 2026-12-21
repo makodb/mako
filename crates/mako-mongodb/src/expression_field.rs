@@ -111,11 +111,17 @@ impl Function {
         else {
             return Err(error(3041704, "field must evaluate to a string"));
         };
-        let Some(input) = self.input.eval(root, None)? else {
-            return Ok(None);
-        };
-        if input.is_nullish() {
+        // A missing input yields null. Only a missing key in an existing
+        // object yields a missing result and omits a projected field.
+        let Some(input) = self.input.eval(root, None)?.filter(|v| !v.is_nullish()) else {
             return Ok(Some(Value::null()));
+        };
+        if input.fields().is_none() {
+            return Err(Error::new(
+                14,
+                "TypeMismatch",
+                "$getField input must be an object",
+            ));
         }
         // Reads of constant BSON objects also populate their classic cache.
         input.enable_cursor_cache();
@@ -148,6 +154,39 @@ fn error(code: i32, message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn get_field_distinguishes_absent_input_absent_key_and_wrong_type() {
+        use bson::doc;
+
+        let expression = Expression::parse(
+            &Bson::Document(doc! {"$getField":{"field":"k","input":"$object"}}),
+            &Context::default(),
+        )
+        .unwrap();
+        let read = |doc| expression.evaluate(&Value::from_document(doc)?, None);
+        for doc in [
+            doc! {},
+            doc! {"object":null},
+            doc! {"object":Bson::Undefined},
+            doc! {"object":{"k":null}},
+        ] {
+            assert_eq!(read(doc).unwrap().unwrap().scalar(), Some(&Bson::Null));
+        }
+        assert!(read(doc! {"object":{}}).unwrap().is_none());
+        assert_eq!(
+            read(doc! {"object":{"k":1}}).unwrap().unwrap().scalar(),
+            Some(&Bson::Int32(1))
+        );
+        for doc in [
+            doc! {"object":true},
+            doc! {"object":"text"},
+            doc! {"object":[{"k":1}]},
+        ] {
+            assert!(read(doc).is_err());
+        }
+    }
+
     #[test]
     fn field_reads_preserve_snapshots_and_mutations_reset_them() {
         for line in include_str!("../tests/fixtures/field_expression_snapshots.tsv")
