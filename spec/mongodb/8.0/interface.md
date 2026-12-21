@@ -2175,8 +2175,26 @@ counts. Delete one by time and many by metadata. The typed C client
 also checks surviving rows in timestamp order.
 
 The observations cover the public API. Physical bucket layout,
-compression, precise removal timing, shard placement, extra index types
+compression, precise removal timing, cross-shard movement, extra index types
 and concurrent writes require separate obligations.
+
+### Routing time series data
+
+The [router model](mongo80/series_routing.py) uses one config shard.
+For a new collection pass all three time series fields with a ranged
+metadata subfield to
+[`shardCollection`](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/).
+For a populated collection create a hashed index on a metadata
+subfield and omit the time series fields. Check the public declaration,
+the shard key index and the default compound index. Use timestamps to
+read both measurements sharing one public identifier. The C driver also
+issues the new collection sequence through the router.
+
+Reject a missing supporting index on a populated collection. Reject
+the identifier, an ordinary reading, hashed time and time before
+another key. Time as the final ranged key is deprecated in 8.0.
+These checks establish only the creation and routing surface on this
+deployment. The observations cannot prove distribution across shards.
 
 ## Background TTL removal
 

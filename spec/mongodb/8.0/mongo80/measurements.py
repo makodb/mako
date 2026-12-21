@@ -75,7 +75,7 @@ class Series:
         self.step("series.catalog", {"listCollections": 1, "filter": {"name": self.name}},
                   batch("sensors.$cmd.listCollections", rows))
 
-    def indexes(self):
+    def default_indexes(self):
         fields = self.settings["timeseries"]
         rows = []
         if meta := fields.get("metaField"):
@@ -83,7 +83,10 @@ class Series:
                 key = OrderedDocument({meta: Number(left, True), fields["timeField"]: Number(right, True)})
                 return Contains({"name": Kind.NONEMPTY, "key": key, "unique": IfPresent(False)})
             rows = [OneOf(tuple(index(a, b) for a in (1, -1) for b in (1, -1)))]
-        self.step("series.index", {"listIndexes": self.name}, batch("sensors." + self.name, rows))
+        return rows
+
+    def indexes(self):
+        self.step("series.index", {"listIndexes": self.name}, batch("sensors." + self.name, self.default_indexes()))
 
     def insert(self, documents, *, ordered=True, journal=False):
         field = self.settings["timeseries"]["timeField"]

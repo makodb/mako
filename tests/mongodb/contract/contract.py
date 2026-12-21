@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes
+from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -716,6 +716,8 @@ def _suites():
     maintenance_wire = list(maintenance.histories())
     plans.extend(maintenance_wire)
     plans.extend(placement)
+    routed_series = list(series_routing.histories())
+    plans.extend(routed_series)
     cluster_routed = [cluster_catalog.routed("wire"), cluster_catalog.balancing()]
     plans.extend(cluster_routed)
     plans.extend(h for h in analyzer_wire if h.profile != "replica")
@@ -926,6 +928,8 @@ def _suites():
     clients.extend(route_clients)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
     clients.extend(placement_clients)
+    routed_series_clients = list(stable_client.ordinary([series_routing.client()]))
+    clients.extend(routed_series_clients)
     range_clients = list(stable_client.ordinary(range_cases.clients()))
     clients.extend(range_clients)
     refinement_clients = list(stable_client.ordinary(refinement.clients()))
@@ -966,6 +970,7 @@ def _suites():
             "audit": [*audits, audit_denied],
             "time-series": [*series, *series_clients, series_restart],
             "ttl-removal": [removal],
+            "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

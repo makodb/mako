@@ -538,6 +538,7 @@
 {"source": "manual/includes/time-series/fact-meta-field-description.rst", "lines": 13}
 {"source": "manual/includes/time-series/fact-metafield-best-practices.rst", "lines": 5}
 {"source": "manual/includes/time-series/fact-shard-key-limitations.rst", "lines": 35}
+{"source": "manual/includes/time-series/fact-time-field-description.rst", "lines": 3}
 {"source": "manual/includes/time-series/fact-timeseries-param-desc.rst", "lines": 9}
 {"source": "manual/includes/time-series/fact-update-limitations.rst", "lines": 8}
 {"source": "manual/includes/time-series/reshard-timeseries.rst", "lines": 3}

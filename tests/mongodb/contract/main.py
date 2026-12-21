@@ -72,6 +72,7 @@ def main():
                                           "audit",
                                           "time-series",
                                           "ttl-removal",
+                                          "series-routing",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

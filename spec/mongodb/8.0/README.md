@@ -262,6 +262,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite time-series --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
