@@ -128,6 +128,34 @@ For Rust formatting, Clippy and the production server build use `native`.
 The [tools](../../../tests/mongodb/contract/) keep the source extractor,
 model checks and target adapters separate.
 
+### Reading operator coverage
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --operator '$max'`
+to see expression, accumulator, update and window uses. Use
+`--operator 'update $max'` to select one. The report includes a
+representative history and one-based step per outcome, the source
+declaration, typed references and rule citations on the same step.
+`coverage --details` includes the whole table under `operatorUsage`.
+
+The [syntax walk](../../../tests/mongodb/contract/operator_usage.py)
+reads contract inputs and required or optional command-started events.
+It counts a role at most once per input even if it appears many times.
+Positional paths, query selectors, projections, modifiers, update
+pipelines, group and bucket reductions, window outputs, and nested
+pipeline branches use separate contexts. It skips literal payloads,
+inserted data, replies, explain wrappers, opaque arguments and contexts
+outside this walk. Empty results can satisfy an input example. A rule
+cited on the same step may address only one option. The report helps
+identify missing cases and cannot certify correctness.
+
+Two pages serve other purposes. The aggregation interface page indexes
+four commands. The query statistics logging page describes an Atlas
+console procedure. The extractor verifies their scope and leaves both
+out of the typed operator totals. The manual labels `$vectorSearch` as
+an expression in the declaration and a pipeline stage in the index and
+body. The two rows remain distinct. Hosted query tests require rejection
+on an unconfigured self-managed replica and give no hosted success credit.
+
 ### Reading field coverage
 
 The [field ledger](mongo80/fields.py) distinguishes a command's main

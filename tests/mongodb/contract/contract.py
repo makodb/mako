@@ -59,6 +59,7 @@ from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
+import operator_usage
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -902,6 +903,7 @@ def coverage(details=False, command=None):
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
         result["matrix"] = matrix.collect(plans, entries)
+        result["operatorUsage"] = operator_usage.collect(plans, operators)
         result["fields"] = entries
         result["operatorSources"] = operators
         result["driverOptionOccurrences"] = ledger.driver_options(plans)

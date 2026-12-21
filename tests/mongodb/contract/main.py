@@ -27,6 +27,7 @@ def main():
     views.add_argument("--details", action="store_true")
     views.add_argument("--matrix", action="store_true", help="emit a Markdown snapshot by deployment")
     views.add_argument("--command", help="show field locations and witnesses for this command")
+    views.add_argument("--operator", help="show syntax examples for a quoted symbol or role and symbol")
     fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
     fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
     fetch.add_argument("--write-inventory", action="store_true",
@@ -67,7 +68,12 @@ def main():
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "coverage":
-        report = contract.coverage(args.details or args.matrix, args.command)
+        report = contract.coverage(args.details or args.matrix or args.operator is not None, args.command)
+        if args.operator is not None:
+            report = {key: row for key, row in report["operatorUsage"].items()
+                      if args.operator in (key, key.split()[1])}
+            if not report:
+                raise ValueError("unknown operator or role. Use a quoted name such as '$sum'")
         if args.matrix:
             print("\n".join(contract.matrix.markdown(report)).rstrip())
         else:

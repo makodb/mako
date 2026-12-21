@@ -290,8 +290,13 @@ def operator_notices(docs, path):
     notice("mongos only", r"This aggregation stage is only available on :program:`mongos`\.")
     if name == "interface":
         notice("command index", r"^Aggregation Database Commands and Methods$")
+        rows = re.findall(r"^\s*\* - :dbcommand:\x60(\w+)\x60\s*$", page, re.M)
+        if rows != ["aggregate", "count", "distinct", "mapReduce"]:
+            raise ValueError("review aggregation command index")
     if name == "toggle-logging":
         notice("Atlas procedure", r"^ *:description: Learn how to toggle \$queryStats log output in Atlas,")
+        included("Atlas logging policy", "aggregation/queryStats/logging-intro.rst",
+                 r"MongoDB records \|queryStats\| operations in the :atlas:\x60deployment logs")
     return result
 
 

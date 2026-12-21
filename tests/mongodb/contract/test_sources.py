@@ -122,6 +122,9 @@ class SourceTests(unittest.TestCase):
         self.assertIn("Atlas Search index", notices["aggregation/search.txt"])
         self.assertIn("command index", notices["aggregation/interface.txt"])
         self.assertIn("Atlas procedure", notices["aggregation/queryStats/toggle-logging.txt"])
+        directive, policy = notices["aggregation/queryStats/toggle-logging.txt"]["Atlas logging policy"]
+        self.assertTrue(directive.endswith("toggle-logging.txt#L20"))
+        self.assertTrue(policy.endswith("logging-intro.rst#L1"))
         self.assertIn("mongos only", notices["aggregation/shardedDataDistribution.txt"])
         self.assertNotIn("aggregation/merge.txt", notices)
         self.assertNotIn("aggregation/rankFusion.txt", notices)
@@ -132,6 +135,9 @@ class SourceTests(unittest.TestCase):
         self.assertIn("deprecated 3.4", notices["aggregation/substr.txt"])
 
     def test_operator_notice_rejects_irrelevant_or_unlocked_includes(self):
+        key = sources.operator_path("aggregation/interface.txt")
+        with self.assertRaisesRegex(ValueError, "review aggregation command index"):
+            sources.operator_notices({key: "Aggregation Database Commands and Methods"}, key)
         path = sources.operator_path("aggregation/function.txt")
         docs = {path: ".. include:: /includes/server-side-js-deprecated.rst"}
         with self.assertRaisesRegex(ValueError, "missing operator notice"):

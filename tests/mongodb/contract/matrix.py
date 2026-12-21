@@ -212,6 +212,36 @@ def markdown(report):
         pages[name.split("/")[0]]["cited" if ids else "open"] += 1
     yield from table(["Family", "Cited", "Without a citation"],
                      ([name, counts["cited"], counts["open"]] for name, counts in sorted(pages.items())))
+    yield "### Operator inputs by role"
+    yield ""
+    yield ("Join declarations and index entries by role and symbol. Count an input once per role and "
+           "symbol per raw request or required C command event. **OK** counts forms with at least one "
+           "required successful command envelope, excluding explicit item errors. "
+           "**C event** includes required started events on failure paths. "
+           "**Linked** requires an occurrence and a rule citing its declaration page on the same step. "
+           "No count implies a successful run or complete semantics.")
+    yield ""
+    roles = defaultdict(Counter)
+    missing = []
+    for label, row in report["operatorUsage"].items():
+        role, _ = label.split()
+        counts = roles[role]
+        counts["total"] += 1
+        events = row["occurrences"]
+        counts["ok"] += bool(events.get("ok"))
+        counts["c"] += bool(events.get("requiredC"))
+        counts["linked"] += bool(row["citedOnStep"])
+        if not events.get("ok"):
+            missing.append(label)
+    yield from table(["Role", "Forms", "OK", "C event", "Linked"],
+                     ([name, c["total"], c["ok"], c["c"], c["linked"]] for name, c in sorted(roles.items())))
+    if missing:
+        yield "Forms without a required successful raw example include " + ", ".join(f"`{x}`" for x in missing) + "."
+        yield ""
+    yield ("Use `coverage --operator '$max'` to inspect the four separate roles of one name. "
+           "The syntax walk skips stored payloads, quoted literals, explain wrappers, replies and "
+           "unrecognized contexts. See the guide for the exact limits.")
+    yield ""
     yield "### Operator notices and uncited pages"
     yield ""
     yield ("Include every page with a scope or deprecation notice and every page lacking rule evidence. "

@@ -1,0 +1,231 @@
+"""Classify syntax in contract inputs by the manual's operator roles.
+
+An occurrence proves only that the input contains the form. Never scan
+server results, literal payloads, command metadata or opaque driver values.
+"""
+
+from collections import Counter
+import re
+
+from mongo80.terms import Contains, IfPresent
+import matrix
+import sources
+
+
+def doc(value):
+    if type(value) is Contains:
+        return value.fields
+    return value if type(value) is dict else {}
+
+
+def array(value):
+    return value if type(value) is list else ()
+
+
+def expression(value):
+    for entry in array(value):
+        yield from expression(entry)
+    for key, argument in doc(value).items():
+        if key.startswith("$"):
+            yield "expression", key
+        if key not in ("$literal", "$const", "$meta"):
+            yield from expression(argument)
+
+
+def condition(test):
+    for operator, arg in doc(test).items():
+        if not operator.startswith("$"):
+            continue
+        yield "query", operator
+        if operator == "$elemMatch":
+            yield from predicate(arg, element=True)
+        elif operator == "$not":
+            yield from condition(arg)
+        elif operator == "$all":
+            for value in array(arg):
+                if "$elemMatch" in doc(value):
+                    yield from condition(value)
+        elif operator in ("$geoWithin", "$near", "$nearSphere", "$geoIntersects"):
+            for key in doc(arg):
+                if key.startswith("$"):
+                    yield "query", key
+
+
+def predicate(selector, *, element=False):
+    for key, arg in doc(selector).items():
+        if not key.startswith("$"):
+            yield from condition(arg)
+        elif key in ("$and", "$or", "$nor"):
+            yield "query", key
+            for child in array(arg):
+                yield from predicate(child, element=element)
+        elif key == "$sampleRate":
+            # The aggregation reference declares the match option as an expression.
+            yield "expression", key
+        elif element and key not in ("$expr", "$where", "$text", "$jsonSchema"):
+            yield from condition({key: arg})
+        else:
+            yield "query", key
+            if key == "$expr":
+                yield from expression(arg)
+
+
+def projection(fields):
+    for name, arg in doc(fields).items():
+        if name.endswith(".$"):
+            yield "projection", "$"
+        if "$elemMatch" in doc(arg):
+            yield "projection", "$elemMatch"
+            yield from predicate(doc(arg)["$elemMatch"], element=True)
+        elif "$slice" in doc(arg):
+            yield "projection", "$slice"
+        else:
+            yield from expression(arg)
+
+
+def update(changes):
+    if type(changes) is list:
+        yield from pipeline(changes)
+    for key, fields in doc(changes).items():
+        if not key.startswith("$"):
+            continue
+        yield "update", key
+        for name, value in doc(fields).items():
+            for part in name.split("."):
+                if part in ("$", "$[]"):
+                    yield "update", part
+                elif re.fullmatch(r"\$\[[a-z][a-zA-Z0-9]*\]", part):
+                    yield "update", "$[<identifier>]"
+            if key in ("$push", "$addToSet") and "$each" in doc(value):
+                for flag in doc(value):
+                    if flag in ("$each", "$position", "$slice", "$sort"):
+                        yield "update", flag
+            if key == "$pull":
+                yield from predicate(value, element=True)
+
+
+def accumulators(fields, role):
+    for spec in doc(fields).values():
+        for key, arg in doc(spec).items():
+            if key.startswith("$"):
+                yield role, key
+                yield from expression(arg)
+
+
+def pipeline(stages):
+    for stage in array(stages):
+        for name, arg in doc(stage).items():
+            if not name.startswith("$"):
+                continue
+            yield "pipeline", name
+            spec = doc(arg)
+            if name == "$match":
+                yield from predicate(arg)
+            elif name in ("$project", "$set", "$addFields", "$replaceRoot", "$replaceWith",
+                          "$sortByCount", "$redact", "$sort"):
+                yield from expression(arg)
+            elif name == "$group":
+                yield from expression(spec.get("_id"))
+                yield from accumulators({k: v for k, v in spec.items() if k != "_id"}, "group")
+            elif name in ("$bucket", "$bucketAuto"):
+                yield from expression(spec.get("groupBy"))
+                yield from accumulators(spec.get("output"), "group")
+            elif name == "$setWindowFields":
+                yield from expression(spec.get("partitionBy"))
+                yield from accumulators(spec.get("output"), "window")
+            elif name in ("$lookup", "$unionWith", "$merge"):
+                yield from expression(spec.get("let"))
+                yield from pipeline(spec.get("whenMatched" if name == "$merge" else "pipeline"))
+            elif name in ("$facet", "$rankFusion"):
+                branches = spec if name == "$facet" else doc(doc(spec.get("input")).get("pipelines"))
+                for branch in branches.values():
+                    yield from pipeline(branch)
+            elif name == "$graphLookup":
+                yield from expression(spec.get("startWith"))
+                yield from predicate(spec.get("restrictSearchWithMatch"))
+            elif name == "$geoNear":
+                yield from predicate(spec.get("query"))
+            elif name == "$fill":
+                yield from expression(spec.get("partitionBy"))
+                for output in doc(spec.get("output")).values():
+                    yield from expression(doc(output).get("value"))
+
+
+def command(name, request):
+    spec = doc(request)
+    if name in ("find", "findAndModify", "aggregate", "update", "delete", "bulkWrite"):
+        yield from expression(spec.get("let"))
+    if name in ("find", "listCollections", "listDatabases"):
+        yield from predicate(spec.get("filter"))
+        if name == "find":
+            yield from projection(spec.get("projection"))
+            yield from expression(spec.get("sort"))
+    elif name in ("count", "distinct", "findAndModify", "mapReduce"):
+        yield from predicate(spec.get("query"))
+        if name == "findAndModify":
+            yield from update(spec.get("update"))
+            yield from projection(spec.get("fields"))
+            for constraint in array(spec.get("arrayFilters")):
+                yield from predicate(constraint)
+    elif name == "aggregate":
+        yield from pipeline(spec.get("pipeline"))
+    elif name in ("update", "delete", "bulkWrite"):
+        bulk = name == "bulkWrite"
+        for item in array(spec.get("ops" if bulk else name + "s")):
+            stmt = doc(item)
+            yield from predicate(stmt.get("filter" if bulk else "q"))
+            yield from update(stmt.get("updateMods" if bulk else "u"))
+            yield from expression(stmt.get("c"))
+            for constraint in array(stmt.get("arrayFilters")):
+                yield from predicate(constraint)
+    elif name in ("create", "collMod"):
+        yield from predicate(spec.get("validator"))
+        yield from pipeline(spec.get("pipeline"))
+    elif name == "createIndexes":
+        for idx in array(spec.get("indexes")):
+            yield from predicate(doc(idx).get("partialFilterExpression"))
+
+
+def sources_by_role():
+    items = {}
+    for page in sources.rows("operators"):
+        for role, symbol, line in page["declarations"]:
+            items[role, symbol] = {"declaration": f"{sources.operator_path(page['page'])}#L{line}",
+                                   "page": page["page"], "references": []}
+    for ref in sources.rows("references"):
+        item = items.setdefault((ref["role"], ref["symbol"]), {"declaration": None, "page": None})
+        item["references"] = ref["references"]
+    return items
+
+
+def commands(step):
+    if "api" not in step.request:
+        result = matrix.outcome(step.expect)
+        if result == "ok" and "writeErrors" in doc(step.expect):
+            result = "itemErrors"
+        yield step.command, step.request, result
+        return
+    for item in step.expect.fields["events"]:
+        optional = isinstance(item, IfPresent)
+        event = item.pattern if optional else item
+        yield event["name"], event["command"], "optionalC" if optional else "requiredC"
+
+
+def collect(plans, citations):
+    by_role = sources_by_role()
+    for key, row in by_role.items():
+        row.update(occurrences=Counter(), profiles=Counter(), examples={}, citedOnStep=Counter())
+    for plan in plans:
+        for index, step in enumerate(plan.steps, 1):
+            for name, body, category in commands(step):
+                for key in set(command(name, body)):
+                    if key not in by_role:
+                        continue
+                    row = by_role[key]
+                    row["occurrences"][category] += 1
+                    row["profiles"][plan.profile] += 1
+                    row["examples"].setdefault(category, {"history": plan.name, "step": index, "command": name})
+                    for rule in step.rules:
+                        if rule in citations.get(row["page"], ()):
+                            row["citedOnStep"][rule] += 1
+    return {role + " " + name: row for (role, name), row in sorted(by_role.items())}
