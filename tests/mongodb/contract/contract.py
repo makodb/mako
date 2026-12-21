@@ -433,7 +433,7 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = (owners.histories() if layer == "wire"
+            permitted = ((*owners.histories(), owners.recovery()) if layer == "wire"
                          else tuple(stable_client.ordinary(owners.clients())))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
@@ -530,7 +530,7 @@ def validate(plans, rules, layer="wire"):
                 replica_restart = step.reopen_before and plan.profile in replica.REOPEN
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
-                                                     session_store.synced(True)):
+                                                     session_store.synced(True), owners.recovery()):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
@@ -542,6 +542,8 @@ def validate(plans, rules, layer="wire"):
                     bound = {name: bound[name] for name in step.preserve}
                     if replica_restart:
                         bound["member"] = Kind.STRING
+                        if plan.profile == replica.SHARDS:
+                            bound.update({ref.name: ref.kind for ref in (routing.CONFIG, owners.HOST, owners.ADDRESS)})
                     identities.intersection_update(bound)
                 if type(step.expect) is OneOf and step.expect.agreement is not None:
                     name = step.expect.agreement
@@ -555,7 +557,11 @@ def validate(plans, rules, layer="wire"):
                                               *observed_queries.WAITS}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if retention.WAITS.intersection(step.rules):
+                    if plan.profile == replica.SHARDS and plan == owners.recovery():
+                        if not wait or step != next(s for s in owners.recovery().steps if type(s) is owners.DataStep
+                                                   and s.command == "hello"):
+                            raise ValueError("invalid data member recovery wait")
+                    elif retention.WAITS.intersection(step.rules):
                         if not step.pending or plan != retention.schedule():
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
                     elif plan.profile == replica.VOTERS:
@@ -962,6 +968,8 @@ def _suites():
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
+    owner_restart = owners.recovery()
+    storage.append(owner_restart)
     storage.append(schema_restart)
     storage.append(text_restart)
     maintenance_restart = maintenance.background(reopen=True)
@@ -1236,7 +1244,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
-            "owners": [*owners_wire, *owners_clients],
+            "owners": [*owners_wire, *owners_clients, owner_restart],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],

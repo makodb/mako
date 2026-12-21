@@ -209,7 +209,8 @@ class Deployment:
             # initiation, primary election and feature version checks.
             child = mongos(self.binary.with_name("mongos"), self.data, self.port)
             try:
-                self.endpoint.router_port = self.stack.enter_context(child)
+                self.router_stack = self.stack.enter_context(ExitStack())
+                self.endpoint.router_port = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
                 raise StartupError("private router did not start") from error
         return self.endpoint.router_port
@@ -230,10 +231,17 @@ class Deployment:
             self.stack.close()
             self._start()
             return
-        proc.kill()
-        if proc.wait(timeout=15) != -signal.SIGKILL:
-            raise RuntimeError("expected controlled interruption of the owned child process")
-        self.endpoint.interrupted = True
+        endpoints = [self.endpoint]
+        if self.profile == replica.SHARDS:
+            if self.target == "mongodb":
+                self.router_stack.close()
+            endpoints.append(self.shard)
+        for member in endpoints:
+            member.proc.kill()
+        for member in endpoints:
+            if member.proc.wait(timeout=15) != -signal.SIGKILL:
+                raise StartupError("expected controlled interruption of the owned child process")
+            member.interrupted = True
         self.stack.close()
         self._start(self.port if self.profile in replica.REOPEN else None)
 

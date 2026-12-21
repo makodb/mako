@@ -1,6 +1,7 @@
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
+import signal
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -124,6 +125,54 @@ class OwnerTests(unittest.TestCase):
         selected = run.selected("owners", owners.client().name)
         self.assertEqual(selected[0], plan)
         self.assertIn("directConnection=false", driver.connection_string(self.router, selected[1], None))
+
+    def test_restart_preserves_bindings_but_never_rebuilds_catalog_or_data(self):
+        plan = owners.recovery()
+        groups = [batch for _, batch in run.deployments(run.selected("owners", None))]
+        self.assertEqual(groups[-1], [owners.bootstrap(), plan])
+        self.assertNotIn(plan, groups[0])
+        boundary, = [i for i, s in enumerate(plan.steps) if s.reopen_before]
+        flush, second = plan.steps[boundary-2:boundary]
+        self.assertIs(type(flush), owners.DataStep)
+        self.assertTrue(second.on_member)
+        self.assertEqual([flush.command, second.command], ["fsync", "fsync"])
+        for index in (boundary-2, boundary-1):
+            bad = replace(plan, steps=(*plan.steps[:index], *plan.steps[index+1:]))
+            with self.assertRaisesRegex(ValueError, "two-shard"):
+                contract.validate([bad], contract.rulebook())
+        post = plan.steps[boundary:]
+        self.assertTrue(post[0].on_member)
+        self.assertIs(type(post[1]), owners.DataStep)
+        self.assertTrue(all(s.pending for s in post[:2]))
+        self.assertFalse(any(s.command in ("replSetInitiate", "addShard", "enableSharding") for s in post))
+        self.assertTrue(all("owners.restart" in s.rules for s in post[:-4]))
+        self.assertTrue(all("owners.resume" in s.rules for s in post[-4:]))
+        deployment = Mock(profile=replica.SHARDS, port=self.config, router_port=self.router, data_port=self.data)
+        with patch.object(wire, "connect", side_effect=nullcontext), patch.object(wire, "exchange") as exchange:
+            run.execute("durable", [plan], deployment, run.empty_counts(), None)
+        deployment.reopen.assert_called_once_with()
+        self.assertEqual(exchange.call_args_list[boundary].args[3], self.env)
+
+    def test_interruption_stops_both_processes_and_retains_each_data_path_and_port(self):
+        deployment = targets.Deployment("mongodb", Path("mongod"), Path("temp"), replica.SHARDS)
+        deployment.endpoint = targets.Endpoint(Mock(), self.config, router_port=self.router)
+        deployment.shard = targets.Endpoint(Mock(), self.data)
+        deployment.router_stack = Mock()
+        first, second = deployment.endpoint, deployment.shard
+        events = []
+        for member in (first, second):
+            member.proc.kill.side_effect = lambda p=member.port: events.append(p)
+            member.proc.wait.side_effect = lambda timeout: events.append("wait") or -signal.SIGKILL
+        with patch.object(targets, "server", side_effect=[nullcontext(targets.Endpoint(Mock(), self.config)),
+                                                        nullcontext(targets.Endpoint(Mock(), self.data))]) as start, \
+                patch.object(Path, "mkdir"):
+            deployment.reopen()
+        deployment.router_stack.close.assert_called_once_with()
+        self.assertEqual(events, [self.config, self.data, "wait", "wait"])
+        self.assertTrue(first.interrupted and second.interrupted)
+        self.assertEqual([(c.args[2].name, c.args[4], c.kwargs["peer_port"]) for c in start.call_args_list],
+                         [("config", self.config, self.data), ("shard", self.data, self.config)])
+        deployment.stack.close()
 
     def test_per_process_dispatch_and_failure_blocks_every_dependent_case(self):
         deployment = Mock(profile=replica.SHARDS, port=self.config, router_port=self.router, data_port=self.data)

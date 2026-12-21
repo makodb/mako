@@ -23,7 +23,7 @@ VOTERS = "voters"
 VOTER_INIT = VOTERS + "-init"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT}
-REOPEN = {"replica", STORE}
+REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
 TLS = {"secure", SECURE, CERTS, X509}

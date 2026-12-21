@@ -56,6 +56,21 @@ def selected(suite, case):
     return plans
 
 
+def member_bindings(deployment):
+    profile = deployment.profile
+    if profile == replica.VOTERS:
+        return deployment.bindings()
+    if profile not in replica.SETUPS:
+        return {}
+    env = {"member": f"localhost:{deployment.port}"}
+    if profile in replica.ROUTED:
+        env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
+    if profile == replica.SHARDS:
+        env[owners.HOST.name] = f"localhost:{deployment.data_port}"
+        env[owners.ADDRESS.name] = f"{owners.SET}/{env[owners.HOST.name]}"
+    return env
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -63,14 +78,8 @@ def execute(target, plans, deployment, report, adapter):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
         multi = plan.profile == replica.VOTERS
-        env = (deployment.bindings() if multi else
-               {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {})
+        env = member_bindings(deployment)
         routed = plan.profile in replica.ROUTED
-        if routed:
-            env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
-        if plan.profile == replica.SHARDS:
-            env[owners.HOST.name] = f"localhost:{deployment.data_port}"
-            env[owners.ADDRESS.name] = f"{owners.SET}/{env[owners.HOST.name]}"
         secure = plan.profile in replica.TLS
         logging = plan.profile in rotation.MODES
         step = plan.steps[0]
@@ -111,7 +120,7 @@ def execute(target, plans, deployment, report, adapter):
                             deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
                             if plan.profile in replica.REOPEN:
-                                env["member"] = f"localhost:{deployment.port}"
+                                env.update(member_bindings(deployment))
                             connections.clear()
                         if multi:
                             if step.member_event:
@@ -267,7 +276,12 @@ def deployment_groups(plans):
         if profile == replica.SHARDS:
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
-            yield profile, group
+            repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False) for s in p.steps)]
+            ordinary = [p for p in group if p not in repeated]
+            if not repeated or len(ordinary) > 1:
+                yield profile, ordinary
+            for plan in repeated:
+                yield profile, [group[0], plan]
             continue
         if profile == replica.ROUTER:
             setup, *others = group

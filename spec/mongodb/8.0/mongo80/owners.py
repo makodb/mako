@@ -175,3 +175,37 @@ def placed_client():
                              expect=replace(call.expect, fields={**fields, "events": events}),
                              rules=(*call.rules, "client.owners_route")))
     return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))
+
+
+def recovery():
+    """Flush both owned stores, interrupt both, reopen and verify before mutation."""
+    steps, models = [], {}
+    for owner in (routing.SHARD, SHARD):
+        db = "route_reopen_" + owner
+        m = models[owner] = Model(db, "ledger", db)
+        _, select = assignment(db, owner)
+        steps.append(select)
+        route(m, {"insert": m.collection, "documents": items(owner)})
+        route(m, {"update": m.collection, "updates": [{"q": {"_id": 1}, "u": {"$inc": {"v": 3}}}]})
+        route(m, {"delete": m.collection, "deletes": [{"q": {"_id": 7}, "limit": 1}]})
+        steps.extend(m.steps)
+        m.steps.clear()
+        steps.extend(resident(m, owner))
+    flush = ((*routing.WIRE, "storage.flush", "owners.flush"), {"fsync": 1, "$db": "admin"}, ok())
+    steps.extend((DataStep(*flush), Step(*flush, on_member=True)))
+
+    def mark(step, rule="owners.restart"):
+        return replace(step, rules=(*step.rules, rule))
+
+    steps.append(mark(replace(routing.bootstrap().steps[1], reopen_before=True)))
+    steps.extend(map(mark, (primary()[1], routing.hello(), listing(), identity(True))))
+    for owner, m in models.items():
+        steps.append(mark(primary_row(m.database, owner)))
+        route(m, {"find": m.collection, "sort": {"_id": 1}})
+        steps.append(mark(m.steps.pop()))
+        steps.extend(map(mark, resident(m, owner)))
+    m = models[SHARD]
+    route(m, {"insert": m.collection, "documents": [{"_id": 8, "v": 80, "label": SHARD}]})
+    route(m, {"find": m.collection, "sort": {"_id": 1}})
+    steps.extend(mark(s, "owners.resume") for s in (*m.finish().steps, *resident(m, SHARD)))
+    return History("owners_restart", tuple(steps), replica.SHARDS)
