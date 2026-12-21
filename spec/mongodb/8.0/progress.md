@@ -658,12 +658,21 @@ tests passed. The independent MongoDB 8.0.38 check passed 18 of 22
 histories and 347 of 363 steps. Four `client.pattern_survives`
 checks failed on an unrelated cursor and twelve later steps were
 skipped. Keep the [selector requirements](interface.md#session-ownership)
-mandatory. Both missing privileges and patterns with neither
-a matching user nor a matching role have separate cases.
+mandatory. Separate cases omit each privilege, select both owners or
+name a user or role in an unrelated database.
 
 The pre-change Mako memory run passed 337 of 363 steps. Four
 continuation checks failed and two `client.owner_denied` checks
 failed for the account without `impersonate`.
+
+After `63557671c`, memory and durable each passed all 22 histories
+and 363 steps, with status 3 for the open review. Two focused Rust
+tests, formatting and Clippy passed. The adjacent memory checks
+passed 142 session steps and 32 TLS steps. The implementation resolves
+direct assignments in one catalog snapshot. It rejects mixed fields
+in a single owner pattern with code 72 as a local safeguard. This
+choice and the handling of malformed or empty inner lists have no
+conformance credit.
 
 ### Plan cache and index filters
 
