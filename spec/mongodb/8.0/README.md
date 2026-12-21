@@ -656,6 +656,11 @@ The default target suite runs both raw OP_MSG and the pinned C driver.
 [public API histories](mongo80/client.py) through a small
 [libmongoc adapter](../../../tests/mongodb/contract/driver.c). The C
 adapter emits typed observations to the checker and has no expectations.
+Build libmongoc with the image's Snappy, Zstandard and zlib development
+packages. The cache distinguishes this build from older codec-free ones.
+The `compression` suite exercises raw envelopes and C URI configuration.
+`compression-client` selects just the six private client histories and
+their [transport checks](interface.md#libmongoc-compressor-configuration-and-transport).
 Each history uses its own client and private collections. Failed local validation
 must produce an empty list of command-started events.
 

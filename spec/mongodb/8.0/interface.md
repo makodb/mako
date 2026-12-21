@@ -1108,6 +1108,33 @@ connection. All use existing command transitions. Negative framing
 checks use synthetic in-process bytes. Mixed server configurations,
 reconnects, TLS combinations and other inner opcodes remain open.
 
+#### libmongoc compressor configuration and transport
+
+Use [a private URI copy](mongo80/client_compression.py). Borrow the
+original with `mongoc_client_get_uri`, copy with `mongoc_uri_copy`,
+[replace the list](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_uri_set_compressors.rst)
+and verify the ordered document keys with `mongoc_uri_get_compressors`.
+Empty and null clear the list. An unknown entry warns and is skipped.
+The original remains unchanged. Construct a new client from the copy
+and modify the copy again. Its client keeps the original selection.
+Every configuration step has zero command-started events.
+
+For the [pinned 2.6.1 scanner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L798-L809),
+a direct, non-load-balanced client without a Stable API declaration
+uses the [8.0 handshake exception](https://www.mongodb.com/docs/v8.0/legacy-opcodes/#op_query)
+for `isMaster` on `admin.$cmd`. With Stable API v1 it uses OP_MSG
+`hello` on admin. The [driver specification change of June 5, 2026](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L661-L664)
+requires OP_MSG for all handshakes in conforming drivers. The legacy
+case describes the pinned C release only. Both variants advertise the
+configured preferences on the first plain message of each connection.
+
+The test relay accepts only these registered standalone histories. It
+observes outgoing handshake fields, application command names and codec
+IDs. Server responses pass through unchanged. Check the application
+message sequence `insert, find, getMore` and the chosen codec separately
+from command-started events, error status and cursor contents. No raw
+message or application value is retained in the transport report.
+
 ### Decimal128
 
 The [decimal value model](mongo80/decimal128.py) keeps the full unsigned

@@ -17,8 +17,13 @@ typedef struct {
 
 /* The library's default handler may write retry diagnostics to stdout,
  * which is reserved exclusively for framed BSON observations. */
+static _Thread_local bool warned;
+
 static void driver_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
     (void) data;
+    if (level == MONGOC_LOG_LEVEL_WARNING) {
+        warned = true;
+    }
     fprintf(stderr, "%s %s: %s\n", mongoc_log_level_str(level), domain, message);
 }
 
@@ -430,11 +435,66 @@ static mongoc_client_t *new_account_client(const char *base, const bson_t *req) 
  * can keep cursors alive while a different client issues a command. */
 typedef struct {
     mongoc_client_t *client;
+    const mongoc_uri_t *borrowed;
+    mongoc_uri_t *copy;
     mongoc_client_session_t *session;
     mongoc_change_stream_t *stream;
     mongoc_cursor_t *cursor;
     grid_state_t grid;
 } actor_t;
+
+/* Only the existing private client's URI can be copied. The caller can
+ * change the compressor list, never the destination or credentials. */
+static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, monitor_t *monitor) {
+    const char *api = text(req, "api");
+    bool success = false;
+    if (!strcmp(api, "mongoc_client_get_uri")) {
+        actor->borrowed = mongoc_client_get_uri(actor->client);
+        success = actor->borrowed != NULL;
+    } else if (!strcmp(api, "mongoc_uri_copy")) {
+        if (actor->borrowed && !actor->copy) {
+            actor->copy = mongoc_uri_copy(actor->borrowed);
+            success = actor->copy != NULL;
+        }
+    } else if (!strcmp(api, "mongoc_uri_set_compressors")) {
+        bson_iter_t it;
+        if (actor->copy && bson_iter_init_find(&it, req, "compressors")) {
+            const char *value = BSON_ITER_HOLDS_NULL(&it) ? NULL : text(req, "compressors");
+            warned = false;
+            success = mongoc_uri_set_compressors(actor->copy, value);
+            BSON_APPEND_BOOL(result, "warned", warned);
+        }
+    } else if (!strcmp(api, "mongoc_uri_get_compressors")) {
+        const mongoc_uri_t *uri = !strcmp(text(req, "source"), "copy") ? actor->copy : actor->borrowed;
+        bson_iter_t it;
+        if (uri && bson_iter_init(&it, mongoc_uri_get_compressors(uri))) {
+            bson_array_builder_t *names;
+            BSON_APPEND_ARRAY_BUILDER_BEGIN(result, "names", &names);
+            while (bson_iter_next(&it)) {
+                bson_array_builder_append_utf8(names, bson_iter_key(&it), -1);
+            }
+            bson_append_array_builder_end(result, names);
+            success = true;
+        }
+    } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
+        if (actor->copy && !actor->session && !actor->stream && !actor->cursor && !actor->grid.bucket) {
+            mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
+            if (next && monitor_client(next, monitor)) {
+                actor->borrowed = NULL;
+                monitor->events = NULL;
+                mongoc_client_destroy(actor->client);
+                actor->client = next;
+                success = true;
+            } else {
+                mongoc_client_destroy(next);
+            }
+        }
+    } else {
+        return false;
+    }
+    BSON_APPEND_BOOL(result, "success", success);
+    return true;
+}
 
 int main(int argc, char **argv) {
     if (argc != 2) {
@@ -484,7 +544,8 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!actor->client) {
             return 2;
-        } else if (!invoke_grid(actor->client, &actor->grid, req, &result) &&
+        } else if (!uri_operation(actor, req, &result, &monitor) &&
+                   !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
             invoke(actor->client, &actor->session, req, &result);
@@ -505,6 +566,7 @@ int main(int argc, char **argv) {
     bson_reader_destroy(reader);
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
+        mongoc_uri_destroy(actor->copy);
         if (actor->client) {
             destroy_grid(&actor->grid);
             mongoc_cursor_destroy(actor->cursor);

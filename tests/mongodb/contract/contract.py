@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import wire_compression
+from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import index_conversion
@@ -325,6 +325,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and any(
+                s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
+                or "client.codec_data" in s.rules or "client.codec_hello" in s.rules for s in plan.steps):
+            if plan not in client_compression.histories():
+                raise ValueError(f"invalid C client compression history in {plan.name}")
         if layer == "wire" and any(
                 type(s) is wire_compression.Packet or "compression" in s.request
                 or {"wire.negotiate", "wire.envelope", "wire.reply_codec"}.intersection(s.rules)
@@ -943,6 +948,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    compression_clients = client_compression.histories()
+    clients.extend(compression_clients)
     status_options_clients = list(stable_client.ordinary([status_options.client()]))
     clients.extend(status_options_clients)
     identity_options_clients = [identity_options.client()]
@@ -1128,7 +1135,8 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
-            "compression": [*compression_wire],
+            "compression": [*compression_wire, *compression_clients],
+            "compression-client": compression_clients,
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],

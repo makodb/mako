@@ -9,7 +9,8 @@ import tempfile
 
 from sources import CACHE, C_DRIVER, driver_source
 
-PREFIX = CACHE / f"libmongoc-{C_DRIVER['version']}"
+# Keep installations with different compiled-in codec support separate.
+PREFIX = CACHE / f"libmongoc-{C_DRIVER['version']}-snappy-zlib-zstd"
 PKG = "mongoc2"
 
 
@@ -42,8 +43,8 @@ def build(offline=False):
                 f"-DCMAKE_INSTALL_PREFIX={PREFIX}", "-DCMAKE_INSTALL_LIBDIR=lib",
                 "-DENABLE_SHARED=ON", "-DENABLE_STATIC=OFF", "-DENABLE_TESTS=OFF",
                 "-DENABLE_EXAMPLES=OFF", "-DENABLE_SASL=OFF", "-DENABLE_SSL=OPENSSL",
-                "-DENABLE_CLIENT_SIDE_ENCRYPTION=OFF", "-DENABLE_ZSTD=OFF",
-                "-DENABLE_SNAPPY=OFF", "-DENABLE_ZLIB=OFF",
+                "-DENABLE_CLIENT_SIDE_ENCRYPTION=OFF", "-DENABLE_ZSTD=ON",
+                "-DENABLE_SNAPPY=ON", "-DENABLE_ZLIB=SYSTEM",
             ], check=True)
             subprocess.run(["cmake", "--build", target, "-j", "4"], check=True)
             subprocess.run(["cmake", "--install", target], check=True)

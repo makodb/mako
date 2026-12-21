@@ -1,0 +1,103 @@
+"""Observe only the named codec histories on an owned loopback deployment.
+
+Server replies pass through without inspection. The retained request metadata
+never contains application documents, environment or physical endpoints.
+"""
+
+from contextlib import contextmanager
+import socketserver
+import struct
+import threading
+
+from bsoncodec import Reader
+import loss
+from message_codec import OP_COMPRESSED, OP_MSG, unwrap
+from mongo80.terms import Violation
+from mongo80.wire_compression import IDS
+import wire
+
+
+def greeting(msg):
+    reader = Reader(msg)
+    length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
+    if length != len(msg) or previous != 0:
+        raise Violation("invalid C handshake header")
+    if opcode == 2004:
+        namespace = reader.cstring("command namespace")
+        if flags != 4 or reader.number("i") != 0 or reader.number("i") != -1:
+            raise Violation("invalid legacy handshake options")
+    elif opcode == OP_MSG:
+        if flags != 0 or reader.take(1) != b"\0":
+            raise Violation("invalid OP_MSG handshake options")
+        namespace = None
+    else:
+        raise Violation("expected plain handshake")
+    doc = reader.document()
+    if reader.pos != reader.end:
+        raise Violation("unexpected handshake section")
+    name = next(iter(doc), None)
+    if name not in ("isMaster", "ismaster", "hello") or doc[name] != 1:
+        raise Violation("expected handshake on new connection")
+    return {"opcode": opcode, "name": name, "namespace": namespace if opcode == 2004 else doc.get("$db"),
+            "helloOk": doc.get("helloOk"), "apiVersion": doc.get("apiVersion"),
+            "compression": doc.get("compression"), "backpressure": doc.get("backpressure")}
+
+
+def summary(msg):
+    codec = None
+    if len(msg) >= 25 and struct.unpack_from("<i", msg, 12)[0] == OP_COMPRESSED:
+        codec = msg[24]
+        msg = unwrap(msg, IDS)
+    name = loss.command(msg)
+    if name is None or msg[16] & 2:
+        raise Violation("expected acknowledged application command")
+    return {"name": name, "codec": codec}
+
+
+class Connection(socketserver.BaseRequestHandler):
+    def handle(self):
+        server = self.server
+        self.request.settimeout(10)
+        try:
+            with wire.connect(server.port) as upstream:
+                first = True
+                while (request := loss.frame(self.request)) is not None:
+                    if first:
+                        hello = greeting(request)
+                        with server.lock:
+                            server.handshakes.append(hello)
+                        first = False
+                    else:
+                        item = summary(request)
+                        if item["name"] in ("insert", "find", "getMore"):
+                            with server.lock:
+                                server.requests.append(item)
+                    upstream.sendall(request)
+                    response = loss.frame(upstream)
+                    if response is None:
+                        raise Violation("upstream closed before completing the C command")
+                    self.request.sendall(response)
+        except (OSError, ValueError, Violation) as error:
+            with server.lock:
+                server.errors.append(error)
+
+
+@contextmanager
+def observe(port):
+    if type(port) is not int or not 0 < port < 65536:
+        raise ValueError("one private codec test port required")
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+        server.port = port
+        server.handshakes = []
+        server.requests = []
+        server.errors = []
+        server.lock = threading.Lock()
+        worker = threading.Thread(target=server.serve_forever, args=(0.02,))
+        worker.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            worker.join()
+    if server.errors:
+        raise ValueError(f"C connection observer failed: {server.errors[0]}")

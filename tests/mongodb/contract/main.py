@@ -76,6 +76,7 @@ def main():
                                           "clustered",
                                           "wildcards",
                                           "compression",
+                                          "compression-client",
                                           "status-options",
                                           "identity-options",
                                           "index-conversion",

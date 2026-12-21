@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `967aaec2a6368d40`. Regenerate with `coverage --matrix`.
+Snapshot `0f19b7226cbcdf8f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 |
-| standalone | 1080 | 27 | 5143 | 1 | 1454 | 1335 | 0 |
+| standalone | 1086 | 27 | 5143 | 1 | 1547 | 1353 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 3 | 3 | 0 |
 
@@ -256,7 +256,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 148 | 6 | 0 | 0 | 0 | 0 | 73 | 0 | 0 | 192 | 35 | 269 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 148 | 6 | 0 | 0 | 0 | 0 | 73 | 0 | 0 | 192 | 35 | 275 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -273,9 +273,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 100 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1459 | 0 | 45 | 1768 | 86 | 507 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1459 | 0 | 45 | 1768 | 86 | 513 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 928 | 0 | 18 | 1242 | 8 | 374 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 928 | 0 | 18 | 1242 | 8 | 380 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 188 | 0 | 0 | 228 | 1 | 91 | 16/16 |
 
 ### Replication Commands
@@ -451,7 +451,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 10 | 35 |
+| `mongoc-client.h` | 12 | 33 |
 | `mongoc-collection.h` | 20 | 23 |
 | `mongoc-cursor.h` | 13 | 7 |
 | `mongoc-database.h` | 6 | 20 |
@@ -474,6 +474,6 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-stream-tls.h` | 0 | 3 |
 | `mongoc-stream.h` | 4 | 11 |
 | `mongoc-structured-log.h` | 0 | 18 |
-| `mongoc-uri.h` | 0 | 51 |
+| `mongoc-uri.h` | 3 | 48 |
 | `mongoc-version-functions.h` | 0 | 5 |
 | `mongoc-write-concern.h` | 1 | 19 |

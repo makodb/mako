@@ -7,8 +7,9 @@ from urllib.parse import quote
 
 import bsoncodec
 import build_driver
+import client_frames
 import loss
-from mongo80 import certificate_users, replica
+from mongo80 import certificate_users, client_compression, replica
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -37,6 +38,13 @@ def compile_adapter(directory, offline):
 
 
 def observe(binary, port, plan):
+    if any("client.codec_data" in s.rules for s in plan.steps):
+        if plan not in client_compression.histories():
+            raise ValueError("unexpected C compression schedule")
+        with client_frames.observe(port) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        observations[-1]["transport"] = {"handshakes": relay.handshakes, "requests": relay.requests}
+        return observations
     drops = [(i, s.request["dropReply"]) for i, s in enumerate(plan.steps) if "dropReply" in s.request]
     if not drops:
         return invoke(binary, port, plan)
