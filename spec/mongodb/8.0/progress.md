@@ -1659,6 +1659,12 @@ check but the stage reference still names `namespace`. The timed
 suite passed 3 histories and 33 steps on each target. Its waits
 took about a minute and stay out of the fast suite.
 
+The authenticated client cases in `f000fc0ae` separate permission
+to configure an analyzer from permission to inspect samples. Two
+histories and 27 calls passed on each target under TLS with a private
+replica. These cases use synthetic records. Filter and update bodies
+can contain application data.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
@@ -1988,6 +1994,36 @@ gate. No deployment was blocked. The zone prerequisite remains under
 review despite passing. In total 47 mandatory rules await clarification
 and a further 18 questions cover 44 persistent checks. The checkpoint
 precedes reciprocal rank fusion.
+
+### Sessions and sampling checkpoint
+
+Commit `67c23e860` froze tree `c009d2e836c4`, spec `a8055f07a07606ea`
+and harness `39970535d6bb015`. The gate passed 642 offline tests.
+Re-extraction verified 1,123 documents and libmongoc 2.6.1. There
+are 1,161 distinct histories, 8,562 steps and 1,377 mandatory rules.
+Of 161 command pages, 119 have a required success, 14 have rejections
+alone, one has other checks, 24 have no raw example and three were
+removed. Witnesses touch 367 of 437 candidate options, 84 of 92
+argument rows and 64 C entry points. Rules cite 310 of 320 operator
+pages. These counts precede the hashed index examples.
+
+- Mako memory passed 1,252/1,252 histories and 8,835/8,835 steps
+  in 300.290 s across 171 deployments. Its plan excludes 24 restart
+  histories and adds 115 setup histories. Status 3 for review.
+- Mako durable passed 1,280/1,280 histories and 9,140/9,140 steps
+  in 300.237 s across 180 deployments with 119 extra setups.
+  Status 3 for review.
+- Independent 8.0.38 validation passed 1,183/1,280 histories and
+  8,884/9,140 steps in 347.934 s across 180 deployments with 119
+  extra setups. Status 1 for 97 failed assertions on 50 mandatory
+  rules. These failures skipped 159 later steps.
+
+Timing includes startup and excludes builds and the offline gate.
+No deployment was blocked. Every failed assertion has a mandatory
+review, with new items for the rank fusion stage and driver call,
+catalog balance and the rate in off mode. Including the zone
+prerequisite, 51 mandatory rules need clarification. Another 19
+source questions cover 45 checks on persistent deployments.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
