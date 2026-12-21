@@ -251,8 +251,11 @@ missing recipient cases with each documented spelling of the throttle
 flag, with and without a jumbo override. Enable deletion waiting for
 one chunk attempt and specify a write concern on each throttled
 attempt. Independently reject a chunk write concern with throttling
-explicitly disabled. These probes cannot establish that the server
-honors the options during a transfer.
+explicitly disabled. The manual gives this requirement without an
+exception for a destination that already owns the chunk. Keep that
+interpretation under mandatory review pending a source on the order
+of validation and no-op recognition. These probes cannot establish
+that the server honors the options during a transfer.
 
 For [partial reads](https://www.mongodb.com/docs/v8.0/reference/command/find/),
 hold all shards available. Run the same sorted query with
