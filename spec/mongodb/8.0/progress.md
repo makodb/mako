@@ -2499,6 +2499,36 @@ within the recorded review set. A further 20 source questions have
 separate predicates. Passing the mandatory steps does not clear either
 kind of review. No complete 8.0 compatibility claim is warranted.
 
+### Operations and measurements checkpoint
+
+Frozen commit `3497b38c1`, tree `095dd802c8f9`, used contract
+`074f7ef9521df1e4` and harness `1fcfe0aa6d0e182`. All 769 offline
+tests passed. Re-extraction verified 1,208 source documents plus
+libmongoc 2.6.1. This checkpoint includes certificate replacement,
+controlled shutdown, audit restrictions and the time series schedules,
+including typed C cursor continuation. Clustered collection checks
+were added subsequently.
+
+There were 1,377 distinct histories, 10,018 steps, 1,565 mandatory
+rules and 76 exercised C entry points. Of 161 command pages, 131
+had a required success, 17 had only rejections, two had other
+outcomes, eight lacked a raw history and three were removed.
+Requests exercised 410 of 437 option paths and 91 of 92 argument
+rows. Rules cited 318 of 320 operator pages.
+
+| Independent target | Histories passed | Mandatory steps passed | Deployments | Run time with startup | Verdict |
+|---|---:|---:|---:|---:|---|
+| Mako memory | 1,458 / 1,458 | 10,153 / 10,153 | 209 | 300.286 s | Source review |
+| Mako durable | 1,503 / 1,503 | 10,644 / 10,644 | 226 | 300.224 s | Source review |
+| MongoDB 8.0.38 | 1,403 / 1,503 | 10,382 / 10,644 | 226 | 461.243 s | Failed |
+
+Memory omitted 37 histories and repeated 118 setups. Persistent runs
+repeated 126 setups. No deployment was blocked. The independent
+8.0.38 run failed 100 steps on 52 of 53 mandatory rules under review,
+skipping 162 dependent steps. All failures were within the recorded
+review set. A further 20 source questions apply across the persistent
+profiles. Neither type of open review permits a release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
