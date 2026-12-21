@@ -464,7 +464,13 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.name.startswith(("driver-txn_router_", "transactions-route_")) or any(
+        paired = plan.profile == replica.ROUTERS
+        if paired or plan.name == replica.ROUTERS_INIT or any(
+                isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules for s in plan.steps):
+            permitted = routed_txn.clients(True) if layer == "client" else (routed_txn.bootstrap(),)
+            if plan not in permitted:
+                raise ValueError(f"invalid two-router schedule in {plan.name}")
+        elif plan.name.startswith(("driver-txn_router_", "driver-txn_paired_router_", "transactions-route_")) or any(
                 routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
                 or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
                 for s in plan.steps):
@@ -772,7 +778,7 @@ def validate(plans, rules, layer="wire"):
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
-            if getattr(step, "on_member", False) and plan.profile != replica.SHARDS and (
+            if getattr(step, "on_member", False) and plan.profile not in (replica.SHARDS, replica.ROUTERS) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
@@ -1205,6 +1211,7 @@ def _suites():
     plans.extend(routed)
     router_transactions = list(routed_txn.histories())
     plans.extend(router_transactions)
+    plans.append(routed_txn.bootstrap())
     maintenance_wire = list(maintenance.histories())
     plans.extend(maintenance_wire)
     plans.extend(placement)
@@ -1618,6 +1625,8 @@ def _suites():
     clients.extend(route_clients)
     router_transaction_clients = list(routed_txn.clients())
     clients.extend(router_transaction_clients)
+    paired_router_clients = list(routed_txn.clients(True))
+    clients.extend(paired_router_clients)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
     clients.extend(placement_clients)
     routed_series_clients = list(stable_client.ordinary([series_routing.client(), series_routing.client_batches()]))
@@ -1721,6 +1730,7 @@ def _suites():
             "query-samples": sample_data,
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
+            "two-routers": [routed_txn.bootstrap(), *paired_router_clients],
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],

@@ -1,13 +1,41 @@
 from copy import deepcopy
 from dataclasses import replace
 import unittest
+from unittest.mock import Mock
 
 import contract
+import driver
+import run
+import targets
 from mongo80 import replica, routed_txn as model
 from mongo80.terms import Long, Violation, check, resolve
 
 
 class RoutedTransaction(unittest.TestCase):
+    def test_two_independent_addresses_share_only_the_config_member(self):
+        deployment = targets.Deployment("memory", None, None, replica.ROUTERS)
+        deployment.endpoint = targets.Endpoint(Mock(), 21001, router_port=21002, second_router=21003)
+        self.assertEqual(deployment.router_ports, (21002, 21003))
+        plan = model.clients(True)[0]
+        uri = driver.connection_string(deployment.router_ports, plan, None)
+        self.assertIn("127.0.0.1:21002,127.0.0.1:21003/?directConnection=false", uri)
+        for ports in ((21002, 21002), (0, 21002), (21002,), (21002, 21003, 21004), (True, 21002)):
+            with self.assertRaisesRegex(ValueError, "two distinct"):
+                driver.connection_string(ports, plan, None)
+        for port in (None, 21001, 21002):
+            deployment.endpoint.second_router = port
+            with self.assertRaises(targets.StartupError):
+                _ = deployment.router_ports
+
+    def test_both_probes_are_required_before_the_two_seed_program(self):
+        setup = model.bootstrap()
+        self.assertTrue(all(isinstance(s, model.SecondRouter) for s in setup.steps[-2:]))
+        for malformed in (replace(setup, profile=replica.ROUTER), replace(setup, steps=setup.steps[:-1])):
+            with self.assertRaisesRegex(ValueError, "two-router"):
+                contract.validate([malformed], contract.rulebook())
+        with self.assertRaisesRegex(ValueError, "two-router"):
+            list(run.deployment_groups([model.clients(True)[0]]))
+
     def test_latest_recovery_document_even_when_the_first_is_empty(self):
         for plan in model.histories():
             self.assertEqual(plan.profile, replica.ROUTER)

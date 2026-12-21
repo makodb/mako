@@ -139,6 +139,7 @@ class Endpoint:
     interrupted: bool = False
     router_port: int | None = None
     stopped: bool = False
+    second_router: int | None = None
 
 
 class StartupError(RuntimeError):
@@ -214,6 +215,25 @@ class Deployment:
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
                 raise StartupError("private router did not start") from error
         return self.endpoint.router_port
+
+    @property
+    def router_ports(self):
+        if self.profile != replica.ROUTERS:
+            raise ValueError("a router pair requires its own topology")
+        first = self.router_port
+        if self.endpoint.second_router is None:
+            if self.target != "mongodb":
+                raise StartupError("missing second embedded router")
+            try:
+                directory = self.data / "second-router"
+                directory.mkdir(exist_ok=True)
+                child = mongos(self.binary.with_name("mongos"), directory, self.port)
+                self.endpoint.second_router = self.router_stack.enter_context(child)
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+                raise StartupError("second private router did not start") from error
+        if len({self.port, first, self.endpoint.second_router}) != 3:
+            raise StartupError("config member and both routers must be distinct")
+        return first, self.endpoint.second_router
 
     @property
     def trust(self):
@@ -328,6 +348,8 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
         elif profile in replica.ROUTED:
             args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
+            if profile == replica.ROUTERS and target != "mongodb":
+                args.extend(["--makoSecondRouter", "127.0.0.1:0"])
             if profile == replica.SHARDS and target != "mongodb":
                 args.extend(["--makoShard", f"{owners.SET}/localhost:{peer_port}"])
         elif profile == replica.STORE:
@@ -360,8 +382,10 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             try:
                 router = (port_for_mako(proc, "ROUTER")
                           if profile in replica.ROUTED and not data_member and target != "mongodb" else None)
+                second = (port_for_mako(proc, "SECOND_ROUTER")
+                          if profile == replica.ROUTERS and target != "mongodb" else None)
                 ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
-                if router == ready:
+                if router == ready or second is not None and second in (ready, router):
                     raise RuntimeError("the member and router require distinct listeners")
             except RuntimeError as error:
                 if profile in replica.TLS:
@@ -370,7 +394,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 if (data / "mongod.log").exists():
                     details += (data / "mongod.log").read_text()[-1500:]
                 raise RuntimeError(f"{error}\n{details}") from error
-            endpoint = Endpoint(proc, ready, router_port=router)
+            endpoint = Endpoint(proc, ready, router_port=router, second_router=second)
             yield endpoint
             if not endpoint.interrupted and not endpoint.stopped and proc.poll() is not None:
                 raise RuntimeError(f"target exited during run ({proc.returncode})")

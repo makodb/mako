@@ -1649,6 +1649,21 @@ These single-router cases cover token exchange and local pin state.
 They give no credit for choosing between multiple routers, moving a
 transaction, coordinating multiple shard participants or failover.
 
+### Two router addresses
+
+The `two-routers` profile requires two distinct private loopback
+addresses and a third address for the config member. After the first
+router exposes the config shard, require the second to report a router
+handshake and the same shard list. Supply only the two router addresses
+as C client seeds with direct connection disabled. Either can win
+selection. Apply the server ID and token constraints above for both
+commit and abort, without requiring a particular selection order.
+
+The private MongoDB deployment uses two router processes. The Mako
+profile uses two listeners on one engine. The profile covers client
+selection and transaction ownership on one participant. It leaves
+independent router process loss and cross-shard recovery open.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

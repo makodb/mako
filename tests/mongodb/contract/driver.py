@@ -169,6 +169,11 @@ def connection_string(port, plan, trust):
                 or any(type(p) is not int or not 0 < p < 65536 for p in port)):
             raise ValueError("three distinct private voter ports required")
         seeds = ",".join(f"localhost:{p}" for p in port)
+    elif plan.profile == replica.ROUTERS:
+        if (type(port) is not tuple or len(port) != 2 or port[0] == port[1]
+                or any(type(p) is not int or not 0 < p < 65536 for p in port)):
+            raise ValueError("two distinct private router ports required")
+        seeds = ",".join(f"127.0.0.1:{p}" for p in port)
     else:
         seeds = f"127.0.0.1:{port}"
     uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"

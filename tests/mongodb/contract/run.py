@@ -17,6 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
+from mongo80 import routed_txn
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -92,6 +93,8 @@ def execute(target, plans, deployment, report, adapter):
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
+                if plan.profile == replica.ROUTERS:
+                    port = deployment.router_ports
                 if type(plan) is descriptions.View:
                     env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
@@ -139,6 +142,8 @@ def execute(target, plans, deployment, report, adapter):
                             port = deployment.select(step, env)
                         elif isinstance(step, owners.DataStep):
                             port = deployment.data_port
+                        elif isinstance(step, routed_txn.SecondRouter):
+                            port = deployment.router_ports[1]
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
                         if port not in connections:
@@ -315,6 +320,11 @@ def deployment_groups(plans):
                 yield profile, [setup, *shared]
             for plan in private:
                 yield profile, [setup, plan]
+            continue
+        if profile == replica.ROUTERS:
+            if group[0] != routed_txn.bootstrap():
+                raise ValueError("two-router bootstrap missing or out of order")
+            yield profile, group
             continue
         if profile == replica.SAMPLING:
             if group[0].name != replica.SAMPLING_INIT:

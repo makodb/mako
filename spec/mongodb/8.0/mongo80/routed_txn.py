@@ -1,11 +1,11 @@
 """Transaction ownership and opaque recovery documents on a config shard."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
-from . import replica, stable_client, transactions
+from . import replica, routing, stable_client, transactions
 from .client import Client
 from .commit_programs import Commits, replace_event
-from .terms import Bind, Contains, Kind, Long, Ref, require
+from .terms import Bind, Contains, Kind, Long, Ref, Step, require
 
 
 TOKEN = "route.transaction_token"
@@ -16,6 +16,18 @@ SAVE = "client.router_token"
 RELEASE = "client.router_finish"
 RULES = frozenset((TOKEN, SEND, PIN, OWNER, SAVE, RELEASE))
 SERVER = Ref("selectedRouter", Kind.POSITIVE)
+
+
+@dataclass(frozen=True)
+class SecondRouter(Step):
+    """A fixed second endpoint of the same private cluster."""
+
+
+def bootstrap():
+    first = routing.bootstrap()
+    extra = tuple(SecondRouter((*step.rules, "route.second"), step.request, step.expect)
+                  for step in (routing.hello(), routing.listing()))
+    return replace(first, name=replica.ROUTERS_INIT, profile=replica.ROUTERS, steps=first.steps + extra)
 
 
 def wire(commit, read_first):
@@ -72,8 +84,8 @@ def observe(step, index, first=False, *, token=None, use=None):
     return replace(step, request={**step.request, "observeRouter": True}, expect=outcome)
 
 
-def client(commit):
-    c = Commits(1 if commit else 0, True, prefix="router")
+def client(commit, pair=False):
+    c = Commits(1 if commit else 0, True, prefix="paired_router" if pair else "router")
     owner(c, False)
     c.begin(w=None)
     c.inspect()
@@ -95,8 +107,9 @@ def client(commit):
     reader.data = c.data
     reader.find({}, sort={"_id": 1})
     c.calls.extend(reader.calls)
-    return replace(c.finish(), profile=replica.ROUTER, retry_writes=True, retry_reads=True)
+    return replace(c.finish(), profile=replica.ROUTERS if pair else replica.ROUTER,
+                   retry_writes=True, retry_reads=True)
 
 
-def clients():
-    return tuple(stable_client.ordinary(client(commit) for commit in (True, False)))
+def clients(pair=False):
+    return tuple(stable_client.ordinary(client(commit, pair) for commit in (True, False)))
