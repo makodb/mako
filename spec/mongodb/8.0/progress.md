@@ -3994,6 +3994,32 @@ offline tests. Two seeds reproduced the 2,074-entry manifest.
 The added C result clause changes 33 history digests. Target verdicts
 remain separate.
 
+### Published snapshot reads
+
+The [snapshot programs](interface.md#published-snapshot-reads) at
+`0926ae9d9` use two session handles on one libmongoc client. They
+bind the first timestamp at its reply path, check the getter,
+and carry both components through saved-time session creation.
+The source audit accounts for all 125 assertion sites. Eight
+multi-value results have membership checks with order left open.
+
+The pinned source check and 1,100 offline tests passed for
+`e1b1306f866f5301`. The 2,087 history hashes reproduced with two seeds.
+Restoring the two extended session rule scopes and omitting these
+13 histories reproduces the prior manifest. On tree `6e21efb9da44`,
+each of the following independent runs included a replica bootstrap
+and 13 new histories.
+
+- MongoDB 8.0.38 passed 14 histories and 197 steps in 1.914 s.
+- Memory passed 14 histories and 197 steps in 0.467 s.
+- Durable passed 14 histories and 197 steps in 0.407 s.
+
+The driver has no distinct convenience helper. The programs use
+the public read command path in the C runner's operation code.
+The [upstream runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L61-L63)
+skips two distinct-related examples. These reports concern our
+contract only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
