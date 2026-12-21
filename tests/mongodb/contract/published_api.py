@@ -3,7 +3,7 @@
 from copy import deepcopy
 import json
 
-from examples import implies
+from examples import implies, require_success
 from mongo80 import api_peer, api_programs
 from mongo80.terms import Ref, TextIncludes
 from unified import eligible
@@ -53,8 +53,9 @@ def audit(test, operation, plan, initial):
             if type(message) is not TextIncludes or errors["errorContains"] not in message.fragments:
                 raise ValueError("missing published error fragment")
         assertions.append("error")
-    elif observed.get("success") is False:
-        raise ValueError("unexpected versioned rejection")
+    else:
+        require_success(call)
+        assertions.append("operationStatus")
     return assertions
 
 
@@ -129,9 +130,16 @@ def extract(root):
         steps = [s for s in plan.steps if "client.api_transaction" in s.rules]
         session_id, = (s.expect.fields["lsid"]["id"] for s in plan.steps if "client.session_id" in s.rules)
         observers, = test["expectEvents"]
-        if observers["client"] != "client":
+        if set(observers) != {"client", "events"} or observers["client"] != "client":
             raise ValueError("unknown transaction observer")
+        start, = (s for s in plan.steps if "client.txn_begin" in s.rules)
+        require_success(start)
+        if start.expect.fields["events"]:
+            raise ValueError("unexpected event before transaction statements")
         for raw, step in zip(observers["events"], steps, strict=True):
+            require_success(step)
+            if set(raw) != {"commandStartedEvent"} or set(raw["commandStartedEvent"]) != {"command"}:
+                raise ValueError("unexpected versioned transaction event")
             sent, = step.expect.fields["events"]
             published = deepcopy(raw["commandStartedEvent"]["command"])
             if published.pop("lsid") != {"$$sessionLsid": "session"}:
@@ -147,7 +155,7 @@ def extract(root):
                 raise ValueError("unreviewed transaction result matcher")
             implies(result["$$unsetOrMatches"], step.expect.fields["reply"], plan.name + ".result")
         yield vector, {"suite": suite, "testIndex": index, "status": "checked",
-                       "assertions": ["apiFields", "started", "session", "result"],
+                       "assertions": ["apiFields", "started", "session", "result", "operationStatus"],
                        "history": plan.name, "events": len(steps)}
 
 
@@ -181,7 +189,9 @@ def helper_cases(root):
         group, = test["expectEvents"]
         published, = group["events"]
         match = published["commandStartedEvent"]
-        if (group["client"] != "client" or match.get("databaseName", event["database"]) != event["database"]
+        if (set(group) != {"client", "events"} or set(published) != {"commandStartedEvent"}
+                or set(match) - {"command", "commandName", "databaseName"}
+                or group["client"] != "client" or match.get("databaseName", event["database"]) != event["database"]
                 or match.get("commandName", event["name"]) != event["name"]):
             raise ValueError("unknown command observer")
         implies(match["command"], event["command"], plan.name + ".command")
@@ -192,7 +202,10 @@ def helper_cases(root):
             raise ValueError("missing published server error")
         if "errorCodeName" in issue:
             implies({"codeName": issue["errorCodeName"]}, observed["reply"], plan.name + ".error")
-        if "errorContains" in issue and issue["errorContains"] not in replies[0]["errmsg"]:
-            raise ValueError("missing helper error fragment")
+        if "errorContains" in issue:
+            message = observed["error"].fields["message"]
+            if (type(message) is not TextIncludes or issue["errorContains"] not in message.fragments
+                    or issue["errorContains"] not in replies[0]["errmsg"]):
+                raise ValueError("missing helper error fragment")
         yield {"suite": "versioned_api/" + case.suite, "testIndex": case.index, "status": "checked",
                "history": plan.name, "events": 1, "assertions": ["apiFields", "started", "error"]}

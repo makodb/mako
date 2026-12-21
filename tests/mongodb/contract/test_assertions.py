@@ -58,6 +58,32 @@ class PublishedAssertionTests(unittest.TestCase):
             obligations.disposition({**row, "suite": "causal_consistency/a.json", "checked": []}, site)
         self.assertEqual(obligations.disposition({"gate": "other-version"}, site), ("gated", None))
 
+    def test_versioned_calls_and_stream_episodes_have_operation_and_event_checks(self):
+        for prefix, count, event_basis in (("versioned_api/", 41, "started"),
+                                           ("change_streams/unified/change-streams-pre_and_post_images.", 10, "startedFields")):
+            entries = [e for e in self.entries if e["suite"].startswith(prefix)]
+            self.assertEqual(len(entries), count)
+            for entry in entries:
+                for site in entry["sites"]:
+                    self.assertEqual(site["status"], "modeled")
+                    if site["kind"] in ("events", "eventGroups"):
+                        self.assertEqual(site["basis"], event_basis)
+                    if site["kind"] == "success":
+                        self.assertEqual(site["basis"], "operationStatus")
+        statuses = Counter(s["basis"] for e in entries for s in e["sites"])
+        self.assertEqual(statuses, Counter(operationStatus=30, startedFields=20, resultFields=8, serverError=2))
+
+    def test_channels_and_case_identity_are_checked_even_when_unmodeled(self):
+        row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)
+                          if "history" not in r and r["expectations"].get("events", 0))
+        wrong = deepcopy(entry)
+        child = next(s for s in wrong["sites"] if s["kind"] == "events")
+        child["channel"] = "command" if child["channel"] != "command" else "cmap"
+        with self.assertRaisesRegex(ValueError, "channel"):
+            obligations.check_case(row, wrong)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            obligations.check_case(row, dict(entry, testIndex=bool(entry["testIndex"])))
+
     def test_wrong_path_missing_label_and_status_promotion_fail(self):
         row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)
                           if r["suite"].startswith("mongodb-handshake/"))

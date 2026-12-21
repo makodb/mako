@@ -36,6 +36,18 @@ def disposition(row, site):
             raise ValueError(f"unverified assertion {name} in {row['suite']}")
         return ("partial" if partial else "modeled"), name
 
+    if family == "versioned_api":
+        if event:
+            return evidence("started")
+        if kind in OPERATION:
+            return evidence("operationStatus" if kind == "success" else kind)
+    if row["suite"] == "change_streams/unified/change-streams-pre_and_post_images.json":
+        if event:
+            return evidence("startedFields")
+        if kind == "success":
+            return evidence("operationStatus")
+        if subject == "iterateUntilDocumentOrError":
+            return evidence("serverError" if kind == "error" else "resultFields")
     if family == "causal_consistency":
         if event:
             return evidence("commandEvents")
@@ -129,16 +141,26 @@ def extract(row, test, located):
 
 def check_case(row, entry):
     sites = entry["sites"]
+    if (type(entry["testIndex"]) is not int or entry["testIndex"] != row["testIndex"]
+            or entry["suite"] != row["suite"]):
+        raise ValueError("invalid assertion case identity")
     if Counter(s["kind"] for s in sites) != Counter(row["expectations"]):
         raise ValueError("assertion counts disagree with case")
     if [s["subject"] for s in sites if s["kind"] in OPERATION] != row["operations"]:
         raise ValueError("operation order disagrees with assertion index")
     root = f"/tests/{row['testIndex']}"
-    paths, children = set(), set()
+    paths, children = set(), {}
     positions = Counter()
     parents = {}
     for site in sites:
         path, kind = site["path"], site["kind"]
+        if not isinstance(site["subject"], str) or not site["subject"]:
+            raise ValueError("invalid assertion subject")
+        if kind in ("events", "eventGroups"):
+            if site.get("channel") not in ("command", "cmap", "sdam"):
+                raise ValueError("invalid observer channel")
+        elif "channel" in site:
+            raise ValueError("unexpected observer channel")
         if path in paths:
             raise ValueError("duplicate assertion path")
         paths.add(path)
@@ -167,13 +189,16 @@ def check_case(row, entry):
                 if parent == kind:
                     if type(site["count"]) is not int or site["count"] < 0 or type(site["ignoreExtra"]) is not bool:
                         raise ValueError("invalid assertion group bounds")
-                    children.update(f"{path}/{child}/{i}" for i in range(site["count"]))
+                    if site["count"] > len(sites):
+                        raise ValueError("assertion group exceeds case length")
+                    children.update({f"{path}/{child}/{i}": site.get("channel") for i in range(site["count"])})
         elif kind in CHILDREN:
             parent = path.rsplit("/", 1)[0]
             if path not in children or f"/{kind}/" not in path or path != f"{parent}/{positions[parent]}":
                 raise ValueError("unexpected assertion group member")
             positions[parent] += 1
-            children.remove(path)
+            if children.pop(path) != site.get("channel"):
+                raise ValueError("mismatched observer channel")
         else:
             raise ValueError("unknown assertion kind")
         expected, audit = disposition(row, site)

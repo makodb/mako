@@ -12,7 +12,7 @@ from mongo80.bulk_client import execute as execute_bulk
 from mongo80.output_client import execute as execute_output
 from mongo80.stable_client import API_KEYS, api_fields
 from mongo80.stream_image_client import image_plan, histories as image_histories
-from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, check
+from mongo80.terms import Bag, Contains, IfPresent, Kind, Long, Number, Ref, check
 
 COMMENT = ("insertOne", "insertMany", "deleteOne", "deleteMany", "updateOne",
            "updateMany", "replaceOne", "find", "countDocuments")
@@ -88,6 +88,20 @@ def implies(published, modeled, path):
         modeled = int(modeled)
     if type(published) is not type(modeled) or published != modeled:
         raise ValueError(f"{path} disagrees with published driver assertion")
+
+
+def require_success(call):
+    """Most helpers return a boolean. A collection bulk returns a server ID."""
+    fields = call.expect.fields
+    if "client.collection_groups" in call.rules:
+        selected = fields.get("server")
+        if (type(selected) is Ref and selected.kind is Kind.POSITIVE
+                and "error" in call.expect.absent and fields["reply"].fields.get("writeErrors") == []
+                and "writeConcernErrors" in fields["reply"].absent):
+            return
+    elif fields.get("success") is True:
+        return
+    raise ValueError(f"{call.command} lacks an operation success predicate")
 
 
 def audit_output(data, test, name):
@@ -330,12 +344,24 @@ def audit_image(initial, test, name):
         raise ValueError(f"{name} unexpected image configuration")
     implies({**cmd, "collMod": collection}, by_name["collMod"].request["command"], name + ".setup")
     implies(update["arguments"], by_name["update"].request, name + ".update")
+    for step in ("collMod", "aggregate", "update"):
+        require_success(by_name[step])
     [group] = test["expectEvents"]
     [started] = group["events"]
+    if (set(group) != {"client", "events"} or group["client"] != "client0"
+            or set(started) != {"commandStartedEvent"} or set(started["commandStartedEvent"]) != {"command"}):
+        raise ValueError(f"{name} unexpected image observer")
     aggregate = started["commandStartedEvent"]["command"]
     if aggregate["aggregate"] != initial_collection:
         raise ValueError(f"{name} unexpected image watch collection")
-    [event] = by_name["aggregate"].expect.fields["events"]
+    # The final find is an external postcondition, outside this observer.
+    ignored = {"collMod", "insert", "update", "getMore", "killCursors"}
+    if plan.steps[-1].command != "find":
+        raise ValueError(f"{name} missing image postcondition")
+    [event] = [event for step in plan.steps[:-1] for event in step.expect.fields["events"]
+               if event["name"] not in ignored]
+    if event["name"] != "aggregate":
+        raise ValueError(f"{name} unexpected monitored command")
     implies({**aggregate, "aggregate": collection}, event["command"], name + ".started")
     result = by_name["getMore"].expect.fields
     if "expectError" in read:
@@ -361,12 +387,18 @@ def image_examples(folder):
             or version(guard["minServerVersion"]) > (8, 0, 0)):
         raise ValueError("unreviewed image profile")
     [initial] = data["initialData"]
+    if data["createEntities"] != [
+            {"client": {"id": "client0", "observeEvents": ["commandStartedEvent"],
+                        "ignoreCommandMonitoringEvents": ["collMod", "insert", "update", "getMore", "killCursors"]}},
+            {"database": {"id": "database0", "client": "client0", "databaseName": initial["databaseName"]}},
+            {"collection": {"id": "collection0", "database": "database0", "collectionName": initial["collectionName"]}}]:
+        raise ValueError("unreviewed image observer configuration")
     remaining = {p.name for p in image_histories()}
     for index, test in enumerate(data["tests"]):
         plan, check = audit_image(initial, test, f"{suite}[{index}]")
         remaining.remove(plan)
         yield {"suite": suite, "testIndex": index, "history": plan, "status": "checked",
-               "assertions": ["startedFields", check]}
+               "assertions": ["operationStatus", "startedFields", check]}
     if remaining:
         raise ValueError(f"unmatched image scenarios {remaining}")
 
