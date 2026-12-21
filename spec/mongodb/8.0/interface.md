@@ -255,6 +255,32 @@ union. Check a descending interval, a projected sort with global
 skip and limit, and a cursor with three batches in ascending order.
 Tie breaks use the unique identifier. Repeat after writes.
 
+### Writes spanning both owners
+
+The [mixed batch histories](mongo80/partition_batches.py) start with
+the same partition. Each operation has an explicit integer identifier.
+Index each item in the submitted batch before choosing its owner.
+The [insert](https://www.mongodb.com/docs/v8.0/reference/command/insert/)
+has conflicts on different owners at positions 2 and 5. Ordered
+execution, including the default, must stop at 2 with two insertions.
+Unordered execution must insert five documents and return errors at
+both positions. Compare the latter error array as a multiset. Both
+conflicts refer to preexisting keys so scheduling cannot change the
+successful documents.
+
+For updates combine the counts for two changed matches, a no-op,
+two upserts at positions 1 and 4 and a miss. Require n equal to 5
+and nModified equal to 2. Five delete statements include two misses.
+Require n equal to 3. Recheck both members between commands. Include
+document sequences as well as arrays in the command body.
+
+The C histories set up the split and migration through the router.
+Require a single monitored insert command for the small mixed batch,
+the applicable insertedCount and the original item errors from
+[mongoc_collection_insert_many](https://mongoc.org/libmongoc/2.6.1/mongoc_collection_insert_many.html).
+Check the resulting global order through a cursor. This profile
+excludes retries, transactions and a failure during dispatch.
+
 ### One unavailable range owner
 
 The [loss histories](mongo80/outage.py) use the same split. First

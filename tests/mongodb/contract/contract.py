@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, outage, owners, partitions
+from mongo80 import collection_move, outage, owners, partition_batches, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -433,10 +433,11 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(),
+            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
                           outage.loss(), outage.loss(restore=True), collection_move.move(),
                           collection_move.move(cancel=True), collection_move.move(restart=True)) if layer == "wire"
-                         else tuple(stable_client.ordinary([*owners.clients(), collection_move.client()])))
+                         else tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
+                                                            *partition_batches.clients()])))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
         elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
@@ -937,6 +938,8 @@ def _suites():
     plans.extend(moves)
     split_owners = partitions.histories()
     plans.extend(split_owners)
+    mixed = partition_batches.histories()
+    plans.extend(mixed)
     loss = outage.loss()
     plans.append(loss)
     exhaust_wire = exhaust.histories()
@@ -1072,6 +1075,8 @@ def _suites():
     clients.extend(owners_clients)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
+    mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
+    clients.extend(mixed_clients)
     exhaust_clients = list(exhaust.clients())
     clients.extend(exhaust_clients)
     descriptions_clients = list(descriptions.clients())
@@ -1272,6 +1277,7 @@ def _suites():
             "move-recovery": [move_restart, move_client],
             "partitions": list(split_owners),
             "partition-loss": [loss, rejoin],
+            "partition-batches": mixed + mixed_clients,
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
