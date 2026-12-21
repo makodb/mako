@@ -108,6 +108,7 @@ pub(crate) struct Node {
     pub(crate) query_settings: crate::query_settings::Catalog,
     pub(crate) user_writes_blocked: AtomicBool,
     pub(crate) read_limit: crate::cluster_parameters::ReadLimit,
+    pub(crate) image_metrics: crate::storage::ttl::ImageMetrics,
     pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
@@ -230,6 +231,7 @@ impl Node {
             query_settings: Default::default(),
             user_writes_blocked: AtomicBool::new(false),
             read_limit: Default::default(),
+            image_metrics: Default::default(),
             limits,
         };
         let mut worker = store.attach_worker()?;

@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 mod monitor;
 pub(crate) use monitor::{Metrics, Monitor};
+mod images;
+pub(crate) use images::ImageMetrics;
 
 const BATCH_ENTRIES: usize = 32;
 const BATCH_BYTES: usize = 2 * 1024 * 1024;
@@ -19,6 +21,7 @@ struct Target {
     generation: [u8; 12],
     index: [u8; 12],
     after_bucket: Option<Vec<u8>>,
+    image_scan: Option<Box<images::Scan>>,
 }
 
 pub(crate) struct Pass {
@@ -79,6 +82,9 @@ impl Store {
         if let Some(mut target) = pass.targets.front().cloned() {
             let (deleted, exhausted) =
                 self.transaction(worker, |tx| tx.expire_batch(&mut target, now))?;
+            if let (Some(scan), Some(node)) = (&mut target.image_scan, self.replica.get()) {
+                node.image_metrics.committed(scan, deleted, exhausted);
+            }
             pass.deleted += deleted;
             pass.index_deleted += deleted;
             // A batch may reach its target just as the index runs out of
@@ -126,6 +132,7 @@ impl Store {
                         generation: metadata.generation,
                         index: metadata.identifier,
                         after_bucket: None,
+                        image_scan: None,
                     });
                 }
                 for index in metadata.indexes {
@@ -140,6 +147,7 @@ impl Store {
                             generation: metadata.generation,
                             index: index.id,
                             after_bucket: None,
+                            image_scan: None,
                         });
                     }
                 }
@@ -287,7 +295,7 @@ impl DocumentTransaction<'_> {
         let Some(start_limit) = cutoff.checked_sub(series.span_ms()) else {
             return Ok((0, true));
         };
-        self.expire_scan(target, metadata, |doc| {
+        self.expire_scan(target, metadata, |doc, _| {
             doc.get_document("control").is_ok_and(|c| {
                 let time = |name: &str| {
                     c.get_document(name)
@@ -308,20 +316,7 @@ impl DocumentTransaction<'_> {
         metadata: &Collection,
         now: bson::DateTime,
     ) -> Result<(usize, bool)> {
-        let parameter = self.get(
-            "config",
-            "clusterParameters",
-            &Bson::String("changeStreamOptions".into()),
-        )?;
-        let Some(seconds) = parameter
-            .as_ref()
-            .and_then(|p| p.get_document("preAndPostImages").ok())
-            .and_then(|images| images.get("expireAfterSeconds"))
-            .map(crate::key::numeric_i64)
-            .transpose()?
-            .flatten()
-            .filter(|s| *s > 0)
-        else {
+        let Some(seconds) = self.image_lifetime()? else {
             return Ok((0, true));
         };
         let Some(cutoff) = seconds
@@ -330,19 +325,22 @@ impl DocumentTransaction<'_> {
         else {
             return Ok((0, true));
         };
-        self.internal_write(|tx| {
-            tx.expire_scan(target, metadata, |doc| {
-                doc.get_datetime("operationTime")
-                    .is_ok_and(|at| at.timestamp_millis() <= cutoff)
+        let mut scan = target.image_scan.take().unwrap_or_default();
+        scan.begin();
+        let result = self.internal_write(|tx| {
+            tx.expire_scan(target, metadata, |doc, bytes| {
+                scan.eligible(doc, bytes, cutoff)
             })
-        })
+        })?;
+        target.image_scan = Some(scan);
+        Ok(result)
     }
 
     fn expire_scan(
         &mut self,
         target: &mut Target,
         metadata: &Collection,
-        ready: impl Fn(&Document) -> bool,
+        mut ready: impl FnMut(&Document, usize) -> bool,
     ) -> Result<(usize, bool)> {
         let (low, high) = scan_range(&metadata.id, target.after_bucket.as_deref())?;
         let mut records = Vec::new();
@@ -360,7 +358,7 @@ impl DocumentTransaction<'_> {
                         return false;
                     }
                 };
-                if ready(&doc) {
+                if ready(&doc, value.len()) {
                     records.push((key.to_vec(), doc));
                 }
                 examined += 1;

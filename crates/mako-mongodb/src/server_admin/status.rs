@@ -55,6 +55,11 @@ pub(super) fn describe(
         if enabled("catalogStats")? {
             result.insert("catalogStats", engine.catalog_counts(worker)?);
         }
+        if enabled("changeStreamPreImages")? {
+            if let Some(images) = engine.image_stats(worker)? {
+                result.insert("changeStreamPreImages", images);
+            }
+        }
         engine.oplog_stats(
             worker,
             &mut result,

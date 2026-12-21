@@ -74,6 +74,86 @@ fn initialize_exactly_once_in_memory() {
 }
 
 #[test]
+fn preimage_metrics_track_committed_batches_across_collection_boundaries() {
+    use crate::storage::ttl::Pass;
+    let store = Store::in_memory().unwrap();
+    let engine = open(store.clone(), 27018).unwrap();
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    run(&mut ctx, doc! {"replSetInitiate":1});
+    run(
+        &mut ctx,
+        doc! {"setClusterParameter":{"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":4}}}},
+    );
+    let before = DateTime::now();
+    for collection in ["first", "second"] {
+        let exec = |ctx: &mut Context, mut command: Document| {
+            command.insert("$db", "stream");
+            let result = ctx.execute(&command, 1);
+            assert_eq!(result.get_f64("ok"), Ok(1.0), "{result:?}");
+            result
+        };
+        exec(
+            &mut ctx,
+            doc! {"create":collection, "changeStreamPreAndPostImages":{"enabled":true}},
+        );
+        let rows: Vec<_> = (0..40).map(|n| doc! {"_id": n}).collect();
+        assert_eq!(
+            exec(&mut ctx, doc! {"insert":collection, "documents":rows}).get_i32("n"),
+            Ok(40)
+        );
+        assert_eq!(
+            exec(
+                &mut ctx,
+                doc! {"delete":collection, "deletes":[{"q":{}, "limit":0}]}
+            )
+            .get_i32("n"),
+            Ok(40)
+        );
+    }
+    drop(ctx);
+    let mut worker = store.attach_worker().unwrap();
+    let bytes = store
+        .read_transaction(&mut worker, |tx| {
+            let rows = tx.scan("config", "system.preimages", None, 100)?;
+            assert_eq!(rows.len(), 80);
+            Ok(rows
+                .iter()
+                .map(|(_, doc)| crate::codec::encode(doc).unwrap().len() as i64)
+                .sum::<i64>())
+        })
+        .unwrap();
+    for (n, now) in [
+        before,
+        DateTime::from_millis(DateTime::now().timestamp_millis() + 5000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut pass = Pass::new();
+        while store.ttl_batch(&mut worker, &mut pass, now).unwrap() {}
+        let images = engine.image_stats(&mut worker).unwrap().unwrap();
+        assert_eq!(images.get_i64("expireAfterSeconds"), Ok(4));
+        let job = images.get_document("purgingJob").unwrap();
+        let completed = n as i64 + 1;
+        assert_eq!(job.get_i64("totalPass"), Ok(completed));
+        assert_eq!(job.get_i64("scannedCollections"), Ok(completed));
+        assert_eq!(job.get_i64("scannedInternalCollections"), Ok(2 * completed));
+        assert_eq!(job.get_i64("docsDeleted"), Ok(80 * n as i64));
+        assert_eq!(job.get_i64("bytesDeleted"), Ok(bytes * n as i64));
+        assert!(job.get_i64("maxStartWallTimeMillis").unwrap() >= before.timestamp_millis());
+    }
+    drop(worker);
+    let mut ctx = Context::new(engine).unwrap();
+    let status = run(
+        &mut ctx,
+        doc! {"serverStatus":1,"none":1,"changeStreamPreImages":1},
+    );
+    assert!(status.contains_key("changeStreamPreImages"));
+    let skipped = run(&mut ctx, doc! {"serverStatus":1,"changeStreamPreImages":0});
+    assert!(!skipped.contains_key("changeStreamPreImages"));
+}
+
+#[test]
 fn cluster_read_limit_restores_and_rejects_partial_changes() {
     let dir = tempfile::tempdir().unwrap();
     for start in [true, false] {

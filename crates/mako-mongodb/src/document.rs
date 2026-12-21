@@ -667,6 +667,16 @@ impl Engine {
         self.parameters.ttl.snapshot()
     }
 
+    pub(crate) fn image_stats(&self, worker: &mut Worker) -> Result<Option<Document>> {
+        let Some(node) = self.store.replica.get().filter(|n| n.initialized()) else {
+            return Ok(None);
+        };
+        let seconds = self
+            .store
+            .read_transaction(worker, |tx| tx.image_lifetime())?;
+        Ok(Some(node.image_metrics.snapshot(seconds)))
+    }
+
     pub(crate) fn cursor_metrics(&self) -> Result<Document> {
         let cursors = self
             .cursors
