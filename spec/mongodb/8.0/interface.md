@@ -100,6 +100,26 @@ prediction separately. Repeat with an explicit flush. A controlled
 interruption does not establish orderly shutdown behavior. Retention
 under disk pressure, actual truncation and replication lag remain open.
 
+### User write blocking
+
+In the [model](mongo80/write_block.py) a replica starts with no block.
+An authorized enable sets a reason, defaulting to `Unspecified`. On
+a second enable with a different reason, require `IllegalOperation`
+with both reasons and preserve the current reason. The [command](https://www.mongodb.com/docs/v8.0/reference/command/setUserWriteBlockMode/)
+describes a reason conflict on enable and specifies an optional
+reason. Require release with `global: false`, including after an
+explicit reason. Keep the omitted-reason release under review.
+
+Model write control and bypass as separate cluster privileges. An
+authorized ordinary writer can insert, update and delete through the
+C driver until the block is active. During the block each of those
+calls must fail with `UserWritesBlocked` and preserve every document.
+The reader can still see an authorized bypass insert. Bypass alone
+cannot disable the block. On release the deferred application action
+is attempted again by the caller and takes effect once. These cases
+do not address multi-member coordination, transactions crossing the
+barrier, background work or full DDL and pipeline coverage.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

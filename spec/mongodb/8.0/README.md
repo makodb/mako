@@ -200,6 +200,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rol
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite session-access
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite write-block
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
@@ -283,6 +284,12 @@ clients. The MongoDB process also uses a temporary owner-only
 [member key file](https://www.mongodb.com/docs/v8.0/tutorial/deploy-replica-set-with-keyfile-access-control/).
 The one-member Mako profile has no inter-member connection. The
 checks give no coverage for peer authentication.
+
+The [write-block suite](mongo80/write_block.py) uses a fresh one-member
+set per command history and an authenticated TLS set per C history.
+It tests write admission for ordinary and bypass accounts and requires
+reads of the collection after every attempted write. An unresolved
+release cannot leave another history blocked.
 
 Every backup lock history runs on its own private standalone process.
 The `locks` suite checks administrative lock counts, bounded writes,

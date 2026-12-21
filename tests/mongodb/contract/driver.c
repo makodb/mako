@@ -265,7 +265,8 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         bson_destroy(&cmd);
         return;
     }
-    mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+    const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
+    mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
     if (bson_has_field(req, "collectionReadConcern")) {
         mongoc_read_concern_t *rc = mongoc_read_concern_new();
         if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {

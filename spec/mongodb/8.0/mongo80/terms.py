@@ -187,6 +187,12 @@ class Number:
 
 
 @dataclass(frozen=True)
+class TextIncludes:
+    """Require named values without prescribing the rest of the message."""
+    fragments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class IfPresent:
     """A document member or one array item may be absent. If supplied it must match."""
     pattern: Any
@@ -380,6 +386,10 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path} inconsistent outcomes for {pattern.agreement}")
         env.update(trial)
         return
+    elif type(pattern) is TextIncludes:
+        if (type(value) is str and pattern.fragments and
+                all(type(f) is str and f and f in value for f in pattern.fragments)):
+            return
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)
         if type(value) in types and value == pattern.value:

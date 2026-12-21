@@ -590,6 +590,19 @@ flush. The persistence prediction without a flush did not match.
 No source interpretation follows from a crash outcome. The suite
 returns status 3 until both questions are resolved.
 
+### User write blocking
+
+Spec `9fee23a05f1baf09` defines six raw histories, six C histories
+and their private setups. All 387 offline tests passed. The independent
+MongoDB 8.0.38 run passed 21 of 24 histories and 191 of 198 steps.
+Three failures concern `block.release` and `client.block_release`.
+Four later steps did not run. Repeating the original reason succeeded
+in the separate explicit-release cases. The [manual](https://www.mongodb.com/docs/v8.0/reference/command/setUserWriteBlockMode/)
+limits the reason conflict to enabling a block and calls the reason
+optional. The omitted-reason checks remain mandatory under review.
+Before implementation the memory check passed the twelve setups and
+140 steps. All twelve write-block histories failed.
+
 ### Session selectors
 
 Spec `7093cadf9ed5537b` adds local session inventory and the two
