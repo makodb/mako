@@ -606,6 +606,15 @@ is explicit about both constraints. Keep `cluster.standalone` and
 `cluster.single` mandatory and open for review. Before implementation,
 the memory target passed 11 of 14 histories and 71 of 75 steps.
 
+Commit `9550755d1` checks arity and the primary term before changing
+the catalog. It resolves an existing record before staging its timestamp.
+Two focused Rust tests cover rejection without a record and repeated
+updates with commit timestamps. Formatting and Clippy passed. Memory
+passed all 75 steps across 14 scheduled histories. Durable passed 85
+steps across 16 histories including a restart. Both returned status 3.
+The checks address catalog behavior. Read timeouts and image expiry
+remain separate obligations.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories
