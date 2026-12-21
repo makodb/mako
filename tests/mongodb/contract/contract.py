@@ -42,6 +42,7 @@ from mongo80 import collection_move, interval_moves, outage, owners, partition_b
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
+from mongo80 import callback_client
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -371,6 +372,9 @@ def validate(plans, rules, layer="wire"):
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if plan not in descriptions.clients():
                 raise ValueError(f"invalid description lifetime in {plan.name}")
+        if layer == "client" and any(s.request["api"] == callback_client.API for s in plan.steps):
+            if plan not in callback_client.histories():
+                raise ValueError(f"invalid callback program in {plan.name}")
         if layer == "wire" and any(isinstance(step, legacy_hello.Greeting)
                                    or step.command in ("isMaster", "ismaster")
                                    or "wire.query_hello" in step.rules for step in plan.steps):
@@ -1146,6 +1150,8 @@ def _suites():
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
+    callbacks = callback_client.histories()
+    txn_clients.extend(callbacks)
     clients.extend(txn_clients)
     retry_clients = list(stable_client.ordinary(retry_client.histories()))
     clients.extend(retry_clients)
@@ -1354,6 +1360,7 @@ def _suites():
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
+            "callbacks": callbacks,
             "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

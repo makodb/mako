@@ -238,6 +238,10 @@ transaction options](interface.md#c-session-and-transaction-options).
 It includes local getters and replica histories with session setup.
 The no-server suite selects only the local histories.
 
+Use `run memory --suite callbacks` for [application-controlled
+transaction callbacks](interface.md#application-transaction-callbacks).
+This is a replica profile with the real C driver.
+
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
 one passing count boundary. The full command also exercises the

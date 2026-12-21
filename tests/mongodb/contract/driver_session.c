@@ -38,8 +38,7 @@ static mongoc_client_session_t *start(mongoc_client_t *client, settings_slot_t s
     return session;
 }
 
-static bool begin_transaction(mongoc_client_session_t *session, const bson_t *req,
-                              bson_error_t *error) {
+static mongoc_transaction_opt_t *transaction_options(const bson_t *req) {
     mongoc_transaction_opt_t *opts = mongoc_transaction_opts_new();
     bson_iter_t it;
     if (bson_has_field(req, "level")) {
@@ -62,19 +61,24 @@ static bool begin_transaction(mongoc_client_session_t *session, const bson_t *re
     if (bson_iter_init_find(&it, req, "maxCommitTimeMS")) {
         mongoc_transaction_opts_set_max_commit_time_ms(opts, bson_iter_as_int64(&it));
     }
-    bool ok = mongoc_client_session_start_transaction(session, opts, error);
-    mongoc_transaction_opts_destroy(opts);
-    return ok;
+    return opts;
 }
 
 static bool transaction(mongoc_client_session_t *session, const char *api, settings_slot_t slots[2],
                         const bson_t *req, bson_t *output) {
     bson_error_t error = {0};
     bool success = true;
-    if (!strcmp(api, "mongoc_client_session_start_transaction")) {
+    if (!strcmp(api, "mongoc_client_session_with_transaction")) {
+        mongoc_transaction_opt_t *opts = transaction_options(req);
+        invoke_callback(session, opts, req, output);
+        mongoc_transaction_opts_destroy(opts);
+        return true;
+    } else if (!strcmp(api, "mongoc_client_session_start_transaction")) {
         bson_iter_t it;
         if (!bson_iter_init_find(&it, req, "transactionSlot")) {
-            success = begin_transaction(session, req, &error);
+            mongoc_transaction_opt_t *opts = transaction_options(req);
+            success = mongoc_client_session_start_transaction(session, opts, &error);
+            mongoc_transaction_opts_destroy(opts);
         } else if (BSON_ITER_HOLDS_NULL(&it)) {
             success = mongoc_client_session_start_transaction(session, NULL, &error);
         } else {

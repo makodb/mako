@@ -1508,6 +1508,31 @@ for effective settings and their application to commands.
    Monitor first-statement concern, commit limits and acknowledgment
    across two commits and an abort. Read back the survivors.
 
+### Application transaction callbacks
+
+The [callback programs](mongo80/callback_client.py) use the
+[convenient transaction algorithm](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L148-L191)
+and the [C return and ownership rules](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client-session.c#L1024-L1126).
+Start with a committed row numbered zero on the session. Attempt
+`i` inserts row `i` on that session in a new transaction. Count
+callback invocations and check the complete ordered list of command
+events with transaction numbers, concerns, options and identifiers.
+
+| Callback outcome | Driver action | Observable effect |
+| --- | --- | --- |
+| Return true while active | Commit | Keep this attempt's row |
+| Commit or abort inside the callback | Return without another completion | Keep the row only after commit |
+| Return false without a label | Abort if active and propagate | No row from the attempt |
+| Report a transient error | Abort, back off and retry within the limit | A new attempt uses a new number |
+| Report an uncertain result after a manual commit | Propagate the callback error once | The completed insert survives |
+| Supply unacknowledged transaction options | Fail at start | No callback and an initialized empty reply |
+
+These bounded programs provide their own application errors. One
+deliberately reports uncertainty after the manual commit succeeds.
+Count one to three attempts, then verify completion state and
+read the collection. Network failure during commit, timeout exhaustion
+and the precise jitter distribution require separate checks.
+
 ### Scope and concern precedence
 
 The [ownership model](mongo80/client_owners.py) tracks the read

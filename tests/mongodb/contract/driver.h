@@ -28,6 +28,8 @@ settings_slot_t *requested_slot(settings_slot_t slots[2], const bson_t *req, con
 bool observe_session_options(const char *api, settings_slot_t slots[2], settings_slot_t *slot,
                              const bson_t *req, bson_t *out);
 void transaction_value(mongoc_transaction_opt_t *txn, bson_t *out);
+void invoke_callback(mongoc_client_session_t *session, const mongoc_transaction_opt_t *opts,
+                     const bson_t *request, bson_t *out);
 bool invoke_owner(mongoc_client_t *client, mongoc_uri_t **uri, settings_slot_t slots[2],
                   const bson_t *req, bson_t *out);
 bool observe_policy(const char *api, settings_slot_t *slot, settings_slot_t *copy,
