@@ -50,7 +50,7 @@ def command_line():
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "bulk-handles", "collection-bulk", "bulk-api",
-                                          "published-bulk",
+                                          "published-bulk", "published-reads",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

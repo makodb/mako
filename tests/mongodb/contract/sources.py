@@ -862,6 +862,7 @@ def inventory(offline, write):
         import decimal_corpus
         import examples
         import published_bulk
+        import published_reads
         import unified
         rules = rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
@@ -873,11 +874,14 @@ def inventory(offline, write):
         commands = list(command_rows(docs))
         headers, functions = c_headers.inventory(root)
         audited = list(examples.extract(root))
-        batch_inputs = []
-        for vector, audit in published_bulk.extract(root):
-            audited.append(audit)
-            if vector is not None:
-                batch_inputs.append(vector)
+        def vectors(module):
+            for vector, audit in module.extract(root):
+                audited.append(audit)
+                if vector is not None:
+                    yield vector
+
+        batch_inputs = list(vectors(published_bulk))
+        read_inputs = list(vectors(published_reads))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
@@ -889,6 +893,7 @@ def inventory(offline, write):
                    "options": option_rows(root), "suites": case_rows(root),
                    "examples": audited, "unified": unified.extract(root, docs, audited),
                    "collection_batches": batch_inputs,
+                   "published_reads": read_inputs,
                    "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
                    "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"

@@ -92,7 +92,8 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
                !strcmp(api, "mongoc_database_aggregate") ||
                !strcmp(api, "mongoc_database_create_collection") ||
                !strcmp(api, "mongoc_database_has_collection")) {
-        mongoc_database_t *db = mongoc_client_get_database(client, "contract");
+        const char *name = bson_has_field(req, "database") ? text(req, "database") : "contract";
+        mongoc_database_t *db = mongoc_client_get_database(client, name);
         if (!strcmp(api, "mongoc_database_aggregate")) {
             bson_t pipeline;
             subdoc(req, "pipeline", &pipeline);

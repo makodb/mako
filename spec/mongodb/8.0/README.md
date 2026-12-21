@@ -132,6 +132,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `unified` | Source lines, requirements, operation sequence, expectation counts and the audited assertions of each published case | A candidate still needs a model and independent execution |
 | `collection_batches` | Initial documents and arguments for selected collection bulk cases | The model computes the expected effects and rebinds each namespace |
+| `published_reads` | Estimated count, view and database aggregate inputs from the unified suites | A clean local collection and a primed session cache are separate profiles |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `clustered` and `clustered_dates` | Three C collection-management cases and the manual's dated orders | Cross-check declarations, command events, result types and the strict date predicate |
 | `wildcard_products` | The 8.0 manual's product documents, projections and selectors | Add explicit identifiers, check hinted and ordinary reads, repeat after restart |
@@ -278,6 +279,11 @@ The no-server suite selects only the local histories.
 Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
+
+Use `driver-model --offline --suite count` for the [estimated count
+error cases](interface.md#estimated-counts-and-session-projections).
+The peer expects exactly one request. It sends a command error or
+closes the socket before replying. Retries are disabled.
 
 Use `driver-model --offline --suite commit` for the [session-capable
 peer](interface.md#commit-results-from-a-synthetic-peer). These cases
@@ -502,6 +508,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bul
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-handles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-bulk
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-reads
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-api
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge

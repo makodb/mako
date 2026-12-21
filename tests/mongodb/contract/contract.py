@@ -43,7 +43,7 @@ from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
-from mongo80 import callback_client, client_commit
+from mongo80 import callback_client, client_commit, estimated
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -722,6 +722,7 @@ def validate(plans, rules, layer="wire"):
 
 
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
+                 "count": (estimated, {"count"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
@@ -1254,6 +1255,8 @@ def _suites():
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
     published_batches = published_collection_bulks()
+    published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
+    clients.extend(published_reads)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1462,6 +1465,7 @@ def _suites():
             "bulk-handles": handle_calls,
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,
+            "published-reads": published_reads,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

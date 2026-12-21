@@ -1,0 +1,8 @@
+{"suite": "estimatedDocumentCount", "testIndex": 0, "source": "collection", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {}}
+{"suite": "estimatedDocumentCount", "testIndex": 1, "source": "collection", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {"maxTimeMS": 6000}}
+{"suite": "estimatedDocumentCount", "testIndex": 2, "source": "absent", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {}}
+{"suite": "estimatedDocumentCount", "testIndex": 5, "source": "view", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {}, "pipeline": [{"$match": {"_id": {"$gt": 1}}}]}
+{"suite": "estimatedDocumentCount-comment", "testIndex": 0, "source": "collection", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {"comment": {"key": "value"}}}
+{"suite": "estimatedDocumentCount-comment", "testIndex": 1, "source": "collection", "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "options": {"comment": "comment"}}
+{"suite": "db-aggregate", "testIndex": 0, "pipeline": [{"$listLocalSessions": {}}, {"$limit": 1}, {"$addFields": {"dummy": "dummy field"}}, {"$project": {"_id": 0, "dummy": 1}}], "options": {}}
+{"suite": "db-aggregate", "testIndex": 1, "pipeline": [{"$listLocalSessions": {}}, {"$limit": 1}, {"$addFields": {"dummy": "dummy field"}}, {"$project": {"_id": 0, "dummy": 1}}], "options": {"allowDiskUse": true}}

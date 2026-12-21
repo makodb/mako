@@ -335,6 +335,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         ok = drain(mongoc_collection_aggregate(coll, MONGOC_QUERY_NONE, &pipeline, &opts, NULL),
                    output, &error);
         bson_destroy(&pipeline);
+    } else if (!strcmp(api, "mongoc_collection_estimated_document_count")) {
+        int64_t count = mongoc_collection_estimated_document_count(coll, &opts, NULL, NULL, &error);
+        BSON_APPEND_INT64(output, "count", count);
+        ok = count >= 0;
     } else if (!strcmp(api, "mongoc_collection_count_documents")) {
         int64_t count = mongoc_collection_count_documents(coll, &filter, &opts, NULL, NULL, &error);
         BSON_APPEND_INT64(output, "count", count);

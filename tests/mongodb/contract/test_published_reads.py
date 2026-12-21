@@ -1,0 +1,70 @@
+import unittest
+
+import contract
+import driver_model
+import sources
+from mongo80 import estimated
+from mongo80.terms import Long, Violation, check
+
+
+class PublishedReadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plans = {p.name: p for p in contract.compile_plans("published-reads")}
+
+    def test_source_links_include_both_peers_and_eight_live_cases(self):
+        mapped = [r for r in sources.rows("unified") if r.get("history", "").startswith(
+            ("driver-estimate_", "driver-local_source_", "count_"))]
+        self.assertEqual({r["history"] for r in mapped},
+                         (set(self.plans) - {"driver-explicit_estimate"}) | {c.name for c in estimated.CASES})
+        self.assertTrue(all("expectResult" not in vector and "outcome" not in vector
+                            for vector in sources.rows("published_reads")))
+
+    def test_ordinary_missing_view_and_comment(self):
+        for suffix, count in (("0", 3), ("1", 3), ("2", 0), ("5", 2), ("-comment_0", 3), ("-comment_1", 3)):
+            name = "driver-estimate_estimatedDocumentCount" + ("" if suffix.startswith("-") else "_") + suffix
+            step = self.plans[name].steps[-1]
+            self.assertEqual(step.expect.fields["count"], Long(count))
+            self.assertIs(type(step.expect.fields["count"]), Long)
+            [evt] = step.expect.fields["events"]
+            cmd = evt["command"]
+            self.assertEqual(evt["name"], "count")
+            self.assertTrue(set(cmd.absent).issuperset({"query", "skip", "limit"}))
+            self.assertEqual("comment" in cmd.fields, "-comment" in suffix)
+            self.assertEqual(cmd.fields.get("maxTimeMS"), 6000 if suffix == "1" else None)
+            with self.assertRaises(Violation):
+                check(cmd, {**cmd.fields, "query": {}}, {})
+
+    def test_explicit_session_prevents_dispatch(self):
+        p = self.plans["driver-explicit_estimate"]
+        step, = [s for s in p.steps if s.request["api"] == estimated.API]
+        self.assertTrue(step.request["useSession"])
+        self.assertEqual(step.expect.fields["events"], [])
+        self.assertEqual(step.expect.fields["count"], -1)
+        with self.assertRaises(Violation):
+            check(step.expect, {"events": [], "success": True, "count": Long(0)}, {})
+
+    def test_session_aggregation_uses_the_admin_database(self):
+        for i in range(2):
+            plan = self.plans[f"driver-local_source_{i}"]
+            self.assertTrue(any(s.command == "insert" for s in plan.steps))
+            last = plan.steps[-1]
+            [evt] = last.expect.fields["events"]
+            self.assertEqual(evt["database"], "admin")
+            self.assertEqual(evt["command"].fields["aggregate"], 1)
+            self.assertEqual(last.expect.fields["rows"], [{"dummy": "dummy field"}])
+            with self.assertRaises(Violation):
+                check(evt["command"], {**evt["command"].fields, "allowDiskUse": False}, {})
+
+    def test_no_retry_for_count_error_or_close(self):
+        for peer in estimated.CASES:
+            plan, (response,) = peer.compile()
+            self.assertFalse(plan.retry_reads)
+            self.assertEqual(response is None, peer.close)
+            self.assertNotIn(plan, driver_model.local_plans())
+            [step] = plan.steps
+            [event] = step.expect.fields["events"]
+            with self.assertRaises(Violation):
+                check(step.expect.fields["events"], [event, event], {})
+            with self.assertRaises(Violation):
+                check(step.expect.fields["count"], Long(0), {})

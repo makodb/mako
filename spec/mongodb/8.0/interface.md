@@ -2899,6 +2899,27 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Estimated counts and session projections
+
+For [estimated count](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.estimatedDocumentCount/)
+on a clean, quiescent standalone, send `count` without query, skip
+or limit. Copy explicit time limits and comments. Require an int64
+result, zero for the absent target and the view pipeline's output
+cardinality for a view. A private empty namespace replaces the
+published view setup's initial drop. The [C implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L484-L532)
+rejects explicit sessions before submission. On failure require
+minus one. The [isolated peer](mongo80/estimated.py) checks
+the published error code and connection loss with retries disabled.
+No estimate accuracy claim extends to orphaned data or crash recovery.
+
+The two database-level aggregation examples use an unauthenticated
+replica member. Establish a cached session with an acknowledged
+write. Aggregate on `admin` starting with `$listLocalSessions`.
+Select one opaque record, add a constant, and exclude everything
+else in the final projection. The result is independent of the
+session chosen. Check both omission and explicit enablement of
+`allowDiskUse`.
+
 ### Buffered client cursors
 
 For the [ordinary cursor](mongo80/cursor_client.py), keep the caller's

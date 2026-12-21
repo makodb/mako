@@ -204,3 +204,14 @@
 {"suite": "bulkWrite-updateOne-let", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "successReplyCounts", "finalDocuments"], "history": "driver-cb_published_bulkWrite-updateOne-sort_0"}
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 1, "status": "other-version"}
+{"suite": "estimatedDocumentCount", "testIndex": 0, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_0"}
+{"suite": "estimatedDocumentCount", "testIndex": 1, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_1"}
+{"suite": "estimatedDocumentCount", "testIndex": 2, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_2"}
+{"suite": "estimatedDocumentCount", "testIndex": 3, "status": "checked", "assertions": ["oneCountCommand", "driverFailure"], "history": "count_rejected"}
+{"suite": "estimatedDocumentCount", "testIndex": 4, "status": "checked", "assertions": ["oneCountCommand", "driverFailure"], "history": "count_socket"}
+{"suite": "estimatedDocumentCount", "testIndex": 5, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_5"}
+{"suite": "estimatedDocumentCount-comment", "testIndex": 0, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount-comment_0"}
+{"suite": "estimatedDocumentCount-comment", "testIndex": 1, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount-comment_1"}
+{"suite": "estimatedDocumentCount-comment", "testIndex": 2, "status": "other-version"}
+{"suite": "db-aggregate", "testIndex": 0, "status": "checked", "assertions": ["projectedRows"], "history": "driver-local_source_0"}
+{"suite": "db-aggregate", "testIndex": 1, "status": "checked", "assertions": ["projectedRows"], "history": "driver-local_source_1"}
