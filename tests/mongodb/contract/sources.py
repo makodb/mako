@@ -319,6 +319,7 @@ def inventory(offline, write):
     with tempfile.TemporaryDirectory() as tmp:
         root = driver_source(tmp, offline)
         from contract import rulebook
+        import decimal_corpus
         import examples
         rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
@@ -332,7 +333,7 @@ def inventory(offline, write):
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
-                   "examples": examples.extract(root)}
+                   "examples": examples.extract(root), "decimal": decimal_corpus.extract(root)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():
@@ -397,5 +398,7 @@ def summary():
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),
+        "decimalValues": sum(s["valid"] for s in rows("decimal")),
+        "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
     }

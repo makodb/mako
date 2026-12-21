@@ -1,16 +1,17 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
 from . import bitwise, patterns
-from .terms import Binary, Long, Millis, ObjectId, Regex, require
+from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, require
 
 TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
          type(None): "null", list: "array", dict: "object", ObjectId: "objectId",
-         Binary: "binData", Millis: "date"}
+         Binary: "binData", Millis: "date", Decimal128: "decimal"}
 NUMBERS = (int, Long, float)
 LOGIC = ("$and", "$or", "$nor")
 
 
 def equals(a, b):
+    require(type(a) is not Decimal128 and type(b) is not Decimal128, "decimal comparison")
     if type(a) in NUMBERS and type(b) in NUMBERS:
         return a == b
     if type(a) is not type(b):
@@ -42,7 +43,7 @@ def members(values):
 
 
 def validate(value):
-    require(type(value) in TYPES, "unsupported comparison type")
+    require(type(value) in TYPES and type(value) is not Decimal128, "unsupported comparison type")
     if type(value) is int:
         require(-(2**31) <= value < 2**31, "out-of-range int32")
     if type(value) is list:
@@ -103,7 +104,7 @@ def operator(name, arg, rules, options):
                 "unknown type alias")
         rules.add("query.type")
         return lambda vs: any(TYPES[type(v)] in aliases or
-                              ("number" in aliases and type(v) in NUMBERS)
+                              ("number" in aliases and type(v) in (*NUMBERS, Decimal128))
                               for v in vs + members(vs))
     if name == "$not":
         require(type(arg) is dict and arg and all(k.startswith("$") for k in arg),

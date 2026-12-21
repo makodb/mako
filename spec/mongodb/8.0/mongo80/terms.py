@@ -36,6 +36,15 @@ class Binary:
 
 
 @dataclass(frozen=True)
+class Decimal128:
+    """Preserve the full BID payload, including signed zeros and NaN payloads."""
+    bits: int
+
+    def __post_init__(self):
+        require(type(self.bits) is int and 0 <= self.bits < 2**128, "128-bit decimal payload")
+
+
+@dataclass(frozen=True)
 class Regex:
     pattern: str
     options: str = ""

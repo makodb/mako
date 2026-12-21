@@ -21,7 +21,7 @@ from mongo80 import redistribution
 from mongo80 import routing_admin
 from mongo80 import text_cases
 from mongo80 import text_transform_cases
-from mongo80 import pattern_cases
+from mongo80 import decimal_cases, pattern_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -529,6 +529,8 @@ def _suites():
     plans.extend(redistribution_wire)
     routing_admin_wire = list(routing_admin.histories())
     plans.extend(routing_admin_wire)
+    decimal_wire = decimal_cases.roundtrip()
+    plans.append(decimal_wire)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -540,6 +542,8 @@ def _suites():
     storage.append(shape_restart)
     storage.extend(log_restarts)
     storage.append(parameter_restart)
+    decimal_restart = decimal_cases.roundtrip(reopen=True)
+    storage.append(decimal_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -651,6 +655,8 @@ def _suites():
     clients.extend(redistribution_clients)
     routing_admin_clients = list(stable_client.ordinary(routing_admin.clients()))
     clients.extend(routing_admin_clients)
+    decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
+    clients.extend(decimal_clients)
     validate(clients, rules, "client")
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -717,6 +723,7 @@ def _suites():
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
             "patterns": pattern_cases_wire + pattern_cases_clients,
+            "bson-decimal": [decimal_wire, *decimal_clients, decimal_restart],
             "strings": text_transform_cases_wire + text_transform_cases_clients,
             "text-units": text_cases_wire + text_cases_clients,
             "bitwise": bit_filters + bit_expressions + bit_clients,

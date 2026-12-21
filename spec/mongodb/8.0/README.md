@@ -61,10 +61,16 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
+| `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior
 before a rule can use them.
+
+The [decimal source audit](../../../tests/mongodb/contract/decimal_corpus.py)
+loads eight files from libbson's pinned corpus. It checks 606 valid BSON
+examples, 319 alternate text forms and 131 parse errors. The independent
+`bson-decimal` suite checks selected values against an endpoint.
 
 The [driver source audit](../../../tests/mongodb/contract/examples.py)
 translates selected public CRUD test inputs through the client model
@@ -202,6 +208,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite num
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-units
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite strings
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite patterns
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bson-decimal
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate

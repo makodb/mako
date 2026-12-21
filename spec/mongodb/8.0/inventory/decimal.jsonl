@@ -1,0 +1,8 @@
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-1.json", "valid": 60, "parseErrors": 0, "alternateText": 26, "lossyText": 8, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-2.json", "valid": 157, "parseErrors": 0, "alternateText": 0, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-3.json", "valid": 308, "parseErrors": 0, "alternateText": 224, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-4.json", "valid": 13, "parseErrors": 20, "alternateText": 10, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-5.json", "valid": 67, "parseErrors": 0, "alternateText": 59, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-6.json", "valid": 0, "parseErrors": 31, "alternateText": 0, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-7.json", "valid": 0, "parseErrors": 80, "alternateText": 0, "lossyText": 0, "alternateBson": 0}
+{"path": "src/libbson/tests/json/bson_corpus/decimal128-mongoc.json", "valid": 1, "parseErrors": 0, "alternateText": 0, "lossyText": 0, "alternateBson": 1}

@@ -7,7 +7,7 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import Binary, FreshPassword, Long, Millis, ObjectId, Regex, Timestamp, Unsupported, Violation
+from mongo80.terms import Binary, Decimal128, FreshPassword, Long, Millis, ObjectId, Regex, Timestamp, Unsupported, Violation
 
 
 def i32(n):
@@ -48,6 +48,8 @@ def element(value):
         return 11, cstring(value.pattern) + cstring(value.options)
     if type(value) is Timestamp:
         return 17, struct.pack("<Q", value.value)
+    if type(value) is Decimal128:
+        return 19, value.bits.to_bytes(16, "little")
     raise ValueError(f"unsupported BSON value {value!r}")
 
 
@@ -135,6 +137,8 @@ class Reader:
             return Timestamp(self.number("Q"))
         if tag == 18:
             return Long(self.number("q"))
+        if tag == 19:
+            return Decimal128(int.from_bytes(self.take(16), "little"))
         raise ValueError(f"unmodeled BSON tag {tag}")
 
     def document(self, depth=0):

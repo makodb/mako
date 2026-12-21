@@ -838,7 +838,7 @@ send one killCursors for the original cursor on the same session.
 
 [Terms](mongo80/terms.py) retain BSON distinctions. A plain integer in a
 user document denotes int32. `Long` denotes int64 even when small. Boolean,
-double, string, null, document, array, generic binary, ObjectId and
+double, string, null, document, array, binary, ObjectId, regex, Decimal128,
 millisecond datetime and logical timestamp values have separate tags.
 A timestamp has unsigned 32-bit seconds and increment components.
 User rows require exactly
@@ -867,6 +867,27 @@ the consumed bytes. The response identifies the initiating request. A
 kind-1 section supplies a named document sequence missing from the body.
 Unknown optional high flag bits are ignored. Unknown required bits make
 a reply invalid. A present checksum covers all bytes before the checksum.
+
+### Decimal128
+
+The [decimal value model](mongo80/decimal128.py) keeps the full unsigned
+128-bit payload of BSON type 19. Transmit its 16 bytes least significant
+first. Require byte equality through storage, journal recovery, C command
+monitoring and cursor reads. Numeric equivalence alone loses the exponent
+of a zero or the precision of a value such as `2.50`.
+
+For ordinary finite encodings, the coefficient occupies the low 113 bits,
+the next 14 encode the exponent biased by 6,176 and the high bit records
+the sign. Require at most 34 coefficient digits and an exponent from
+−6,176 through 6,111. When necessary, discard only trailing zero digits
+or append zeros while shifting the exponent to preserve the exact value.
+Bound text input to 32,768 characters. Use scientific notation when the
+exponent is positive or the adjusted exponent is below −6. The [driver
+specification](https://specifications.readthedocs.io/en/latest/bson-decimal128/decimal128/)
+also defines textual forms for infinities and NaNs. Text can discard
+payload or sign information. Preserve those original bits in BSON.
+The typing rules include Decimal128 in both `decimal` and `number`.
+Decimal comparisons and arithmetic remain open.
 
 ## State transitions
 
