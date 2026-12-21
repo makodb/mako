@@ -157,11 +157,7 @@ class PinnedWindow(Window):
 
     def select(self):
         require(not self.live and not self.primed, "select once before allocation")
-        self.record("client_select_server", "client.describe_select", {"success": True}, args={"write": False})
-        identity = descriptions.IDENTITY
-        self.record("server_description_id", "client.describe_lookup",
-                    {"success": True, "value": Bind(identity.name, identity.kind)}, args={"from": "current"})
-        self.record("server_description_destroy", "client.describe_copy", {"success": True}, args={"from": "current"})
+        self.calls.extend(descriptions.select_id(write=False))
 
     def owner(self, *, host=False):
         assigned = self.pinned or self.primed

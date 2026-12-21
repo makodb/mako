@@ -453,6 +453,7 @@ typedef struct {
     mongoc_change_stream_t *stream;
     cursor_pair_t cursors;
     bulk_handles_t bulk;
+    mongoc_bulk_operation_t *collection_bulk;
     grid_state_t grid;
 } actor_t;
 
@@ -491,7 +492,7 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
         if (actor->copy && !actor->session && !actor->stream && !actor->cursors.original &&
-            !actor->cursors.copy && !actor->grid.bucket && !bulk_handles_open(&actor->bulk) &&
+            !actor->cursors.copy && !actor->grid.bucket && !bulk_handles_open(&actor->bulk) && !actor->collection_bulk &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
             if (next && monitor_client(next, monitor)) {
@@ -544,7 +545,7 @@ int main(int argc, char **argv) {
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->stream || actor->cursors.original || actor->cursors.copy ||
-                actor->grid.bucket || bulk_handles_open(&actor->bulk) ||
+                actor->grid.bucket || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
                 owns_namespaces(actor->settings)) {
                 return 2;
             }
@@ -567,6 +568,8 @@ int main(int argc, char **argv) {
                    !invoke_owner(actor->client, &actor->copy, actor->settings, req, &result) &&
                    !invoke_settings(actor->client, actor->settings, req, &result) &&
                    !invoke_description(actor->client, &actor->descriptions, req, &result) &&
+                   !invoke_collection_bulk(actor->client, actor->session, actor->descriptions.id,
+                                           &actor->collection_bulk, req, &result) &&
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursors, actor->descriptions.id, req, &result)) {
@@ -589,7 +592,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
         mongoc_uri_destroy(actor->copy);
-        if (bulk_handles_open(&actor->bulk)) {
+        if (bulk_handles_open(&actor->bulk) || actor->collection_bulk) {
             return 2;
         }
         destroy_descriptions(&actor->descriptions);

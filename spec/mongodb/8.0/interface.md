@@ -4161,6 +4161,33 @@ command failure reply in this profile. Destroy each returned handle
 once, then check collection contents. These histories cover small
 acknowledged calls, with no retry or batch split.
 
+#### Collection bulk commands
+
+The [collection builder](mongo80/collection_bulk.py) takes one
+namespace and one write concern. Bind them through the collection
+or the setters intended for language bindings. A missing client,
+database, collection or an empty list prevents dispatch and leaves
+an empty reply. Conflicting delete limits and update multiplicity
+fail on append, leaving the queue unchanged. Require command-wide
+options before the first append.
+
+For the small acknowledged examples, partition the queue into
+maximal adjacent runs of insert, update or delete operations.
+Replacements belong to the update run. A change of operation
+starts a new command, even if a previous run used the same type.
+The [execution loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulk-operation.c#L757-L810)
+uses the selected endpoint and supplied session throughout.
+Carry `let` only for updates and deletes and check the comment
+on every group. Apply each command through the ordinary write rules.
+
+Offset each error and upsert index by the number of models in prior
+runs. Subtract upserts from the matched count. A duplicate stops an
+ordered bulk. In the unordered case include later successful writes
+and continue through later groups. Check the zero return on error,
+the retained server id, and the first error code. Successful calls
+return the server id. Always require a write error array. This
+profile excludes retries, size splits, concern errors and transactions.
+
 #### Bulk options
 
 Apply each item's array filters, collation and primary index hint to

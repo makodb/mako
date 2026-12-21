@@ -3,9 +3,9 @@
 from copy import deepcopy
 
 from . import bulk_client, descriptions, stable_client
-from .client import Call, ClientHistory
+from .client import Call, Client, ClientHistory
 from .session_client import SessionClient
-from .terms import Bind, Contains, Kind, require
+from .terms import Contains, Kind, require
 
 
 INVALID = {"invalidArgument": True, "message": Kind.NONEMPTY}
@@ -24,12 +24,7 @@ class Bulk(SessionClient):
         self.settings = {}
         self.extra = {}
         if selected:
-            self.method("select_server", "client.describe_select", {"write": True})
-            for method, rule, result in (("id", "lookup", {"value": Bind(ID.name, ID.kind)}),
-                                         ("destroy", "copy", {})):
-                self.calls.append(Call(("client.describe_" + rule,), None,
-                                       {"api": descriptions.APIS[method], "from": "current"},
-                                       Contains({"events": [], "success": True, **result}, ("error",))))
+            self.calls.extend(descriptions.select_id(write=True))
         if session:
             require(selected, "select a member before opening the explicit session")
             self.start()
@@ -203,12 +198,14 @@ def errors():
         b.setting("ordered", ordered)
         b.setting("verboseResults", verbose)
         b.setting("extra", {"comment": "retained"})
-        b.insert([{"_id": 1}])
+        seed = Client(b.name)
+        seed.insert([{"_id": 1}])
+        b.calls.extend(seed.calls)
         b.append("updateOne", ns, query={}, value={"wrong": 1})
         for key in keys:
             b.append("insertOne", ns, value={"_id": key})
         b.attach()
-        yield b.submit({ns: b.data})
+        yield b.submit({ns: seed.data})
 
 
 def histories():

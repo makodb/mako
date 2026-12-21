@@ -79,7 +79,8 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import bulk as bulk_model, bulk_client, bulk_handles, collation_cases, merge_cases, output, output_client
+from mongo80 import bulk as bulk_model, bulk_client, bulk_handles, collection_bulk
+from mongo80 import collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
@@ -260,6 +261,8 @@ def rulebook(docs=None, driver=None):
 
 
 def driver_events(plan, step, seen, drops):
+    if "client.implicit" in step.rules and plan.profile != "replica":
+        raise ValueError(f"{plan.name} uses the replica implicit session rule outside its profile")
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
     resume = "client.stream_resume" in step.rules
@@ -387,6 +390,10 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if plan not in bulk_handles.histories():
                 raise ValueError(f"invalid bulk handle lifetime in {plan.name}")
+        elif layer == "client" and any(s.request["api"] == collection_bulk.CREATE or
+                                       s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
+            if plan not in collection_bulk.histories():
+                raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity()):
@@ -1218,6 +1225,8 @@ def _suites():
     clients.extend(bulk_option_calls)
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
+    collection_batches = list(collection_bulk.histories())
+    clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
     merge_clients = list(stable_client.ordinary(merge_cases.clients()))
     output_clients.extend(merge_clients)
@@ -1422,6 +1431,8 @@ def _suites():
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,
             "bulk-handles": handle_calls,
+            "collection-bulk": collection_batches,
+            "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,

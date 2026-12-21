@@ -225,7 +225,8 @@ For quick iteration on C option handling, run
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
 that only inspect caller-owned objects and the
 [cursor reply cases](interface.md#buffered-client-cursors). It also runs
-the two [bulk programs](interface.md#client-bulk-handle-lifetime)
+the [client bulk](interface.md#client-bulk-handle-lifetime) and
+[collection bulk](interface.md#collection-bulk-commands) cases
 that must fail before server selection.
 An unused loopback listener
 detects attempted connections, even when there is no application
@@ -467,6 +468,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite col
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-handles
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-bulk
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-api
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite crud-options

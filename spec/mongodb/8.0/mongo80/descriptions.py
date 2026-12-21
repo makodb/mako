@@ -22,6 +22,19 @@ APIS = {
 }
 
 
+def select_id(*, write):
+    """Select one endpoint and keep its id after releasing the description."""
+    steps = []
+    for method, rule, args, result in (
+            ("select", "select", {"write": write}, {}),
+            ("id", "lookup", {"from": "current"}, {"value": Bind(IDENTITY.name, IDENTITY.kind)}),
+            ("destroy", "copy", {"from": "current"}, {})):
+        request = {"api": APIS[method], **args}
+        expect = Contains({"events": [], "success": True, **result}, ("error",))
+        steps.append(Call(("client.describe_" + rule,), None, request, expect))
+    return steps
+
+
 def hello(profile, *, legacy=False, codec=None):
     require(profile in PROFILES, "one endpoint")
     fields = {"maxBsonObjectSize": Number(16 * 1024 * 1024, True),

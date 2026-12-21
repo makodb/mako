@@ -78,6 +78,8 @@ typedef struct {
 } bulk_handles_t;
 
 bool bulk_handles_open(const bulk_handles_t *handles);
+bool invoke_collection_bulk(mongoc_client_t *client, mongoc_client_session_t *session, uint32_t selected,
+                            mongoc_bulk_operation_t **bulk, const bson_t *req, bson_t *out);
 void invoke_bulk_handle(mongoc_client_t *client, mongoc_client_session_t *session, uint32_t selected,
                         bulk_handles_t *handles, const bson_t *req, bson_t *output);
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
