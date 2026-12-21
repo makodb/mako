@@ -2755,6 +2755,20 @@ deployments and ten require synthetic peers. The latter do not
 exercise server authentication, failpoints or server reply generation.
 Six additional cases have other version or profile gates.
 
+### Initial handshake metadata
+
+Tree `6d77f3ede79c`, contract `67c5ecb578179948`, passed source
+verification and 1,068 offline checks. All 2,047 digests reproduced.
+Five of eight private [metadata cases](interface.md#handshake-metadata)
+passed with libmongoc 2.6.1. The published two-ping sequence kept its
+connection. Appending before connect, repeating a wrapper, rejecting
+invalid fields and enforcing the UTF-8 length limit also passed.
+
+Three driver obligations failed. A late name succeeded, a version slot
+disappeared and a new pairing of existing name and version was skipped.
+All three remain mandatory. This is a driver report only. No server
+compatibility verdict follows from it.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
