@@ -10,7 +10,7 @@ class QueryStatsTests(unittest.TestCase):
     def test_only_invalid_or_unauthorized_statistics_requests(self):
         plans = contract.compile_plans("query-stats")
         requests = [step for p in plans for step in p.steps if step.command == "aggregate"]
-        self.assertEqual(len(requests), 5)
+        self.assertEqual(len(requests), 6)
         for attempt in requests:
             if "api" in attempt.request:
                 self.assertIs(attempt.expect.fields["success"], False)
@@ -33,6 +33,10 @@ class QueryStatsTests(unittest.TestCase):
 
         check(pattern, [entry(first), entry(second)], {})
         check(pattern, [entry("unrelated", second, first)], {})
+        check(pattern, [{"resource": {"anyResource": True}, "actions": list(stats.ACTIONS)}], {})
+        for resource in ({"cluster": 1}, {"db": "", "collection": ""}, {"cluster": False}):
+            with self.assertRaises(Violation):
+                check(pattern, [{"resource": resource, "actions": list(stats.ACTIONS)}], {})
         for bad in ([], [entry(first)], [entry(second)], [entry(first, True, second)],
                     [entry(*stats.ACTIONS), {}], [{"actions": list(stats.ACTIONS)}]):
             with self.assertRaises(Violation):
@@ -44,5 +48,22 @@ class QueryStatsTests(unittest.TestCase):
         for step in client.steps:
             if step.command == "createUser":
                 self.assertEqual(step.expect.fields["events"][0]["command"], {})
-        self.assertEqual(sum("client.stats_grants" in s.rules for s in client.steps), 2)
+        self.assertEqual(sum("client.stats_grants" in s.rules for s in client.steps), 3)
         self.assertEqual(sum("client.stats_denied" in s.rules for s in client.steps), 1)
+
+    def test_limited_reader_needs_a_second_action_for_transformed_statistics(self):
+        client = stats.access()
+        create, = [s for s in client.steps if "client.stats_limited" in s.rules]
+        grants = [{"resource": {"cluster": True}, "actions": ["queryStatsRead"]}]
+        self.assertEqual(create.request["command"]["privileges"], grants)
+        identity, call = client.steps[-2:]
+        info = identity.expect.fields["reply"].fields["authInfo"]
+        check(info.fields["authenticatedUserPrivileges"], grants, {})
+        with self.assertRaises(Violation):
+            check(info.fields["authenticatedUserPrivileges"], grants + grants, {})
+        self.assertIn("client.stats_transform_denied", call.rules)
+        request = call.request["command"]["pipeline"][0]["$queryStats"]["transformIdentifiers"]
+        self.assertEqual(request["hmacKey"].subtype, 8)
+        self.assertEqual(request["algorithm"], "hmac-sha-256")
+        with self.assertRaises(Violation):
+            check(call.expect.fields["reply"], {"ok": 1}, {})

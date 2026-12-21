@@ -369,7 +369,7 @@ class Labels:
 
 @dataclass(frozen=True)
 class GrantedActions:
-    """Named actions present in a built-in role, independent of resource grouping."""
+    """Effective cluster actions in a built-in role, independent of grouping."""
     required: tuple[str, ...]
 
     def accepts(self, value):
@@ -382,7 +382,9 @@ class GrantedActions:
             names = item.get("actions")
             if type(names) is not list or not names or any(type(name) is not str or not name for name in names):
                 return False
-            available.update(names)
+            resource = item["resource"]
+            if len(resource) == 1 and (resource.get("cluster") is True or resource.get("anyResource") is True):
+                available.update(names)
         return set(self.required) <= available
 
 
