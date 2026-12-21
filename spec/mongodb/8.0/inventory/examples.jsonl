@@ -213,6 +213,20 @@
 {"suite": "command_monitoring/unified/find", "testIndex": 4, "status": "other-version"}
 {"suite": "command_monitoring/unified/find", "testIndex": 5, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_5"}
 {"suite": "command_monitoring/unified/server-connection-id", "testIndex": 0, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 4, "history": "driver-observed_server-connection-id_0"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 3, "status": "other-version"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 4, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_4"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 5, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_5"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 6, "status": "other-version"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 7, "status": "other-version"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 8, "status": "other-version"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 9, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_9"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 10, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_10"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 11, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_11"}
+{"suite": "command_monitoring/unified/redacted-commands", "testIndex": 12, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_12"}
+{"suite": "command_monitoring/unified/writeConcernError", "testIndex": 0, "status": "checked", "history": "monitor_concern_retry", "events": 4, "assertions": ["commandEvents", "writeConcernError"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}

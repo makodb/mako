@@ -46,7 +46,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import apm, monitored_reads
+from mongo80 import apm, monitored_concern, monitored_reads, private_events
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -784,6 +784,8 @@ def validate(plans, rules, layer="wire"):
 
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
                  "api": (api_peer, {"hello", "ping"}),
+                 "visibility": (private_events, {"authenticate", "createUser", "updateUser", "hello"}),
+                 "concern-events": (monitored_concern, {"insert", "endSessions"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (write_responses, {"insert", "delete", "update"}),

@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 
 from examples import implies
-from mongo80 import monitored_reads
+from mongo80 import monitored_concern, monitored_reads, private_events
 from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
 
@@ -94,3 +94,103 @@ def extract(root):
                 assertion(published, event, initial, measured[0].request["collection"])
             yield vector, {**meta, "status": "checked", "assertions": ["operationStatus", "commandEvents"],
                            "events": len(callbacks), "history": plan.name}
+
+
+def visibility(root):
+    suite = "command_monitoring/unified/redacted-commands"
+    data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+    client, db = data["createEntities"]
+    if (client["client"] != {"id": "client", "observeEvents": ["commandStartedEvent", "commandSucceededEvent"],
+                              "observeSensitiveCommands": True}
+            or db["database"] != {"client": "client", "id": "database", "databaseName": private_events.DATABASE}):
+        raise ValueError("unreviewed visibility observer")
+    cases = {case.index: case for case in private_events.CASES}
+    for i, test in enumerate(data["tests"]):
+        gate = eligible(data, test)
+        meta = {"suite": suite, "testIndex": i}
+        if gate["gate"] == "other-version":
+            yield {**meta, "status": "other-version"}
+            continue
+        if gate["gate"] != "candidate" or "single" not in gate["ordinary"]:
+            raise ValueError("unreviewed visibility profile")
+        case = cases.pop(i)
+        plan, script = case.compile()
+        for op, (wire, response) in zip(test["operations"], script, strict=True):
+            arguments = deepcopy(op["arguments"])
+            command = arguments["command"]
+            if wire["name"] == "authenticate":
+                if not command["user"].startswith("CN="):
+                    raise ValueError("expected inert subject")
+                command["user"] = "CN=contract"
+            if (op["name"] != "runCommand" or op["object"] != "database"
+                    or arguments != {"commandName": wire["name"], "command": wire["command"].fields}
+                    or op.get("expectError") != ({"isError": True} if not response["ok"] else None)):
+                raise ValueError("unexpected visibility program")
+        group, = test["expectEvents"]
+        if group["client"] != "client":
+            raise ValueError("unknown visibility observer")
+        events = [e for step in plan.steps for e in step.expect.fields.get("callbacks", [])]
+        for raw, actual in zip(group["events"], events, strict=True):
+            phase = actual["phase"]
+            published = raw["command" + phase.capitalize() + "Event"]
+            key = "command" if phase == "started" else "reply"
+            prefix = "mongoc_apm_command_" + phase + "_get_"
+            if (set(published) != {"commandName", key}
+                    or published["commandName"] != actual["calls"][prefix + "command_name"]):
+                raise ValueError("unexpected monitored command")
+            document = actual["calls"][prefix + key]
+            expected = dict(published[key])
+            for field, match in published[key].items():
+                if match == {"$$exists": True}:
+                    if type(document) is not Contains or field not in document.fields:
+                        raise ValueError("expected a visible reply field")
+                    del expected[field]
+            implies(expected, document, plan.name + "." + key)
+        yield {**meta, "status": "checked", "assertions": ["commandEvents", "operationStatus"],
+               "events": len(events), "history": plan.name}
+    if cases:
+        raise ValueError("visibility history without published input")
+
+
+def concern(root):
+    suite = "command_monitoring/unified/writeConcernError"
+    data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+    test, = data["tests"]
+    gate = eligible(data, test)
+    if gate["gate"] != "candidate" or gate["ordinary"] != ["replicaset"]:
+        raise ValueError("unreviewed write concern error topology")
+    initial, = data["initialData"]
+    client, db, coll = data["createEntities"]
+    if (initial != {"collectionName": monitored_concern.COLL, "databaseName": monitored_concern.DB,
+                    "documents": [{"_id": 1, "x": 11}]}
+            or client != {"client": {"id": "client", "observeEvents": [
+                "commandStartedEvent", "commandSucceededEvent", "commandFailedEvent"]}}
+            or db != {"database": {"id": "database", "client": "client", "databaseName": monitored_concern.DB}}
+            or coll != {"collection": {"id": "collection", "database": "database",
+                                      "collectionName": monitored_concern.COLL}}):
+        raise ValueError("unknown retry entities")
+    setup, insert = test["operations"]
+    case, = monitored_concern.CASES
+    plan, exchanges = case.compile()
+    call, = (s for s in plan.steps if s.command == "insert")
+    prior = exchanges[0][1]
+    fault = {"configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {
+        "failCommands": ["insert"], "errorLabels": prior["errorLabels"],
+        "writeConcernError": {"code": prior["writeConcernError"]["code"]}}}
+    if (setup != {"name": "failPoint", "object": "testRunner", "arguments": {"client": "client", "failPoint": fault}}
+            or insert != {"name": "insertOne", "object": "collection",
+                          "arguments": {"document": call.request["document"]}}):
+        raise ValueError("unreviewed write concern fault")
+    observer, = test["expectEvents"]
+    if observer["client"] != "client":
+        raise ValueError("unknown retry observer")
+    for raw, callback in zip(observer["events"], call.expect.fields["callbacks"], strict=True):
+        phase = callback["phase"]
+        prefix = "mongoc_apm_command_" + phase + "_get_"
+        keys = callback["calls"]
+        details = {"commandName": keys[prefix + "command_name"], "databaseName": keys[prefix + "database_name"]}
+        field = "command" if phase == "started" else "reply"
+        details[field] = keys[prefix + field]
+        implies(raw, {"command" + phase.capitalize() + "Event": details}, plan.name)
+    return {"suite": suite, "testIndex": 0, "status": "checked", "history": plan.name,
+            "events": len(observer["events"]), "assertions": ["commandEvents", "writeConcernError"]}

@@ -2854,6 +2854,29 @@ The five-row `returnKey` and `showRecordId` example projects the
 primary index keys in ascending order. This case sends no hint and
 does not settle which access path other plans should choose.
 
+### Private monitoring peers
+
+The [visibility programs](mongo80/private_events.py) select only the
+start and success hooks requested by the nine applicable
+[redaction examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/redacted-commands.json).
+Check the inert request fields on the peer socket. Rebind the sample
+certificate subject to a private name. No password or certificate is
+used. For the sensitive command names require an empty command
+document. For an application hello with speculative authentication
+require both event documents to be empty. This includes both legacy
+spellings. In their plain controls the command and writable role
+remain visible. Failed-event redaction needs a separate program.
+
+The [write concern peer](mongo80/monitored_concern.py) scripts
+the [published fault](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/writeConcernError.json).
+An insert succeeds with a retryable acknowledgement error. A second
+attempt uses the same session, transaction number, operation id
+and document. Both commands succeed from the monitoring perspective.
+The first event carries the write concern error, the second omits
+it and the public call reports one inserted document. Require the
+same session in the final cleanup. This checks the client protocol
+only. No server failpoint is installed.
+
 ## Stable API selection
 
 [API version 1](mongo80/stable.py) is independent of server version 8.0.

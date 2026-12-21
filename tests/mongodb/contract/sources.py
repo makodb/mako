@@ -894,6 +894,8 @@ def inventory(offline, write):
         batch_inputs = list(vectors(published_bulk))
         api_transactions = list(vectors(published_api))
         monitored = list(vectors(published_monitor))
+        audited.extend(published_monitor.visibility(root))
+        audited.append(published_monitor.concern(root))
         audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))

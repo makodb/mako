@@ -16,7 +16,7 @@ import contract_export
 import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
-from mongo80 import api_peer, silent_hints, write_responses
+from mongo80 import api_peer, monitored_concern, private_events, silent_hints, write_responses
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -203,8 +203,10 @@ class Peer(socketserver.BaseRequestHandler):
                     message = loss.frame(self.request)
                     if message is None:
                         raise Violation(f"missing {event['name']} request {number - 1}")
-                    if peer.transaction:
+                    if peer.session_script:
                         verify_transaction(message, event, peer.limits, peer.bindings)
+                    elif peer.visibility:
+                        verify_command(message, event, peer.limits, peer.bindings, private_events.PRIVATE + private_events.HELLO)
                     elif peer.versioned:
                         verify_command(message, event, peer.limits, peer.bindings,
                                        ("ping", "testVersion2", "testDeprecationInVersion2"))
@@ -241,14 +243,18 @@ def exercise(binary, case, plan, replies):
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
         peer.exhaust = isinstance(case, client_exhaust.Case)
         peer.transaction = isinstance(case, client_commit.Case)
+        peer.concern = isinstance(case, monitored_concern.Case)
+        peer.session_script = peer.transaction or peer.concern
         peer.versioned = isinstance(case, api_peer.Case)
+        peer.visibility = isinstance(case, private_events.Case)
         peer.handshake = client_batches.greeting(case)
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, write_responses.Case)
         peer.silent_hint = isinstance(case, silent_hints.Case)
         peer.bindings = {}
-        peer.script = replies if peer.exhaust or peer.transaction else list(zip(events, replies, strict=True))
+        scripted = peer.exhaust or peer.session_script or peer.visibility
+        peer.script = replies if scripted else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
         peer.errors = []
         peer.connections = peer.received = peer.pushed = 0
@@ -261,11 +267,15 @@ def exercise(binary, case, plan, replies):
             server.join()
     if peer.errors:
         raise Violation(peer.errors[0])
-    if peer.connections != 1 or peer.received + peer.pushed != len(events) + int(peer.transaction):
+    if peer.connections != 1 or peer.received + peer.pushed != len(events) + int(peer.session_script):
         raise Violation("incomplete driver conversation")
     bindings = {}
     for step, value in zip(plan.steps, observations, strict=True):
         check(step.expect, value, bindings, step.request["api"])
+    if peer.concern:
+        if peer.bindings != {"logical": bindings["logical"]}:
+            raise Violation("retry session differs from the command callback")
+        return {"requests": peer.received, "attempts": len(events)}
     if peer.transaction:
         if len(bindings) != 1 or bindings != peer.bindings:
             raise Violation("logical session on the wire differs from the application handle")
@@ -273,7 +283,7 @@ def exercise(binary, case, plan, replies):
                 "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
-    if peer.versioned:
+    if peer.versioned or peer.visibility:
         return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}

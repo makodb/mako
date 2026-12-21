@@ -306,6 +306,13 @@ Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
 
+The `command_monitoring` directory has six ordinary deployment cases
+in `monitored-reads` and ten [peer cases](interface.md#private-monitoring-peers).
+Use `driver-model --offline --suite visibility` for the nine redaction
+examples and `driver-model --offline --suite concern-events` for the
+acknowledgement error and retry. The remaining six source examples
+require earlier server versions.
+
 Use `driver-model --offline --suite api` to inspect the initial
 handshake and database command helper. The six ping cases also have
 independent `api-ping` deployment histories. The four guarded source

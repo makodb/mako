@@ -31,8 +31,9 @@ def pair(event, i, reply, failure, index=0):
                   "host": True, "service_id": None,
                   "request_id": Bind(request_id, Kind.INT64) if first else Ref(request_id),
                   "operation_id": Bind(operation, Kind.INT64) if first and not index else Ref(operation),
-                  "server_id": Bind(server.name, server.kind) if first and not i else server,
-                  "server_connection_id_int64": Bind(connection.name, connection.kind) if first and not i else connection}
+                  "server_id": Bind(server.name, server.kind) if first and not i and not index else server,
+                  "server_connection_id_int64": (Bind(connection.name, connection.kind)
+                                                 if first and not i and not index else connection)}
         if first:
             fields["command"] = event["command"]
         else:

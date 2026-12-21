@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2a5fb4dadf045aca`. Regenerate with `coverage --matrix`.
+Snapshot `d2be93be357ec827`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -462,7 +462,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 |
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 | 0 |
-| command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 6 | 6 |
+| command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 16 | 16 |
 | crud | 364 | 238 | 0 | 126 | 0 | 0 | 238 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -477,21 +477,23 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 295 | 295 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 305 | 305 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 75 cases covering 20 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 85 cases covering 23 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
 | api | `mongoc_database_command_simple, mongoc_client_set_server_api` | 10 |
 | bulk-errors | `mongoc_bulkwrite_execute` | 3 |
 | commit | `mongoc_client_session_with_transaction` | 9 |
+| concern-events | `mongoc_collection_insert_one, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 1 |
 | count | `mongoc_collection_estimated_document_count` | 2 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |
 | insert_many | `mongoc_collection_insert_many` | 12 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
+| visibility | `mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_database_command_simple` | 9 |
 | write-errors | `mongoc_collection_insert_one, mongoc_collection_update_one, mongoc_collection_delete_one, mongoc_bulk_operation_execute` | 4 |
 
 The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.
