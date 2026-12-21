@@ -3,7 +3,7 @@
 from copy import deepcopy
 import json
 
-from examples import implies
+from examples import implies, require_success
 from mongo80 import preferred_output as model
 from mongo80.terms import check
 from unified import eligible
@@ -42,6 +42,7 @@ def audit(suite, data, i):
             "uri": client["uriOptions"], **action["arguments"]}
     plan = model.published(item)
     call, = (step for step in plan.steps if "client.preferred_output" in step.rules)
+    require_success(call)
     [event] = call.expect.fields["events"]
     cmd = deepcopy(event["command"].fields)
     output = plan.steps[-1].request["collection"]
@@ -73,4 +74,4 @@ def extract(root):
                 raise ValueError("unreviewed aggregate output gate")
             item, name = audit(suite, data, i)
             yield item, {**key, "status": "checked", "history": name,
-                         "assertions": ["startedFields", "concernAndPreference"]}
+                         "assertions": ["startedFields", "concernAndPreference", "operationStatus"]}

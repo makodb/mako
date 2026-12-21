@@ -56,6 +56,8 @@ def audit(suite, data, i):
                 result = {k: result[v] for k, v in COUNTS.items()}
             implies(operation["expectResult"], result, plan.name + ".counts")
             checks.append("resultCounts")
+        else:
+            checks.append("operationStatus")
     else:
         steps = plan.steps[1:-1]
         rejection, = [s for s in steps if "client.reject_program" in s.rules]

@@ -5,7 +5,7 @@ import contract
 import driver_model
 import sources
 from mongo80 import collection_bulk as model
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80.terms import Contains, Long, Unsupported, Violation, check
 
 
 def execution(plan):
@@ -13,6 +13,20 @@ def execution(plan):
 
 
 class CollectionBulkTests(unittest.TestCase):
+    def test_unified_projection_requires_all_offsets_and_handles_absence(self):
+        counts = dict.fromkeys(model.COUNTS.values(), 0)
+        empty = model.unified_result(Contains(counts, ("upserted",)))
+        self.assertEqual(empty["upsertedIds"], {})
+        self.assertNotIn("insertedIds", empty)
+        item = Contains({"index": 3, "_id": "example"})
+        mixed = dict(counts, nInserted=2, nRemoved=4, nUpserted=1, upserted=[item])
+        actual = model.unified_result(Contains(mixed))
+        self.assertEqual(actual["upsertedIds"], {"3": "example"})
+        self.assertEqual((actual["insertedCount"], actual["deletedCount"]), (2, 4))
+        for bad in (counts, dict(mixed, upserted=[]), dict(mixed, nUpserted=2, upserted=[item, item])):
+            with self.assertRaises(Unsupported):
+                model.unified_result(Contains(bad))
+
     def test_all_queue_forms_and_bindings_have_public_calls(self):
         plans = contract.compile_plans("collection-bulk")
         actual = {s.request["api"] for p in plans for s in p.steps}

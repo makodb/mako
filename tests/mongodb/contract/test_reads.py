@@ -69,5 +69,5 @@ class ReadTests(unittest.TestCase):
         self.assertIs(events[4].fields["allowDiskUse"], True)
         checked = [r["assertions"] for r in sources.rows("examples")
                    if r["suite"] in ("find-let", "find-allowdiskuse") and r["status"] == "checked"]
-        self.assertEqual(checked.count(["startedFields"]), 3)
+        self.assertEqual(checked.count(["startedFields", "operationStatus"]), 3)
         self.assertIn(["startedFields", "resultFields"], checked)

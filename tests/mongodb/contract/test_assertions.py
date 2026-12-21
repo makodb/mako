@@ -4,6 +4,7 @@ import unittest
 
 import contract
 import obligations
+import published_crud
 import sources
 import unified
 
@@ -83,6 +84,34 @@ class PublishedAssertionTests(unittest.TestCase):
             obligations.check_case(row, wrong)
         with self.assertRaisesRegex(ValueError, "identity"):
             obligations.check_case(row, dict(entry, testIndex=bool(entry["testIndex"])))
+
+    def test_view_count_omits_only_the_private_namespace_cleanup(self):
+        sites, = [e["sites"] for e in self.entries if e["suite"] == "crud/unified/estimatedDocumentCount.json"
+                  and any(s["subject"] == "dropCollection" for s in e["sites"])]
+        self.assertEqual([s["status"] for s in sites],
+                         ["partial", "modeled", "modeled", "partial", "partial", "modeled", "modeled"])
+        self.assertEqual([s["basis"] for s in sites[-3:]], ["privateNamespace", "viewCreated", "countStartedFields"])
+
+    def test_no_credit_for_inferred_event_delivery_or_alternative_write_result(self):
+        for name in ("replaceOne-sort", "updateOne-sort", "arrayFilters"):
+            suite = f"crud/unified/bulkWrite-{name}.json"
+            entry, = [e for e in self.entries if e["suite"] == suite and e["testIndex"] == 0]
+            if name == "arrayFilters":
+                self.assertEqual([s["kind"] for s in entry["sites"] if s["status"] == "partial"],
+                                 ["result", "outcome"])
+            else:
+                events = [s for s in entry["sites"] if "channel" in s]
+                self.assertEqual([s["status"] for s in events], ["partial", "modeled", "partial"])
+        data = {"createEntities": [{"client": {"id": "c", "observeEvents": ["commandStartedEvent",
+                                                                           "commandSucceededEvent"]}}]}
+        group = {"client": "c", "events": [{"commandSucceededEvent": {}}, {"commandStartedEvent": {}}]}
+        with self.assertRaisesRegex(ValueError, "callback order"):
+            published_crud.observer(data, {"expectEvents": [group]})
+
+    def test_a_scripted_fault_never_claims_the_server_installed_a_failpoint(self):
+        sites = [s for s in self.sites if s["subject"] == "failPoint" and "basis" in s]
+        self.assertTrue(sites)
+        self.assertTrue(all(s["status"] == "partial" for s in sites))
 
     def test_wrong_path_missing_label_and_status_promotion_fail(self):
         row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)

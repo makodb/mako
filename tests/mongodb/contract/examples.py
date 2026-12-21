@@ -142,7 +142,7 @@ def audit_output(data, test, name):
     if outcome["collectionName"] != dest.collection or outcome["databaseName"] != initial["databaseName"]:
         raise ValueError(f"incorrect output namespace in {name}")
     check(outcome["documents"], [dest.data[k] for k in sorted(dest.data)], {}, name + ".finalDocuments")
-    return ["startedFields", "finalDocuments"]
+    return ["startedFields", "finalDocuments", "operationStatus"]
 
 
 def audit(data, test, name):
@@ -167,16 +167,23 @@ def audit(data, test, name):
         client.insert(initial["documents"], many=True)
     args = operation["arguments"]
     call = example_call(client, operation["name"], args)
+    require_success(call)
     expected = call.expect.fields
     [group] = test["expectEvents"]
-    started = [ev["commandStartedEvent"]["command"] for ev in group["events"]
+    started = [ev["commandStartedEvent"] for ev in group["events"]
                if "commandStartedEvent" in ev]
-    implies(started, [e["command"] for e in expected["events"]], name + ".command")
+    for want, event in zip(started, expected["events"], strict=True):
+        if "databaseName" in want and event["database"] != "contract":
+            raise ValueError(f"{name} unexpected CRUD database")
+        implies(want, {"commandName": event["name"], "command": event["command"],
+                       "databaseName": initial.get("databaseName")}, name + ".command")
     checks = ["startedFields"]
     if "expectResult" in operation:
         value = expected.get("reply", expected.get("rows", expected.get("count")))
         implies(operation["expectResult"], value, name + ".result")
         checks.append("resultFields")
+    else:
+        checks.append("operationStatus")
     if "outcome" in test:
         [outcome] = test["outcome"]
         rows = [client.data[k] for k in sorted(client.data)]
@@ -202,9 +209,10 @@ def audit_atomic(data, test, name):
             client.setup({"collMod": client.collection, "validator": args["validator"]})
         else:
             raise ValueError(f"{name} unexpected setup")
+        require_success(client.calls[-1])
     call = client.modify(op["name"], op["arguments"])
     expected = call.expect.fields
-    checks = []
+    checks = ["operationStatus"] if setup else []
     if "expectError" in op:
         error = op["expectError"]
         if expected["success"] or set(error) != {"errorCode", "errorResponse"}:
@@ -217,6 +225,9 @@ def audit_atomic(data, test, name):
     if "expectResult" in op:
         implies(op["expectResult"], expected["reply"].fields["value"], name + ".result")
         checks.append("resultFields")
+    elif "expectError" not in op:
+        require_success(call)
+        checks.append("operationStatus")
     if "expectEvents" in test:
         [group] = test["expectEvents"]
         [started] = group["events"]
@@ -263,6 +274,8 @@ def audit_bulk(data, test, name):
             checks.append("resultFields")
         elif "outcome" not in test or "expectEvents" not in test:
             raise ValueError(f"{name} requires an explicit observation")
+        else:
+            checks.append("operationStatus")
     if "expectEvents" in test:
         [group] = test["expectEvents"]
         started, *tail = group["events"]

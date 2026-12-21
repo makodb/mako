@@ -64,7 +64,7 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(result["rows"], [])
             self.assertIs(result["success"], success)
         [entry] = [r for r in sources.rows("examples") if r["suite"] == "aggregate-let" and r["testIndex"] == 2]
-        self.assertEqual(entry["assertions"], ["startedFields", "finalDocuments"])
+        self.assertEqual(entry["assertions"], ["startedFields", "finalDocuments", "operationStatus"])
         with self.assertRaises(ValueError):
             examples.applicable({"runOnRequirements": [{"serverless": "require"}]})
 

@@ -2,7 +2,7 @@
 
 import json
 
-from examples import implies
+from examples import implies, require_success
 from mongo80 import estimated
 from unified import eligible
 
@@ -61,7 +61,26 @@ def observed_count(data, test, item):
         raise ValueError("inconsistent count namespace")
     implies(cmd, {**fields, "count": target}, plan.name + ".command")
     implies(operation["expectResult"], actual["count"], plan.name + ".value")
-    return item, plan.name, ["countStartedFields", "countResult"]
+    labels = ["countStartedFields", "countResult"]
+    if before:
+        dropped, created, _ = events["events"]
+        if dropped != {"commandStartedEvent": {"commandName": "drop", "databaseName": initial["databaseName"],
+                                               "command": {"drop": target}}}:
+            raise ValueError("unrecognized view cleanup assertion")
+        setup = plan.steps[-2]
+        require_success(setup)
+        event, = setup.expect.fields["events"]
+        command = event["command"].fields
+        if (command["create"] != fields["count"] or command["viewOn"] != plan.steps[0].request["collection"]
+                or event["database"] != "contract" or event["name"] != "create"):
+            raise ValueError("inconsistent count view creation")
+        remapped = {**command, "create": target, "viewOn": base}
+        implies(created, {"commandStartedEvent": {"commandName": event["name"], "command": remapped,
+                                                   "databaseName": initial["databaseName"]}}, plan.name + ".view")
+        labels += ["viewCreated", "privateNamespace"]
+    elif len(events["events"]) != 1:
+        raise ValueError("unexpected count setup")
+    return item, plan.name, labels
 
 
 def session_source(data, test, item):

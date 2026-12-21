@@ -203,6 +203,9 @@ def extract(root, docs, examples, *, sites=None):
                     row["checked"] = audit["assertions"]
                     if "history" in audit:
                         row["history"] = audit["history"]
+                        if suite.startswith("crud/"):
+                            from published_crud import observer
+                            observer(data, test)
             if sites is not None:
                 sites.append(obligations.extract(row, test, located))
             yield row

@@ -4,19 +4,19 @@ import json
 
 from mongo80 import collection_bulk
 from mongo80.terms import Violation, check
-from examples import applicable, implies
+from examples import applicable, implies, require_success
 
 
 SUFFIXES = ("arrayFilters", "comment", "delete-hint", "deleteMany-let", "deleteOne-let",
             "replaceOne-let", "replaceOne-sort", "update-hint", "updateMany-let", "updateOne-let",
             "updateOne-sort")
-COUNTS = {"deletedCount": "nRemoved", "insertedCount": "nInserted", "matchedCount": "nMatched",
-          "modifiedCount": "nModified", "upsertedCount": "nUpserted"}
+COUNTS = collection_bulk.COUNTS
 
 
 def compare(vector, plan, initial, test):
     execute, = (s for s in plan.steps if s.request["api"] == collection_bulk.PREFIX + "execute")
     fields = execute.expect.fields
+    require_success(execute)
     counts = fields["reply"].fields
     name = plan.name
     group, = test["expectEvents"]
@@ -46,9 +46,13 @@ def compare(vector, plan, initial, test):
     if wanted is not None:
         if not COUNTS.keys() <= wanted.keys() or set(wanted) - {*COUNTS, "insertedIds", "upsertedIds"}:
             raise ValueError("unrecognized collection batch result")
-        implies({key: wanted[key] for key in COUNTS}, {key: counts[v] for key, v in COUNTS.items()},
-                name + ".counts")
-        checks.append("resultCounts")
+        result = collection_bulk.unified_result(fields["reply"])
+        if "upsertedIds" in wanted and wanted["upsertedIds"] != result["upsertedIds"]:
+            raise ValueError("unexpected upsert identifiers")
+        implies(wanted, result, name + ".result")
+        checks.extend(("resultCounts", "resultIdentifiers"))
+    else:
+        checks.append("operationStatus")
     outcome, = test["outcome"]
     if any(initial[k] != outcome[k] for k in ("collectionName", "databaseName")):
         raise ValueError("incorrect collection batch outcome target")
@@ -84,7 +88,7 @@ def audit(suite, data, index):
             errors.append(str(error))
     if len(matches) != 1:
         raise ValueError(f"{suite}[{index}] requires exactly one published outcome, {errors}")
-    return vector, matches[0]
+    return vector, matches[0] + (["alternativeMatch"] if len(branches) > 1 else [])
 
 
 def extract(root):

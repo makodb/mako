@@ -7,6 +7,26 @@ from mongo80 import crud_programs
 from unified import eligible
 
 
+def observer(data, test):
+    """Constrain the monitored callbacks before interpreting any CRUD audit labels."""
+    if "expectEvents" not in test:
+        return
+    group, = test["expectEvents"]
+    client, = (item["client"] for item in data["createEntities"]
+               if item.get("client", {}).get("id") == group["client"])
+    if set(group) != {"client", "events"} or "ignoreCommandMonitoringEvents" in client:
+        raise ValueError("unreviewed CRUD event scope")
+    sequence = []
+    for raw in group["events"]:
+        name, = raw
+        sequence.append(name)
+    started = "commandStartedEvent"
+    pair = [started, "commandSucceededEvent"]
+    if not ((client["observeEvents"] == [started] and all(e == started for e in sequence))
+            or client["observeEvents"] == sequence == pair):
+        raise ValueError("unreviewed CRUD callback order")
+
+
 def program(suite, i, data):
     test = data["tests"][i]
     gate = eligible(data, test)

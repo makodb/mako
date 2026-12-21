@@ -52,7 +52,8 @@ class BulkOptions(unittest.TestCase):
             if example["suite"].startswith("client-bulkWrite-"):
                 self.assertEqual(example["status"], "checked")
                 if example["suite"].endswith("-sort"):
-                    self.assertEqual(example["assertions"], ["startedFields", "replyFields", "finalDocuments"])
+                    self.assertEqual(example["assertions"],
+                                     ["operationStatus", "startedFields", "replyFields", "finalDocuments"])
         rows = {r["path"]: r for r in contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]}
         hint = rows["ops[].hint"]
         self.assertEqual((hint["typeLabel"], hint["typeRule"]), ("document", "bulk.hint"))

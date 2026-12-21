@@ -36,6 +36,8 @@ def disposition(row, site):
             raise ValueError(f"unverified assertion {name} in {row['suite']}")
         return ("partial" if partial else "modeled"), name
 
+    if family == "crud":
+        return crud_disposition(site, audited, evidence)
     if family == "versioned_api":
         if event:
             return evidence("started")
@@ -95,6 +97,60 @@ def disposition(row, site):
                 return evidence("operationStatus")
             return evidence("writeConcernError", partial=subject == "failPoint")
     # Families with case-level evidence await individual assertion review.
+    return "open", None
+
+
+def crud_disposition(site, audited, evidence):
+    kind, subject = site["kind"], site["subject"]
+    if kind == "success":
+        if subject == "failPoint":
+            # The peer supplies the configured fault. It cannot attest to
+            # the administrative operation that installs a server failpoint.
+            label = next(k for k in ("oneCountCommand", "writeConcernError", "errorCode") if k in audited)
+            return evidence(label, partial=True)
+        if subject == "dropCollection":
+            return evidence("privateNamespace", partial=True)
+        if subject == "createCollection":
+            return evidence("viewCreated")
+        return evidence("operationStatus")
+    if kind == "outcome":
+        if "alternativeMatch" in audited:
+            return evidence("alternativeMatch", partial=True)
+        return evidence("finalDocuments")
+    if kind == "result":
+        if "alternativeMatch" in audited:
+            return evidence("alternativeMatch", partial=True)
+        if "resultIdentifiers" in audited:
+            evidence("resultCounts")
+            return evidence("resultIdentifiers")
+        for label in ("beforeImage", "optionalIdentifiers", "countResult", "projectedRows", "resultCounts",
+                      "resultFields", "unacknowledged"):
+            if label in audited:
+                return evidence(label)
+    if kind == "error":
+        if "writeErrors" in audited:
+            evidence("partialResult")
+            return evidence("writeErrors")
+        if "writeConcernError" in audited:
+            evidence("insertedResult")
+            return evidence("writeConcernError")
+        for label in ("errorResponse", "errorReply", "errorCode", "driverFailure", "clientFailure",
+                      "serverFailure", "partialResult", "isError"):
+            if label in audited:
+                return evidence(label)
+    if kind in ("events", "eventGroups"):
+        if "privateNamespace" in audited:
+            if kind == "eventGroups" or site["path"].endswith("/events/0"):
+                return evidence("privateNamespace", partial=True)
+            if site["path"].endswith("/events/1"):
+                return evidence("viewCreated")
+        if "successReplyCounts" in audited and (kind == "eventGroups" or subject == "commandSucceededEvent"):
+            return evidence("successReplyCounts", partial=True)
+        if subject == "commandSucceededEvent":
+            return evidence("replyFields")
+        for label in ("countStartedFields", "oneCountCommand", "noEvents", "startedFields"):
+            if label in audited:
+                return evidence(label)
     return "open", None
 
 

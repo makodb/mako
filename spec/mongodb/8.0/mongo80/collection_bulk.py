@@ -20,6 +20,24 @@ METHODS = {
 }
 ARRAYS = {"insert": "documents", "update": "updates", "delete": "deletes"}
 APPLY = {"insert": writes.insert, "update": writes.update, "delete": writes.delete}
+COUNTS = {"deletedCount": "nRemoved", "insertedCount": "nInserted", "matchedCount": "nMatched",
+          "modifiedCount": "nModified", "upsertedCount": "nUpserted"}
+
+
+def unified_result(reply):
+    """Project a nonempty acknowledged C reply into the published result."""
+    fields = reply.fields
+    require(set(COUNTS.values()) <= fields.keys(), "five collection counters")
+    require("upserted" in fields or "upserted" in reply.absent, "constrained upsert identifiers")
+    result = {key: fields[name] for key, name in COUNTS.items()}
+    ids = {}
+    for item in fields.get("upserted", []):
+        position = item.fields["index"]
+        require(type(position) is int and 0 <= position < 2**32 and str(position) not in ids,
+                "unique upsert position")
+        ids[str(position)] = item.fields["_id"]
+    require(len(ids) == result["upsertedCount"], "every upsert has a document identifier")
+    return {**result, "upsertedIds": ids}
 
 
 class CollectionBulk(SessionClient):
