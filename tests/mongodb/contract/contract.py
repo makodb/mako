@@ -723,7 +723,8 @@ def _suites():
     operator_driver.extend(stable_client.ordinary(operator_clients.collections(plans)))
     clients.extend(operator_driver)
     file_clients = list(stable_client.ordinary([gridfs.legacy_client(grid_vectors),
-                                                *grid_client.histories(grid_vectors)]))
+                                                *grid_client.histories(grid_vectors),
+                                                *grid_client.broken(sources.rows("gridfs_downloads"))]))
     clients.extend(file_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)

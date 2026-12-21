@@ -2122,6 +2122,14 @@ existing file, remove the file before its chunks. Check both collections
 for absence and require a missing-file error on a repeated deletion
 or download. Verify explicit equality on all driver ID queries.
 
+For [damaged files](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/download.json#L347-L522),
+first upload and read back the whole valid file. Then remove an
+intermediate or final chunk, or change its length. Apply both changes
+to the intermediate and final lengths in order before opening the
+download. A read across the defect returns minus one without bytes.
+The stream reports a missing chunk for a gap or a corruption error
+for an incorrect length. The test covers detection at the driver API.
+
 ## Capped collections
 
 For the [capped model](mongo80/capped.py), use one writer and an ordered

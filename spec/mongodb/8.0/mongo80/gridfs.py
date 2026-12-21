@@ -23,7 +23,7 @@ class File:
     data: bytes
     size: int
     metadata: dict | None
-    legacy_digest: str
+    legacy_digest: str | None = None
 
     def chunks(self):
         require(type(self.size) is int and self.size > 0 and type(self.data) is bytes, "binary file and positive size")

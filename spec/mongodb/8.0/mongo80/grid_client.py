@@ -1,8 +1,8 @@
 """Public libmongoc GridFS stream results and command-started histories."""
 
 from .client import Call, ClientHistory, event
-from .gridfs import CHUNK_KEYS, FILE_KEYS, examples
-from .terms import Binary, Contains, IfPresent, Kind, Long, require
+from .gridfs import CHUNK_KEYS, FILE_KEYS, File, examples
+from .terms import Binary, Contains, IfPresent, Kind, Long, ObjectId, require
 
 
 def issue(cause):
@@ -32,15 +32,15 @@ class Bucket:
         self.indexed = False
         self.call("gridfs_bucket_new", "bucket", opts={"bucketName": name, "chunkSizeBytes": 8})
 
-    def call(self, api, rule, commands=(), *, also=(), success=True, result=None, **args):
+    def call(self, api, rule, commands=(), *, also=(), success=True, result=None, absent=(), **args):
         events = [event(cmd) for cmd in commands]
         rules = tuple("client.grid_" + item for item in (rule, *also))
         if events:
             rules += ("client.monitor",)
         expected = {"success": success, "events": events, **(result or {})}
+        missing = absent if "error" in expected else ("error", *absent)
         self.calls.append(Call(rules, events[0]["name"] if events else None,
-                               {"api": "mongoc_" + api, **args},
-                               Contains(expected, () if "error" in expected else ("error",))))
+                               {"api": "mongoc_" + api, **args}, Contains(expected, missing)))
 
     def setup(self):
         return [{"find": self.files, "filter": {"_id": 1}, "singleBatch": True, "limit": 1},
@@ -101,13 +101,19 @@ class Bucket:
             self.call("collection_find_with_opts", "chunks", [{"find": self.chunks, "filter": query}],
                       collection=self.chunks, filter=query, result={"rows": []})
 
-    def download(self, file, *, missing=False):
+    def download(self, file, *, missing=False, damage=None):
         lookup = {"find": self.files, "filter": exact("_id", file)}
         self.call("gridfs_bucket_open_download_stream", "open", [lookup], id=file.id,
                   success=not missing, result={"error": issue("file")} if missing else {})
         if missing:
             return
         find = {"find": self.chunks, "filter": exact("files_id", file), "sort": {"n": 1}}
+        if damage:
+            self.call("stream_read", "broken", [find], size=len(file.data) + 1, success=False,
+                      result={"count": Long(-1)}, absent=("data",))
+            self.status(damage)
+            self.call("stream_destroy", "bucket")
+            return
         remaining = file.data
         for i, count in enumerate((3, len(remaining) + 1, 1)):
             data, remaining = remaining[:count], remaining[count:]
@@ -124,6 +130,32 @@ class Bucket:
         commands = [delete] if missing else [delete, chunk_delete(self.chunks, file)]
         self.call("gridfs_bucket_delete_by_id", "delete", commands, id=file.id, success=not missing,
                   result={"error": issue("file")} if missing else {})
+
+    def damage(self, file, changes):
+        # The driver suite sets up the two size changes in a bulk write.
+        # Issue them separately in order before the same download.
+        chunks = file.chunks()
+        for change in changes:
+            n = change["n"]
+            selector = {"files_id": file.id, "n": n}
+            if change["data"] is None:
+                cmd = {"delete": self.chunks, "deletes": [Contains({"q": selector, "limit": 1})]}
+                self.call("collection_delete_one", "damage", [cmd], collection=self.chunks, filter=selector,
+                          result={"reply": Contains({"deletedCount": 1})})
+                chunks[n] = None
+            else:
+                data = Binary(bytes.fromhex(change["data"]))
+                update = {"$set": {"data": data}}
+                cmd = {"update": self.chunks, "updates": [Contains({"q": selector, "u": update})]}
+                self.call("collection_update_one", "damage", [cmd], collection=self.chunks, filter=selector,
+                          update=update, result={"reply": Contains({"matchedCount": 1, "modifiedCount": 1})})
+                chunks[n]["data"] = data
+        for expected, actual in zip(file.chunks(), chunks, strict=True):
+            if actual is None:
+                return "chunk"
+            if len(actual["data"].data) != len(expected["data"].data):
+                return "corrupt"
+        require(False, "malformed chunk expected")
 
     def finish(self):
         self.call("gridfs_bucket_destroy", "bucket")
@@ -150,3 +182,14 @@ def histories(rows):
     bucket.upload(files[4])
     bucket.download(files[4])
     yield bucket.finish()
+
+
+def broken(rows):
+    for row in rows:
+        bucket = Bucket("grid_damage_" + str(row["line"]))
+        file = File(ObjectId(bytes.fromhex(row["id"])), row["filename"], bytes.fromhex(row["data"]), row["size"], {})
+        bucket.upload(file)
+        bucket.download(file)
+        cause = bucket.damage(file, row["changes"])
+        bucket.download(file, damage=cause)
+        yield bucket.finish()

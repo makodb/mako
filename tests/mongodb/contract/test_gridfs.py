@@ -108,3 +108,18 @@ class GridTests(unittest.TestCase):
             check(write.expect, {"events": [], "count": Long(1), "success": True}, {})
         with self.assertRaises(Violation):
             check(status.expect, {"events": [], "hasError": False, "success": True}, {})
+
+    def test_missing_and_malformed_parts_cannot_be_short_reads(self):
+        plans = list(grid_client.broken(sources.rows("gridfs_downloads")))
+        for cause, plan in zip(("chunk", "chunk", "corrupt", "corrupt"), plans, strict=True):
+            read, status = plan.steps[-4:-2]
+            self.assertIn("client.grid_broken", read.rules)
+            self.assertEqual(status.expect.fields["error"].fields["kind"], cause)
+            self.assertIn("data", read.expect.absent)
+            self.assertEqual(read.expect.fields["count"], Long(-1))
+            self.assertIs(read.expect.fields["success"], False)
+            error = {"domain": "gridfs", "kind": cause, "message": "bad part"}
+            reply = {"events": [], "success": True, "hasError": True, "error": error}
+            check(status.expect, reply, {})
+            with self.assertRaises(Violation):
+                check(status.expect, {**reply, "error": {**error, "kind": "file"}}, {})

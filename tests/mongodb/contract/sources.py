@@ -402,6 +402,51 @@ def gridfs_rows(docs):
                "legacyDigest": row["md5"]["$$unsetOrMatches"]}
 
 
+def gridfs_downloads(docs):
+    """Normalize the four client-error cases on the same published three-chunk file."""
+    text = docs["drivers/gridfs/tests/download.json"]
+    suite = json.loads(text)
+    files, chunks = (entry["documents"] for entry in suite["initialData"])
+    cases = suite["tests"]
+    read, = cases[4]["operations"]
+    identity = read["arguments"]["id"]
+    file, = (d for d in files if d["_id"] == identity)
+    size = file["chunkSize"]
+    expected = bytes.fromhex(read["expectResult"]["$$matchesHexBytes"])
+
+    def decode(doc):
+        binary = doc["data"]["$binary"]
+        if binary["subType"] != "00":
+            raise ValueError("expected generic GridFS bytes")
+        return base64.b64decode(binary["base64"], validate=True)
+
+    parts = {doc["n"]: decode(doc) for doc in chunks if doc["files_id"] == identity}
+    if (parts != {i // size: expected[i:i + size] for i in range(0, len(expected), size)}
+            or len(expected) != file["length"]):
+        raise ValueError("inconsistent GridFS download vector")
+    for case in cases[6:10]:
+        change, download = case["operations"]
+        if (download["name"] != "download" or download["arguments"]["id"] != identity
+                or download["expectError"] != {"isClientError": True}):
+            raise ValueError("expected a GridFS download client error")
+        updates = change["arguments"]
+        operations = ([next(iter(r.items())) for r in updates["requests"]] if change["name"] == "bulkWrite"
+                      else [(change["name"], updates)])
+        changes = []
+        for name, args in operations:
+            selector = args["filter"]
+            n = selector["n"]
+            if selector != {"files_id": identity, "n": n} or n not in parts or name not in ("deleteOne", "updateOne"):
+                raise ValueError("unexpected GridFS fault")
+            data = None if name == "deleteOne" else decode(args["update"]["$set"])
+            if data is not None and len(data) == len(parts[n]):
+                raise ValueError("expected a chunk size mismatch")
+            changes.append({"n": n, "data": data.hex() if data is not None else None})
+        source = text.index(json.dumps(case["description"]))
+        yield {"line": text.count("\n", 0, source) + 1, "id": identity["$oid"], "size": size,
+               "data": expected.hex(), "filename": file["filename"], "changes": changes}
+
+
 def source_lines(docs, driver, rules):
     """Carry source bounds into the offline checker without shipping upstream text."""
     for path, body in sorted(docs.items()):
@@ -618,6 +663,7 @@ def inventory(offline, write):
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
+                   "gridfs_downloads": gridfs_downloads(docs),
                    "commands": command_rows(docs), "operators": operators,
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
