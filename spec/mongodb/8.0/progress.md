@@ -4450,6 +4450,22 @@ the failure in command monitoring and clear its selected server.
 Failpoint administration, automatic server labeling and orphaned
 transaction cleanup remain open.
 
+### Faults in routed writes
+
+Contract `caab1f48ab840e60` at `3855b8a5d` adds 32
+[second-statement programs](interface.md#second-statement-error-and-reselection).
+The source audit covers 199 modeled assertion sites, 32 partial targeting
+operations and one partial insert error with a command-only code name.
+The 1,202 offline tests passed. With the unpin programs and topology
+setup the memory run passed 40/40 histories and 499/499 steps. The
+durable run passed 40/40 and 499/499. The independent MongoDB 8.0.38
+run passed 40/40 and 499/499.
+
+After a transient error, the abort must present the last successful
+token even if a different router is selected. A private relay supplies
+the declared errors. The selected driver programs make no claim about
+independent router failover or server-side assignment of labels.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
