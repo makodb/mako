@@ -116,7 +116,11 @@ adds signed epoch and unsigned ObjectId boundaries, date operations,
 regular expressions, Decimal128 and binary conversions. The
 [statistics and graph checkpoint](../../spec/mongodb/8.0/progress.md#statistics-and-graph-checkpoint)
 covers bounded window calculations, fill and densification, quartiles
-and cyclic graph traversal. Recorded source conflicts remain release
+and cyclic graph traversal. The [schema, text and geospatial checkpoint](../../spec/mongodb/8.0/progress.md#schema-text-and-geospatial-checkpoint)
+adds schema validation and repair, indexed text search, regions and
+distance ordering through C driver cursors and recovery. The
+[operator notice table](../../spec/mongodb/8.0/coverage.md#operator-notices-and-uncited-pages)
+lists uncited pages and explicit scope limits. Recorded source conflicts remain release
 blockers. A row with a successful case still needs
 option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
