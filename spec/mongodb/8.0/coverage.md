@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `388d47ef97588509`. Regenerate with `coverage --matrix`.
+Snapshot `52ee15c23f39e1af`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -57,6 +57,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
 - `block.release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `calendar.unsigned` remains mandatory during review. The manual uses the ObjectId timestamp and the driver specification explicitly requires unsigned epoch seconds. Independent 8.0.38 validation failed for high-bit ObjectIds in both conversion and extraction. Preserve the unsigned requirement pending version-specific clarification.
+- `capacity.depth_excess` remains mandatory during review. The 8.0 manual states a 100-level upper bound and the Extended JSON design cites it independently. Insert and update rejection beyond 100 embedded containers did not validate on 8.0.38. Retain both obligations while distinguishing a published support bound from a guaranteed rejection.
 - `capacity.depth_root` remains mandatory during review. The driver visitor example includes the root, while the libbson validator counts nested containers from zero and has its own safety bound. Keep the stricter 101-container rejection under review pending a server-specific definition.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 - `chunk.clear_hashed` remains mandatory during review. The manual forbids using find on a hashed key and directs the caller to use bounds. Interpreting this prohibition as mandatory command rejection did not validate independently on 8.0.38. Retain the predicate pending clarification of server enforcement.
