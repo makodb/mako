@@ -4257,6 +4257,29 @@ then repeats recovery after removal. Arbitrary query forms, framework
 selection beyond classic, in-flight changes and cross-node propagation
 remain open.
 
+## Published CRUD programs
+
+The [extractor](../../../tests/mongodb/contract/published_crud.py) checks
+the entity types, ownership of each setup operation and the admissible
+profile. It retains [inputs](inventory/crud_programs.jsonl) without
+published outcomes, errors or events. The [model](mongo80/crud_programs.py)
+creates initial collections, including explicitly empty ones, and applies
+setup, client defaults and each operation in order. Rebind database and
+collection names injectively and preserve the mapping through readback.
+For [writes across databases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-mixed-namespaces.json),
+each namespace has independent rows. Observe every initial collection
+after the call, including untouched rows, sorted by primary key. For
+output pipelines also observe the destination.
+
+For the four published single-model sorted replacements and updates,
+require one command success event. In its
+[reply](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_apm_command_succeeded_get_reply.rst)
+require numeric success, an integral matched count for `update`, or
+zero errors and integral matched and modified counts for `bulkWrite`.
+Derive the counts from the selected document and the write transition.
+Check the public C result separately. These observations cover one
+acknowledged command without retry or split.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed

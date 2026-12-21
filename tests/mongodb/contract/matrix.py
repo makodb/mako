@@ -326,13 +326,15 @@ def markdown(report):
            "Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 "
            "deployment. Conditional cases require a different topology or additional settings. "
            "A source audit checks selected assertions against the model offline. "
+           "Named history counts audited cases linked to a deployment or a synthetic peer. "
+           "A link records an executable obligation, independent of its verdict. "
            "See [the case index](README.md#published-driver-cases) for scope and source links.")
     yield ""
     rows = [*corpus["groups"].items(), ("Total", counts)]
     yield from table(["Suite group", "Cases", "Candidate", "Conditional", "Other version",
-                      "No common topology", "Author skip", "Source audit"],
+                      "No common topology", "Author skip", "Source audit", "Named history"],
                      ([name, *(c.get(k, 0) for k in ("total", "candidate", "conditional", "other-version",
-                                                     "no-common-topology", "skip", "checked"))]
+                                                     "no-common-topology", "skip", "checked", "linked"))]
                       for name, c in rows))
     yield "## C driver entry points"
     yield ""

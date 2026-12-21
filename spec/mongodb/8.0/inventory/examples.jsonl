@@ -1,140 +1,140 @@
-{"suite": "find", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
-{"suite": "find-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_find_0"}
+{"suite": "find-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_find-let_0"}
 {"suite": "find-let", "testIndex": 1, "status": "other-version"}
-{"suite": "find-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "find-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "find-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "find-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_find-allowdiskuse_0"}
+{"suite": "find-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_find-allowdiskuse_1"}
+{"suite": "find-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_find-allowdiskuse_2"}
+{"suite": "updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments", "replyFields"], "history": "driver-crud_updateOne-sort_0"}
 {"suite": "updateOne-sort", "testIndex": 1, "status": "other-version"}
-{"suite": "replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments", "replyFields"], "history": "driver-crud_replaceOne-sort_0"}
 {"suite": "replaceOne-sort", "testIndex": 1, "status": "other-version"}
-{"suite": "aggregate", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
-{"suite": "aggregate", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "aggregate", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
+{"suite": "aggregate", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_aggregate_0"}
+{"suite": "aggregate", "testIndex": 1, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_aggregate_1"}
+{"suite": "aggregate", "testIndex": 2, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_aggregate_2"}
 {"suite": "aggregate", "testIndex": 3, "status": "other-version"}
-{"suite": "aggregate", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "aggregate", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_aggregate_4"}
 {"suite": "aggregate", "testIndex": 5, "status": "other-version"}
-{"suite": "aggregate-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "aggregate-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "aggregate-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"]}
-{"suite": "aggregate-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "aggregate-allowdiskuse", "testIndex": 0, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_aggregate-allowdiskuse_0"}
+{"suite": "aggregate-allowdiskuse", "testIndex": 1, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_aggregate-allowdiskuse_1"}
+{"suite": "aggregate-allowdiskuse", "testIndex": 2, "status": "checked", "assertions": ["startedFields"], "history": "driver-crud_aggregate-allowdiskuse_2"}
+{"suite": "aggregate-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_aggregate-let_0"}
 {"suite": "aggregate-let", "testIndex": 1, "status": "other-version"}
-{"suite": "aggregate-let", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "aggregate-let", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-let_2"}
 {"suite": "aggregate-let", "testIndex": 3, "status": "other-version"}
-{"suite": "updateOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateOne-let_0"}
 {"suite": "updateOne-let", "testIndex": 1, "status": "other-version"}
-{"suite": "updateMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "updateMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateMany-let_0"}
 {"suite": "updateMany-let", "testIndex": 1, "status": "other-version"}
-{"suite": "replaceOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "replaceOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_replaceOne-let_0"}
 {"suite": "replaceOne-let", "testIndex": 1, "status": "other-version"}
-{"suite": "deleteOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteOne-let_0"}
 {"suite": "deleteOne-let", "testIndex": 1, "status": "other-version"}
-{"suite": "deleteMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteMany-let_0"}
 {"suite": "deleteMany-let", "testIndex": 1, "status": "other-version"}
-{"suite": "updateOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "updateOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "updateMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "updateMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "replaceOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "replaceOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateOne-hint_0"}
+{"suite": "updateOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateOne-hint_1"}
+{"suite": "updateMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateMany-hint_0"}
+{"suite": "updateMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_updateMany-hint_1"}
+{"suite": "replaceOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_replaceOne-hint_0"}
+{"suite": "replaceOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_replaceOne-hint_1"}
+{"suite": "deleteOne-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteOne-hint_0"}
+{"suite": "deleteOne-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteOne-hint_1"}
+{"suite": "deleteMany-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteMany-hint_0"}
+{"suite": "deleteMany-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteMany-hint_1"}
+{"suite": "insertOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_insertOne-comment_0"}
+{"suite": "insertOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_insertOne-comment_1"}
 {"suite": "insertOne-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "insertMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "insertMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "insertMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_insertMany-comment_0"}
+{"suite": "insertMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_insertMany-comment_1"}
 {"suite": "insertMany-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "deleteOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteOne-comment_0"}
+{"suite": "deleteOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteOne-comment_1"}
 {"suite": "deleteOne-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "deleteMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
-{"suite": "deleteMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"]}
+{"suite": "deleteMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteMany-comment_0"}
+{"suite": "deleteMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields", "finalDocuments"], "history": "driver-crud_deleteMany-comment_1"}
 {"suite": "deleteMany-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "updateOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "updateOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_updateOne-comment_0"}
+{"suite": "updateOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_updateOne-comment_1"}
 {"suite": "updateOne-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "updateMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "updateMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "updateMany-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_updateMany-comment_0"}
+{"suite": "updateMany-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_updateMany-comment_1"}
 {"suite": "updateMany-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "replaceOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "replaceOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "replaceOne-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_replaceOne-comment_0"}
+{"suite": "replaceOne-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_replaceOne-comment_1"}
 {"suite": "replaceOne-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "find-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
-{"suite": "find-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_find-comment_0"}
+{"suite": "find-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_find-comment_1"}
 {"suite": "find-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "find-comment", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "find-comment", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_find-comment_3"}
 {"suite": "find-comment", "testIndex": 4, "status": "other-version"}
-{"suite": "countDocuments-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"]}
-{"suite": "countDocuments-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"]}
+{"suite": "countDocuments-comment", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_countDocuments-comment_0"}
+{"suite": "countDocuments-comment", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultFields"], "history": "driver-crud_countDocuments-comment_1"}
 {"suite": "countDocuments-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "findOneAndUpdate-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndUpdate-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndUpdate-let_0"}
 {"suite": "findOneAndUpdate-let", "testIndex": 1, "status": "other-version"}
-{"suite": "findOneAndUpdate-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields"]}
-{"suite": "findOneAndUpdate-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields"]}
+{"suite": "findOneAndUpdate-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields"], "history": "driver-crud_findOneAndUpdate-comment_0"}
+{"suite": "findOneAndUpdate-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields"], "history": "driver-crud_findOneAndUpdate-comment_1"}
 {"suite": "findOneAndUpdate-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "findOneAndUpdate-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndUpdate-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndReplace-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndUpdate-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndUpdate-hint_0"}
+{"suite": "findOneAndUpdate-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndUpdate-hint_1"}
+{"suite": "findOneAndReplace-let", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndReplace-let_0"}
 {"suite": "findOneAndReplace-let", "testIndex": 1, "status": "other-version"}
-{"suite": "findOneAndReplace-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndReplace-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndReplace-comment_0"}
+{"suite": "findOneAndReplace-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndReplace-comment_1"}
 {"suite": "findOneAndReplace-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "findOneAndReplace-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndReplace-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndDelete-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
+{"suite": "findOneAndReplace-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndReplace-hint_0"}
+{"suite": "findOneAndReplace-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndReplace-hint_1"}
+{"suite": "findOneAndDelete-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_findOneAndDelete-let_0"}
 {"suite": "findOneAndDelete-let", "testIndex": 1, "status": "other-version"}
-{"suite": "findOneAndDelete-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndDelete-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
+{"suite": "findOneAndDelete-comment", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndDelete-comment_0"}
+{"suite": "findOneAndDelete-comment", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndDelete-comment_1"}
 {"suite": "findOneAndDelete-comment", "testIndex": 2, "status": "other-version"}
-{"suite": "findOneAndDelete-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndDelete-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "findOneAndUpdate-errorResponse", "testIndex": 0, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
-{"suite": "findOneAndUpdate-errorResponse", "testIndex": 1, "status": "checked", "assertions": ["errorCode", "errorResponse"]}
-{"suite": "aggregate-merge", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-merge", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-merge", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-merge", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-merge", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-out-readConcern", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-out-readConcern", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-out-readConcern", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"]}
-{"suite": "aggregate-out-readConcern", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "isError"]}
-{"suite": "client-bulkWrite-ordered", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-ordered", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-ordered", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-mixed-namespaces", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-results", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-results", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-results", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 0, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 1, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 2, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 3, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 4, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 5, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 6, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 7, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-partialResults", "testIndex": 8, "status": "checked", "assertions": ["partialResult"]}
-{"suite": "client-bulkWrite-update-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-update-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-update-options", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-update-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-update-pipeline", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-update-pipeline", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-delete-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-delete-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-options", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"]}
-{"suite": "client-bulkWrite-options", "testIndex": 4, "status": "checked", "assertions": ["resultFields", "startedFields"]}
-{"suite": "client-bulkWrite-options", "testIndex": 5, "status": "checked", "assertions": ["resultFields", "startedFields"]}
-{"suite": "client-bulkWrite-options", "testIndex": 6, "status": "checked", "assertions": ["resultFields", "startedFields"]}
+{"suite": "findOneAndDelete-hint", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndDelete-hint_0"}
+{"suite": "findOneAndDelete-hint", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_findOneAndDelete-hint_1"}
+{"suite": "findOneAndUpdate-errorResponse", "testIndex": 0, "status": "checked", "assertions": ["errorCode", "errorResponse"], "history": "driver-crud_findOneAndUpdate-errorResponse_0"}
+{"suite": "findOneAndUpdate-errorResponse", "testIndex": 1, "status": "checked", "assertions": ["errorCode", "errorResponse"], "history": "driver-crud_findOneAndUpdate-errorResponse_1"}
+{"suite": "aggregate-merge", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-merge_0"}
+{"suite": "aggregate-merge", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-merge_1"}
+{"suite": "aggregate-merge", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-merge_2"}
+{"suite": "aggregate-merge", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-merge_3"}
+{"suite": "aggregate-merge", "testIndex": 4, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-merge_4"}
+{"suite": "aggregate-out-readConcern", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-out-readConcern_0"}
+{"suite": "aggregate-out-readConcern", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-out-readConcern_1"}
+{"suite": "aggregate-out-readConcern", "testIndex": 2, "status": "checked", "assertions": ["startedFields", "finalDocuments"], "history": "driver-crud_aggregate-out-readConcern_2"}
+{"suite": "aggregate-out-readConcern", "testIndex": 3, "status": "checked", "assertions": ["startedFields", "isError"], "history": "driver-crud_aggregate-out-readConcern_3"}
+{"suite": "client-bulkWrite-ordered", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-ordered_0"}
+{"suite": "client-bulkWrite-ordered", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-ordered_1"}
+{"suite": "client-bulkWrite-ordered", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-ordered_2"}
+{"suite": "client-bulkWrite-mixed-namespaces", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-mixed-namespaces_0"}
+{"suite": "client-bulkWrite-results", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-results_0"}
+{"suite": "client-bulkWrite-results", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-results_1"}
+{"suite": "client-bulkWrite-results", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-results_2"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 0, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_0"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 1, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_1"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 2, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_2"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 3, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_3"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 4, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_4"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 5, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_5"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 6, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_6"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 7, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_7"}
+{"suite": "client-bulkWrite-partialResults", "testIndex": 8, "status": "checked", "assertions": ["partialResult"], "history": "driver-crud_client-bulkWrite-partialResults_8"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-options_0"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-options_1"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-options_2"}
+{"suite": "client-bulkWrite-update-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-options_3"}
+{"suite": "client-bulkWrite-update-pipeline", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-pipeline_0"}
+{"suite": "client-bulkWrite-update-pipeline", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-update-pipeline_1"}
+{"suite": "client-bulkWrite-delete-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-delete-options_0"}
+{"suite": "client-bulkWrite-delete-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-delete-options_1"}
+{"suite": "client-bulkWrite-replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-replaceOne-sort_0"}
+{"suite": "client-bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-updateOne-sort_0"}
+{"suite": "client-bulkWrite-options", "testIndex": 0, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-options_0"}
+{"suite": "client-bulkWrite-options", "testIndex": 1, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-options_1"}
+{"suite": "client-bulkWrite-options", "testIndex": 2, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-options_2"}
+{"suite": "client-bulkWrite-options", "testIndex": 3, "status": "checked", "assertions": ["resultFields", "startedFields", "finalDocuments"], "history": "driver-crud_client-bulkWrite-options_3"}
+{"suite": "client-bulkWrite-options", "testIndex": 4, "status": "checked", "assertions": ["resultFields", "startedFields"], "history": "driver-crud_client-bulkWrite-options_4"}
+{"suite": "client-bulkWrite-options", "testIndex": 5, "status": "checked", "assertions": ["resultFields", "startedFields"], "history": "driver-crud_client-bulkWrite-options_5"}
+{"suite": "client-bulkWrite-options", "testIndex": 6, "status": "checked", "assertions": ["resultFields", "startedFields"], "history": "driver-crud_client-bulkWrite-options_6"}
 {"suite": "versioned_api/crud-api-version-1", "testIndex": 0, "status": "checked", "assertions": ["apiFields"], "events": 1}
 {"suite": "versioned_api/crud-api-version-1", "testIndex": 1, "status": "checked", "assertions": ["apiFields"], "events": 1}
 {"suite": "versioned_api/crud-api-version-1", "testIndex": 2, "status": "checked", "assertions": ["apiFields"], "events": 6}

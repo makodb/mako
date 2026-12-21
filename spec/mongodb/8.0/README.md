@@ -203,6 +203,17 @@ assertions audited against model predictions. Inspect the
 [group totals](coverage.md#published-c-driver-tests) separately
 from deployment and public API counts.
 
+When a row has a `history`, the compiler checks that its name resolves
+to exactly one registry. For a deployment it also checks the selected
+topology against the ordinary profiles in the published requirements.
+Use `export --case NAME` to inspect the input and the obligations.
+For example, `crud/unified/client-bulkWrite-mixed-namespaces.json#0`
+maps to `driver-crud_client-bulkWrite-mixed-namespaces_0`.
+All 238 ordinary CRUD candidates have distinct histories. Of these, 229
+use a deployment and nine use a synthetic peer to supply a fault or
+reply. The other 126 cases require a different server version. Links
+and source checks convey no deployment verdict.
+
 ### Public C declarations
 
 The [header extractor](../../../tests/mongodb/contract/c_headers.py)

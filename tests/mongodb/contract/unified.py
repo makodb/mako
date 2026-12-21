@@ -196,6 +196,22 @@ def extract(root, docs, examples):
     if audits:
         raise ValueError("driver examples missing from unified inventory")
 
+
+def validate_links(rows, deployed, peers):
+    """A published case can point only to a real plan on an admitted profile."""
+    ordinary = {"standalone": "single", "replica": "replicaset", "session-store": "replicaset"}
+    for row in rows:
+        if "history" not in row:
+            continue
+        name = row["history"]
+        if not row.get("checked") or row["gate"] != "candidate":
+            raise ValueError(f"unaudited unified case for {name}")
+        if (name in peers) == (name in deployed):
+            raise ValueError(f"missing or ambiguous unified history {name}")
+        if name in deployed and ordinary.get(deployed[name]) not in row["ordinary"]:
+            raise ValueError(f"invalid unified profile for {name}")
+
+
 def summarize(suites, rows):
     expected = {(s["suite"], n) for s in suites for n in range(s["tests"])}
     groups = defaultdict(Counter)
@@ -210,6 +226,8 @@ def summarize(suites, rows):
         group["operations"] += len(row["operations"])
         if row.get("checked"):
             group["checked"] += 1
+        if "history" in row:
+            group["linked"] += 1
     if expected:
         raise ValueError("missing unified cases")
     total = Counter()

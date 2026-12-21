@@ -171,6 +171,14 @@ before expanding the supported deployment profile.
 
 ## Milestone status
 
+The [published CRUD programs](../../spec/mongodb/8.0/interface.md#published-crud-programs)
+connect the 238 ordinary 8.0 candidates in the pinned C driver's CRUD
+directory to 229 deployment histories and nine synthetic peer cases.
+Review the [source index](../../spec/mongodb/8.0/README.md#published-driver-cases)
+for assertion scope. Each new driver family needs input extraction,
+independent model predictions, a check of the published assertions and
+a named history before it can count toward this milestone.
+
 The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)
 identifies each tested contract by digest. The source inventory is
 reproducible. The selected standalone core has passed in its applicable

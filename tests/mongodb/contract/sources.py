@@ -867,6 +867,7 @@ def inventory(offline, write):
         import published_keys
         import published_hints
         import published_output
+        import published_crud
         import published_updates
         import published_responses
         import unified
@@ -880,6 +881,7 @@ def inventory(offline, write):
         commands = list(command_rows(docs))
         headers, functions = c_headers.inventory(root)
         audited = list(examples.extract(root))
+        crud_inputs = list(published_crud.promote(root, audited))
         def vectors(module):
             for vector, audit in module.extract(root):
                 audited.append(audit)
@@ -910,6 +912,7 @@ def inventory(offline, write):
                    "stored_keys": key_inputs,
                    "silent_hints": hint_inputs,
                    "preferred_outputs": output_inputs,
+                   "crud_programs": crud_inputs,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

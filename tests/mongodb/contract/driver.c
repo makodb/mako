@@ -13,6 +13,7 @@ typedef struct {
     bson_t *metadata;
     uint32_t metadata_count;
     bool cursor;
+    bool write_result;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -83,6 +84,15 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     bson_iter_t it;
     if (monitor->cursor) {
         cursor_metadata(reply, &fields);
+    } else if (monitor->write_result) {
+        bson_t counts = BSON_INITIALIZER;
+        const char *keys[] = {"ok", "n", "nErrors", "nMatched", "nModified"};
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            if (bson_iter_init_find(&it, reply, keys[i])) bson_append_iter(&counts, NULL, 0, &it);
+        }
+        BSON_APPEND_UTF8(&fields, "name", mongoc_apm_command_succeeded_get_command_name(event));
+        BSON_APPEND_DOCUMENT(&fields, "reply", &counts);
+        bson_destroy(&counts);
     } else {
         if (bson_iter_init_find(&it, reply, "operationTime")) {
             bson_append_iter(&fields, NULL, 0, &it);
@@ -581,7 +591,9 @@ int main(int argc, char **argv) {
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
         monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor");
-        monitor.metadata = monitor.cursor || bson_has_field(req, "observeTimes") ? &metadata : NULL;
+        monitor.write_result = bson_has_field(req, "observeWriteResult");
+        monitor.metadata = monitor.cursor || monitor.write_result || bson_has_field(req, "observeTimes")
+                               ? &metadata : NULL;
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
@@ -619,7 +631,8 @@ int main(int argc, char **argv) {
         }
         monitor.events = NULL;
         if (monitor.metadata) {
-            BSON_APPEND_ARRAY(&result, monitor.cursor ? "batches" : "clocks", &metadata);
+            const char *key = monitor.cursor ? "batches" : monitor.write_result ? "succeeded" : "clocks";
+            BSON_APPEND_ARRAY(&result, key, &metadata);
             monitor.metadata = NULL;
         }
         bson_destroy(&metadata);

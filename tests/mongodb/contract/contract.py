@@ -11,6 +11,7 @@ import re
 import sys
 
 import sources
+import unified
 
 sys.path.insert(0, str(sources.SPEC))
 
@@ -44,7 +45,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
-from mongo80 import preferred_output, silent_hints, write_responses
+from mongo80 import crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -262,6 +263,13 @@ def rulebook(docs=None, driver=None):
 
 
 def driver_events(plan, step, seen, drops):
+    summary = "client.sorted_reply" in step.rules
+    if (summary != ("observeWriteResult" in step.request) or summary != ("succeeded" in step.expect.fields)
+            or summary and (step.request["observeWriteResult"] is not True
+                            or step.command not in ("update", "bulkWrite")
+                            or len(step.expect.fields["succeeded"]) != 1
+                            or any(k in step.request for k in ("observeCursor", "observeStream", "observeTimes")))):
+        raise ValueError("invalid sorted write reply observation")
     if "client.implicit" in step.rules and plan.profile != "replica":
         raise ValueError(f"{plan.name} uses the replica implicit session rule outside its profile")
     events = step.expect.fields["events"]
@@ -823,7 +831,7 @@ def _suites():
     sources.verify_inventory()
     isolated()
     rules = rulebook()
-    driver_cases(rules)
+    peers = driver_cases(rules)["cases"]
     for (name, line, _, _), (_, key) in ledger.fields.REFINEMENTS.items():
         if name not in rules[key]["commands"] or not any(
                 citation.startswith(f"manual/reference/command/{name}.txt#L{line}-")
@@ -1304,6 +1312,8 @@ def _suites():
     clients.extend(hinted_silent)
     preferred = preferred_outputs()
     clients.extend(preferred)
+    promoted = list(stable_client.ordinary(crud_programs.histories(sources.rows("crud_programs"))))
+    clients.extend(promoted)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1384,6 +1394,7 @@ def _suites():
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
     validate(clients, rules, "client")
+    unified.validate_links(sources.rows("unified"), {p.name: p.profile for p in plans + clients + storage}, peers)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
@@ -1519,6 +1530,7 @@ def _suites():
             "merge-collision": [collision_wire, collision_client],
             "silent-hints": hinted_silent,
             "preferred-outputs": preferred,
+            "crud-programs": promoted,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
