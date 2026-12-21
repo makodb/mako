@@ -2130,6 +2130,27 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Engine configuration declarations
+
+The [engine option model](mongo80/engine_options.py) covers the
+[documented compressor example](https://www.mongodb.com/docs/v8.0/reference/method/db.createCollection/)
+on the public request and catalog interfaces. Preserve the submitted
+document in collection options, nested index defaults and an explicit
+per-index declaration. Repeating the same creation leaves a stored
+document intact. Verify visibility after a flush and restart. Reject a
+scalar in place of the engine document or the default storageEngine
+document. A failed index build must leave exactly the identifier index.
+Under [strict Stable API V1](https://www.mongodb.com/docs/v8.0/reference/command/create/)
+either collection option fails before the namespace becomes visible.
+
+Extract the [C capped collection arguments](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-database.c#L462-L508)
+and the [per-index options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-collection.c#L1606-L1642).
+The latter test requires WiredTiger. The portable API checks use
+its inputs in an isolated collection. They confer no credit for
+the native test on a different engine. Physical compression,
+inheritance of native settings, arbitrary engine configurations
+and their replication remain open.
+
 ## Wildcard index projections
 
 The [projection model](mongo80/wildcards.py) covers ascending or

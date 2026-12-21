@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import engine_options
 from mongo80 import query_analyzer
 from mongo80 import observed_queries
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
@@ -776,6 +777,9 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    engine_case, = sources.rows("storage_options")
+    engine_options_wire = list(engine_options.histories(engine_case))
+    plans.extend(engine_options_wire)
     removal = retention.schedule()
     plans.append(removal)
     user_restart = user_cases.lifecycle("restart", reopen=True)
@@ -809,6 +813,8 @@ def _suites():
     storage.append(clustered_restart)
     wildcard_restart = wildcards.products(product_example, True, reopen=True)
     storage.append(wildcard_restart)
+    engine_options_restart = engine_options.lifecycle(engine_case, True)
+    storage.append(engine_options_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -854,6 +860,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    engine_options_clients = list(stable_client.ordinary(engine_options.clients(engine_case)))
+    clients.extend(engine_options_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -1010,6 +1018,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "engine-options": [*engine_options_wire, *engine_options_clients, engine_options_restart],
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients,

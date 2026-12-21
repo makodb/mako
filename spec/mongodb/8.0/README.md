@@ -74,6 +74,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `clustered` and `clustered_dates` | Three C collection-management cases and the manual's dated orders | Cross-check declarations, command events, result types and the strict date predicate |
 | `wildcard_products` | The 8.0 manual's product documents, projections and selectors | Add explicit identifiers, check hinted and ordinary reads, repeat after restart |
+| `storage_options` | Collection and index configuration arguments from C unit tests | Preserve the WiredTiger prerequisite and check only the public declaration surface on Mako |
 | `search_indexes` | Arguments, started command and error predicates for 8.0 replica examples | Uses collection commands and aggregation on a self-managed deployment. No hosted success credit. |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
@@ -265,6 +266,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aud
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite time-series --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite clustered --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wildcards --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite engine-options --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
