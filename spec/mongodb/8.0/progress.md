@@ -2404,6 +2404,24 @@ contract requires a single finite source range below the default
 size threshold. A large or jumbo range, multiple source chunks,
 custom range sizes and donor cleanup timing are open.
 
+### Routed reads after growth
+
+Frozen rules at `b0263dcd4` (`3d43db5b8ac69126`). Before implementation,
+all five growth histories failed on memory after successful writes.
+A distributed read still used migration copy limits. In `07fa830de`
+the two sources feed bounded batches to the existing sorter. Point
+reads target the identifier and a peer cursor is checked before each
+continuation. The migration limits themselves remain.
+
+All 972 offline checks and 24 focused Rust tests passed. Clippy
+passed with the existing dependency warnings. Independent
+`partition-growth` runs passed ten histories and 276 steps each
+on memory, durable storage and MongoDB 8.0.38. Five histories are
+setup. A cursor test drains 566 projected rows. Byte cases retain
+a full payload on targeted reads. The router still sorts before
+returning the first batch. Concurrent growth, cursor interruption
+and spills under pressure remain separate work.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
