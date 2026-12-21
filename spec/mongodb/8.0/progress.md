@@ -4313,6 +4313,17 @@ in the focused run. All three questions remain under mandatory review.
   coverage. Full BSON ordering, every binary subtype and arbitrary nested
   representation remain open.
 
+### Published adaptive retries
+
+`c9a1fd4b4` freezes 55 backpressure cases for direct commands, collection
+reads, writes and output pipelines. Contract `b57234979a910364` passed
+1,179 offline checks. In the focused `backpressure` run, memory passed
+56/56 histories and 169/169 steps. Durable Mako independently passed 56/56
+and 169/169. MongoDB 8.0.38 passed 56/56 and 169/169. Each count includes
+the replica setup. These are client observations with bounded errors supplied
+by the relay. The assertion ledger adds 361 modeled and 58 partial sites,
+including the 55 simulated failpoints and three optional helper calls.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
