@@ -1187,6 +1187,28 @@ local operations. Reject a changed lifetime schedule before dispatch.
   journaling, omitted zero timeout and a timeout above 32 bits. Keep
   nonzero timeouts as BSON int64 through copies and serialization.
 
+### Scope and concern precedence
+
+The [ownership model](mongo80/client_owners.py) tracks the read
+level, numeric write acknowledgment and read mode of a URI, client,
+database and collection. A setter stores a copy. Opening a child
+or copying a handle snapshots the current tuple. Along each path,
+destroy the source of a setting before reading the destination.
+The initial URI has no database. After a valid setter, a dotted
+database name fails and the last valid name remains. The new client
+retains its own default database after the URI changes and is released.
+All URI changes operate on an owned copy of the private test endpoint.
+
+On each command handle, including copies whose parents have been
+released, run two inserts, two reads and three
+[`$out` pipelines](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/#command-fields).
+A write gets only its write concern. A read gets only its read
+concern. A combined operation uses both. For either applicable
+direction prefer the explicit command option over the handle
+default. An override lasts for exactly one call. Read the complete
+destination in identifier order after each pipeline. Each command
+requires one matching monitoring event and its own successful reply.
+
 ### C driver batch splitting
 
 The [client-only model](mongo80/client_batches.py) fixes the input

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a601b4268aa40aeb`. Regenerate with `coverage --matrix`.
+Snapshot `f6761bf6829f84f0`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1114 | 27 | 5209 | 6 | 1 | 1901 | 1355 | 0 |
+| standalone | 1118 | 27 | 5209 | 6 | 1 | 2190 | 1385 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
@@ -206,7 +206,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 130 | 79 | 11 | 0 | 0 | 9 | 871 | 0 | 0 | 721 | 375 | 330 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 130 | 79 | 11 | 0 | 0 | 9 | 871 | 0 | 0 | 721 | 375 | 339 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 22 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 11 | 10 | 6 | 15/15 |
@@ -280,9 +280,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 100 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1481 | 0 | 45 | 1790 | 86 | 514 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1481 | 0 | 45 | 1790 | 86 | 529 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 941 | 0 | 18 | 1254 | 9 | 381 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 941 | 0 | 18 | 1254 | 9 | 387 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 0 | 242 | 1 | 91 | 16/16 |
 
 ### Replication Commands
@@ -462,10 +462,10 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 16 | 29 |
-| `mongoc-collection.h` | 20 | 23 |
+| `mongoc-client.h` | 25 | 20 |
+| `mongoc-collection.h` | 31 | 12 |
 | `mongoc-cursor.h` | 13 | 7 |
-| `mongoc-database.h` | 6 | 20 |
+| `mongoc-database.h` | 19 | 7 |
 | `mongoc-error.h` | 0 | 1 |
 | `mongoc-find-and-modify.h` | 0 | 16 |
 | `mongoc-gridfs-bucket.h` | 8 | 4 |
@@ -493,6 +493,6 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-stream.h` | 4 | 11 |
 | `mongoc-structured-log.h` | 0 | 18 |
 | `mongoc-topology-description.h` | 0 | 6 |
-| `mongoc-uri.h` | 3 | 48 |
+| `mongoc-uri.h` | 12 | 39 |
 | `mongoc-version-functions.h` | 0 | 5 |
 | `mongoc-write-concern.h` | 20 | 0 |

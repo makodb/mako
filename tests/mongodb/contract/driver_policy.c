@@ -80,7 +80,7 @@ static mongoc_read_mode_t read_mode(const bson_t *req) {
     exit(2);
 }
 
-static const char *mode_name(mongoc_read_mode_t mode) {
+const char *read_mode_name(mongoc_read_mode_t mode) {
     for (size_t i = 0; i < sizeof modes / sizeof *modes; ++i) {
         if (mode == modes[i].mode) {
             return modes[i].name;
@@ -116,7 +116,7 @@ static bool preferences(const char *api, settings_slot_t *slot, settings_slot_t 
         mongoc_read_prefs_destroy(prefs);
         slot->prefs = NULL;
     } else if (!strcmp(api, "mongoc_read_prefs_get_mode")) {
-        string_result(out, mode_name(mongoc_read_prefs_get_mode(prefs)));
+        string_result(out, read_mode_name(mongoc_read_prefs_get_mode(prefs)));
     } else if (!strcmp(api, "mongoc_read_prefs_set_mode")) {
         mongoc_read_prefs_set_mode(prefs, read_mode(req));
     } else if (!strcmp(api, "mongoc_read_prefs_get_tags")) {

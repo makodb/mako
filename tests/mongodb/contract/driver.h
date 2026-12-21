@@ -10,11 +10,17 @@ typedef struct {
     mongoc_read_concern_t *read;
     mongoc_read_prefs_t *prefs;
     mongoc_write_concern_t *write;
+    mongoc_database_t *database;
+    mongoc_collection_t *collection;
 } settings_slot_t;
 
 bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2],
                      const bson_t *req, bson_t *output);
 void destroy_settings(settings_slot_t slots[2]);
+bool owns_namespaces(const settings_slot_t slots[2]);
+const char *read_mode_name(mongoc_read_mode_t mode);
+bool invoke_owner(mongoc_client_t *client, mongoc_uri_t **uri, settings_slot_t slots[2],
+                  const bson_t *req, bson_t *out);
 bool observe_policy(const char *api, settings_slot_t *slot, settings_slot_t *copy,
                     const bson_t *req, bson_t *out);
 

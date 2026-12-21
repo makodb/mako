@@ -445,8 +445,8 @@ typedef struct {
     grid_state_t grid;
 } actor_t;
 
-/* Only the existing private client's URI can be copied. The caller can
- * change the compressor list, never the destination or credentials. */
+/* Only the existing private client's URI can be copied. Settings may
+ * change compressors, database and policy, never endpoints or credentials. */
 static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, monitor_t *monitor) {
     const char *api = text(req, "api");
     bool success = false;
@@ -479,7 +479,8 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
             success = true;
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
-        if (actor->copy && !actor->session && !actor->stream && !actor->cursor && !actor->grid.bucket) {
+        if (actor->copy && !actor->session && !actor->stream && !actor->cursor && !actor->grid.bucket &&
+            !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
             if (next && monitor_client(next, monitor)) {
                 actor->borrowed = NULL;
@@ -530,7 +531,8 @@ int main(int argc, char **argv) {
         monitor.events = &events;
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
-            if (actor->session || actor->stream || actor->cursor || actor->grid.bucket) {
+            if (actor->session || actor->stream || actor->cursor || actor->grid.bucket ||
+                owns_namespaces(actor->settings)) {
                 return 2;
             }
             mongoc_client_t *next = new_account_client(argv[1], req);
@@ -547,6 +549,7 @@ int main(int argc, char **argv) {
         } else if (!actor->client) {
             return 2;
         } else if (!uri_operation(actor, req, &result, &monitor) &&
+                   !invoke_owner(actor->client, &actor->copy, actor->settings, req, &result) &&
                    !invoke_settings(actor->client, actor->settings, req, &result) &&
                    !invoke_description(actor->client, &actor->descriptions, req, &result) &&
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&

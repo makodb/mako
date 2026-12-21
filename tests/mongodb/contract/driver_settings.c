@@ -111,8 +111,14 @@ bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2], const bs
     return true;
 }
 
+bool owns_namespaces(const settings_slot_t slots[2]) {
+    return slots[0].database || slots[1].database || slots[0].collection || slots[1].collection;
+}
+
 void destroy_settings(settings_slot_t slots[2]) {
     for (int i = 0; i < 2; i++) {
+        mongoc_collection_destroy(slots[i].collection);
+        mongoc_database_destroy(slots[i].database);
         mongoc_server_api_destroy(slots[i].server_api);
         mongoc_read_prefs_destroy(slots[i].prefs);
         mongoc_read_concern_destroy(slots[i].read);

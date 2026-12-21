@@ -39,7 +39,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import boundaries, client_batches
-from mongo80 import descriptions, client_settings
+from mongo80 import descriptions, client_settings, client_owners
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -338,8 +338,8 @@ def validate(plans, rules, layer="wire"):
             if plan not in boundaries.histories():
                 raise ValueError(f"invalid capacity history in {plan.name}")
         if layer == "client" and (type(plan) is client_settings.Settings or
-                                  any("settingsSlot" in s.request for s in plan.steps)):
-            if plan not in client_settings.histories():
+                                  any("settingsSlot" in s.request or "owner" in s.request for s in plan.steps)):
+            if plan not in client_settings.histories() + client_owners.histories():
                 raise ValueError(f"invalid settings lifetime in {plan.name}")
         if layer == "client" and (type(plan) is descriptions.View
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
@@ -350,7 +350,7 @@ def validate(plans, rules, layer="wire"):
                                    or "wire.query_hello" in step.rules for step in plan.steps):
             if plan not in legacy_hello.histories():
                 raise ValueError(f"invalid legacy handshake in {plan.name}")
-        if layer == "client" and any(
+        if layer == "client" and type(plan) is not client_settings.Settings and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
                 or "client.codec_data" in s.rules or "client.codec_hello" in s.rules for s in plan.steps):
             if plan not in client_compression.histories():
@@ -1006,7 +1006,7 @@ def _suites():
     clients.extend(wildcard_clients)
     descriptions_clients = list(descriptions.clients())
     clients.extend(descriptions_clients)
-    settings_clients = client_settings.histories()
+    settings_clients = client_settings.histories() + client_owners.histories()
     clients.extend(settings_clients)
     compression_clients = client_compression.histories()
     clients.extend(compression_clients)
