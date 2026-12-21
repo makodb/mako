@@ -2311,6 +2311,31 @@ or guarantee on write blocking duration is claimed. A failure after
 a remote rename may leave an unpublished copy on the recipient.
 The original donor remains authoritative until the catalog commits.
 
+### Populated range transfer
+
+Contract `bc2de5a7c0eb649e` from `908b06a2e` defines two interval
+selectors, blocking deletion, independent member inspection and
+UUID-bound placement checks. Mako initially rejected a registered
+recipient. A later run caught a missing collection generation on the
+merged cursor, also reproduced by the memory unit tests. Commit
+`9e7ed3633` implements the bounded handoff and keeps that generation.
+All 937 offline checks and 18 focused Rust tests passed.
+
+| Independent run | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory | 4 / 4 | 140 / 140 | 0.572 |
+| Mako durable | 4 / 4 | 140 / 140 | 0.498 |
+| MongoDB 8.0.38 | 4 / 4 | 140 / 140 | 4.032 |
+
+The [partitions suite](mongo80/partitions.py) passed without source
+questions. It covers single-owner writes, a global projected sort
+with skip and limit and a three-batch cursor. Mako requires a stopped
+balancer, one transfer to an absent recipient namespace, a default
+index, integer identifiers and bounded reads of up to 256 rows and
+4 MiB per member. Mixed-owner batches, streaming large scans, other
+shard keys, active migrations on restart, automatic redistribution,
+distributed snapshots and further transfers are open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
