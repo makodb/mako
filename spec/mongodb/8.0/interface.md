@@ -1437,6 +1437,31 @@ complete derivative endpoints and short sequences. Decimal inputs,
 nonfinite observations, irregular interpolation, tie handling and
 other inexact calculations remain open.
 
+### Filling fields and generating coordinates
+
+The [gap model](mongo80/gaps.py) partitions on present string or
+integer fields. [`$fill`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/)
+keeps the same documents. Compute replacements from the original row
+or the observations in its partition. Only missing and null targets
+can change. A method requires ordering. Interpolation requires one
+unique sort key per partition. Permit the same coordinate across
+partitions for 8.0.20 onward. Check these constraints independently
+of value preservation and of the carry-forward operation.
+
+[`$densify`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/)
+retains every input, including duplicates and documents with no
+coordinate. Add one document for each absent grid position containing
+only the partition keys and coordinate. With explicit bounds use
+`lower + k * step` for nonnegative `k` while below the upper bound.
+Equal bounds add nothing in 8.0. With full or partition bounds, span
+the respective observed minimum through maximum. An off-grid original
+does not shift the grid. Check unordered output unless a following sort
+establishes a total order. The [cases](mongo80/gap_cases.py) select
+positive integer steps on int32 or fixed-duration UTC date axes and at
+most 128 candidate coordinates per partition. Nested paths, calendar
+increments, fractional numeric steps and server resource limits remain
+open.
+
 ### Selecting values from arrays, groups and windows
 
 The [selection model](mongo80/selections.py) chooses the operator role

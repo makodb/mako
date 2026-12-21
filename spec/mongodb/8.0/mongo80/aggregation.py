@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import buckets, collation, joins, text_transform, windows
+from . import buckets, collation, gaps, joins, text_transform, windows
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -126,6 +126,10 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             ordered = False
         elif name in ("$lookup", "$unionWith"):
             rows = joins.expand(name, arg, rows, rules, scope, sources, pipeline)
+            ordered = False
+        elif name in ("$fill", "$densify"):
+            operation = gaps.fill if name == "$fill" else gaps.densify
+            rows = operation(rows, arg, rules, scope)
             ordered = False
         elif name == "$setWindowFields":
             rows = windows.apply(rows, arg, rules, scope)
