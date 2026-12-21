@@ -694,6 +694,25 @@ the first token to resume at the second event, even if both events
 have the same logical time. Reusing aborted keys must expose only the
 subsequent committed events.
 
+### Large event boundaries
+
+The [fragment model](mongo80/stream_split.py) permits a single final
+`$changeStreamSplitLargeEvent` after the change-stream stage. The
+[manual and driver examples](inventory/split_events.jsonl) fix two
+payload lengths and fragment sequences. An unsplit event has no
+`splitEvent`. For n fragments, require indexes 1 through n and total
+n on each document. Bind distinct opaque resume tokens. Each fragment
+must preserve whole top-level fields. The manual update places context
+and post-image first, pre-image second and the update description last.
+
+To check resumption, project three fields of 5, 5 and 12 MiB while
+preserving the event token. Only the first two can fit together.
+Thus maximizing the number of fields requires both in the first
+fragment. Resume after it and require the third field alone. Resume
+after that final fragment and require the next insert, then an empty
+live batch. A single projected 20 MiB field cannot be divided. Without
+the split stage an oversized event requires BSONObjectTooLarge.
+
 ## Causal consistency
 
 The [causal model](mongo80/causal.py) tracks operation and cluster time
@@ -2733,9 +2752,9 @@ about when an arbitrary operation reaches an interrupt point.
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive
-in the standalone handshake. The model uses small documents below every
-size boundary and a finite expression language, with int32 arithmetic
-without overflow. It does not yet specify capacity boundaries, general
+in the standalone handshake. The model includes specific large change
+events and uses a finite expression language. Numeric domains and
+overflow policies vary by operator. It does not yet specify all capacity boundaries, general
 locale comparison, numeric promotion, all malformed requests, arbitrary
 nested array paths, general concurrent visibility, topology changes or
 every error priority. Rules
