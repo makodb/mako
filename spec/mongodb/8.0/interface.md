@@ -1099,8 +1099,10 @@ bytes in [standard order](https://specifications.readthedocs.io/en/latest/bson-b
 Check UTF-8, hex, canonical base64 and base64url with full three-byte
 groups. Check only numeric hex output digits where letter case would be
 unspecified. With `$toString`, generic bytes produce base64 and UUIDs
-produce hyphenated hexadecimal text. An already binary value retains
-its original subtype in the selected 8.0 conversion.
+produce hyphenated hexadecimal text. Apply the version-specific 8.0
+note to conversions between generic binary and UUID values. Retain
+the original subtype in both directions. The earlier strings-only
+condition applies to creating binary data from a nonbinary source.
 
 The [UUID shorthand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toUUID/)
 calls non-string inputs errors and defines an equivalent conversion.

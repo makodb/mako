@@ -47,6 +47,8 @@ def histories():
               [text("uuid"), project(short={"$toString": "$v"})])
     yield run("uuid_nested", identifiers(), [project(roundtrip={"$toString": {"$toUUID": "$v"}})])
     yield run("uuid_from_binary", docs(Binary(bytes(range(16)))), [project(out=conversion(UUID, format="uuid"))])
+    yield run("binary_from_uuid", docs(Binary(bytes(range(16)), 4)),
+              [project(out=conversion(5, format="base64", onError="bad"))])
     yield null_probe()
     for form, inputs in (("base64", ["AA==", "AAE=", "+//v", "hn3uUsMxSE6S0cVkebjmfg=="]),
                          ("base64url", ["-__v", "YWJj", "____"]), ("hex", ["001122", "9099", "00"]),
