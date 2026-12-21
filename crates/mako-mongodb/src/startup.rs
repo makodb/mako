@@ -9,6 +9,7 @@ pub struct Startup {
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
     pub router: Option<std::net::SocketAddr>,
+    pub second_router: Option<std::net::SocketAddr>,
     pub(crate) shard_peer: Option<crate::router::peer::Peer>,
     pub(crate) peers: Option<crate::replica::peers::Peers>,
     pub(crate) oplog: crate::replica::oplog::Options,
@@ -43,6 +44,7 @@ impl Startup {
         let mut dbpath = None;
         let mut replica_set = None;
         let mut router = None;
+        let mut second_router = None;
         let mut shard_server = false;
         let mut shard_peer = None;
         let mut endpoints = None;
@@ -114,14 +116,21 @@ impl Startup {
                         return Err("specify one local shard peer".into());
                     }
                 }
-                "--makoRouter" => {
+                "--makoRouter" | "--makoSecondRouter" => {
                     let value = args
                         .next()
                         .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
                         .filter(|v| v.ip().is_loopback())
-                        .ok_or("--makoRouter requires a loopback IP address and port")?;
-                    if router.replace(value).is_some() {
-                        return Err("duplicate --makoRouter".into());
+                        .ok_or_else(|| {
+                            format!("{argument} requires a loopback IP address and port")
+                        })?;
+                    let slot = if argument == "--makoRouter" {
+                        &mut router
+                    } else {
+                        &mut second_router
+                    };
+                    if slot.replace(value).is_some() {
+                        return Err(format!("duplicate {argument}"));
                     }
                 }
                 "--makoRaftPeers" => {
@@ -220,10 +229,16 @@ impl Startup {
             if replica_set.is_none() || peers.is_some() {
                 return Err("--makoRouter requires a single-member --replSet".into());
             }
-            parsed.insert(
-                "sharding",
-                doc! {"clusterRole":"configsvr", "makoRouter":endpoint.to_string()},
-            );
+            let mut sharding = doc! {"clusterRole":"configsvr", "makoRouter":endpoint.to_string()};
+            if let Some(other) = second_router {
+                if other == endpoint && other.port() != 0 {
+                    return Err("router listeners require distinct addresses".into());
+                }
+                sharding.insert("makoSecondRouter", other.to_string());
+            }
+            parsed.insert("sharding", sharding);
+        } else if second_router.is_some() {
+            return Err("--makoSecondRouter requires --makoRouter".into());
         }
         let mut net = Document::new();
         let mut port = None;
@@ -325,6 +340,7 @@ impl Startup {
             dbpath,
             replica_set,
             router,
+            second_router,
             shard_peer,
             peers,
             oplog,

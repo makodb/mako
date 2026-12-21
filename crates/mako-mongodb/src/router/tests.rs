@@ -310,9 +310,32 @@ fn startup_rejects_incompatible_router_profiles() {
         "--replSet cfg --makoRouter 0.0.0.0:28000",
         "--replSet cfg --makoRouter 127.0.0.1:9000 --makoRouter 127.0.0.1:8000",
         "--replSet cfg --makoRouter bad",
+        "--replSet cfg --makoSecondRouter 127.0.0.1:9001",
+        "--replSet cfg --makoRouter 127.0.0.1:9000 --makoSecondRouter 127.0.0.1:9000",
+        "--replSet cfg --makoRouter 127.0.0.1:0 --makoSecondRouter 0.0.0.0:9001",
+        "--replSet cfg --makoRouter 127.0.0.1:0 --makoSecondRouter 127.0.0.1:0 --makoSecondRouter 127.0.0.1:0",
     ] {
         let args = format!("mako-mongodb --dbpath test {flags}");
         assert!(Startup::parse(args.split_whitespace().map(String::from).collect()).is_err());
+    }
+}
+
+#[test]
+fn two_private_router_addresses_report_the_requested_ports() {
+    for (a, b) in [(0, 0), (9000, 9001)] {
+        let args = format!("mako-mongodb --dbpath test --replSet cfg --makoRouter 127.0.0.1:{a} --makoSecondRouter 127.0.0.1:{b}");
+        let startup = Startup::parse(args.split_whitespace().map(String::from).collect())
+            .unwrap()
+            .unwrap();
+        assert_eq!(startup.router.unwrap().port(), a);
+        assert_eq!(startup.second_router.unwrap().port(), b);
+        assert_eq!(
+            startup.response["parsed"]["sharding"],
+            bson::Bson::Document(doc! {
+                "clusterRole": "configsvr", "makoRouter": format!("127.0.0.1:{a}"),
+                "makoSecondRouter": format!("127.0.0.1:{b}"),
+            })
+        );
     }
 }
 

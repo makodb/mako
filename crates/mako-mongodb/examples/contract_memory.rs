@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = TcpListener::bind(address)?;
     let router = startup.router.map(TcpListener::bind).transpose()?;
+    let second = startup.second_router.map(TcpListener::bind).transpose()?;
     let store = if router.is_some() {
         Store::in_memory_config()?
     } else {
@@ -42,7 +43,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(listener) = &router {
         println!("MAKO_MONGODB_ROUTER={}", listener.local_addr()?);
     }
+    if let Some(listener) = &second {
+        println!("MAKO_MONGODB_SECOND_ROUTER={}", listener.local_addr()?);
+    }
     println!("MAKO_MONGODB_LISTEN={}", listener.local_addr()?);
-    server::serve_with_router(listener, router, config, shutdown)?;
+    server::serve_with_routers(listener, router, second, config, shutdown)?;
     Ok(())
 }

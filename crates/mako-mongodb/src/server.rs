@@ -46,6 +46,18 @@ pub fn serve_with_router(
     config: Config,
     shutdown: Arc<AtomicBool>,
 ) -> io::Result<()> {
+    serve_with_routers(listener, router, None, config, shutdown)
+}
+
+/// Two distinct router addresses allow client-side selection and pinning.
+/// Both route to one config server and share the connection budget.
+pub fn serve_with_routers(
+    listener: TcpListener,
+    router: Option<TcpListener>,
+    second_router: Option<TcpListener>,
+    config: Config,
+    shutdown: Arc<AtomicBool>,
+) -> io::Result<()> {
     if config.max_connections == 0 || config.io_timeout.is_zero() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -53,7 +65,23 @@ pub fn serve_with_router(
         ));
     }
     listener.set_nonblocking(true)?;
-    if let Some(extra) = &router {
+    if let Some(second) = &second_router {
+        let first = router.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "second router requires first router",
+            )
+        })?;
+        let (a, b) = (first.local_addr()?, second.local_addr()?);
+        let member = listener.local_addr()?;
+        if !a.ip().is_loopback() || !b.ip().is_loopback() || a == b || a == member || b == member {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "routers require distinct private loopback addresses",
+            ));
+        }
+    }
+    for extra in router.iter().chain(&second_router) {
         if !config.engine.as_ref().is_some_and(|e| e.config_server()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -127,8 +155,8 @@ pub fn serve_with_router(
                 listener.accept()?;
             }
             let mut idle = true;
-            for (listener, routed) in
-                std::iter::once((&listener, false)).chain(router.iter().map(|r| (r, true)))
+            for (listener, routed) in std::iter::once((&listener, false))
+                .chain(router.iter().chain(&second_router).map(|r| (r, true)))
             {
                 match listener.accept() {
                     Ok((stream, peer)) => {
