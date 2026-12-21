@@ -3609,6 +3609,35 @@ version and eight were marked to skip. Audits checked selected
 assertions for 154 candidates. Two generations reproduced all 1,699
 history digests without changes. This inventory adds no live verdict.
 
+### Full checkpoint through estimated counts
+
+Frozen tree `9789afe57cfd` ran contract `60240393230ba177` with
+the session refresh probe. The compiler covered 1,694 deployment
+histories, 14,678 steps, 1,846 mandatory rules and 343 of 769
+public C functions. The model peer had 32 additional histories.
+The 1,008 offline tests passed. Separate deployments repeat setup
+steps. Report counts include those repetitions.
+
+- Memory completed 1,802 of 1,802 histories and 15,135 of 15,135
+  steps in 315.013 seconds with 156 additional setups. It excluded
+  48 inapplicable histories. The source-review verdict includes
+  62 mandatory questions and 19 separate review rules.
+- Durable completed 1,865 of 1,865 histories and 16,034 of 16,034
+  steps in 329.229 seconds with 171 additional setups. It has 63
+  mandatory questions and 20 separate review rules.
+- MongoDB 8.0.38 completed 1,747 of 1,865 histories and 15,708 of
+  16,034 steps in 671.684 seconds. Its 118 failing steps involve
+  60 previously registered mandatory reviews. Another 208 steps
+  were skipped after failures. No deployment was blocked.
+- All 714 local C calls passed across sixteen cases. The commit
+  peer passed nine of nine cases and the estimate peer passed
+  both cases. The insert peer passed nine of twelve. The exhaust
+  peer passed eight of nine. Keep `client.split_stop` and
+  `client.exhaust_flag` open.
+
+The later literal key and published update programs have their own
+snapshots. No diagnostic is used as another target's expectation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
