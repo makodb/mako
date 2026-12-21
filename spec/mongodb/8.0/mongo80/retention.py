@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import index_cases
+from . import clustered, index_cases
 from .locks import admin
 from .measurements import META, SPANS, batch
 from .series_changes import MutableSeries
@@ -12,7 +12,7 @@ SECONDS = 1_600_000_000
 OLD = Millis(86_400_000)
 FRESH = Millis(1_600_000_000_000)
 WINDOW = DateInterval(OLD.value + (SECONDS + SPANS["seconds"]) * 1000, FRESH.value + SECONDS * 1000)
-WAITS = {"retention.ordinary", "retention.series"}
+WAITS = {"retention.ordinary", "retention.series", "retention.clustered"}
 
 
 def clock():
@@ -43,6 +43,24 @@ def ordinary():
     return [*m.steps, build], waiting
 
 
+def date_keys():
+    documents = [{"_id": OLD, "quantity": 10}, {"_id": FRESH, "quantity": 2}]
+    control = clustered.Collection("retention_off")
+    active = clustered.Collection("retention_on")
+    for c, lifetime in ((control, None), (active, SECONDS)):
+        c.create({**clustered.BASE, "name": "dated"}, lifetime=lifetime)
+        c.insert(documents)
+        c.indexes()
+        c.read()
+    setup = [*control.steps, *active.steps[:-1]]
+    query = active.steps[-1]
+    live = [r for r in documents if r["_id"].value + SECONDS * 1000 >= WINDOW.high]
+    remove = watch(query, documents, live, clustered.DB + "." + active.name, "retention.clustered")
+    survivors = replace(remove, rules=(*query.rules, "retention.control"), pending=None)
+    retained = replace(control.steps[-1], rules=(*query.rules, "retention.control"))
+    return setup, remove, survivors, retained
+
+
 def schedule():
     # Separate namespaces share one private standalone and the same worker.
     control = MutableSeries("retained_control")
@@ -59,9 +77,10 @@ def schedule():
     enabled.lifetime(SECONDS)
     monitor = watch(initial, rows, rows[1:], enabled.cursor_namespace(), "retention.series")
     setup, dates = ordinary()
+    keys, remove, survivors, pair = date_keys()
     retained = replace(control.steps[-1], rules=(*control.steps[-1].rules, "retention.off"))
     # The scheduler can run before the first poll. A second final read
     # rules out reappearance while waiting on the other namespace.
     final = replace(monitor, rules=initial.rules, pending=None)
-    return History("retention_cycle", (clock(), *control.steps, *enabled.steps, *setup,
-                                        monitor, dates, final, retained, clock()))
+    return History("retention_cycle", (clock(), *control.steps, *enabled.steps, *setup, *keys,
+                                        monitor, dates, remove, final, survivors, pair, retained, clock()))

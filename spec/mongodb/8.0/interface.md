@@ -2291,6 +2291,12 @@ must disappear while the unexpired measurement with the same
 identifier stays. Disabling automatic removal on another collection
 must preserve both measurements.
 
+Use each of those dates as the actual identifier in two clustered
+collections. Only one has an expiration interval. Require one
+clustered index on each, without creating a secondary TTL index.
+The older document must disappear only from the expiring collection.
+Check both final states again after all three removal waits.
+
 The only permitted pending result is the complete earlier batch for
 that namespace. Completion requires exactly the specified surviving
 rows. The observation window is a harness budget. The manual allows

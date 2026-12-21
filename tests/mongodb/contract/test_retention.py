@@ -28,7 +28,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_pending_allows_only_the_exact_earlier_batch(self):
         waits = [s for s in ttl.schedule().steps if s.pending]
-        self.assertEqual(len(waits), 2)
+        self.assertEqual(len(waits), 3)
         for step in waits:
             old, new = reply(step.pending), reply(step.expect)
             with patch.object(wire.time, "sleep"), patch.object(wire, "observe", side_effect=[old, new]) as observe:
@@ -40,6 +40,17 @@ class RetentionTests(unittest.TestCase):
                     with self.assertRaises(Violation):
                         wire.exchange(None, 1, step, {})
                     observe.assert_called_once()
+
+    def test_clustered_identifier_is_the_expiration_date(self):
+        setup, monitor, survivors, pair = ttl.date_keys()
+        off, active = [s.request for s in setup if s.command == "create"]
+        self.assertNotIn("expireAfterSeconds", off)
+        self.assertEqual(active["expireAfterSeconds"], ttl.SECONDS)
+        self.assertIn("retention.clustered", monitor.rules)
+        self.assertEqual(reply(survivors.expect)["cursor"]["firstBatch"], [{"_id": ttl.FRESH, "quantity": 2}])
+        self.assertEqual([r["_id"] for r in reply(pair.expect)["cursor"]["firstBatch"]], [ttl.OLD, ttl.FRESH])
+        self.assertNotEqual(survivors.request["find"], pair.request["find"])
+        self.assertTrue(all(s.command != "createIndexes" for s in setup))
 
     def test_timeout_does_not_establish_removal(self):
         step = next(s for s in ttl.schedule().steps if s.pending)

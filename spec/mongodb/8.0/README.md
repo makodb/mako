@@ -522,8 +522,9 @@ an ordinary reader and a user with default timeout bypass. No client
 clock or socket timeout can satisfy a server timeout rule.
 
 The [ttl-removal suite](mongo80/retention.py) observes actual
-background removal of a measurement bucket and an ordinary record
-with two dates, including an expired one. Each poll accepts only
+background removal of a measurement bucket, an ordinary record with
+two dates and a document with an expired clustered key. Keep both
+dates in an unconfigured clustered control. Each poll accepts only
 the original complete batch or the final set of survivors. A
 120-second timeout is an observation failure. Server time must
 satisfy the fixed [date bounds](interface.md#background-ttl-removal).

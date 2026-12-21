@@ -44,14 +44,19 @@ class Collection:
         self.steps.append(Step(("wire.frame", "wire.body", *rules), {**command, "$db": DB}, result,
                                reopen_before=reopen))
 
-    def create(self, spec, capped=False):
+    def create(self, spec, capped=False, *, lifetime=None):
         require(self.spec is None, "fresh namespace")
         cmd = {"create": self.name, "clusteredIndex": spec}
         if capped:
             cmd.update(capped=True, size=1024 * 1024)
         if valid(spec) and not capped:
             self.spec = spec
-        self.send(cmd, ok() if self.spec else fail(), "clustered.create")
+        extra = ()
+        if lifetime is not None:
+            require(self.spec and type(lifetime) is int and 0 < lifetime < 2**31, "clustered TTL domain")
+            cmd["expireAfterSeconds"] = lifetime
+            extra = ("clustered.ttl",)
+        self.send(cmd, ok() if self.spec else fail(), "clustered.create", *extra)
 
     def catalog(self):
         rows = []
