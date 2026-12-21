@@ -500,6 +500,12 @@ steps in the raw history were skipped. Before implementation the Mako
 memory check failed both UUID-only rules. The existing parser required
 an additional owner in the nested identifier.
 
+Mako commit `dcb4e4b09` resolves an omitted owner using the current
+principal. Memory and durable each passed 19 scheduled histories and
+142 mandatory steps. Both returned status 3 for the UUID pattern
+reviews. A focused unit test verifies isolation for identical UUIDs
+with distinct owners. Formatting and crate Clippy passed.
+
 ### Global concern defaults
 
 At `b776a7259d2a8e89` all 263 offline tests passed. The source gate
