@@ -158,9 +158,9 @@ review checkpoints and use its digest to identify the source snapshot.
 
 Choose **one target** per invocation. Each run compiles expectations
 before it opens a connection. The controller starts a fresh loopback-only
-process for each required deployment profile, one at a time.
+deployment for each required profile, one at a time.
 No external endpoint, expected-output file or other report can be supplied.
-The controller tears down the process and data directory when the run ends.
+The controller tears down its processes and data directory when the run ends.
 
 ```sh
 # Iterate on a focused case, then run the broader development checks.
@@ -200,6 +200,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite con
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite defaults
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
@@ -273,6 +274,14 @@ requesting a role or sync-source change runs on a private replica set.
 The verdict includes all setup attempts and steps in its totals and
 records repeated setup histories as `additionalReplicaBootstraps`. The
 coverage inventory counts each generated history once.
+
+The [router profile](interface.md#single-config-shard) uses the production
+member and embedded router listeners on Mako. Independent validation
+starts a private config server and a separate `mongos` from the same
+verified 8.0 archive. The report includes the router binary digest.
+Only this profile enables discovery on a single router seed in libmongoc.
+The profile tests the 8.0 [config shard](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-config-servers/#config-shards)
+role with one local member. No remote placement is implied.
 
 User catalog histories have separate temporary servers. Requests carry
 an empty password marker. Only the local adapters generate disposable

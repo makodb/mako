@@ -62,7 +62,8 @@ def invoke(binary, port, plan, *, trust=None):
     steps = plan.steps
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
-    uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
+    direct = "false" if plan.profile == replica.ROUTER else "true"
+    uri = (f"mongodb://127.0.0.1:{port}/?directConnection={direct}&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
     if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")

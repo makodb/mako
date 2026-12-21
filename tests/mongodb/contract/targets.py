@@ -44,18 +44,20 @@ def build_mako(memory, offline):
     return Path(env["CARGO_TARGET_DIR"]) / "debug" / path
 
 
-def mongodb_binary(offline):
+def mongodb_binary(offline, program="mongod"):
+    if program not in ("mongod", "mongos"):
+        raise ValueError("unknown MongoDB process")
     spec = json.loads((HOME.parent / "reference.json").read_text())["mongodb"]
     if not spec["version"].startswith("8.0."):
         raise ValueError("expected a MongoDB 8.0 release")
     archive = CACHE.parent / "mongo-tools" / f"mongodb-{spec['version']}.archive"
     obtain(archive, spec["url"], spec["sha256"], offline)
-    path = CACHE / "bin" / spec["sha256"] / "mongod"
+    path = CACHE / "bin" / spec["sha256"] / program
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(archive) as tar, tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-            [info] = [m for m in tar if m.isfile() and m.name.endswith("/bin/mongod")]
-            binary = Path(tmp) / "mongod"
+            [info] = [m for m in tar if m.isfile() and m.name.endswith("/bin/" + program)]
+            binary = Path(tmp) / program
             with tar.extractfile(info) as source, binary.open("wb") as dest:
                 shutil.copyfileobj(source, dest)
             binary.chmod(0o755)
@@ -76,16 +78,25 @@ def binary_id(binary):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def port_for_mako(proc):
+def port_for_mako(proc, role="LISTEN"):
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
         if not selector.select(30):
             raise RuntimeError("Mako startup timed out")
         line = proc.stdout.readline().decode().strip()
-    prefix = "MAKO_MONGODB_LISTEN=127.0.0.1:"
+    prefix = f"MAKO_MONGODB_{role}=127.0.0.1:"
     if not line.startswith(prefix):
         raise RuntimeError(f"unexpected Mako startup {line!r}")
-    return int(line[len(prefix):])
+    port = int(line[len(prefix):])
+    if not 0 < port <= 65535:
+        raise RuntimeError("missing Mako loopback port")
+    return port
+
+
+def available_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def wait_for_mongodb(proc, port):
@@ -104,6 +115,7 @@ class Endpoint:
     proc: subprocess.Popen
     port: int
     interrupted: bool = False
+    router_port: int | None = None
 
 
 class StartupError(RuntimeError):
@@ -111,7 +123,7 @@ class StartupError(RuntimeError):
 
 
 class Deployment:
-    """Own one child at a time. Only its private directory survives interruption."""
+    """Own one target, including its router if needed. Stop the router first."""
 
     def __init__(self, target, binary, data, profile="standalone"):
         self.target = target
@@ -139,6 +151,22 @@ class Deployment:
         return self.endpoint.port
 
     @property
+    def router_port(self):
+        if self.profile != replica.ROUTER:
+            raise ValueError("no router in this profile")
+        if self.endpoint.router_port is None:
+            if self.target != "mongodb":
+                raise StartupError("missing embedded router")
+            # Start the router only after the member has passed its
+            # initiation, primary election and feature version checks.
+            child = mongos(self.binary.with_name("mongos"), self.data, self.port)
+            try:
+                self.endpoint.router_port = self.stack.enter_context(child)
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+                raise StartupError("private router did not start") from error
+        return self.endpoint.router_port
+
+    @property
     def trust(self):
         if self.profile not in replica.TLS:
             raise ValueError("no test CA in this profile")
@@ -157,15 +185,34 @@ class Deployment:
 
 
 @contextmanager
+def mongos(binary, data, member):
+    """Route only to the owned config server on the loopback interface."""
+    port = available_port()
+    args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member}",
+            "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket",
+            "--logpath", data / "mongos.log", "--logappend"]
+    with (data / "router-startup.log").open("wb") as output, subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT) as proc:
+        try:
+            yield wait_for_mongodb(proc, port)
+            if proc.poll() is not None:
+                raise RuntimeError("private router exited during run")
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise RuntimeError("private router failed to stop in time")
+
+
+@contextmanager
 def server(target, binary, data, profile, replica_port=None):
     """Each target gets an empty temporary directory, never the user's data."""
     log = data / "startup.log"
     if target == "mongodb":
-        port = replica_port
-        if port is None:
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
+        port = replica_port or available_port()
         args = [binary, "--bind_ip", "127.0.0.1", "--port", str(port),
                 "--dbpath", data, "--logpath", data / "mongod.log", "--logappend",
                 "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"]
@@ -179,6 +226,8 @@ def server(target, binary, data, profile, replica_port=None):
         args.extend(["--replSet", replica.SET_NAME, "--oplogSize", str(replica.OPLOG_MB)])
         if profile == replica.SECURE:
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
+        elif profile == replica.ROUTER:
+            args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
     elif profile == "configured":
         args.extend(configured.arguments())
     elif profile == "secure":
@@ -186,16 +235,20 @@ def server(target, binary, data, profile, replica_port=None):
     elif profile != "standalone":
         raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(
-            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as proc:
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, bufsize=0) as proc:
         try:
             try:
+                router = (port_for_mako(proc, "ROUTER")
+                          if profile == replica.ROUTER and target != "mongodb" else None)
                 ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
+                if router == ready:
+                    raise RuntimeError("the member and router require distinct listeners")
             except RuntimeError as error:
                 details = log.read_text()[-1500:]
                 if (data / "mongod.log").exists():
                     details += (data / "mongod.log").read_text()[-1500:]
                 raise RuntimeError(f"{error}\n{details}") from error
-            endpoint = Endpoint(proc, ready)
+            endpoint = Endpoint(proc, ready, router_port=router)
             yield endpoint
             if not endpoint.interrupted and proc.poll() is not None:
                 raise RuntimeError(f"target exited during run ({proc.returncode})")

@@ -235,6 +235,13 @@ class Contains:
 
 
 @dataclass(frozen=True)
+class NamedEntry:
+    """A singleton document keyed by the private deployment's address."""
+    key: Ref
+    value: str
+
+
+@dataclass(frozen=True)
 class LastField:
     """An exact document with one field ordered after all its siblings."""
     fields: dict
@@ -385,6 +392,11 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is NamedEntry:
+        key = resolve(pattern.key, env)
+        if not Kind.NONEMPTY.accepts(key):
+            raise Violation(f"{path} expected a nonempty member address")
+        return _match({key: pattern.value}, value, env, path)
     if type(pattern) is WallFloor:
         earlier = [resolve(bound, env) for bound in pattern.bounds]
         if (Kind.WALL_TIME.accepts(value) and
@@ -629,6 +641,8 @@ class Step:
     preserve: tuple[str, ...] = ()
     # Send this command on a second socket before N earlier completions.
     start_before: int = 0
+    # Only the router profile can also address its own config server.
+    on_member: bool = False
 
     @property
     def command(self):

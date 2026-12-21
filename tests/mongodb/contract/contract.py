@@ -15,7 +15,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
-from mongo80 import bit_cases, date_cases, projection_cases
+from mongo80 import bit_cases, date_cases, projection_cases, routing
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -180,8 +180,10 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "replica", "secure", replica.SECURE):
+        if plan.profile not in ("standalone", "configured", "replica", "secure", replica.SECURE, replica.ROUTER):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
+            raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         # Only interrupt the write started by this exact private schedule.
@@ -193,12 +195,18 @@ def validate(plans, rules, layer="wire"):
         accounts = set()
         logins = {}
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
+        if plan.profile == replica.ROUTER:
+            bound["configConnection"] = Kind.STRING
         identities = set()
         silent = False
         seen_commands = set()
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
+            if getattr(step, "on_member", False) and (
+                    plan.profile != replica.ROUTER or layer != "wire"
+                    or plan.name != replica.ROUTER_INIT and step.command != "shardingState"):
+                raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
                 if (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
@@ -457,6 +465,8 @@ def _suites():
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
     plans.extend(interruptions)
+    routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
+    plans.extend(routed)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -561,6 +571,8 @@ def _suites():
     clients.extend(window_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
+    route_clients = list(stable_client.ordinary(routing.clients()))
+    clients.extend(route_clients)
     validate(clients, rules, "client")
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -569,6 +581,7 @@ def _suites():
     fast = [h for h in plans + clients if h.name not in deferred]
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
+            "router": routed + route_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],

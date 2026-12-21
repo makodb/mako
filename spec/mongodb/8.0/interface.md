@@ -1,6 +1,6 @@
 # Executable interface semantics
 
-Version 8.0, private standalone and single-member replica profiles.
+Version 8.0, private standalone, single-member replica and router profiles.
 Writers follow explicit schedules. This is a **partial specification**.
 [Rules](rules.json) identify the approved obligations and evidence.
 [The transition system](mongo80/model.py) and its pure subroutines define
@@ -21,7 +21,7 @@ ordered rows, and `X` a set of closed handles. Start at
      Σ ⊢ q ⇝ Σ′, P, R
 ```
 
-Here `P` is a predicate on a reply, not an example reply. A history is
+Here `P` is a predicate on a reply. A history is
 compiled by folding this judgment over all its inputs before connecting.
 If a premise fails the result is **unmodeled**, no expectation is emitted
 and `Σ` remains unchanged. Domain rejection cannot be translated into a
@@ -29,7 +29,8 @@ predicted server error. A specified server failure is itself a transition
 with an explicit error predicate and effect.
 
 Execution has a separate environment `ρ`, initially empty apart from
-the replica profile's own deployment address. It substitutes
+the deployment's own member address and, for a router, its config
+connection string derived from that address and the set name. It substitutes
 bound handles into the next request. The adapter transmits that request to
 a single endpoint, inspects the envelope and checks `P(reply, ρ)`.
 A successful check can bind a new opaque value. A failed check publishes
@@ -37,6 +38,32 @@ no bindings. Subsequent requests cannot change expected rows, counts,
 errors or rule selection based on a reply. Stop the failing history and
 report the first failing step with the clause IDs. No observation crosses
 a history or a target boundary.
+
+## Single config shard
+
+The [router profile](mongo80/routing.py) uses a single voting config
+server member and a router. Setup is a state transition from an empty
+cluster to a cluster whose only shard is the config server. On the
+member, initiate a replica set with `configsvr: true`, wait for its
+primary and verify the member configuration and feature version 8.0.
+On the router, require writable discovery with `msg: "isdbgrid"`, an
+empty shard list, successful [conversion to a config shard](https://www.mongodb.com/docs/v8.0/reference/command/transitionFromDedicatedConfigServer/)
+and a singleton shard list naming `config`. A failed setup blocks
+subsequent operations. The address comes from the owned deployment.
+Require the advertised host and both inverse mappings returned by
+[getShardMap](https://www.mongodb.com/docs/v8.0/reference/command/getShardMap/)
+to identify this same member. The steps identify the intended listener
+before connecting. Only the member can report `shardingState`.
+
+Use separate database names for automatic placement and explicit
+assignment. The only primary shard in this profile is `config`. Apply
+the ordinary document and cursor rules through the router, including
+the data after a failed change to the primary shard. Inspect public
+commands and application data. The [internal catalog schema](https://www.mongodb.com/docs/v8.0/reference/config-database/#restrictions)
+is not a release obligation. Use the C driver's discovered topology
+with a single router seed. Check its admin command events, replies and
+CRUD results. Shard key ranges, additional shards, remote routing,
+distributed transactions, balancing and router recovery remain open.
 
 ## Single-member replica set
 

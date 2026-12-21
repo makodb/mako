@@ -48,22 +48,24 @@ def execute(target, plans, deployment, report, adapter):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
         env = {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {}
+        routed = plan.profile == replica.ROUTER
+        if routed:
+            env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
         secure = plan.profile in replica.TLS
         step = plan.steps[0]
         index = 0
         try:
             if "api" in step.request:
-                observations = (driver.invoke(adapter, deployment.port, plan, trust=deployment.trust) if secure
-                                else driver.observe(adapter, deployment.port, plan))
+                port = deployment.router_port if routed else deployment.port
+                observations = (driver.invoke(adapter, port, plan, trust=deployment.trust) if secure
+                                else driver.observe(adapter, port, plan))
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
                     passed.update(step.rules)
                     report["passedSteps"] += 1
             else:
                 with ExitStack() as sockets:
-                    stream = (transport.connect(deployment.port, deployment.trust) if secure
-                              else wire.connect(deployment.port))
-                    connection = sockets.enter_context(stream)
+                    connections = {}
                     pending = []
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
@@ -74,10 +76,15 @@ def execute(target, plans, deployment, report, adapter):
                             env = {key: env[key] for key in step.preserve}
                             if plan.profile == "replica":
                                 env["member"] = f"localhost:{deployment.port}"
-                            connection = sockets.enter_context(wire.connect(deployment.port))
+                            connections.clear()
+                        port = deployment.router_port if routed and not step.on_member else deployment.port
+                        if port not in connections:
+                            stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
+                            connections[port] = sockets.enter_context(stream)
+                        connection = connections[port]
                         if index in early:
                             number, write = early[index]
-                            peer = sockets.enter_context(wire.connect(deployment.port))
+                            peer = sockets.enter_context(wire.connect(port))
                             wire.dispatch(peer, number, write, env)
                             inflight[number] = peer
                         if step.start_before:
@@ -128,6 +135,11 @@ def deployments(plans):
                 yield profile, [first]
             for plan in cases:
                 yield profile, [first, plan]
+            continue
+        if profile == replica.ROUTER:
+            if group[0].name != replica.ROUTER_INIT:
+                raise ValueError("missing or out-of-order router setup")
+            yield profile, group
             continue
         if profile == "replica":
             if group[0].name != replica.BOOTSTRAP:
@@ -194,6 +206,9 @@ def run(args):
         "mandatoryReviews": mandatory_reviews,
         "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in scheduled)),
     }
+    if any(plan.profile == replica.ROUTER for plan in plans):
+        router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
+        report["routerBinarySHA256"] = targets.binary_id(router)
     with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
