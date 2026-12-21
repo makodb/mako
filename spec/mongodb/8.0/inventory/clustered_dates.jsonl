@@ -1,0 +1,1 @@
+{"documents": [{"_id": 1647607520000, "quantity": 50, "totalOrderPrice": 500}, {"_id": 1647607620000, "quantity": 5, "totalOrderPrice": 50}, {"_id": 1647607800000, "quantity": 1, "totalOrderPrice": 10}], "bound": 1647607620000, "result": {"_id": 1647607800000, "quantity": 1, "totalOrderPrice": 10}}

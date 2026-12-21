@@ -37,7 +37,7 @@ from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
-from mongo80 import cluster_catalog
+from mongo80 import cluster_catalog, clustered
 from mongo80 import query_analyzer
 from mongo80 import observed_queries
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
@@ -753,6 +753,8 @@ def _suites():
     plans.extend(audits)
     series = [*measurements.histories(), *series_changes.histories()]
     plans.extend(series)
+    clustered_wire = list(clustered.histories(sources.rows("clustered_dates")))
+    plans.extend(clustered_wire)
     removal = retention.schedule()
     plans.append(removal)
     user_restart = user_cases.lifecycle("restart", reopen=True)
@@ -782,6 +784,8 @@ def _suites():
     storage.append(clean_restart)
     series_restart = measurements.recovery()
     storage.append(series_restart)
+    clustered_restart = clustered.products(reopen=True)
+    storage.append(clustered_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -823,6 +827,8 @@ def _suites():
     series_clients.extend(stable_client.ordinary([series_changes.client()]))
     series_clients.extend(stable_client.ordinary([measurements.client_batches()]))
     clients.extend(series_clients)
+    clustered_clients = list(stable_client.ordinary(clustered.clients(sources.rows("clustered"))))
+    clients.extend(clustered_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
@@ -977,6 +983,7 @@ def _suites():
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied],
             "time-series": [*series, *series_clients, series_restart],
+            "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients,

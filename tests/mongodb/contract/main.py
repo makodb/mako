@@ -71,6 +71,7 @@ def main():
                                           "shutdown",
                                           "audit",
                                           "time-series",
+                                          "clustered",
                                           "ttl-removal",
                                           "series-routing",
                                           "voters",

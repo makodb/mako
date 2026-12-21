@@ -616,19 +616,89 @@ def schema_rows(docs):
         yield {"keyword": key, "omitted": True, "line": page.count("\n", 0, offset + item.start()) + 1}
 
 
-def time_series_rows(text):
-    """Cross-check every published operation, result and monitored request."""
-    suite = json.loads(text)
-    if (suite["schemaVersion"] != "1.0" or suite["runOnRequirements"] != [{"minServerVersion": "5.0"}]
-            or len(suite["tests"]) != 3):
-        raise ValueError("unreviewed time series suite scope")
+def collection_setup(suite):
     initial, = suite["initialData"]
     database, collection = initial["databaseName"], initial["collectionName"]
     if initial["documents"] or suite["createEntities"] != [
             {"client": {"id": "client0", "observeEvents": ["commandStartedEvent"]}},
             {"database": {"id": "database0", "client": "client0", "databaseName": database}},
             {"collection": {"id": "collection0", "database": "database0", "collectionName": collection}}]:
-        raise ValueError("unreviewed time series setup")
+        raise ValueError("unreviewed collection setup")
+    return database, collection
+
+
+def clustered_rows(text):
+    """Require consistent definitions across operations, events and returned catalog rows."""
+    suite = json.loads(text)
+    if (suite["schemaVersion"] != "1.4" or len(suite["tests"]) != 3
+            or suite["runOnRequirements"] != [{"minServerVersion": "5.3", "serverless": "forbid"}]):
+        raise ValueError("unreviewed clustered suite scope")
+    database, name = collection_setup(suite)
+    for i, test in enumerate(suite["tests"]):
+        drop, create, assertion = test["operations"]
+        fields = create["arguments"]["clusteredIndex"]
+        if (set(test) != {"description", "operations", "expectEvents"}
+                or drop != {"name": "dropCollection", "object": "database0", "arguments": {"collection": name}}
+                or create != {"name": "createCollection", "object": "database0",
+                              "arguments": {"collection": name, "clusteredIndex": fields}}
+                or fields["key"] != {"_id": 1} or type(fields["key"]["_id"]) is not int
+                or fields["unique"] is not True or not fields["name"]):
+            raise ValueError("unreviewed clustered creation")
+        commands = [{"drop": name}, {"create": name, "clusteredIndex": fields}]
+        definition = {**fields, "v": {"$$type": ["int", "long"]}}
+        if i == 0:
+            expected = {"name": "assertCollectionExists", "object": "testRunner",
+                        "arguments": {"databaseName": database, "collectionName": name}}
+        elif i == 1:
+            args = {"filter": {"name": {"$eq": name}}}
+            expected = {"name": "listCollections", "object": "database0", "arguments": args,
+                        "expectResult": [{"name": name, "options": {"clusteredIndex": definition}}]}
+            commands.append({"listCollections": 1, **args})
+        else:
+            expected = {"name": "listIndexes", "object": "collection0",
+                        "expectResult": [{**definition, "clustered": True}]}
+            commands.append({"listIndexes": name})
+        events = [{"commandStartedEvent": {"command": cmd, "databaseName": database}} for cmd in commands]
+        if assertion != expected or test["expectEvents"] != [{"client": "client0", "events": events}]:
+            raise ValueError("inconsistent clustered catalog example")
+        line = text.count("\n", 0, text.index(json.dumps(test["description"]))) + 1
+        yield {"line": line, "case": i, "fields": fields, "assertion": assertion["name"]}
+
+
+def clustered_dates(docs):
+    from mongo80 import calendar
+
+    prefix = "examples/code-examples/tested/command-line/mongosh/collections/clustered/"
+    def example(group, name):
+        return docs[f"{prefix}{group}/{name}.snippet.{name}.js"]
+    for group, file, name in (("create", "run-command", "products"), ("date-key", "create-orders", "orders")):
+        source = example(group, file)
+        if (f'"{name}"' not in source or
+                'clusteredIndex: { "key": { _id: 1 }, "unique": true, "name": "' + name + ' clustered key" }'
+                not in source):
+            raise ValueError("review clustered index declarations")
+    dates = re.findall(r'ISODate\( "([^"]+)" \), "quantity": (\d+), "totalOrderPrice": (\d+)',
+                       example("date-key", "insert-orders"))
+    bound, = re.findall(r'\$gt: ISODate\( "([^"]+)" \)', example("date-key", "find-by-date"))
+    page = docs["manual/core/clustered-collections.txt"]
+    output, = re.findall(r'ISODate\( "([^"]+)" \),\s+quantity: (\d+),\s+totalOrderPrice: (\d+)', page)
+    def order(values):
+        stamp, units, price = values
+        return {"_id": calendar.parse_text(stamp).value, "quantity": int(units), "totalOrderPrice": int(price)}
+    rows = [order(row) for row in dates]
+    limit = calendar.parse_text(bound).value
+    if len(rows) != 3 or [r for r in rows if r["_id"] > limit] != [order(output)] or rows[1]["_id"] != limit:
+        raise ValueError("review the clustered date query")
+    yield {"documents": rows, "bound": limit, "result": order(output)}
+
+
+def time_series_rows(text):
+    """Cross-check every published operation, result and monitored request."""
+    suite = json.loads(text)
+    if (suite["schemaVersion"] != "1.0" or suite["runOnRequirements"] != [{"minServerVersion": "5.0"}]
+            or len(suite["tests"]) != 3):
+        raise ValueError("unreviewed time series suite scope")
+    database, collection = collection_setup(suite)
     for i, test in enumerate(suite["tests"]):
         if test.get("runOnRequirements") != ([{"minServerVersion": "7.0"}] if i == 2 else None):
             raise ValueError("unreviewed time series version")
@@ -721,6 +791,9 @@ def inventory(offline, write):
                    "search_indexes": search_index_rows(root),
                    "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"
                                                     / "timeseries-collection.json").read_text()),
+                   "clustered": clustered_rows((root / "src/libmongoc/tests/json/collection-management"
+                                                / "clustered-indexes.json").read_text()),
+                   "clustered_dates": clustered_dates(docs),
                    "hashed_keys": hashed_examples(docs),
                    "script_averages": accumulator_examples(docs),
                    "split_events": split_examples(docs),
@@ -793,6 +866,8 @@ def summary():
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
         "timeSeriesExamples": len(rows("time_series")),
+        "clusteredExamples": len(rows("clustered")),
+        "clusteredDateExamples": len(rows("clustered_dates")),
         "hashedKeyExamples": len(rows("hashed_keys")),
         "scriptAverages": len(rows("script_averages")),
         "largeChangeExamples": len(rows("split_events")),

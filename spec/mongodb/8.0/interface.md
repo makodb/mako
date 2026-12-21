@@ -2130,6 +2130,42 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Clustered collections
+
+The [clustered model](mongo80/clustered.py) tracks absence or one
+ascending unique identifier definition, an optional secondary index
+and a finite map from identifiers to documents. This domain covers
+integer or BSON date identifiers within one collection. The
+[8.0 manual](https://www.mongodb.com/docs/v8.0/core/clustered-collections/)
+defines creation, identifier order, uniqueness and limitations.
+
+* Reject other keys, false or missing uniqueness, a missing key
+  and the capped combination. A failed creation leaves the filtered
+  catalog empty. Match the supplied name across the catalog and
+  index list or bind the generated name in the catalog and require
+  it in the index list. Require a single clustered unique identifier
+  index. Hiding or dropping that index fails. Create, list and remove
+  a secondary index without losing the original.
+* The ordered insert transition accepts the prefix before a duplicate
+  key, reports that index and leaves the old value untouched. In a
+  second history interrupt the standalone process after a journaled
+  write. Reopen the same store and repeat the metadata, uniqueness
+  and read checks.
+* For the published orders extract the three dates, quantities and
+  prices and the strict lower bound. Require the sole order after
+  the cutoff. Explicit sorts on distinct identifiers check order.
+  Forward and reverse collection scans check full content because
+  the [natural order caveat](https://www.mongodb.com/docs/v8.0/reference/method/cursor.sort/#return-in-natural-order)
+  limits any guarantee from unsorted output. These checks cannot
+  establish physical storage layout or cost.
+
+Extract all three [C driver examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/collection-management/clustered-indexes.json).
+Use isolated namespaces, create the initial empty collection and
+apply the declared drop and create operations. Check command-started
+events and the typed results of the existence, catalog and index
+helpers. The expected version must be a BSON integer. The examples
+leave the specific number unspecified.
+
 ## Time series collections
 
 The [measurement model](mongo80/measurements.py) tracks a declaration
