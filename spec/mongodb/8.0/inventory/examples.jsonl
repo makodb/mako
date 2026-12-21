@@ -284,6 +284,58 @@
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "updateOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "updateOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_updateOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "updateOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_updateOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "updateMany-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "updateMany-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "updateMany-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_updateMany_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "updateMany-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_updateMany_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "replaceOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "replaceOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "replaceOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_replaceOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "replaceOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_replaceOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "deleteOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "deleteOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "deleteOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_deleteOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "deleteOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_deleteOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "deleteMany-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "deleteMany-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "deleteMany-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_deleteMany_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "deleteMany-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_deleteMany_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndDelete-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "findOneAndDelete-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndDelete-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_findOneAndDelete_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndDelete-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_findOneAndDelete_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndReplace-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "findOneAndReplace-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndReplace-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_findOneAndReplace_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndReplace-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_findOneAndReplace_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndUpdate-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "findOneAndUpdate-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndUpdate-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_findOneAndUpdate_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "findOneAndUpdate-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_findOneAndUpdate_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-updateOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "bulkWrite-updateOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-updateOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-updateOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-updateOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-updateOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-updateMany-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "bulkWrite-updateMany-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-updateMany-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-updateMany_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-updateMany-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-updateMany_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-replaceOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "bulkWrite-replaceOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-replaceOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-replaceOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-replaceOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-replaceOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-deleteOne-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "bulkWrite-deleteOne-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-deleteOne-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteOne_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-deleteOne-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteOne_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 0, "status": "other-version"}
+{"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteMany_name", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteMany_key", "assertions": ["startedFields", "unacknowledged"]}
 {"suite": "updateWithPipelines", "testIndex": 0, "status": "checked", "history": "driver-pipeline_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "updateWithPipelines", "testIndex": 1, "status": "checked", "history": "driver-pipeline_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "updateWithPipelines", "testIndex": 2, "status": "checked", "history": "driver-pipeline_2", "assertions": ["startedFields", "finalDocuments"]}

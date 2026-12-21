@@ -69,6 +69,7 @@ bool invoke_collection_bulk(mongoc_client_t *client, mongoc_client_session_t *se
     if (!strcmp(api, "mongoc_collection_create_bulk_operation_with_opts")) {
         if (*bulk) exit(2);
         mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+        collection_concern(coll, req, out);
         bson_t opts;
         subdoc(req, "opts", &opts);
         *bulk = mongoc_collection_create_bulk_operation_with_opts(coll, &opts);

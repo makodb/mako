@@ -280,6 +280,11 @@ Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
 
+Use `driver-model --offline --suite silent-hints` to inspect
+request flags and sections for unacknowledged operations. Use
+`run memory --suite silent-hints` for the corresponding
+[collection and bulk programs](interface.md#unacknowledged-index-hints).
+
 Use `driver-model --offline --suite write-errors` for raw collection
 write failures. Run `run memory --suite merge-collision` for the
 [database cursor and duplicate details](interface.md#raw-write-error-documents).

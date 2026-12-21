@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `7ef662350b1ba7b1`. Regenerate with `coverage --matrix`.
+Snapshot `4eaacbd3321fdadd`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 5 | 1 | 28 | 0 | 0 | 10 | 4 | 0 |
-| standalone | 1232 | 27 | 5243 | 6 | 1 | 3680 | 1665 | 0 |
+| standalone | 1258 | 27 | 5243 | 6 | 1 | 3788 | 1743 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -283,11 +283,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 34 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 71 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 652 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 43 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 537 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 136 | 16/16 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 79 | 10/10 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 678 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 49 | 15/15 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 563 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 148 | 16/16 |
 
 ### Replication Commands
 
@@ -463,7 +463,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 208 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 234 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
@@ -477,11 +477,11 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 253 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 279 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 39 cases covering 17 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 65 cases covering 18 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -490,6 +490,7 @@ The separate `driver-model` check has 39 cases covering 17 rules against a synth
 | count | `mongoc_collection_estimated_document_count` | 2 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |
 | insert_many | `mongoc_collection_insert_many` | 12 |
+| silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
 | write-errors | `mongoc_collection_insert_one, mongoc_collection_update_one, mongoc_collection_delete_one, mongoc_bulk_operation_execute` | 4 |
 
 The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.

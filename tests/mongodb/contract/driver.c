@@ -157,6 +157,23 @@ static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
+void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out) {
+    if (!bson_has_field(req, "collectionWriteConcern")) return;
+    bson_t option;
+    bson_iter_t it;
+    subdoc(req, "collectionWriteConcern", &option);
+    if (bson_count_keys(&option) != 1 || !bson_iter_init_find(&it, &option, "w") ||
+        !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 0) exit(2);
+    mongoc_write_concern_t *wc = mongoc_write_concern_new();
+    mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
+    mongoc_collection_set_write_concern(coll, wc);
+    mongoc_write_concern_destroy(wc);
+    const mongoc_write_concern_t *current = mongoc_collection_get_write_concern(coll);
+    if (!current) exit(2);
+    BSON_APPEND_BOOL(out, "acknowledged", mongoc_write_concern_is_acknowledged(current));
+    bson_destroy(&option);
+}
+
 bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     bson_t array = BSON_INITIALIZER;
     const bson_t *row;
@@ -302,6 +319,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     }
     const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
     mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
+    collection_concern(coll, req, output);
     if (bson_has_field(req, "collectionReadConcern")) {
         mongoc_read_concern_t *rc = mongoc_read_concern_new();
         if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {

@@ -59,6 +59,7 @@ void destroy_grid(grid_state_t *grid);
 
 const char *text(const bson_t *req, const char *name);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
+void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out);
 bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,
                     const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok);

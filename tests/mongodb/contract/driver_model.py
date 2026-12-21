@@ -16,7 +16,7 @@ import contract_export
 import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
-from mongo80 import write_responses
+from mongo80 import silent_hints, write_responses
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -75,13 +75,13 @@ def verify_bulk(message, event, limits, bindings):
     verify_sequences(message, event, limits, bindings, "bulkWrite", {"ops", "nsInfo"})
 
 
-def verify_sequences(message, event, limits, bindings, verb, names):
+def verify_sequences(message, event, limits, bindings, verb, names, *, flags_required=0):
     """Check the section boundary before reconstructing the started event."""
     if not message or len(message) < 26 or len(message) > limits["maxMessageSizeBytes"]:
         raise Violation("invalid write request size")
     reader = bsoncodec.Reader(message)
     size, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
-    if size != len(message) or previous or opcode != 2013 or flags:
+    if size != len(message) or previous or opcode != 2013 or flags != flags_required:
         raise Violation("invalid write OP_MSG header")
     body, sequences = None, {}
     while reader.pos < reader.end:
@@ -108,6 +108,14 @@ def verify_sequences(message, event, limits, bindings, verb, names):
     expected = event["command"]
     check(Contains({**expected.fields, "$db": event["database"]}, expected.absent),
           {**body, **sequences}, bindings, verb)
+
+
+def verify_hint_write(message, event, limits):
+    verb = event["name"]
+    sections = {"update": {"updates"}, "delete": {"deletes"}, "findAndModify": set()}
+    if verb not in sections:
+        raise Violation("unsupported unacknowledged write")
+    verify_sequences(message, event, limits, {}, verb, sections[verb], flags_required=2)
 
 
 def verify_command(message, event, limits, bindings, names):
@@ -204,9 +212,15 @@ class Peer(socketserver.BaseRequestHandler):
                         verb = event["name"]
                         section = {"insert": "documents", "update": "updates", "delete": "deletes"}[verb]
                         verify_sequences(message, event, peer.limits, peer.bindings, verb, {section})
+                    elif peer.silent_hint:
+                        verify_hint_write(message, event, peer.limits)
                     else:
                         verify_batch(message, event, peer.limits)
                     peer.received += 1
+                    if peer.silent_hint:
+                        if result is not None:
+                            raise Violation("unexpected response on an unacknowledged script")
+                        continue
                     if peer.estimate and result is None:
                         return
                     self.request.sendall(reply(message, number, result))
@@ -226,6 +240,7 @@ def exercise(binary, case, plan, replies):
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, write_responses.Case)
+        peer.silent_hint = isinstance(case, silent_hints.Case)
         peer.bindings = {}
         peer.script = replies if peer.exhaust or peer.transaction else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
@@ -254,6 +269,8 @@ def exercise(binary, case, plan, replies):
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}
+    if peer.silent_hint:
+        return {"requests": peer.received, "replies": 0}
     if peer.write_error:
         return {"requests": peer.received, "errorReplies": len(replies)}
     if peer.bulk:

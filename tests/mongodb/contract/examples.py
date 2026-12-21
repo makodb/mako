@@ -59,6 +59,8 @@ def implies(published, modeled, path):
         return
     if (modeled is Kind.DOCUMENT or type(modeled) is dict) and published == {"$$type": "object"}:
         return
+    if type(modeled) in (str, dict) and published == {"$$type": ["string", "object"]}:
+        return
     if type(published) is dict and type(modeled) is dict:
         for key, value in published.items():
             if value == {"$$exists": False}:

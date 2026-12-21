@@ -2899,6 +2899,27 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Unacknowledged index hints
+
+The [programs](mongo80/silent_hints.py) cover an index name and a
+key pattern in update, replace, delete, find-and-modify and collection
+bulk calls. Select the published collection handle by its entity ID.
+The same namespace can occur with different write concerns. Set
+`w` to zero on the handle used for the invocation and verify that the
+driver regards it as unacknowledged. Pass the original hint to the
+statement or to the find-and-modify command. No session or transaction
+number is present. A return from the driver reports submission.
+Require an empty reply with no image or write counts.
+
+In each of 26 driver scripts inspect the [OP_MSG flags](https://specifications.readthedocs.io/en/latest/message/OP_MSG/#moretocome-on-requests).
+Require `moreToCome`, one body, a named sequence for update and
+delete, and no sequence for find-and-modify. Send no application
+reply. Reject a second operation. In separate deployment histories
+seed the published rows with an acknowledged call. After the
+unacknowledged call, read the row with identifier 1, which the
+predicate excludes. The response must belong to this read. Leave
+the effect on matching rows unspecified.
+
 ### Raw write error documents
 
 For a single insert, update or delete command rejected with code
