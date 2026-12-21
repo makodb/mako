@@ -1681,6 +1681,29 @@ ObjectId to its outgoing document and the public insert reply. After
 destroying the session, require exactly the committed IDs and documents,
 independent of their order. The abort path leaves an empty collection.
 
+#### Interrupting the pinned router
+
+The [targeted fault operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#targetedfailpoint)
+requires a pinned session. Check the C accessor immediately before
+the interrupted command. Both private addresses have a relay. Bind
+the route to the first transactional insert and inject once on the same
+port, session and transaction number. Reject a new first statement or a
+different owner. Never use a client-supplied address to open a socket.
+
+The error profiles specify exactly which labels the relay supplies.
+For a terminal LockTimeout supply `TransientTransactionError`. For an
+abort with ShutdownInProgress supply no labels. Neither profile supplies
+`RetryableWriteError`. The [8.0 driver rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/retryable-writes.md#retryablewriteerror-labels)
+precludes inferring that label from a server code. Require one failed
+command event. A commit returns failure with the supplied code and
+transient label, without an unknown commit outcome. Both failed aborts
+return success to the caller. Require an unpinned session after each.
+
+An intercepted terminal command never reached the participant. An outside
+read proves visibility only. It cannot prove participant cleanup. Keep
+server error labeling and failpoint administration separate from this
+conditional client check. Count each targeted fault as partial.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

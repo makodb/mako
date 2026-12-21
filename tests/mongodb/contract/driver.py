@@ -62,6 +62,18 @@ def attempt_position(plan, key="writeFaults"):
 
 
 def observe(binary, port, plan):
+    if any("routerFault" in s.request for s in plan.steps):
+        from contract import pinning_cases
+        if plan.profile != replica.ROUTERS or plan not in pinning_cases():
+            raise ValueError("invalid pinned transaction fault")
+        connection_string(port, plan, None)
+        (index, call), = ((i, s) for i, s in enumerate(plan.steps) if "routerFault" in s.request)
+        attempts = loss.RouterFault(call.command, call.request["routerFault"])
+        with loss.discard_first(port[0], "", attempts=attempts) as first, \
+                loss.discard_first(port[1], "", attempts=attempts) as second:
+            observations = invoke(binary, (first.server_address[1], second.server_address[1]), plan)
+        observations[index]["routerApplied"] = attempts.applied
+        return observations
     if any("overloadFaults" in s.request for s in plan.steps):
         from contract import overload_cases, overload_transactions
         source = overload_transactions if plan.name.startswith("driver-txn_overload_") else overload_cases

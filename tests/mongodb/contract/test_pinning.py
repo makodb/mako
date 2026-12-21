@@ -3,10 +3,13 @@ from dataclasses import replace
 import unittest
 
 import contract
+import driver
+import loss
 import published_pinning as published
 import sources
 import unified
-from mongo80 import pinning as model, routed_txn
+import wire
+from mongo80 import pin_faults, pinning as model, routed_txn
 from mongo80.terms import Long, ObjectId, Unsupported, Violation, check
 
 
@@ -69,3 +72,40 @@ class PinningCases(unittest.TestCase):
         row["steps"][4]["name"] = "commitTransaction"
         with self.assertRaises(Unsupported):
             model.compile_program(row)
+
+    def test_error_is_confined_to_the_selected_router_and_same_transaction(self):
+        fault = loss.RouterFault("insert", "close")
+        identity = {"lsid": {"id": "one"}, "txnNumber": Long(1), "autocommit": False}
+
+        def insert(port=21322, **values):
+            packet = wire.frame(47, {"insert": "c", "documents": [{"x": 1}], **values}, "documents")
+            return fault.next_action(port, "insert", packet)
+
+        self.assertIsNone(insert(21323))
+        self.assertIsNone(insert(startTransaction=True, **identity))
+        with self.assertRaises(Violation):
+            insert(21323, **identity)
+        for altered in ({"txnNumber": Long(2)}, {"lsid": {"id": "other"}}, {"startTransaction": True}):
+            with self.assertRaises(Violation):
+                insert(**{**identity, **altered})
+        self.assertEqual(insert(**identity), "close")
+        self.assertIsNone(insert(**identity))
+        self.assertEqual(fault.applied, ["close"])
+
+    def test_completion_errors_are_not_equivalent_to_lost_replies(self):
+        for index in model.INTERRUPTED:
+            plan, offsets = deepcopy(self.plans[index])
+            end = plan.steps[offsets[2]]
+            result = end.expect.fields
+            self.assertEqual(plan.steps[offsets[2] - 1].expect.fields["value"], routed_txn.SERVER)
+            self.assertEqual(plan.steps[offsets[3]].expect.fields["value"], Long(0))
+            self.assertEqual(result["routerApplied"], [end.request["routerFault"]])
+            failure = result["routerEvents"][1].fields
+            self.assertEqual(failure["phase"], "failed")
+            self.assertEqual(failure["server"], routed_txn.SERVER)
+            self.assertEqual(result["success"], index != 0)
+            if not index:
+                self.assertEqual(result["commitLabels"], {pin_faults.TRANSIENT: True, pin_faults.UNKNOWN: False})
+            end.request["routerFault"] = "lose"
+            with self.assertRaisesRegex(ValueError, "pinned transaction fault"):
+                driver.observe("unused", (21232, 21233), plan)

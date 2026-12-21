@@ -455,7 +455,10 @@
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 0, "status": "checked", "history": "driver-txn_overload_writes_0", "assertions": ["faultPlacement", "operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 1, "status": "checked", "history": "driver-txn_overload_writes_1", "assertions": ["faultPlacement", "operationStatus", "insertResult", "operationError", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/backpressure-retryable-writes", "testIndex": 2, "status": "checked", "history": "driver-txn_overload_writes_2", "assertions": ["faultPlacement", "operationStatus", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 0, "status": "checked", "history": "driver-txn_router_mongos_unpin_0", "assertions": ["targetedFault", "operationStatus", "commitError", "sessionOwner"]}
 {"suite": "transactions/unified/mongos-unpin", "testIndex": 1, "status": "checked", "history": "driver-txn_router_mongos_unpin_1", "assertions": ["operationStatus", "sessionOwner"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 2, "status": "checked", "history": "driver-txn_router_mongos_unpin_2", "assertions": ["targetedFault", "operationStatus", "sessionOwner"]}
+{"suite": "transactions/unified/mongos-unpin", "testIndex": 3, "status": "checked", "history": "driver-txn_router_mongos_unpin_3", "assertions": ["targetedFault", "operationStatus", "sessionOwner"]}
 {"suite": "transactions/unified/mongos-unpin", "testIndex": 4, "status": "checked", "history": "driver-txn_router_mongos_unpin_4", "assertions": ["operationStatus", "sessionOwner"]}
 {"suite": "transactions/unified/mongos-unpin", "testIndex": 5, "status": "checked", "history": "driver-txn_router_mongos_unpin_5", "assertions": ["operationStatus", "sessionOwner"]}
 {"suite": "transactions/unified/mongos-unpin", "testIndex": 6, "status": "checked", "history": "driver-txn_router_mongos_unpin_6", "assertions": ["operationStatus", "sessionOwner"]}

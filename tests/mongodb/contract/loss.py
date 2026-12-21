@@ -1,4 +1,4 @@
-"""Bounded fault injection for a single owned loopback server and C client."""
+"""Bounded fault injection for one private deployment and C client."""
 
 from contextlib import contextmanager
 import socket
@@ -100,6 +100,47 @@ class Attempts:
         return action
 
 
+class RouterFault:
+    """One pre-dispatch fault on the router chosen for the first insert."""
+
+    def __init__(self, command_name, action):
+        if (command_name not in ("commitTransaction", "abortTransaction", "insert", "update", "delete",
+                                 "findAndModify", "bulkWrite", "find", "aggregate", "distinct", "ping")
+                or not Attempts.valid(action)
+                or not (action == "close" or type(action) is dict and "error" in action)):
+            raise ValueError("invalid router fault")
+        self.name = command_name
+        self.action = action
+        self.lock = threading.Lock()
+        self.first = None
+        self.applied = []
+
+    def next_action(self, port, name, request):
+        if name not in ("insert", self.name):
+            return None
+        size, = struct.unpack_from("<i", request, 21)
+        if not 5 <= size <= len(request) - 21:
+            raise Violation("invalid router command body")
+        body = wire.decode(request[21:21 + size])
+        if body.get("autocommit") is not False:
+            return None
+        with self.lock:
+            if self.applied:
+                return None
+            if not body.get("lsid") or "txnNumber" not in body:
+                raise Violation("router fault requires a session transaction")
+            identity = port, body["lsid"], body["txnNumber"]
+            if self.first is None:
+                if name != "insert" or body.get("startTransaction") is not True:
+                    raise Violation("router fault requires a first insert")
+                self.first = identity
+                return None
+            if name != self.name or self.first != identity or "startTransaction" in body:
+                raise Violation("router fault must target the selected router and transaction")
+            self.applied.append(self.action)
+            return self.action
+
+
 class Connection(socketserver.BaseRequestHandler):
     def intercept(self, request):
         """Return close, replied, or forward. Supply no data from the endpoint."""
@@ -130,8 +171,11 @@ class Connection(socketserver.BaseRequestHandler):
                     name = command(request)
                     action = None
                     if server.attempts:
-                        with server.lock:
-                            action = server.attempts.next_action(name)
+                        if type(server.attempts) is RouterFault:
+                            action = server.attempts.next_action(server.port, name, request)
+                        else:
+                            with server.lock:
+                                action = server.attempts.next_action(name)
                         if action and request[16] & 2:
                             raise Violation("faults require acknowledged operations")
                         if action == "close":
@@ -181,7 +225,8 @@ class Connection(socketserver.BaseRequestHandler):
 
 @contextmanager
 def discard_first(port, name, *, before=False, find_faults=(), concern=None, skip=0, attempts=None):
-    if attempts is not None and (type(attempts) is not Attempts or name or before or find_faults or concern or skip):
+    if attempts is not None and (type(attempts) not in (Attempts, RouterFault)
+                                 or name or before or find_faults or concern or skip):
         raise ValueError("a write attempt script runs in isolation")
     if type(skip) is not int or skip < 0 or (skip and concern is None):
         raise ValueError("only a write concern fault can skip earlier commands")

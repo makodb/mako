@@ -90,7 +90,11 @@ def disposition(row, site):
             named = subject == "downloadByName"
             suffix = "Error" if kind == "error" else "Bytes"
             return evidence(("composed" if named else "download") + suffix, partial=named)
-    if row["suite"] == "transactions/unified/mongos-unpin.json" and kind == "success":
+    if row["suite"] == "transactions/unified/mongos-unpin.json" and kind in ("success", "error"):
+        if kind == "error":
+            return evidence("commitError")
+        if subject == "targetedFailPoint":
+            return evidence("targetedFault", partial=True)
         if subject in ("assertSessionPinned", "assertSessionUnpinned"):
             return evidence("sessionOwner")
         return evidence("operationStatus")

@@ -471,7 +471,8 @@ def validate(plans, rules, layer="wire"):
         names.add(plan.name)
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
-                isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules for s in plan.steps):
+                isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
+                for s in plan.steps):
             if paired_plans is None:
                 allowed = (*routed_txn.clients(True), *pinning_cases()) if layer == "client" else (routed_txn.bootstrap(),)
                 paired_plans = {p.name: p for p in allowed}
@@ -516,7 +517,7 @@ def validate(plans, rules, layer="wire"):
                 or "closeRequest" in s.request or "closedRequest" in s.expect.fields for s in plan.steps):
             if plan not in transaction_faults.histories():
                 raise ValueError(f"invalid transaction connection loss in {plan.name}")
-        if layer == "client" and any(
+        if layer == "client" and not paired and any(
                 {"client.commit_program", "client.commit_causal", "client.commit_unsatisfied",
                  "client.txn_bulk_first", "client.txn_bulk_concern", "client.txn_shared_number",
                  "client.txn_write_program"}.intersection(s.rules) or type(plan) is transaction_writes.WriteHistory
