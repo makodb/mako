@@ -528,7 +528,7 @@ def validate(plans, rules, layer="wire"):
                 commits = {p.name: p for p in [*commit_cases(), *transaction_write_cases()]}
             if plan != commits.get(plan.name):
                 raise ValueError(f"invalid commit program in {plan.name}")
-        snapshot_error = layer == "client" and any(snapshot_errors.RULE in s.rules
+        snapshot_error = layer == "client" and not paired and any(snapshot_errors.RULE in s.rules
                                                    or (s.request["api"] == "mongoc_database_command_with_opts"
                                                        and overload.RUN not in s.rules)
                                                    for s in plan.steps)

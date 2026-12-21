@@ -1731,6 +1731,14 @@ disables the code-name check pending CDRIVER-3147. A failed command
 event preserves that field. Report the published insert error with
 `errorCodeName` as partial even when the event and public labels pass.
 
+For a failed find or aggregate cursor, require zero rows and inspect the
+cursor error document. For count, require the public result `-1` and
+read the accompanying aggregate reply. Distinct uses a collection read
+command. The published generic insert uses the database command API
+with the original command body and the same explicit session. Each
+operation must expose the expected label constraints through its own
+error result. No successful reply is reconstructed from an event.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

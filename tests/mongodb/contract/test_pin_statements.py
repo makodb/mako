@@ -65,3 +65,22 @@ class PinnedStatements(unittest.TestCase):
         plan, offsets = self.plans[0]
         with self.assertRaisesRegex(ValueError, "error name"):
             published.failure(plan.steps[offsets[2]], {"errorCodeName": "Unexpected"})
+
+    def test_collection_cursor_and_count_errors_have_distinct_public_results(self):
+        for index in (15, 16, 17, 18, 19, *range(47, 57)):
+            plan, offsets = self.plans[index]
+            step = plan.steps[offsets[2]]
+            self.assertIn(model.READ, step.rules)
+            value = step.expect.fields
+            if step.command in ("find", "aggregate") and "count" not in value:
+                self.assertIn("errorReply", value)
+                self.assertEqual(value["rows"], [])
+            else:
+                self.assertIn("reply", value)
+            if step.command == "insert":
+                self.assertEqual(step.request["api"], "mongoc_database_command_with_opts")
+                self.assertNotIn("ordered", step.request["command"])
+            if "count" in value:
+                self.assertEqual(value["count"], Long(-1))
+                self.assertEqual(step.command, "aggregate")
+                self.assertEqual(step.request["api"], "mongoc_collection_count_documents")

@@ -3,21 +3,23 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from . import pin_faults, pinning, replica, retry_writes, routed_txn
+from . import api_programs, pin_faults, pinning, replica, retry_writes, routed_txn
 from .atomic_client import AtomicClient
 from .client import Client
 from .commit_programs import replace_event
-from .terms import Bind, Contains, IfPresent, Kind, Labels, OneOf, Ref, require
+from .terms import Bind, Contains, IfPresent, Kind, Labels, Long, OneOf, Ref, require
 
 
 SUITE = "mongos-pin-auto"
 WRITES = ("insertOne", "insertMany", "updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany",
           "findOneAndDelete", "findOneAndUpdate", "findOneAndReplace")
-SUPPORTED = WRITES
+READS = ("find", "aggregate", "countDocuments", "distinct", "runCommand")
+SUPPORTED = WRITES + READS
 STATEMENT = "client.router_statement"
 SOCKET = "client.router_network"
 COMMAND = "client.router_interrupted"
 RESELECT = "client.router_abort_selection"
+READ = "client.router_read_fault"
 SEED = [{"_id": 1}, {"_id": 2}]
 
 
@@ -32,7 +34,23 @@ def request_shape(c, name, args):
     """Use a disposable copy for construction. The fault precedes execution."""
     preview = AtomicClient(c.name)
     preview.data = deepcopy(c.data)
-    if name == "insertMany":
+    if name == "find":
+        preview.find(args["filter"])
+    elif name == "countDocuments":
+        preview.count(args["filter"])
+    elif name == "aggregate":
+        preview.aggregate(args["pipeline"])
+    elif name == "distinct":
+        api_programs.distinct(preview, args, None)
+    elif name == "runCommand":
+        require(args == {"commandName": "insert", "command": {"insert": "test", "documents": [{"_id": 1}]}},
+                "published generic insert only")
+        command = {**args["command"], "insert": c.collection}
+        preview.call("write_command_with_opts", {"command": command}, (), [command])
+        call, = preview.calls
+        return replace(call, request={**call.request, "api": "mongoc_database_command_with_opts",
+                                      "database": "contract"})
+    elif name == "insertMany":
         require(set(args) == {"documents"}, "plain insertMany")
         preview.insert(args["documents"], many=True)
     else:
@@ -50,7 +68,7 @@ def interrupt(c, op, fault):
     base, = step.expect.fields["events"]
     shape = base["command"]
     fields = {**shape.fields, **c._fields()}
-    if step.command == "insert":
+    if op["name"] in ("insertOne", "insertMany"):
         fields["ordered"] = True
     absent = (*shape.absent, "readConcern", "writeConcern", "startTransaction", "recoveryToken")
     event = {**base, "command": Contains(fields, absent)}
@@ -65,9 +83,18 @@ def interrupt(c, op, fault):
         error["streamSocket"] = True
     else:
         error.update(domain="server", code=action["error"]["code"])
-    result.update(error=Contains(error), success=False, reply=Contains({"errorLabels": labels(transient)}))
+    public = Contains({"errorLabels": labels(transient)})
+    result.update(error=Contains(error), success=False)
+    if op["name"] in ("find", "aggregate"):
+        result.update(errorReply=public, rows=[])
+    else:
+        result.update(reply=public)
+        if op["name"] == "countDocuments":
+            result.update(count=Long(-1))
     request = {**step.request, "useSession": True, "observeRouter": True, "routerFault": action}
     rules = ("client.monitor", STATEMENT, SOCKET if lost else COMMAND)
+    if op["name"] in READS:
+        rules += (READ,)
     c.calls.append(replace(step, request=request, rules=rules, expect=Contains(result)))
     return not transient
 

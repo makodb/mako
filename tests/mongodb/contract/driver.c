@@ -472,8 +472,14 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_INT64(output, "count", count);
         ok = count >= 0;
     } else if (!strcmp(api, "mongoc_collection_count_documents")) {
-        int64_t count = mongoc_collection_count_documents(coll, &filter, &opts, NULL, NULL, &error);
+        bson_t reply;
+        bson_t *observed = bson_has_field(req, "observeRouter") ? &reply : NULL;
+        int64_t count = mongoc_collection_count_documents(coll, &filter, &opts, NULL, observed, &error);
         BSON_APPEND_INT64(output, "count", count);
+        if (observed) {
+            BSON_APPEND_DOCUMENT(output, "reply", observed);
+            bson_destroy(observed);
+        }
         ok = count >= 0;
     } else {
         bson_t reply;

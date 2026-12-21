@@ -17,6 +17,8 @@ INPUTS = {
     "deleteOne": {"filter"}, "deleteMany": {"filter"}, "replaceOne": {"filter", "replacement"},
     "findOneAndDelete": {"filter"}, "findOneAndReplace": {"filter", "replacement", "returnDocument"},
     "findOneAndUpdate": {"filter", "update", "returnDocument"},
+    "find": {"filter"}, "countDocuments": {"filter"}, "aggregate": {"pipeline"},
+    "distinct": {"fieldName", "filter"}, "runCommand": {"command", "commandName"},
 }
 
 
@@ -46,7 +48,8 @@ def inputs(data, index):
                 raise ValueError("wrong session accessor")
             name, args = pinning.SAMPLE, {}
         elif name in INPUTS:
-            if (op["object"] != "collection0" or args.pop("session", None) != SESSION
+            actor = "database0" if name == "runCommand" else "collection0"
+            if (op["object"] != actor or args.pop("session", None) != SESSION
                     or set(args) != INPUTS[name]):
                 raise ValueError("unreviewed statement actor or options")
         elif op["object"] != SESSION:
@@ -61,7 +64,8 @@ def failure(step, expected):
     if (fields["success"] is not False or not expected
             or set(expected) - {"errorLabelsContain", "errorLabelsOmit", "errorCodeName"}):
         raise ValueError("expected a statement error with label constraints")
-    labels = fields["reply"].fields["errorLabels"]
+    reply = "errorReply" if step.command in ("find", "aggregate") and "count" not in fields else "reply"
+    labels = fields[reply].fields["errorLabels"]
     optional = isinstance(labels, IfPresent)
     labels = labels.pattern if optional else labels
     wanted = set(expected.get("errorLabelsContain", []))
