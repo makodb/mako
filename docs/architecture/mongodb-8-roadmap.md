@@ -84,22 +84,42 @@ describe the implementation we inherited. They carry no conformance credit.
    from socket activity. A source audit may cover one assertion in a case
    while other assertions remain open.
 
-## Next review cycle
+## Current review cycle
 
-Use the [full GridFS checkpoint](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-gridfs-identifiers)
-and the [causal write checkpoint](../../spec/mongodb/8.0/progress.md#published-causal-writes)
-as separate baselines. Keep the evidence for each revision intact.
+Use the [full checkpoint through GridFS retries](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-gridfs-retries)
+for deployment evidence. Later focused checks cover only their named
+histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
+is the current inventory of claims and gaps.
 
-1. Map the published CRUD, versioned API and change stream assertions
-   to their existing histories. Leave individual assertions open
-   whenever the source extractor checks only part of a result.
-2. Extend explicit session and snapshot rules, retries and transactions.
-   Prioritize correctness of data, session state and error reports.
-   Exercise driver-only faults on a private scripted peer.
-3. Revisit mandatory source conflicts with pinned documentary evidence.
-   Keep a requirement mandatory while it is in dispute. Repeat the
-   independent checks after a rule or implementation change and publish
-   each profile's outstanding exceptions before a release decision.
+At `16cb2d3b5`, 456 of 910 ordinary 8.0 candidates and four conditional
+cases have a named witness. All ordinary cases for CRUD, Stable API,
+sessions, retryable reads and read/write concerns have an initial mapping.
+Of 8,705 individual assertion sites, 1,789 have a complete source mapping,
+125 have a partial check, 2,945 are open, 3,844 are gated and two explicitly
+ignore both result and error. These numbers measure traceability.
+An execution verdict belongs to a specific contract, adapter and profile.
+
+1. **Protect stored effects.** Extend the [transaction programs](../../spec/mongodb/8.0/interface.md#bulk-and-retryable-writes-on-the-same-session)
+   and [acknowledgement checks](../../spec/mongodb/8.0/interface.md#write-concern-failures-at-the-client-boundary)
+   to retryable writes. Require exact attempt counts, statement identity,
+   error labels and independent readback after retry or failure. Cover BSON
+   type boundaries in selectors, output, ordering and persistent indexes.
+2. **Track state across calls.** Extend change stream resumption, cursor
+   ownership, router selection, backpressure and transaction pinning.
+   Separate pre-dispatch failure, reply loss after execution and an error
+   in an otherwise successful reply. Check the recovered state in each
+   applicable profile. A relay tests a fault at the client boundary.
+   Server failpoint installation still needs its own witness.
+3. **Verify client observations.** Extend public C calls, command logging,
+   discovery callbacks, selection and test-runner assertions. Identify every
+   composed operation, such as [download by filename](../../spec/mongodb/8.0/interface.md#metadata-retries-and-file-revisions).
+   Keep missing optional helpers, unavailable event streams and gated
+   deployments visible.
+4. **Resolve release blockers.** Revisit mandatory source conflicts using
+   pinned text or code. Preserve the disputed check, including an immediate
+   restart after stopping compaction. A later successful run does not resolve
+   ambiguous timing. Publish new full checks with outstanding issues by
+   profile before making a release decision.
 
 ## Working cadence
 
@@ -113,9 +133,9 @@ to the generator or replace a locked history.
 
 Take the smallest high-value missing obligation, starting with connection
 and data integrity. Read its sources, add the rule and a rejecting example,
-then run the offline gate. Exercise memory first. Promote passing slices to
-durable storage and the appropriate driver and deployment profiles. Validate
-the specification independently on 8.0 when its scope changes. Revisit the
+then run the offline gate. Use memory for rapid iteration. After freezing
+the contract, independent runs on durable storage, memory and MongoDB
+8.0 can proceed concurrently. Revisit the
 inventory after each slice. Leave a failing rule visible with its ID, profile
 and reason if the current slice cannot close it. No accuracy percentage can be
 inferred from the number of passing examples.
