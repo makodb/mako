@@ -2119,6 +2119,23 @@ empty settings and the specified zlib example. Native compression
 and general setting validation remain open. See the
 [engine boundaries](interface.md#engine-configuration-declarations).
 
+### Namespace moves and C handles
+
+The [rename model](interface.md#namespace-moves) at `87a18d612`
+had an isolation error. A source surviving the first local boundary
+case occupied the next case's intended destination. Discard the
+initial verdicts for that history. Commit `b50781b6d` assigns disjoint
+names and checks destination absence before as well as after
+the attempted moves.
+
+At contract `5220f5ed0e9ea337` and harness `33977248d261e98`, all
+788 offline tests passed with 1,234 documents plus libmongoc 2.6.1.
+Memory passed 11/11 histories and 88/88 steps in 0.413 s. Durable
+passed 12/12 and 109/109 in 0.322 s. Independent 8.0.38 validation
+passed 12/12 and 109/109 in 4.296 s. This includes cross-database
+reads on the renamed C handle, UUID preservation within a database,
+replacement and cursor invalidation. No server change was needed.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
