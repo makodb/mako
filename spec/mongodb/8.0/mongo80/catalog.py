@@ -269,6 +269,10 @@ class Catalog:
                     rows.append(Contains({"name": index["name"], "key": Kind.DOCUMENT}, ("ns",)))
                 else:
                     spec = deepcopy(index)
+                    if (geo.SPHERICAL | geo.PLANAR).intersection(spec):
+                        rules.add("geo.options")
+                        for key in (geo.SPHERICAL | geo.PLANAR).intersection(spec):
+                            spec[key] = Number(spec[key], key not in ("min", "max"))
                     if "expireAfterSeconds" in spec:
                         spec["expireAfterSeconds"] = Number(spec["expireAfterSeconds"])
                     mode = spec.pop("collation", self.default_collation)

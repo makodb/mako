@@ -67,6 +67,7 @@ def region_search(kind, data, tests, options, reopen=False):
         m.issue({"fsync": 1, "lock": False})
     for n, query in enumerate(tests):
         m.issue({"find": c, "filter": query, "sort": {"_id": 1}}, reopen_before=reopen and n == 0)
+    m.issue({"listIndexes": c})
     m.issue({"aggregate": c, "pipeline": [{"$match": tests[0]}, {"$sort": {"_id": -1}}], "cursor": {}})
     m.issue({"count": c, "query": tests[1]})
     m.issue({"find": c, "sort": {"_id": 1}})
@@ -81,11 +82,20 @@ def sphere(reopen=False):
 def histories():
     yield region_search("2d", grid(), plane_tests(), {"bits": 24, "min": -100, "max": 100})
     yield sphere()
-    m = Model("geo_mixed", "geo_mixed")
-    m.issue({"insert": m.collection, "documents": grid() + [{"_id": 9, "place": point(0, 0)}]})
     for query in (*plane_tests(), within("$centerSphere", [[0, 0], 0.1])):
+        name = "geo_mixed_" + next(iter(query["place"]["$geoWithin"]))[1:]
+        m = Model(name, name)
+        m.issue({"insert": m.collection, "documents": grid() + [{"_id": 9, "place": point(0, 0)}]})
         m.issue({"find": m.collection, "filter": query, "sort": {"_id": 1}})
-    yield m.finish()
+        yield m.finish()
+    for lower, upper in ((0, 30), (5, 5)):
+        name = f"geo_levels_{lower}_{upper}"
+        m = Model(name, "points", "catalog_" + name)
+        m.issue({"insert": m.collection, "documents": world()})
+        m.issue(index(m.collection, "2dsphere", coarsestIndexedLevel=lower, finestIndexedLevel=upper))
+        m.issue({"listIndexes": m.collection})
+        m.issue({"find": m.collection, "filter": world_tests()[0], "sort": {"_id": 1}})
+        yield m.finish()
     for kind, cases in (("2d", [{"bits": 0}, {"bits": 33}]),
                         ("2dsphere", [{"coarsestIndexedLevel": a, "finestIndexedLevel": b}
                                       for a, b in ((-1, 15), (12, 31), (22, 6))])):

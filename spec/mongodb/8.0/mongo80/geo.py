@@ -161,7 +161,11 @@ def clause(key, spec, rules):
 
     def match(row):
         item = row.get(key)
-        if item in (None, []) or type(item) is dict and not sphere:
+        if type(item) is dict and not sphere:
+            point(item, True)
+            rules.add("geo.exclude_" + next(iter(shape))[1:])
+            return False
+        if item in (None, []):
             return False
         return inside(point(item, sphere))
 
