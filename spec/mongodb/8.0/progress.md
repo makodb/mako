@@ -4244,6 +4244,14 @@ and three for other versions remain separate. Tree `4455c452d25d` froze
 55 histories and 381 steps. Mako memory passed 55 histories and 381 steps.
 Mako durable passed 55 histories and 381 steps.
 
+**Native BSON values and comparisons.** Tree `795be78b0de0` froze
+`23d9f48ba5a312e9` after 1,166 offline checks. MongoDB 8.0.38 passed
+the eight histories and 142 steps in `bson-values`. Mako durable passed
+eight histories and 142 steps, including the journaled recovery history.
+Mako memory passed seven histories and 97 steps, with recovery excluded.
+The source table records all 21 native types and these histories use 18.
+Undefined, DBPointer and Symbol remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
