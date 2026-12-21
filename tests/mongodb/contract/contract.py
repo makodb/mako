@@ -25,6 +25,7 @@ from mongo80 import map_reduce
 from mongo80 import scripting_cases
 from mongo80 import stream_split
 from mongo80 import query_stats
+from mongo80 import operator_clients
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -652,6 +653,8 @@ def _suites():
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
+    operator_driver = list(stable_client.ordinary(operator_clients.pipelines(aggregate)))
+    clients.extend(operator_driver)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
@@ -803,6 +806,7 @@ def _suites():
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
             "scripting": script_wire + script_clients,
             "query-stats": [*stats_wire, stats_access],
+            "driver-operators": operator_driver,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],

@@ -60,6 +60,7 @@ def main():
                                           "session-store",
                                           "query-analyzer",
                                           "query-stats",
+                                          "driver-operators",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
