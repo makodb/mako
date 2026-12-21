@@ -3,9 +3,23 @@ import tempfile
 import unittest
 
 import contract
+import targets
 
 
 class HarnessDigestTests(unittest.TestCase):
+    def test_restarts_use_the_same_executable_after_another_build(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as dest:
+            source = Path(root) / "memory"
+            source.write_bytes(b"initial build")
+            first = targets.binary_id(source)
+            snapshot = targets.freeze_executable(source, Path(dest))
+            source.write_bytes(b"later build")
+            self.assertEqual(snapshot.name, source.name)
+            self.assertEqual(snapshot.stat().st_mode & 0o777, 0o500)
+            self.assertEqual(targets.binary_id(snapshot), first)
+            with self.assertRaises(FileExistsError):
+                targets.freeze_executable(source, Path(dest))
+
     def test_portable_harness_digest_tracks_the_runner_and_driver(self):
         with tempfile.TemporaryDirectory() as tmp:
             def populate(name):

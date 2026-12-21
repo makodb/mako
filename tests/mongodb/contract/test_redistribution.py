@@ -1,4 +1,5 @@
 from dataclasses import replace
+from threading import Barrier
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
@@ -20,8 +21,52 @@ class RedistributionTests(unittest.TestCase):
             self.assertTrue(any(s.command in ("unshardCollection", "reshardCollection") for s in case.steps))
         timed, = contract.compile_plans("reshard-clock")
         rest = contract.compile_plans("reshard-control")
-        self.assertCountEqual([h.name for h in [timed, *rest]], [h.name for h in plans[1:]])
-        self.assertNotIn(timed, contract.compile_plans("fast"))
+        removals = contract.compile_plans("unsharding")
+        self.assertEqual(len(removals), 2)
+        self.assertCountEqual([h.name for h in [timed, *rest, *removals]], [h.name for h in plans[1:]])
+        fast = contract.compile_plans("fast")
+        for h in [timed, *removals]:
+            self.assertNotIn(h, fast)
+        for h in rest:
+            self.assertIn(h, fast)
+
+    def test_long_private_runs_overlap_without_sharing_verdict_state(self):
+        groups = list(run.deployments(run.selected("redistribution", None)))
+        rendezvous = Barrier(4, timeout=10)
+        seen = []
+
+        def evaluate(target, binary, profile, group, report, adapter):
+            first, case = group
+            self.assertEqual(first.name, replica.ROUTER_INIT)
+            self.assertEqual(report, run.empty_counts())
+            seen.append(report)
+            if case is groups[0][1][1] or contract.long_replacement(case):
+                rendezvous.wait()
+            report["passedSteps"] = len(first.steps)
+            report["passedHistories"] = 1
+            report["passingWitnesses"] = {"setup": 1, case.name: 2}
+            report["blocked"].append(case.name)
+            report["failures"].append({"history": case.name})
+            report["sourceReviews"].append({"history": case.name})
+
+        with patch.object(run, "run_group", evaluate):
+            result = run.evaluate_groups("memory", None, groups, None)
+        names = [group[1].name for _, group in groups]
+        self.assertEqual(len({id(report) for report in seen}), len(groups))
+        self.assertEqual(result["blocked"], names)
+        for field in ("failures", "sourceReviews"):
+            self.assertEqual([f["history"] for f in result[field]], names)
+        self.assertEqual(result["passingWitnesses"], {"setup": len(groups), **dict.fromkeys(names, 2)})
+        self.assertEqual(result["passedSteps"], sum(len(g[0].steps) for _, g in groups))
+        self.assertEqual(result["passedHistories"], len(groups))
+
+    def test_shared_deployments_are_ineligible_for_long_jobs(self):
+        groups = list(run.deployments(run.selected("reshard-clock", None)))
+        profile, group = groups[0]
+        with patch.object(run, "run_group") as evaluate:
+            with self.assertRaisesRegex(ValueError, "private"):
+                run.evaluate_groups("memory", None, [(profile, [*group, group[-1]])], None)
+            evaluate.assert_not_called()
 
     def test_only_automatic_completion_has_a_five_minute_floor(self):
         a, b = (s for s in changes.automatic().steps if s.command == "hello")

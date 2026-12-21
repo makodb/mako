@@ -44,7 +44,7 @@ def main():
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",
-                                          "redistribution", "reshard-control", "reshard-clock",
+                                          "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

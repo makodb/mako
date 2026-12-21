@@ -207,6 +207,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ref
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite redistribution
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-control
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-clock
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite unsharding
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
@@ -242,12 +243,20 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
-the read-limits suite, the wait for background pre-image deletion
-and the automatic resharding clock. `reshard-control` exercises the
-control cases. `reshard-clock` budgets ten minutes to observe automatic
-completion. `redistribution` includes both.
-It still checks the cleanup metrics. Use a focused suite for changes
+the read-limits suite, the wait for background pre-image deletion,
+the automatic resharding clock and the two successful key removals.
+It still checks cleanup metrics and the `reshard-control` cases.
+`reshard-clock` budgets ten minutes to observe automatic completion.
+`unsharding` exercises key removal over the wire and through the C driver.
+`redistribution` includes all three suites. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
+
+The three long replacements can run alongside the foreground checks
+on up to three additional private deployments of the selected target.
+They have distinct directories, processes, ports and results. The
+report merges counts in plan order and includes every bootstrap.
+Each Mako run takes a private executable copy before hashing it.
+Even if Cargo rebuilds the program, all restarts use that same copy.
 
 To keep developing during a longer independent check, commit or stage
 the intended specification and harness first. Run
@@ -257,7 +266,9 @@ specification, contract harness, launch scripts and reference lock.
 Unstaged changes are excluded. This path needs no Mako build or
 submodule. The runner verifies separate specification and harness
 digests before and after execution. They identify the rules and the
-code used to evaluate them in each report.
+code used to evaluate them in each report. For `memory` or `durable`,
+`--staged` also snapshots Rust and native dependencies, including the
+recorded Lion submodule revision. These targets use a separate build cache.
 
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo

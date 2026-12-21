@@ -362,6 +362,16 @@ def isolated():
                 raise ValueError(f"external input or dynamic code in {path.name}")
 
 
+def unshards(plan):
+    """A successful key removal can wait for the entire replacement to finish."""
+    return any(s.command == "unshardCollection" and {"client.unshard", "reshape.single"}.intersection(s.rules)
+               for s in plan.steps)
+
+
+def long_replacement(plan):
+    return unshards(plan) or any("reshape.clock" in s.rules for s in plan.steps)
+
+
 @cache
 def _suites():
     sources.verify_inventory()
@@ -620,13 +630,14 @@ def _suites():
     # in their own suites and in the default gate.
     deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe())}
     timed = redistribution.automatic()
-    deferred.add(timed.name)
-    controls = [h for h in redistribution_wire + redistribution_clients if h.name != timed.name]
+    changes = redistribution_wire + redistribution_clients
+    deferred.update(h.name for h in changes if long_replacement(h))
+    controls = [h for h in changes if not long_replacement(h)]
     fast = [h for h in plans + clients if h.name not in deferred]
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "router": routed + route_clients,
-            "redistribution": redistribution_wire + redistribution_clients,
+            "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],
             "refinement": refinement_wire + refinement_clients,
             "placement": placement + placement_clients,

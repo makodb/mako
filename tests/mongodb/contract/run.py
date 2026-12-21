@@ -1,6 +1,7 @@
 """One target, a precompiled plan and a verdict with no reusable replies."""
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import json
@@ -210,6 +211,46 @@ def run_group(target, binary, profile, group, report, adapter):
                                        "history": group[-1].name, "step": 0, "obligations": [], "command": None})
 
 
+def empty_counts():
+    return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
+            "failures": [], "sourceReviews": [], "blocked": []}
+
+
+def evaluate_groups(target, binary, groups, adapter):
+    """Overlap only independent, long-running replacements with the foreground."""
+    long = set()
+    for i, (profile, group) in enumerate(groups):
+        if any(contract.long_replacement(h) for h in group):
+            if profile != replica.ROUTER or len(group) != 2 or group[0].name != replica.ROUTER_INIT:
+                raise ValueError("long replacement requires a private router")
+            long.add(i)
+
+    results = [empty_counts() for _ in groups]
+
+    def evaluate(i):
+        profile, group = groups[i]
+        run_group(target, binary, profile, group, results[i], adapter)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(evaluate, i) for i in sorted(long)]
+        for i in range(len(groups)):
+            if i not in long:
+                evaluate(i)
+        for task in futures:
+            task.result()
+
+    # Preserve the order of the plan and count each bootstrap, independent
+    # of which deployments finished first.
+    summary = empty_counts()
+    witnesses = Counter()
+    for result in results:
+        for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked"):
+            summary[field] += result[field]
+        witnesses.update(result["passingWitnesses"])
+    summary["passingWitnesses"] = dict(witnesses)
+    return summary
+
+
 def run(args):
     version = contract.contract_id()
     harness = contract.harness_id()
@@ -223,27 +264,29 @@ def run(args):
     groups = list(deployments(plans))
     scheduled = [plan for _, group in groups for plan in group]
     mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
-    binary = targets.binary_for(args.target, args.offline)
     report = {
-        "target": args.target, "suite": args.suite, "binarySHA256": targets.binary_id(binary),
+        "target": args.target, "suite": args.suite,
         "specSHA256": version, "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
         "additionalReplicaBootstraps": len(scheduled) - len(plans),
-        "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
+        "inapplicable": excluded,
         "mandatoryReviews": mandatory_reviews,
-        "sourceReviews": [], "blocked": [], "deploymentHistories": dict(Counter(p.profile for p in scheduled)),
+        "deploymentHistories": dict(Counter(p.profile for p in scheduled)),
     }
-    if any(plan.profile == replica.ROUTER for plan in plans):
-        router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
-        report["routerBinarySHA256"] = targets.binary_id(router)
     with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
+        binary = targets.binary_for(args.target, args.offline)
+        if args.target != "mongodb":
+            binary = targets.freeze_executable(binary, Path(tools))
+        report["binarySHA256"] = targets.binary_id(binary)
+        if any(plan.profile == replica.ROUTER for plan in plans):
+            router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
+            report["routerBinarySHA256"] = targets.binary_id(router)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
         start = time.monotonic()
-        for profile, group in groups:
-            run_group(args.target, binary, profile, group, report, adapter)
+        report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")

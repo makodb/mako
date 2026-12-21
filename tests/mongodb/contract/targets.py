@@ -78,6 +78,15 @@ def binary_id(binary):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def freeze_executable(binary, directory):
+    """Later Cargo builds cannot replace the executable used on a restart."""
+    dest = directory / binary.name
+    with binary.open("rb") as src, dest.open("xb") as out:
+        shutil.copyfileobj(src, out, length=1024 * 1024)
+    dest.chmod(0o500)
+    return dest
+
+
 def port_for_mako(proc, role="LISTEN"):
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
