@@ -2960,6 +2960,20 @@ now has 97 of 769 public C declarations with a modeled call. Selection
 and lifetime tests do not cover failover or pooling. Checking the
 advertised bounds alone does not establish boundary enforcement.
 
+### Ordered batches and maximum document size
+
+The [capacity histories](interface.md#document-and-batch-boundaries)
+in `52ee15c23f39e1af` passed all 880 offline checks and source
+re-extraction. Memory and durable Mako both rejected the 100,001-item
+request by closing the connection. Commit `308c0c922` returns a
+command error before execution and keeps the socket available. The
+three filtered Rust tests, formatting and Clippy passed. The 16 MiB
+document, one-byte expansion and both batch histories passed on each
+target. None of the three targets had a clean depth verdict. Each
+passed 26 of 38 total steps. The six mandatory failures are tracked
+by `capacity.depth_root` and `capacity.depth_excess`. A separate
+8.0.38 run cannot decide the scope of the published storage limit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
