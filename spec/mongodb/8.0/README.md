@@ -62,7 +62,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | --- | --- | --- |
 | `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
-| `operators` | Page, directive kind, symbol and line | A page may declare multiple roles or none |
+| `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |
 | `stable` | Version 1 command and operator declarations, version notes and explicit stage exclusions | Method names and database command names belong to different roles |
 | `client` | Headers included by `mongoc.h` and their named `MONGOC_EXPORT` declarations | Some entries are conditional or local utilities |
@@ -163,6 +163,12 @@ any of those inputs invalidates the review.
 operator pages to rules and occurrences of known C parser keys. Some
 pages lack field tables. Some operators have multiple roles. A cited page
 can supply context without every operator on it having a witness.
+The [operator notices](coverage.md#operator-notices-and-uncited-pages)
+retain every uncited page and selected scope and deprecation statements.
+The search page describes an Atlas Search index. Other search pages
+explicitly restrict use to Atlas. Keep those statements distinct. The
+aggregation command index and the Atlas logging procedure stay visible
+without adding operator declarations or executable cases.
 The inventory covers `reference/operator/`, `reference/expression/`
 and `reference/mql/window-functions/`. For example, the [expression](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/expression/sum.txt)
 and [window function](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/mql/window-functions/sum.txt)

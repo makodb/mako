@@ -209,6 +209,15 @@ def markdown(report):
         pages[name.split("/")[0]]["cited" if ids else "open"] += 1
     yield from table(["Family", "Cited", "Without a citation"],
                      ([name, counts["cited"], counts["open"]] for name, counts in sorted(pages.items())))
+    yield "### Operator notices and uncited pages"
+    yield ""
+    yield ("Include every page with a scope or deprecation notice and every page lacking rule evidence. "
+           "A source notice never contributes a witness. A missing notice leaves the scope open.")
+    yield ""
+    notices = info["operatorNotices"]
+    yield from table(["Page", "Notice", "Citing rules"],
+                     ([f"`{name}`", ", ".join(notice_links(notices.get(name, {}))) or "—", len(ids)]
+                      for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
     yield "## C driver entry points"
     yield ""
     yield ("Each explicitly modeled call counts once, even if the driver rejects it locally or sends "

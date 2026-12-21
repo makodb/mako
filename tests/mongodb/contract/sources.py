@@ -252,6 +252,49 @@ def operator_path(page):
     return "manual/reference/operator/" + page
 
 
+def operator_notices(docs, path):
+    """Collect explicit scope and status without inferring executable coverage."""
+    page = docs[path]
+    name = Path(path).stem
+    symbol = re.escape("$" + name)
+    result = {}
+
+    def location(file, match):
+        return f"{file}#L{docs[file].count(chr(10), 0, match.start()) + 1}"
+
+    def notice(label, pattern):
+        if found := re.search(pattern, page, re.M):
+            result[label] = [location(path, found)]
+
+    def included(label, filename, pattern):
+        directive = r"^ *\.\. include:: /includes/" + re.escape(filename) + r" *$"
+        if mention := re.search(directive, page, re.M):
+            source = "manual/includes/" + filename
+            if source not in docs or not (found := re.search(pattern, docs[source])):
+                raise ValueError(f"missing operator notice in {source}")
+            result[label] = [location(path, mention), location(source, found)]
+
+    included("deprecated 8.0", "server-side-js-deprecated.rst",
+             rf"Starting in MongoDB 8\.0, server-side JavaScript functions\s+[^\n]*`{symbol}`[^\n]*are\s+deprecated\.")
+    included("Atlas only", "atlas-search-commands/atlas-only-db-command.rst",
+             r"This command can only be run on a deployment hosted on\s+:atlas:`MongoDB Atlas")
+    deprecated = rf"^\.\. (?:expression|pipeline|query|group):: {symbol}\s+\.\. deprecated:: (\d+\.\d+)\s*$"
+    if found := re.search(deprecated, page, re.M):
+        number = page.count("\n", 0, found.start(1)) + 1
+        result["deprecated " + found[1]] = [f"{path}#L{number}"]
+    notice("Atlas only", rf"The ``{symbol}`` aggregation pipeline stage is only available\s+"
+                         r"for\s+collections hosted on :atlas:`MongoDB Atlas")
+    notice("Atlas Search index", rf"^``{symbol}`` aggregation pipeline stage performs a full-text search of\s+"
+                                 r"the field or fields in an Atlas collection\. The fields must be covered\s+"
+                                 r"by an :atlas:`Atlas Search")
+    notice("mongos only", r"This aggregation stage is only available on :program:`mongos`\.")
+    if name == "interface":
+        notice("command index", r"^Aggregation Database Commands and Methods$")
+    if name == "toggle-logging":
+        notice("Atlas procedure", r"^ *:description: Learn how to toggle \$queryStats log output in Atlas,")
+    return result
+
+
 def operator_rows(docs):
     roots = ("manual/reference/operator/", "manual/reference/expression/",
              "manual/reference/mql/window-functions/")
@@ -271,7 +314,8 @@ def operator_rows(docs):
                 raise ValueError(f"duplicate operator declaration {symbol}")
             declarations.append([*symbol, line])
             declared.add(symbol)
-        yield {"page": key, "declarations": declarations}
+        notices = operator_notices(docs, path)
+        yield {"page": key, "declarations": declarations, **({"notices": notices} if notices else {})}
 
 
 def operator_references(docs, operators):
@@ -494,6 +538,7 @@ def summary():
         "fieldTypeLabels": sum(len(t.get("types", {})) for c in commands for t in c["tables"]),
         "unclassifiedCells": fields.count(None),
         "operatorPages": len(operators),
+        "operatorNotices": {op["page"]: op["notices"] for op in operators if op.get("notices")},
         "operatorDeclarations": sum(len(op["declarations"]) for op in operators),
         "operatorReferences": len(refs),
         "referencesWithoutDeclaration": [r["role"] + " " + r["symbol"] for r in refs if not r["page"]],

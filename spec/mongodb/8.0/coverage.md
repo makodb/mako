@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2238ec6d7be57e66`. Regenerate with `coverage --matrix`.
+Snapshot `76cc5e3c358eb424`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
@@ -20,7 +20,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | router | 78 | 0 | 705 | 123 | 125 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
 | secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
-| standalone | 745 | 14 | 3639 | 769 | 709 | 0 |
+| standalone | 827 | 18 | 4112 | 836 | 792 | 0 |
 
 ### Source questions
 
@@ -64,9 +64,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `convert.double_edge` remains mandatory during review. The toInt and convert pages both state that the truncated double must fit in int32. The two boundary fractions and the guarded conversion did not validate independently on 8.0.38. Retain range checks after truncation pending clarification.
 - `date.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
+- `fulltext.aggregation_or` remains mandatory during review. The aggregation restriction explicitly forbids text inside an or. Independent 8.0.38 validation accepted a disjunction with an indexed alternate clause. Keep the aggregation rejection separate from indexed find.
 - `gaps.carry_order` remains mandatory during review. Both the sortBy table and the locf paragraph explicitly require sortBy. The independent 8.0.38 check did not validate rejection of an unordered locf request. Keep the requirement under review.
 - `gaps.empty_target` remains mandatory during review. The field instruction is required and specifies two allowed names. Independent 8.0.38 validation did not confirm rejection of an empty object. Preserve the documented requirement for review.
 - `gaps.occupied` remains mandatory during review. The manual specifies generation of missing positions. Independent 8.0.38 validation failed preservation of occupied positions one step after the global minimum. Keep the uniqueness requirement pending clarification.
+- `geo.exclude_box` remains mandatory during review. The box definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
+- `geo.exclude_center` remains mandatory during review. The center definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
+- `geo.exclude_polygon` remains mandatory during review. The polygon definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
@@ -76,6 +80,8 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `reshape.collation` remains mandatory during review. Both the command reference and shell method explicitly require failure if the collection has a default collation and the request omits simple collation. That rule failed independent 8.0.38 validation. Retain rejection pending a documentary resolution.
 - `reshape.zone` remains mandatory during review. The definition and zone procedure require removing associations first. The considerations also describe automatic zone removal. Keep the prerequisite and require rejection pending clarification of enforcement.
 - `route.map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
+- `sample.fraction` remains mandatory during review. The size must be an integer according to the 8.0 manual. The independent 8.0.38 check did not reject 1.5. Keep the integer requirement pending clarification.
+- `sample.zero` remains mandatory during review. The 8.0 manual sets the minimum size at one. The 8.0.38 validation did not reject zero. Enforce the published lower bound while seeking clarification.
 - `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `text.legacy_start` remains mandatory during review. The deprecated alias explicitly specifies a negative start while the byte operator requires a nonnegative index. Independent 8.0.38 validation failed the combined legacy projection. Keep the ASCII requirement and evaluate it separately.
@@ -88,15 +94,15 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 
 | Rule | configured | replica | router | secure | secure-replica | standalone |
 |---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 3639 |
-| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1676 |
+| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 4112 |
+| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1961 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 8 |
-| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 3639 |
+| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 4112 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 13 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
-| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 329 |
+| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 350 |
 | `wire.silence` | 0 | 0 | 0 | 0 | 0 | 8 |
 | `wire.tls` | 0 | 0 | 0 | 1 | 1 | 0 |
 
@@ -112,19 +118,19 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `cloneCollectionAsCapped` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 11 | 3 | 0 | 0 | 26 | 29 | 11 | 12 | — |
+| `collMod` | partial | 0 | 11 | 3 | 0 | 0 | 33 | 35 | 12 | 13 | — |
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 17 | 54 | 0 | 0 | 53 | 116 | 8 | 13 | 12/22 |
-| `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 77 | 113 | 14 | 14 | 12/24 |
+| `create` | partial | 0 | 17 | 54 | 0 | 0 | 57 | 119 | 9 | 13 | 12/22 |
+| `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 112 | 141 | 21 | 19 | 22/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 8 | 0 | 0 | 0 | 6 | 14 | 0 | 1 | 2/2 |
 | `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
 | `dropDatabase` | partial | 0 | 2 | 0 | 0 | 0 | 2 | 4 | 0 | 0 | 2/2 |
-| `dropIndexes` | partial | 0 | 4 | 18 | 0 | 0 | 7 | 17 | 12 | 3 | 3/3 |
+| `dropIndexes` | partial | 0 | 4 | 18 | 0 | 0 | 9 | 19 | 12 | 3 | 3/3 |
 | `filemd5` | open, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 4 | 0 | 0 | 0 | 19 | 23 | 0 | 2 | 3/3 |
+| `fsync` | partial | 0 | 4 | 0 | 0 | 0 | 23 | 27 | 0 | 2 | 3/3 |
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 2 | — |
 | `getAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `getClusterParameter` | partial | 0 | 35 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
@@ -132,9 +138,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `getParameter` | partial | 20 | 0 | 1 | 0 | 0 | 37 | 57 | 1 | 0 | 2/2 |
 | `killCursors` | partial | 0 | 32 | 0 | 0 | 0 | 5 | 37 | 0 | 18 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 20 | 0 | 0 | 0 | 68 | 88 | 0 | 9 | 4/4 |
+| `listCollections` | partial | 0 | 20 | 0 | 0 | 0 | 69 | 89 | 0 | 9 | 4/4 |
 | `listDatabases` | partial | 0 | 1 | 4 | 0 | 0 | 5 | 10 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 6 | 65 | 0 | 0 | 67 | 138 | 0 | 14 | 2/2 |
+| `listIndexes` | partial | 0 | 6 | 65 | 0 | 0 | 77 | 148 | 0 | 14 | 2/2 |
 | `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `reIndex` | open, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `removeQuerySettings` | partial | 0 | 8 | 0 | 0 | 0 | 1 | 8 | 1 | 1 | — |
@@ -154,8 +160,8 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 724 | 591 | 282 | 166 | 12/12 |
-| `count` | partial | 0 | 4 | 0 | 0 | 0 | 17 | 19 | 1 | 6 | 8/8 |
+| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 820 | 639 | 330 | 184 | 12/12 |
+| `count` | partial | 0 | 4 | 0 | 0 | 0 | 20 | 22 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
@@ -211,7 +217,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 49 | 166 | 22 | 235 | 4/4 |
+| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 51 | 168 | 22 | 251 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -227,11 +233,11 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
-| `delete` | partial | 0 | 22 | 5 | 0 | 0 | 69 | 93 | 0 | 39 | 10/10 |
-| `find` | partial | 3 | 189 | 69 | 0 | 0 | 1049 | 1262 | 45 | 258 | 21/22 |
-| `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 34 | 32 | 12 | 11 | 15/15 |
-| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 670 | 888 | 4 | 232 | 6/6 |
-| `update` | partial | 0 | 45 | 2 | 0 | 0 | 163 | 206 | 1 | 62 | 16/16 |
+| `delete` | partial | 0 | 22 | 5 | 0 | 0 | 72 | 96 | 0 | 40 | 10/10 |
+| `find` | partial | 3 | 189 | 69 | 0 | 0 | 1259 | 1445 | 72 | 281 | 21/22 |
+| `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 40 | 34 | 16 | 15 | 15/15 |
+| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 745 | 963 | 4 | 246 | 6/6 |
+| `update` | partial | 0 | 45 | 2 | 0 | 0 | 178 | 221 | 1 | 63 | 16/16 |
 
 ### Replication Commands
 
@@ -349,12 +355,36 @@ The manual has 317 role-specific declarations. The MQL indexes and shared tables
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 174 | 34 |
+| aggregation | 194 | 14 |
 | expression | 17 | 0 |
 | projection | 3 | 0 |
-| query | 24 | 14 |
+| query | 37 | 1 |
 | update | 22 | 0 |
 | window-functions | 32 | 0 |
+
+### Operator notices and uncited pages
+
+Include every page with a scope or deprecation notice and every page lacking rule evidence. A source notice never contributes a witness. A missing notice leaves the scope open.
+
+| Page | Notice | Citing rules |
+|---|---|---|
+| `aggregation/accumulator.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 0 |
+| `aggregation/changeStreamSplitLargeEvent.txt` | — | 0 |
+| `aggregation/function.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 0 |
+| `aggregation/interface.txt` | [command index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/interface.txt#L2) | 0 |
+| `aggregation/listClusterCatalog.txt` | — | 0 |
+| `aggregation/listSampledQueries.txt` | — | 0 |
+| `aggregation/listSearchIndexes.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 |
+| `aggregation/listSessions.txt` | — | 0 |
+| `aggregation/queryStats/toggle-logging.txt` | [Atlas procedure](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/queryStats/toggle-logging.txt#L8) | 0 |
+| `aggregation/rankFusion.txt` | — | 0 |
+| `aggregation/search.txt` | [Atlas Search index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/search.txt#L10) | 0 |
+| `aggregation/searchMeta.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/searchMeta.txt#L25) | 0 |
+| `aggregation/shardedDataDistribution.txt` | [mongos only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/shardedDataDistribution.txt#L27) | 3 |
+| `aggregation/substr.txt` | [deprecated 3.4](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/substr.txt#L21) | 2 |
+| `aggregation/toHashedIndexKey.txt` | — | 0 |
+| `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 0 |
+| `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 0 |
 
 ## C driver entry points
 

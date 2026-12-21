@@ -114,6 +114,35 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing command notice"):
             sources.command_notices(docs, path)
 
+    def test_operator_notices_preserve_explicit_scope_only(self):
+        notices = sources.summary()["operatorNotices"]
+        self.assertEqual({page for page, info in notices.items() if "Atlas only" in info},
+                         {"aggregation/listSearchIndexes.txt", "aggregation/searchMeta.txt",
+                          "aggregation/vectorSearch.txt"})
+        self.assertIn("Atlas Search index", notices["aggregation/search.txt"])
+        self.assertIn("command index", notices["aggregation/interface.txt"])
+        self.assertIn("Atlas procedure", notices["aggregation/queryStats/toggle-logging.txt"])
+        self.assertIn("mongos only", notices["aggregation/shardedDataDistribution.txt"])
+        self.assertNotIn("aggregation/merge.txt", notices)
+        self.assertNotIn("aggregation/rankFusion.txt", notices)
+        for page in ("aggregation/function.txt", "aggregation/accumulator.txt", "query/where.txt"):
+            directive, source = notices[page]["deprecated 8.0"]
+            self.assertTrue(directive.startswith(sources.operator_path(page) + "#L"))
+            self.assertEqual(source, "manual/includes/server-side-js-deprecated.rst#L1")
+        self.assertIn("deprecated 3.4", notices["aggregation/substr.txt"])
+
+    def test_operator_notice_rejects_irrelevant_or_unlocked_includes(self):
+        path = sources.operator_path("aggregation/function.txt")
+        docs = {path: ".. include:: /includes/server-side-js-deprecated.rst"}
+        with self.assertRaisesRegex(ValueError, "missing operator notice"):
+            sources.operator_notices(docs, path)
+        docs["manual/includes/server-side-js-deprecated.rst"] = (
+            "Starting in MongoDB 8.0, server-side JavaScript functions\n(:query:`$where`) are\ndeprecated.")
+        with self.assertRaisesRegex(ValueError, "missing operator notice"):
+            sources.operator_notices(docs, path)
+        docs[path] = ".. expression:: $function\n\n   Option\n   .. deprecated:: 8.0"
+        self.assertEqual(sources.operator_notices(docs, path), {})
+
     def test_includes_and_unlisted_pages(self):
         commands = {row["command"]: row for row in sources.rows("commands")}
         self.assertEqual(commands["commitTransaction"]["index"], "Session Commands")

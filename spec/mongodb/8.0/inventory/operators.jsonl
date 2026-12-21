@@ -48,7 +48,7 @@
 {"page": "window-functions/top.txt", "declarations": [["window", "$top", 17]]}
 {"page": "window-functions/topN.txt", "declarations": [["window", "$topN", 19]]}
 {"page": "aggregation/abs.txt", "declarations": [["expression", "$abs", 19]]}
-{"page": "aggregation/accumulator.txt", "declarations": [["group", "$accumulator", 19]]}
+{"page": "aggregation/accumulator.txt", "declarations": [["group", "$accumulator", 19]], "notices": {"deprecated 8.0": ["manual/reference/operator/aggregation/accumulator.txt#L23", "manual/includes/server-side-js-deprecated.rst#L1"]}}
 {"page": "aggregation/acos.txt", "declarations": [["expression", "$acos", 16]]}
 {"page": "aggregation/acosh.txt", "declarations": [["expression", "$acosh", 16]]}
 {"page": "aggregation/add.txt", "declarations": [["expression", "$add", 22]]}
@@ -111,7 +111,7 @@
 {"page": "aggregation/first.txt", "declarations": [["group", "$first", 17]]}
 {"page": "aggregation/firstN.txt", "declarations": [["group", "$firstN", 17]]}
 {"page": "aggregation/floor.txt", "declarations": [["expression", "$floor", 19]]}
-{"page": "aggregation/function.txt", "declarations": [["expression", "$function", 19]]}
+{"page": "aggregation/function.txt", "declarations": [["expression", "$function", 19]], "notices": {"deprecated 8.0": ["manual/reference/operator/aggregation/function.txt#L23", "manual/includes/server-side-js-deprecated.rst#L1"]}}
 {"page": "aggregation/geoNear.txt", "declarations": [["pipeline", "$geoNear", 19]]}
 {"page": "aggregation/getField.txt", "declarations": [["expression", "$getField", 19]]}
 {"page": "aggregation/graphLookup.txt", "declarations": [["pipeline", "$graphLookup", 19]]}
@@ -125,7 +125,7 @@
 {"page": "aggregation/indexOfBytes.txt", "declarations": [["expression", "$indexOfBytes", 19]]}
 {"page": "aggregation/indexOfCP.txt", "declarations": [["expression", "$indexOfCP", 19]]}
 {"page": "aggregation/indexStats.txt", "declarations": [["pipeline", "$indexStats", 19]]}
-{"page": "aggregation/interface.txt", "declarations": []}
+{"page": "aggregation/interface.txt", "declarations": [], "notices": {"command index": ["manual/reference/operator/aggregation/interface.txt#L2"]}}
 {"page": "aggregation/isArray.txt", "declarations": [["expression", "$isArray", 21]]}
 {"page": "aggregation/isNumber.txt", "declarations": [["expression", "$isNumber", 19]]}
 {"page": "aggregation/isoDayOfWeek.txt", "declarations": [["expression", "$isoDayOfWeek", 19]]}
@@ -138,7 +138,7 @@
 {"page": "aggregation/listClusterCatalog.txt", "declarations": [["pipeline", "$listClusterCatalog", 17]]}
 {"page": "aggregation/listLocalSessions.txt", "declarations": [["pipeline", "$listLocalSessions", 19]]}
 {"page": "aggregation/listSampledQueries.txt", "declarations": [["pipeline", "$listSampledQueries", 19]]}
-{"page": "aggregation/listSearchIndexes.txt", "declarations": [["pipeline", "$listSearchIndexes", 19]]}
+{"page": "aggregation/listSearchIndexes.txt", "declarations": [["pipeline", "$listSearchIndexes", 19]], "notices": {"Atlas only": ["manual/reference/operator/aggregation/listSearchIndexes.txt#L27", "manual/includes/atlas-search-commands/atlas-only-db-command.rst#L3"]}}
 {"page": "aggregation/listSessions.txt", "declarations": [["pipeline", "$listSessions", 19]]}
 {"page": "aggregation/literal.txt", "declarations": [["expression", "$literal", 19]]}
 {"page": "aggregation/ln.txt", "declarations": [["expression", "$ln", 19]]}
@@ -175,7 +175,7 @@
 {"page": "aggregation/push.txt", "declarations": [["group", "$push", 17]]}
 {"page": "aggregation/querySettings.txt", "declarations": [["pipeline", "$querySettings", 19]]}
 {"page": "aggregation/queryStats.txt", "declarations": [["pipeline", "$queryStats", 19]]}
-{"page": "aggregation/queryStats/toggle-logging.txt", "declarations": []}
+{"page": "aggregation/queryStats/toggle-logging.txt", "declarations": [], "notices": {"Atlas procedure": ["manual/reference/operator/aggregation/queryStats/toggle-logging.txt#L8"]}}
 {"page": "aggregation/radiansToDegrees.txt", "declarations": [["expression", "$radiansToDegrees", 19]]}
 {"page": "aggregation/rand.txt", "declarations": [["expression", "$rand", 19]]}
 {"page": "aggregation/range.txt", "declarations": [["expression", "$range", 21]]}
@@ -194,8 +194,8 @@
 {"page": "aggregation/rtrim.txt", "declarations": [["expression", "$rtrim", 19]]}
 {"page": "aggregation/sample.txt", "declarations": [["pipeline", "$sample", 19]]}
 {"page": "aggregation/sampleRate.txt", "declarations": [["expression", "$sampleRate", 19]]}
-{"page": "aggregation/search.txt", "declarations": []}
-{"page": "aggregation/searchMeta.txt", "declarations": []}
+{"page": "aggregation/search.txt", "declarations": [], "notices": {"Atlas Search index": ["manual/reference/operator/aggregation/search.txt#L10"]}}
+{"page": "aggregation/searchMeta.txt", "declarations": [], "notices": {"Atlas only": ["manual/reference/operator/aggregation/searchMeta.txt#L25"]}}
 {"page": "aggregation/second.txt", "declarations": [["expression", "$second", 19]]}
 {"page": "aggregation/set.txt", "declarations": [["pipeline", "$set", 28]]}
 {"page": "aggregation/setDifference.txt", "declarations": [["expression", "$setDifference", 19]]}
@@ -204,7 +204,7 @@
 {"page": "aggregation/setIntersection.txt", "declarations": [["expression", "$setIntersection", 19]]}
 {"page": "aggregation/setIsSubset.txt", "declarations": [["expression", "$setIsSubset", 19]]}
 {"page": "aggregation/setWindowFields.txt", "declarations": [["pipeline", "$setWindowFields", 19]]}
-{"page": "aggregation/shardedDataDistribution.txt", "declarations": [["pipeline", "$shardedDataDistribution", 19]]}
+{"page": "aggregation/shardedDataDistribution.txt", "declarations": [["pipeline", "$shardedDataDistribution", 19]], "notices": {"mongos only": ["manual/reference/operator/aggregation/shardedDataDistribution.txt#L27"]}}
 {"page": "aggregation/sin.txt", "declarations": [["expression", "$sin", 19]]}
 {"page": "aggregation/sinh.txt", "declarations": [["expression", "$sinh", 16]]}
 {"page": "aggregation/size.txt", "declarations": [["expression", "$size", 23]]}
@@ -220,7 +220,7 @@
 {"page": "aggregation/strLenBytes.txt", "declarations": [["expression", "$strLenBytes", 19]]}
 {"page": "aggregation/strLenCP.txt", "declarations": [["expression", "$strLenCP", 19]]}
 {"page": "aggregation/strcasecmp.txt", "declarations": [["expression", "$strcasecmp", 19]]}
-{"page": "aggregation/substr.txt", "declarations": [["expression", "$substr", 19]]}
+{"page": "aggregation/substr.txt", "declarations": [["expression", "$substr", 19]], "notices": {"deprecated 3.4": ["manual/reference/operator/aggregation/substr.txt#L21"]}}
 {"page": "aggregation/substrBytes.txt", "declarations": [["expression", "$substrBytes", 19]]}
 {"page": "aggregation/substrCP.txt", "declarations": [["expression", "$substrCP", 19]]}
 {"page": "aggregation/subtract.txt", "declarations": [["expression", "$subtract", 22]]}
@@ -251,7 +251,7 @@
 {"page": "aggregation/unset.txt", "declarations": [["pipeline", "$unset", 25]]}
 {"page": "aggregation/unsetField.txt", "declarations": [["expression", "$unsetField", 19]]}
 {"page": "aggregation/unwind.txt", "declarations": [["pipeline", "$unwind", 23]]}
-{"page": "aggregation/vectorSearch.txt", "declarations": [["expression", "$vectorSearch", 21]]}
+{"page": "aggregation/vectorSearch.txt", "declarations": [["expression", "$vectorSearch", 21]], "notices": {"Atlas only": ["manual/reference/operator/aggregation/vectorSearch.txt#L15"]}}
 {"page": "aggregation/week.txt", "declarations": [["expression", "$week", 19]]}
 {"page": "aggregation/year.txt", "declarations": [["expression", "$year", 19]]}
 {"page": "aggregation/zip.txt", "declarations": [["expression", "$zip", 19]]}
@@ -295,7 +295,7 @@
 {"page": "query/size.txt", "declarations": [["query", "$size", 20]]}
 {"page": "query/text.txt", "declarations": [["query", "$text", 28]]}
 {"page": "query/type.txt", "declarations": [["query", "$type", 23]]}
-{"page": "query/where.txt", "declarations": [["query", "$where", 23]]}
+{"page": "query/where.txt", "declarations": [["query", "$where", 23]], "notices": {"deprecated 8.0": ["manual/reference/operator/query/where.txt#L27", "manual/includes/server-side-js-deprecated.rst#L1"]}}
 {"page": "update/addToSet.txt", "declarations": [["update", "$addToSet", 23]]}
 {"page": "update/bit.txt", "declarations": [["update", "$bit", 21]]}
 {"page": "update/currentDate.txt", "declarations": [["update", "$currentDate", 23]]}

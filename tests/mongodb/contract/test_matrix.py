@@ -67,6 +67,15 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("[" + label + "](https://github.com/mongodb/docs/blob/", link)
             self.assertTrue(link.endswith(entry["notices"][label][-1].removeprefix("manual/") + ")"))
 
+    def test_uncited_pages_and_operator_notices_share_one_table(self):
+        output = "\n".join(matrix.markdown(self.report))
+        notices = self.report["inventory"]["operatorNotices"]
+        for name, rules in self.report["operatorSources"].items():
+            show = name in notices or not rules
+            self.assertEqual(output.count(f"| `{name}` |"), int(show), name)
+            for link in matrix.notice_links(notices.get(name, {})):
+                self.assertIn(link, output)
+
     def test_summary_renders_every_command_exactly_once(self):
         output = "\n".join(matrix.markdown(self.report))
         self.assertIn(self.report["specSHA256"][:16], output)
