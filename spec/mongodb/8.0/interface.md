@@ -1323,6 +1323,33 @@ reads and omit read concern from getMore. The saved view survives an
 insert, update and delete by implicit sessions. A transaction attempt
 fails locally. The getter also reports a local error for ordinary sessions.
 
+### Published snapshot reads
+
+The [programs](mongo80/snapshot_programs.py) translate the 13
+[C driver examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/sessions/unified/snapshot-sessions.json).
+The input inventory contains initial documents and operation arguments.
+The rule for each read is a transition on current data D and an optional
+pair (T, V) per explicit session.
+
+1. With an empty pair, copy D into V and issue the read with level
+   `snapshot`. Bind T from the command success callback at the required
+   field path. Verify that the getter returns T.
+2. With a pair, send T in `readConcern.atClusterTime` and read V. A
+   count uses an aggregation. Distinct returns the unique projected
+   values. An implicit read omits the concern and reads D.
+3. An intervening majority write changes D. Keep every (T, V) pair
+   unchanged. Each of two active sessions can select a different V.
+4. On a saved-time operation, keep the BSON seconds and increment.
+   [Initialize](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_session_opts_set_snapshot_time.rst)
+   the other session with the saved time. Its first getter and first
+   command must use T, even after another majority write. Only the
+   matching saved view can supply its results.
+
+All started events within the published observation window undergo the
+source filters. The isolated seed and final sorted read stay outside it.
+The eight multi-value distinct or unsorted find assertions have multiset
+checks. Order remains open. No clock value comes from a different run.
+
 ## Transaction visibility
 
 The [transaction transition](mongo80/transactions.py) maintains committed

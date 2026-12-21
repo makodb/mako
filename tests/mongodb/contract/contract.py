@@ -88,6 +88,7 @@ from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, in
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
+from mongo80 import snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -399,11 +400,17 @@ def causal_cases():
     return list(stable_client.ordinary(causal_programs.program(row) for row in sources.rows("causal_programs")))
 
 
+def snapshot_cases():
+    programs = (snapshot_programs.compile_program(row)[0] for row in sources.rows("snapshot_programs"))
+    return list(stable_client.ordinary(programs))
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
     batches = None
     causal_cases_by_name = None
+    snapshots = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
@@ -418,6 +425,16 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        if layer == "client" and any(
+                {"client.snapshot_program", "client.snapshot_copy", "client.snapshot_write",
+                 "client.snapshot_distinct"}.intersection(s.rules)
+                or {"alternateSession", "reuseSnapshotTime", "saveSnapshotTime", "snapshotTime",
+                    "observeSnapshot"}.intersection(s.request) or "snapshotReplies" in s.expect.fields
+                or s.request.get("collectionWriteConcern") == snapshot_programs.MAJORITY for s in plan.steps):
+            if snapshots is None:
+                snapshots = {p.name: p for p in snapshot_cases()}
+            if plan != snapshots.get(plan.name):
+                raise ValueError(f"invalid snapshot session schedule in {plan.name}")
         causal_program = layer == "client" and any(
             s.request["api"] == "mongoc_database_drop_with_opts" or
             {"client.causal_program", "client.causal_groups", "client.causal_catalog",
@@ -1340,6 +1357,8 @@ def _suites():
     clients.extend(retry_clients)
     snapshot_clients = list(stable_client.ordinary(snapshot_client.histories()))
     clients.extend(snapshot_clients)
+    snapshot_examples = snapshot_cases()
+    clients.extend(snapshot_examples)
     causal_clients = list(stable_client.ordinary(causal_client.histories()))
     clients.extend(causal_clients)
     causal_examples = causal_cases()
@@ -1579,7 +1598,8 @@ def _suites():
             "callbacks": callbacks,
             "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,
-            "snapshot": snapshot_wire + snapshot_clients,
+            "snapshot": snapshot_wire + snapshot_clients + snapshot_examples,
+            "snapshot-programs": snapshot_examples,
             "causal": causal_wire + causal_clients + causal_examples,
             "causal-programs": causal_examples,
             "streams": events + event_clients,

@@ -14,6 +14,7 @@ typedef struct {
     uint32_t metadata_count;
     bool cursor;
     bool write_result;
+    bool snapshot;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -84,6 +85,16 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     bson_iter_t it;
     if (monitor->cursor) {
         cursor_metadata(reply, &fields);
+    } else if (monitor->snapshot) {
+        bson_iter_t nested;
+        if (bson_iter_init_find(&it, reply, "cursor") && BSON_ITER_HOLDS_DOCUMENT(&it) &&
+            bson_iter_recurse(&it, &nested) && bson_iter_find(&nested, "atClusterTime")) {
+            BSON_APPEND_UTF8(&fields, "path", "cursor.atClusterTime");
+            bson_append_iter(&fields, "time", -1, &nested);
+        } else if (bson_iter_init_find(&it, reply, "atClusterTime")) {
+            BSON_APPEND_UTF8(&fields, "path", "atClusterTime");
+            bson_append_iter(&fields, "time", -1, &it);
+        }
     } else if (monitor->write_result) {
         bson_t counts = BSON_INITIALIZER;
         const char *keys[] = {"ok", "n", "nErrors", "nMatched", "nModified"};
@@ -189,10 +200,15 @@ void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *ou
     bson_t option;
     bson_iter_t it;
     subdoc(req, "collectionWriteConcern", &option);
-    if (bson_count_keys(&option) != 1 || !bson_iter_init_find(&it, &option, "w") ||
-        !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 0) exit(2);
+    if (bson_count_keys(&option) != 1 || !bson_iter_init_find(&it, &option, "w")) exit(2);
     mongoc_write_concern_t *wc = mongoc_write_concern_new();
-    mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
+    if (BSON_ITER_HOLDS_INT32(&it) && bson_iter_int32(&it) == 0) {
+        mongoc_write_concern_set_w(wc, 0);
+    } else if (BSON_ITER_HOLDS_UTF8(&it) && !strcmp(bson_iter_utf8(&it, NULL), "majority")) {
+        mongoc_write_concern_set_wmajority(wc, 0);
+    } else {
+        exit(2);
+    }
     mongoc_collection_set_write_concern(coll, wc);
     mongoc_write_concern_destroy(wc);
     const mongoc_write_concern_t *current = mongoc_collection_get_write_concern(coll);
@@ -537,12 +553,39 @@ typedef struct {
     description_state_t descriptions;
     settings_slot_t settings[2];
     mongoc_client_session_t *session;
+    mongoc_client_session_t *alternate;
+    bool saved_time;
+    uint32_t saved_seconds, saved_increment;
     mongoc_change_stream_t *stream;
     cursor_pair_t cursors;
     bulk_handles_t bulk;
     mongoc_bulk_operation_t *collection_bulk;
     grid_state_t grid;
 } actor_t;
+
+static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
+    bool other = bson_has_field(req, "alternateSession");
+    mongoc_client_session_t **session = other ? &actor->alternate : &actor->session;
+    if (bson_has_field(req, "snapshotTime") || (other && !actor->session)) exit(2);
+    if (bson_has_field(req, "reuseSnapshotTime")) {
+        if (!other || !actor->saved_time || strcmp(text(req, "api"), "mongoc_client_start_session")) exit(2);
+        bson_t bound;
+        bson_copy_to(req, &bound);
+        BSON_APPEND_TIMESTAMP(&bound, "snapshotTime", actor->saved_seconds, actor->saved_increment);
+        invoke(actor->client, session, actor->settings, &bound, result);
+        bson_destroy(&bound);
+        actor->saved_time = false;
+    } else {
+        invoke(actor->client, session, actor->settings, req, result);
+    }
+    if (bson_has_field(req, "saveSnapshotTime")) {
+        bson_iter_t stamp;
+        if (other || actor->saved_time || strcmp(text(req, "api"), "mongoc_client_session_get_snapshot_time") ||
+            !bson_iter_init_find(&stamp, result, "time") || !BSON_ITER_HOLDS_TIMESTAMP(&stamp)) exit(2);
+        bson_iter_timestamp(&stamp, &actor->saved_seconds, &actor->saved_increment);
+        actor->saved_time = true;
+    }
+}
 
 /* Only the existing private client's URI can be copied. Settings may
  * change compressors, database and policy, never endpoints or credentials. */
@@ -578,7 +621,7 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
             success = true;
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
-        if (actor->copy && !actor->session && !actor->stream && !actor->cursors.original &&
+        if (actor->copy && !actor->session && !actor->alternate && !actor->stream && !actor->cursors.original &&
             !actor->cursors.copy && !actor->grid.bucket && !bulk_handles_open(&actor->bulk) && !actor->collection_bulk &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
@@ -628,7 +671,8 @@ int main(int argc, char **argv) {
         bson_t metadata = BSON_INITIALIZER;
         monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
-        monitor.metadata = monitor.cursor || monitor.write_result || bson_has_field(req, "observeTimes")
+        monitor.snapshot = bson_has_field(req, "observeSnapshot");
+        monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || bson_has_field(req, "observeTimes")
                                ? &metadata : NULL;
         monitor.metadata_count = 0;
         monitor.events = &events;
@@ -643,7 +687,7 @@ int main(int argc, char **argv) {
             probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
         }
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
-            if (actor->session || actor->stream || actor->cursors.original || actor->cursors.copy ||
+            if (actor->session || actor->alternate || actor->stream || actor->cursors.original || actor->cursors.copy ||
                 actor->grid.bucket || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
                 owns_namespaces(actor->settings)) {
                 return 2;
@@ -673,7 +717,7 @@ int main(int argc, char **argv) {
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursors, actor->descriptions.id, req, &result)) {
-            invoke(actor->client, &actor->session, actor->settings, req, &result);
+            invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
         if (probe.events) {
@@ -682,7 +726,8 @@ int main(int argc, char **argv) {
             probe.host = NULL;
         }
         if (monitor.metadata) {
-            const char *key = monitor.cursor ? "batches" : monitor.write_result ? "succeeded" : "clocks";
+            const char *key = monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
+                              monitor.snapshot ? "snapshotReplies" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);
             monitor.metadata = NULL;
         }
@@ -712,6 +757,7 @@ int main(int argc, char **argv) {
             mongoc_cursor_destroy(actor->cursors.original);
             mongoc_cursor_destroy(actor->cursors.copy);
             mongoc_change_stream_destroy(actor->stream);
+            mongoc_client_session_destroy(actor->alternate);
             mongoc_client_session_destroy(actor->session);
             mongoc_client_destroy(actor->client);
         }

@@ -38,6 +38,15 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "sessions/unified/snapshot-sessions.json":
+        if event:
+            return evidence("commandEvents")
+        if kind == "result":
+            label = "unorderedResults/" + site["path"].split("/")[4]
+            if label in audited:
+                return evidence(label, partial=True)
+        if kind in OPERATION:
+            return evidence({"result": "results", "error": "transactionError", "success": "operationStatus"}[kind])
     if family == "versioned_api":
         if event:
             return evidence("started")

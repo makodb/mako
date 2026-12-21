@@ -12,6 +12,12 @@ static mongoc_session_opt_t *options(const bson_t *req) {
     if (bson_iter_init_find(&it, req, "snapshot")) {
         mongoc_session_opts_set_snapshot(opts, bson_iter_bool(&it));
     }
+    if (bson_iter_init_find(&it, req, "snapshotTime")) {
+        uint32_t seconds, increment;
+        if (!BSON_ITER_HOLDS_TIMESTAMP(&it)) exit(2);
+        bson_iter_timestamp(&it, &seconds, &increment);
+        mongoc_session_opts_set_snapshot_time(opts, seconds, increment);
+    }
     return opts;
 }
 

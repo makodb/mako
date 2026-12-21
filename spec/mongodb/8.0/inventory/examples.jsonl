@@ -231,6 +231,19 @@
 {"suite": "causal_consistency/causal-consistency-write-commands", "testIndex": 15, "status": "checked", "history": "driver-causal_program_15_dropIndexes", "assertions": ["commandEvents", "sessionIdentity", "afterClusterTime", "operationStatus", "results", "wildcardCommandOnly"]}
 {"suite": "causal_consistency/causal-consistency-write-commands", "testIndex": 16, "status": "checked", "history": "driver-causal_program_16_insertOne", "assertions": ["commandEvents", "sessionIdentity", "afterClusterTime", "operationStatus", "results"]}
 {"suite": "causal_consistency/causal-consistency-clientBulkWrite", "testIndex": 0, "status": "checked", "history": "driver-causal_program_0_clientBulkWrite", "assertions": ["commandEvents", "sessionIdentity", "afterClusterTime", "operationStatus", "results"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 0, "status": "checked", "history": "driver-snapshot_program_0", "assertions": ["results", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 1, "status": "checked", "history": "driver-snapshot_program_1", "assertions": ["results", "unorderedResults/2", "unorderedResults/4", "unorderedResults/6", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 2, "status": "checked", "history": "driver-snapshot_program_2", "assertions": ["results", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 3, "status": "checked", "history": "driver-snapshot_program_3", "assertions": ["results", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 4, "status": "checked", "history": "driver-snapshot_program_4", "assertions": ["results", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 5, "status": "checked", "history": "driver-snapshot_program_5", "assertions": ["operationStatus", "results", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 6, "status": "checked", "history": "driver-snapshot_program_6", "assertions": ["operationStatus", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 7, "status": "checked", "history": "driver-snapshot_program_7", "assertions": ["transactionError"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 8, "status": "checked", "history": "driver-snapshot_program_8", "assertions": ["unorderedResults/0", "operationStatus", "unorderedResults/4", "unorderedResults/5", "unorderedResults/6", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 9, "status": "checked", "history": "driver-snapshot_program_9", "assertions": ["results", "operationStatus", "unorderedResults/6", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 10, "status": "checked", "history": "driver-snapshot_program_10", "assertions": ["results", "operationStatus", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 11, "status": "checked", "history": "driver-snapshot_program_11", "assertions": ["results", "operationStatus", "commandEvents"]}
+{"suite": "sessions/unified/snapshot-sessions", "testIndex": 12, "status": "checked", "history": "driver-snapshot_program_12", "assertions": ["results", "operationStatus", "commandEvents"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}
