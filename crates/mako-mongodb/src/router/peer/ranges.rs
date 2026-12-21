@@ -79,6 +79,16 @@ pub(super) fn route(
     }
     let field = match name {
         "find" | "getMore" | "killCursors" => return Ok(None),
+        "findAndModify" => {
+            // Dispatch the complete operation, including extra predicates,
+            // projection and return image, to the owner of the immutable key.
+            let id = cmd
+                .get_document("query")
+                .ok()
+                .and_then(point)
+                .ok_or_else(unsupported)?;
+            return Ok(map.remote(id)?.then(|| (map.address.clone(), true)));
+        }
         "insert" => "documents",
         "update" => "updates",
         "delete" => "deletes",
@@ -280,6 +290,24 @@ pub(crate) fn gather<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_immutable_id_targets_an_atomic_write_even_with_residual_conditions() {
+        for query in [
+            doc! {"_id":0, "label":"old"},
+            doc! {"_id":{"$eq":0_i64}, "rank":{"$gt":2}},
+        ] {
+            assert!(point(&query).is_some());
+        }
+        for query in [
+            doc! {"label":"old"},
+            doc! {"_id":{"$gte":0}},
+            doc! {"_id":{"$eq":0,"$lt":4}},
+            doc! {"_id":{"$in":[0,20]}},
+        ] {
+            assert!(point(&query).is_none());
+        }
+    }
 
     #[test]
     fn only_explicit_permission_and_unreachable_member_can_return_a_subset() {
