@@ -444,3 +444,107 @@ fn chunk_publication_revalidates_the_map_and_rolls_back_documents_and_history() 
     router.routed = false;
     assert_eq!(first_batch(&mut router, "db", "parts", doc! {}).len(), 2);
 }
+
+#[test]
+fn subrange_splits_and_removals_commit_or_roll_back_together() {
+    use crate::storage::routing::movement::Source;
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    ok(&mut router, doc! {"balancerStop":1});
+    let docs: Vec<Document> = [0, 9, 10, 29, 30, 99, 100]
+        .into_iter()
+        .map(|id| doc! {"_id":id})
+        .collect();
+    ok(
+        &mut router,
+        doc! {"insert":"ranges","documents":docs,"$db":"sample"},
+    );
+    ok(
+        &mut router,
+        doc! {"shardCollection":"sample.ranges","key":{"_id":1}},
+    );
+    for k in [0, 100] {
+        ok(
+            &mut router,
+            doc! {"split":"sample.ranges","middle":{"_id":k}},
+        );
+    }
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        let s = Source {
+            db: "sample",
+            coll: "ranges",
+            owner: "east",
+            peer: "data/localhost:20378",
+        };
+        store
+            .transaction(&mut worker, |tx| tx.register_data_shard(s.peer, s.owner))
+            .unwrap();
+        let migration = store
+            .read_transaction(&mut worker, |tx| {
+                let ns = "sample.ranges";
+                let min = doc! {"_id":10_i64};
+                let max = doc! {"_id":30};
+                for (low, high) in [
+                    (None, None),
+                    (Some(&max), Some(&min)),
+                    (Some(&min), Some(&min)),
+                    (Some(&min), Some(&doc! {"_id":101})),
+                ] {
+                    let map = chunk::ChunkMap::load(tx, ns, false)?;
+                    assert!(tx.prepare_interval(&s, map, low, high).is_err());
+                }
+                let map = chunk::ChunkMap::load(tx, ns, false)?;
+                assert_eq!(
+                    tx.prepare_interval(&s, map, None, Some(&doc! {"_id":100_i64}))?
+                        .copy
+                        .rows
+                        .len(),
+                    6
+                );
+                let map = chunk::ChunkMap::load(tx, ns, false)?;
+                let slice = tx.prepare_interval(&s, map, Some(&min), Some(&max))?;
+                assert_eq!(slice.copy.rows.len(), 2);
+                Ok(slice)
+            })
+            .unwrap();
+        let abort: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.publish_range(&s, &migration)?;
+            assert_eq!(
+                chunk::ChunkMap::load(tx, "sample.ranges", false)?
+                    .chunks
+                    .len(),
+                5
+            );
+            assert_eq!(tx.scan(s.db, s.coll, None, 10)?.len(), 5);
+            Err(Error::bad_value("abort after splitting"))
+        });
+        assert_eq!(abort.unwrap_err().code, 2);
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    chunk::ChunkMap::load(tx, "sample.ranges", false)?
+                        .chunks
+                        .len(),
+                    3
+                );
+                assert_eq!(tx.scan(s.db, s.coll, None, 10)?.len(), 7);
+                tx.publish_range(&s, &migration)
+            })
+            .unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                let map = tx.distributed(s.db, s.coll)?.unwrap();
+                for key in [0, 9, 10, 29, 30, 99, 100] {
+                    let remote = (10..30).contains(&key);
+                    assert_eq!(map.remote(&key.into())?, remote);
+                    assert_eq!(tx.get(s.db, s.coll, &key.into())?.is_none(), remote);
+                }
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+}

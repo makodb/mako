@@ -7,7 +7,7 @@ use crate::{
 };
 
 impl Peer {
-    pub(in crate::router) fn move_chunk(
+    pub(in crate::router) fn migrate(
         &self,
         node: &Node,
         store: &Store,
@@ -18,7 +18,8 @@ impl Peer {
     ) -> Result<Document> {
         let start = Instant::now();
         let query = cmd.get_document("find").ok();
-        if query.is_some() == cmd.contains_key("bounds") {
+        let interval = cmd.contains_key("moveRange");
+        if !interval && query.is_some() == cmd.contains_key("bounds") {
             return Err(Error::bad_value(
                 "Select one chunk by bounds or by equality",
             ));
@@ -26,14 +27,23 @@ impl Peer {
         let (s, migration) = store.read_transaction(worker, |tx| {
             let (db, coll) = placement::ddl_target(tx, ns)?;
             let map = ChunkMap::load(tx, ns, false)?;
-            let index = placement::target(&map, query, cmd)?;
             let s = Source {
                 db,
                 coll,
                 owner: to,
                 peer: &self.address,
             };
-            let migration = tx.prepare_range(&s, map, index)?;
+            let migration = if interval {
+                tx.prepare_interval(
+                    &s,
+                    map,
+                    cmd.get_document("min").ok(),
+                    cmd.get_document("max").ok(),
+                )?
+            } else {
+                let index = placement::target(&map, query, cmd)?;
+                tx.prepare_range(&s, map, index)?
+            };
             Ok((s, migration))
         })?;
         node.check_user_write()?;

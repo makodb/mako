@@ -2,7 +2,7 @@
 //! Each map must cover the _id space with a contiguous partition.
 use super::movement::{Copy, Source};
 use super::*;
-use crate::{codec, router::chunk::ChunkMap};
+use crate::{codec, compare::compare_documents as compare, router::chunk::ChunkMap};
 
 pub(crate) struct Distributed {
     map: ChunkMap,
@@ -56,8 +56,10 @@ impl Distributed {
 
 pub(crate) struct Migration {
     pub copy: Copy,
-    pub map: ChunkMap,
+    map: ChunkMap,
     index: usize,
+    lower: Document,
+    upper: Document,
 }
 
 impl DocumentTransaction<'_> {
@@ -89,6 +91,49 @@ impl DocumentTransaction<'_> {
         map: ChunkMap,
         index: usize,
     ) -> Result<Migration> {
+        let lower = map.point(index, "min")?.clone();
+        let upper = map.point(index, "max")?.clone();
+        self.prepare_slice(s, map, index, lower, upper)
+    }
+
+    /// The bounded copy is below the default range-size threshold. A
+    /// missing endpoint can use the containing chunk's edge. Equality
+    /// at an exclusive upper bound selects the interval to its left.
+    pub(crate) fn prepare_interval(
+        &mut self,
+        s: &Source<'_>,
+        map: ChunkMap,
+        minimum: Option<&Document>,
+        maximum: Option<&Document>,
+    ) -> Result<Migration> {
+        validate(&map)?;
+        for endpoint in minimum.into_iter().chain(maximum) {
+            if endpoint.len() != 1
+                || !matches!(endpoint.get("_id"), Some(Bson::Int32(_) | Bson::Int64(_)))
+            {
+                return Err(unsupported());
+            }
+        }
+        let anchor = minimum
+            .or(maximum)
+            .ok_or_else(|| Error::bad_value("Expected min or max"))?;
+        let mut index = map.locate(anchor)?;
+        if minimum.is_none() && compare(map.point(index, "min")?, anchor)?.is_eq() {
+            index = index.checked_sub(1).ok_or_else(unsupported)?;
+        }
+        let lower = minimum.unwrap_or(map.point(index, "min")?).clone();
+        let upper = maximum.unwrap_or(map.point(index, "max")?).clone();
+        self.prepare_slice(s, map, index, lower, upper)
+    }
+
+    fn prepare_slice(
+        &mut self,
+        s: &Source<'_>,
+        map: ChunkMap,
+        index: usize,
+        lower: Document,
+        upper: Document,
+    ) -> Result<Migration> {
         let uuid = self.eligible_source(s)?;
         validate(&map)?;
         replacement::idle(&map.row)?;
@@ -96,6 +141,9 @@ impl DocumentTransaction<'_> {
             || self.balancing()?
             || map.chunks.len() < 2
             || index >= map.chunks.len()
+            || !compare(&lower, &upper)?.is_lt()
+            || compare(&lower, map.point(index, "min")?)?.is_lt()
+            || compare(&upper, map.point(index, "max")?)?.is_gt()
             || map
                 .chunks
                 .iter()
@@ -106,7 +154,12 @@ impl DocumentTransaction<'_> {
         let mut rows = Vec::new();
         for bytes in self.bounded_rows(s.db, s.coll)? {
             let doc = codec::decode(&bytes)?;
-            if locate(&map, doc.get("_id").ok_or_else(invalid)?)? == index {
+            let id = doc.get("_id").ok_or_else(invalid)?;
+            let key = doc! {"_id":id};
+            if locate(&map, id)? == index
+                && !compare(&key, &lower)?.is_lt()
+                && compare(&key, &upper)?.is_lt()
+            {
                 rows.push(bytes);
             }
         }
@@ -114,22 +167,50 @@ impl DocumentTransaction<'_> {
             copy: Copy { uuid, rows },
             map,
             index,
+            lower,
+            upper,
         })
     }
 
     pub(crate) fn publish_range(&mut self, s: &Source<'_>, migration: &Migration) -> Result<()> {
         let ns = migration.map.ns()?;
         let current = ChunkMap::load(self, ns, false)?;
-        let mut fresh = self.prepare_range(s, current, migration.index)?;
-        if fresh.map.row != migration.map.row
-            || fresh.map.chunks != migration.map.chunks
-            || fresh.copy.rows != migration.copy.rows
-        {
-            return Err(Error::new(
+        let changed = || {
+            Error::new(
                 117,
                 "ConflictingOperationInProgress",
                 "Range changed during transfer",
-            ));
+            )
+        };
+        if current.row != migration.map.row || current.chunks != migration.map.chunks {
+            return Err(changed());
+        }
+        let mut fresh = self.prepare_slice(
+            s,
+            current,
+            migration.index,
+            migration.lower.clone(),
+            migration.upper.clone(),
+        )?;
+        if fresh.copy.rows != migration.copy.rows {
+            return Err(changed());
+        }
+        let mut points = Vec::new();
+        if compare(&fresh.lower, fresh.map.point(fresh.index, "min")?)?.is_gt() {
+            points.push(fresh.lower.clone());
+        }
+        if compare(&fresh.upper, fresh.map.point(fresh.index, "max")?)?.is_lt() {
+            points.push(fresh.upper.clone());
+        }
+        if !points.is_empty() {
+            self.split_at(&mut fresh.map, fresh.index, &points)?;
+            fresh.map = ChunkMap::load(self, ns, false)?;
+            fresh.index = fresh.map.locate(&fresh.lower)?;
+            if !compare(fresh.map.point(fresh.index, "min")?, &fresh.lower)?.is_eq()
+                || !compare(fresh.map.point(fresh.index, "max")?, &fresh.upper)?.is_eq()
+            {
+                return Err(invalid());
+            }
         }
         for bytes in &fresh.copy.rows {
             let doc = codec::decode(bytes)?;

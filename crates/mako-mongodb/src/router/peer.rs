@@ -60,7 +60,7 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
     }
     let guard = if matches!(
         name,
-        "movePrimary" | "changePrimary" | "addShard" | "removeShard" | "moveChunk"
+        "movePrimary" | "changePrimary" | "addShard" | "removeShard" | "moveChunk" | "moveRange"
     ) {
         Admission::Change {
             _guard: acquire(|| peer.changes.try_write())?,

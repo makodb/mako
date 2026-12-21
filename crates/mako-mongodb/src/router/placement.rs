@@ -181,13 +181,13 @@ impl<'a> Placement<'a> {
     ) -> Result<Document> {
         let start = Instant::now();
         let _binary = crate::collation::Collation::default().enter();
-        if let Self::Chunk { ns, to } = *self {
+        if let Self::Chunk { ns, to } | Self::Range { ns, to } = *self {
             if let Some(peer) = node
                 .shard_peer
                 .as_ref()
                 .filter(|p| !p.config && to != "config")
             {
-                return peer.move_chunk(node, store, worker, ns, to, cmd);
+                return peer.migrate(node, store, worker, ns, to, cmd);
             }
         }
         if let Self::Collection { ns, to } = *self {
