@@ -665,6 +665,32 @@ def clustered_rows(text):
         yield {"line": line, "case": i, "fields": fields, "assertion": assertion["name"]}
 
 
+def storage_examples(root):
+    base = root / "src/libmongoc/tests"
+    collection = (base / "test-mongoc-database.c").read_text()
+    db_case = collection.split("test_create_collection(void)\n{", 1)[1].split("\n}", 1)[0]
+    shape = {field: int(value) for field, value in re.findall(
+        r'BSON_APPEND_INT32\(&options, "(\w+)", (\d+)\)', db_case)}
+    if (set(shape) != {"size", "max"} or 'BSON_APPEND_BOOL(&options, "capped", true)' not in db_case
+            or 'BSON_APPEND_DOCUMENT_BEGIN(&options, "storageEngine", &storage_opts)' not in db_case
+            or 'BSON_APPEND_DOCUMENT_BEGIN(&storage_opts, "wiredTiger", &wt_opts)' not in db_case
+            or "mongoc_database_create_collection(database, name, &options, &error)" not in db_case
+            or "mongoc_collection_drop(collection, &error)" not in db_case):
+        raise ValueError("review C collection storage options")
+    config, = re.findall(r'BSON_APPEND_UTF8\(&wt_opts, "configString", "([^"]+)"\)', db_case)
+    coll = (base / "test-mongoc-collection.c").read_text()
+    case = coll.split("test_index_storage(void)\n{", 1)[1].split("\n}", 1)[0]
+    key, = re.findall(r'bson_append_int32\(&keys, "(\w+)", -1, 1\)', case)
+    options, = re.findall(r'&keys, tmp_bson\(BSON_STR\((\{.*?\})\)\)', case)
+    engine = {"wiredTiger": {"configString": config}}
+    if (config != "block_compressor=zlib" or json.loads(options) != {"storageEngine": engine}
+            or 'strcmp("wiredTiger", engine) != 0' not in case
+            or "mongoc_collection_create_indexes_with_opts(collection, &im, 1, NULL, NULL, &error)" not in case):
+        raise ValueError("review C per-index storage options")
+    yield {"options": {**shape, "capped": True, "storageEngine": engine}, "keys": {key: 1},
+           "indexOptions": json.loads(options), "indexPrerequisite": "wiredTiger"}
+
+
 def wildcard_products(docs):
     text = docs["manual/core/indexes/index-types/index-wildcard/create-wildcard-index-multiple-fields.txt"]
     records, = re.findall(r"db\.products\.insertMany\(\s*(\[.*?\])\s*\)", text, re.S)
@@ -809,6 +835,7 @@ def inventory(offline, write):
                                                 / "clustered-indexes.json").read_text()),
                    "clustered_dates": clustered_dates(docs),
                    "wildcard_products": wildcard_products(docs),
+                   "storage_options": storage_examples(root),
                    "hashed_keys": hashed_examples(docs),
                    "script_averages": accumulator_examples(docs),
                    "split_events": split_examples(docs),
@@ -884,6 +911,7 @@ def summary():
         "clusteredExamples": len(rows("clustered")),
         "clusteredDateExamples": len(rows("clustered_dates")),
         "wildcardProductExamples": len(rows("wildcard_products")),
+        "storageOptionPairs": len(rows("storage_options")),
         "hashedKeyExamples": len(rows("hashed_keys")),
         "scriptAverages": len(rows("script_averages")),
         "largeChangeExamples": len(rows("split_events")),
