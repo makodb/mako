@@ -1,5 +1,6 @@
 """OP_MSG and initial OP_QUERY handshakes for one target."""
 
+import select
 import socket
 import struct
 import time
@@ -188,7 +189,9 @@ def observe(connection, number, step, env):
     return None if step.expect is None else completion(connection, number, step)
 
 
-def exchange(connection, number, step, env, *, workload=None):
+def exchange(connection, number, step, env, *, workload=None, moving=None):
+    if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
+        raise ValueError("unexpected concurrent collection move")
     expiry = bool({"expiry.await", "sampler.purge", *retention.WAITS}.intersection(step.rules))
     if workload is not None:
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
@@ -196,6 +199,8 @@ def exchange(connection, number, step, env, *, workload=None):
             raise ValueError("expected the checked sampler workload immediately before the wait")
     deadline = time.monotonic() + (120 if expiry else 30) if step.pending else None
     while True:
+        if moving is not None and select.select([moving], [], [], 0)[0]:
+            raise Violation("collection move replied or closed before the scheduled operation")
         value = observe(connection, number, step, env)
         if step.expect is None:
             return None
@@ -230,6 +235,8 @@ def exchange(connection, number, step, env, *, workload=None):
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
                 if "owners.complete" in step.rules:
                     raise TimeoutError("empty shard did not finish draining within 30 seconds")
+                if "transfer.active" in step.rules:
+                    raise TimeoutError("no live collection move on the private router within 30 seconds")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
                 if "reshape.local" in step.rules:

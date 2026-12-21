@@ -166,6 +166,9 @@ def execute(target, plans, deployment, report, adapter):
                             matched = None
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
+                        elif {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
+                            move_socket, = inflight.values()
+                            matched = wire.exchange(connection, index, step, env, moving=move_socket)
                         else:
                             matched = wire.exchange(connection, index, step, env)
                         if multi:
@@ -277,7 +280,7 @@ def deployment_groups(plans):
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
             repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False)
-                        or s.command in ("removeShard", "movePrimary") for s in p.steps)]
+                        or s.command in ("removeShard", "movePrimary", "moveCollection") for s in p.steps)]
             ordinary = [p for p in group if p not in repeated]
             if not repeated or len(ordinary) > 1:
                 yield profile, ordinary
@@ -382,7 +385,7 @@ def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
     long, private, voting = [], [], []
     for i, (profile, group) in enumerate(groups):
-        alone = profile == replica.ROUTER and len(group) == 2 and group[0].name == replica.ROUTER_INIT
+        alone = profile in replica.ROUTED and len(group) == 2 and group[0].name == replica.SETUPS[profile]
         if any(private_replacement(h) for h in group):
             if not alone:
                 raise ValueError("long replacement requires a private router")

@@ -179,6 +179,38 @@ and exactly the config shard still listed. Only an ongoing response
 with zero counts permits another poll within the 30 second test
 window. Do not reuse the removed data directory for readmission.
 
+### Unsharded collection movement
+
+The [movement histories](mongo80/collection_move.py) each own a
+two-shard cluster. The config shard is the primary of a fresh database
+and holds two ordinary collections with overlapping identifiers. Issue
+[moveCollection](https://www.mongodb.com/docs/v8.0/reference/command/moveCollection/)
+for just one namespace, with east as the recipient. Hold the initiating
+socket separately. On the same router observe one active command for
+the full namespace with at least one second of elapsed time. Only an
+empty exhausted cursor permits another poll. Reject a closed socket
+or early reply before the scheduled commands.
+
+Insert id 8, increment id 1 and delete id 5 through the router during
+the operation. Require the acknowledgments. In the cancellation
+history use [abortMoveCollection](https://www.mongodb.com/docs/v8.0/tutorial/stop-moving-a-collection/)
+on admin. Require success there and failure of the initiating command.
+In the completion history require success and at least 300,000 ms
+between dates on the same router. Check the moved namespace's record
+in config.collections. The transport budget is ten minutes.
+
+Keep the database primary and sibling owner fixed. Check
+[the projected shard](https://www.mongodb.com/docs/v8.0/tutorial/move-a-collection/)
+using $collStats. On completion require east for the moved namespace.
+After a cancellation require the original owner. Check both members'
+ordinary namespaces in this quiescent profile, the routed sorted
+contents including all three concurrent effects, duplicate rejection,
+a new update and a descending cursor crossing a batch boundary.
+Physical temporary records outside the application namespace are
+outside this check. The explicit clock requirement applies only to
+completion. This profile excludes custom indexes, encryption,
+cross-database dependencies and interrupted transfer recovery.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

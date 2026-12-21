@@ -86,11 +86,11 @@ inferred from the number of passing examples.
 For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. The last command defers restart histories,
 three-voter deployments, shell collection methods,
-read-limit workloads, active query sampling, automatic resharding, successful key removal
+read-limit workloads, active query sampling, automatic resharding, successful collection movement and key removal
 and the background purge waits for pre-images and TTL data. Exercise those directly when touching
 the relevant rules. Keep the default full runs on each applicable
 target for checkpoints. Use the frozen Git index for long runs.
-Automatic resharding, both full key removals and the zone and
+Automatic resharding, completed collection movement, both full key removals and the zone and
 collation rejection cases get independent deployments. Start them first,
 then schedule voting groups and other private routers with up to six
 workers in total. At most two workers run three-voter groups. Report

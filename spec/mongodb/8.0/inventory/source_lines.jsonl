@@ -1247,6 +1247,7 @@
 {"source": "manual/tutorial/manage-sharded-cluster-balancer.txt", "lines": 484}
 {"source": "manual/tutorial/manage-the-database-profiler.txt", "lines": 544}
 {"source": "manual/tutorial/modify-chunk-size-in-sharded-cluster.txt", "lines": 51}
+{"source": "manual/tutorial/move-a-collection.txt", "lines": 161}
 {"source": "manual/tutorial/operation-rejection-filters.txt", "lines": 315}
 {"source": "manual/tutorial/project-fields-from-query-results.txt", "lines": 616}
 {"source": "manual/tutorial/query-array-of-documents.txt", "lines": 156}

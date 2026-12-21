@@ -430,6 +430,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rou
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owners
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite owners --case owners_restart
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-move --case move_cancel
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite collection-move
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement
@@ -479,8 +481,9 @@ shell method histories,
 three-voter deployments including active index builds,
 the read-limits suite, the timed query sampling suite,
 the waits for background pre-image deletion and TTL removal,
-the automatic resharding clock and the two successful key removals.
-It still checks cleanup metrics and the `reshard-control` cases.
+the automatic resharding clock, the successful collection move and
+the two successful key removals. It still checks the canceled
+collection move, cleanup metrics and the `reshard-control` cases.
 `reshard-clock` budgets ten minutes to observe automatic completion.
 `unsharding` exercises key removal over the wire and through the C driver.
 `redistribution` includes all three suites. Use a focused suite for changes

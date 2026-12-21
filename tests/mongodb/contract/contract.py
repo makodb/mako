@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import owners
+from mongo80 import collection_move, owners
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -433,7 +433,8 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = ((*owners.histories(), owners.recovery()) if layer == "wire"
+            permitted = ((*owners.histories(), owners.recovery(), collection_move.move(),
+                          collection_move.move(cancel=True)) if layer == "wire"
                          else tuple(stable_client.ordinary(owners.clients())))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
@@ -469,7 +470,8 @@ def validate(plans, rules, layer="wire"):
         elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
-            if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard()):
+            if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
+                                              collection_move.move(), collection_move.move(cancel=True)):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
@@ -559,6 +561,7 @@ def validate(plans, rules, layer="wire"):
                             and not step.reopen_before and not step.sequence)
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
+                                            or "transfer.active" in step.rules
                                             or "owners.restart" in step.rules and type(step) is owners.DataStep
                                             and step.command == "hello"):
                             raise ValueError("invalid two-shard wait")
@@ -707,7 +710,7 @@ def unshards(plan):
 
 
 def long_replacement(plan):
-    return unshards(plan) or any("reshape.clock" in s.rules for s in plan.steps)
+    return unshards(plan) or any({"reshape.clock", "transfer.clock"}.intersection(s.rules) for s in plan.steps)
 
 
 @cache
@@ -925,6 +928,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    moves = [collection_move.move(cancel=True), collection_move.move()]
+    plans.extend(moves)
     exhaust_wire = exhaust.histories()
     plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
@@ -1220,6 +1225,7 @@ def _suites():
     timed = redistribution.automatic()
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
+    deferred.update(h.name for h in moves if long_replacement(h))
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
@@ -1246,6 +1252,7 @@ def _suites():
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
+            "collection-move": moves,
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
