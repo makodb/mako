@@ -94,13 +94,11 @@ def options(plans, only=None):
 
 
 def operator_sources(rules):
-    pages = {}
-    for row in sources.rows("operators"):
-        source = sources.operator_path(row["page"]) + "#"
-        touched = [key for key, rule in rules.items()
-                   if any(ref.startswith(source) for ref in rule["evidence"])]
-        pages[row["page"]] = touched
-    return pages
+    by_source = defaultdict(list)
+    for key, rule in rules.items():
+        for path in {ref.partition("#")[0] for ref in rule["evidence"]}:
+            by_source[path].append(key)
+    return {r["page"]: by_source[sources.operator_path(r["page"])] for r in sources.rows("operators")}
 
 
 def driver_options(plans):

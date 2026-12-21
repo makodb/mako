@@ -26,8 +26,12 @@ def digest(data):
 
 
 def manifest():
+    return parse_manifest((SPEC / "sources.sha256").read_text())
+
+
+def parse_manifest(text):
     files = {}
-    for row in (SPEC / "sources.sha256").read_text().splitlines():
+    for row in text.splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
                 or not (path == VALIDATION or re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))

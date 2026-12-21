@@ -1,13 +1,47 @@
 """Source and extraction checks that do not require a network or server."""
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import contract
 import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_offline_cache_uses_content_and_never_shares_mutable_results(self):
+        path = "manual/reference/command/ping.txt"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "SPEC", Path(tmp)), \
+                patch.dict(contract.ledger.fields.ROW_REVIEWS, {}, clear=True):
+            root = Path(tmp)
+            (root / "inventory").mkdir()
+            lock = root / "sources.sha256"
+            rules = root / "rules.json"
+            commands = root / "inventory/commands.jsonl"
+            bounds = root / "inventory/source_lines.jsonl"
+            lock.write_text("0" * 64 + "  " + path + "\n")
+            rules.write_text(json.dumps([{"id": "demo.rule", "layer": "server", "obligation": "Reply.",
+                                          "commands": ["ping"], "evidence": [path + "#L2"]}]))
+            commands.write_text(json.dumps({"command": "ping", "removed": None}))
+            bounds.write_text(json.dumps({"source": path, "lines": 2}))
+            contract.rulebook()["demo.rule"]["commands"].clear()
+            self.assertEqual(contract.rulebook()["demo.rule"]["commands"], ["ping"])
+            for file, before, after in ((bounds, "2", "1"), (commands, "ping", "pong"),
+                                        (lock, "ping", "pong"), (rules, "#L2", "#L3")):
+                data = file.read_text()
+                file.write_text(data.replace(before, after))
+                with self.assertRaises(ValueError):
+                    contract.rulebook()
+                file.write_text(data)
+                contract.rulebook()
+            with self.assertRaisesRegex(ValueError, "source lines missing"):
+                contract.rulebook({path: "only one line"}, root)
+            contract.ledger.fields.ROW_REVIEWS[("ping", 2, 2, None)] = ("option", "value", None, "L3")
+            with self.assertRaisesRegex(ValueError, "source lines missing"):
+                contract.rulebook()
+
     def test_schema_inventory_distinguishes_omissions_and_extensions(self):
         rows = sources.rows("schema")
         omitted = {r["keyword"] for r in rows if r.get("omitted")}

@@ -3,7 +3,7 @@
 import ast
 from collections import Counter
 from dataclasses import fields, is_dataclass
-from functools import cache
+from functools import cache, lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -187,17 +187,13 @@ def check_evidence(citation, files, docs=None, driver=None, limits=None):
         raise ValueError(f"source lines missing {citation}")
 
 
-def rulebook(docs=None, driver=None):
-    files = sources.manifest()
-    limits = None
-    if docs is None and driver is None:
-        limits = {r["source"]: r["lines"] for r in sources.rows("source_lines")}
-    for (name, _, _, _), (_, _, _, *lines) in ledger.fields.ROW_REVIEWS.items():
+def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, driver=None):
+    for (name, _, _, _), (_, _, _, *lines) in reviews:
         for span in lines:
             check_evidence(f"manual/reference/command/{name}.txt#{span}", files, docs, driver, limits)
-    names = {row["command"] for row in sources.rows("commands") if row["removed"] is None}
+    names = {row["command"] for row in commands if row["removed"] is None}
     rules = {}
-    for rule in json.loads((sources.SPEC / "rules.json").read_text()):
+    for rule in json.loads(data):
         key = rule["id"]
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
                 or rule["layer"] not in ("server", "wire", "client")
@@ -214,6 +210,28 @@ def rulebook(docs=None, driver=None):
             check_evidence(citation, files, docs, driver, limits)
         rules[key] = rule
     return rules
+
+
+@lru_cache(maxsize=1)
+def validate_offline(data, manifest, commands, bounds, reviews):
+    """Cache successful validation within this process, keyed by all inputs."""
+    files = sources.parse_manifest(manifest.decode())
+    limits = {r["source"]: r["lines"] for r in map(json.loads, bounds.splitlines())}
+    validate_rules(data, map(json.loads, commands.splitlines()), files, reviews, limits=limits)
+
+
+def rulebook(docs=None, driver=None):
+    data = (sources.SPEC / "rules.json").read_bytes()
+    reviews = tuple(ledger.fields.ROW_REVIEWS.items())
+    if docs is not None or driver is not None:
+        # Re-extraction always checks each cited line against the full sources.
+        return validate_rules(data, sources.rows("commands"), sources.manifest(), reviews, docs=docs, driver=driver)
+    inventory = sources.SPEC / "inventory"
+    validate_offline(data, (sources.SPEC / "sources.sha256").read_bytes(),
+                     (inventory / "commands.jsonl").read_bytes(),
+                     (inventory / "source_lines.jsonl").read_bytes(), reviews)
+    # Test callers can mutate a returned rule without affecting other callers.
+    return {r["id"]: r for r in json.loads(data)}
 
 
 def driver_events(plan, step, seen, drops):

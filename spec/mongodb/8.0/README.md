@@ -403,7 +403,14 @@ recorded Lion submodule revision. These targets use a separate build cache.
 
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo
-artifacts. A run writes one fresh JSON verdict under
+artifacts. During a single offline invocation, the checker reuses
+successful citation validation keyed by the exact rule, lock,
+command and line-bound files and the reviewed field locations. It
+returns fresh rules to each caller. Re-extraction checks every
+reference against the original source text. No server observation
+or verdict participates in this cache.
+
+A run writes one fresh JSON verdict under
 `$CARGO_TARGET_DIR/mongodb-spec/reports/<target>/`. It contains digests,
 counts and failing obligations, with no response corpus. An adapter failure
 requires diagnosis before attributing a violation to a server. Passing the
