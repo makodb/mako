@@ -1979,6 +1979,22 @@ durable took 0.418 s. No server change was required. These profiles
 establish the rejection and subsequent availability of the server.
 No enabled-auditing or authorized event delivery claim follows.
 
+### Time series creation and measurement identity
+
+Commit `a55f0ca07` implements the [measurement contract](interface.md#time-series-collections)
+and an extractor for three driver examples. Contract `f704ffc9ea627b52`,
+harness `fa31d6788bf79ca`, passed 755 offline tests. Reproduction
+checked 1,203 documents plus the pinned driver. Independent 8.0
+validation passed 24 histories and 74 steps in 3.126 s. Memory passed
+23 and 67 in 0.394 s, excluding process recovery. Durable passed 24
+and 74 in 0.449 s. No server change was required.
+
+The historical driver input preserves two dates one millisecond apart
+with the same identifier. Only that example disables TTL processing.
+The separate durable check used ordinary settings, journaled both
+measurements, verified the catalog and added a third measurement.
+These examples do not establish automatic expiration behavior.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
