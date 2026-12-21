@@ -197,16 +197,16 @@ impl<'a> Search<'a> {
                 )
             }
             (Units::Planar, Kind::Plane(grid)) => grid.ring(self.near.center, lower, upper),
-            (Units::Radians(p), Kind::Sphere(version)) => Shape::Cap(
+            (Units::Radians(p), Kind::Sphere(sphere)) => Shape::Cap(
                 p,
                 (upper * (1.0 + 1e-15)).min(PI),
             )
-            .spherical_bounds(lower, version, Some(&mut self.cells)),
-            (Units::Meters(p), Kind::Sphere(version)) => Shape::Cap(
+            .spherical_bounds(lower, sphere, Some(&mut self.cells)),
+            (Units::Meters(p), Kind::Sphere(sphere)) => Shape::Cap(
                 p,
                 ((upper * (1.0 + 1e-15)) / EARTH_RADIUS).min(PI),
             )
-            .spherical_bounds(lower / EARTH_RADIUS, version, Some(&mut self.cells)),
+            .spherical_bounds(lower / EARTH_RADIUS, sphere, Some(&mut self.cells)),
             _ => self.near.bounds(self.kind),
         }
     }
@@ -266,7 +266,7 @@ fn initial_radius(
         layout.occupied(tx, cells)
     };
     match (near.units, kind) {
-        (Units::Meters(p) | Units::Radians(p), Kind::Sphere(version)) => {
+        (Units::Meters(p) | Units::Radians(p), Kind::Sphere(sphere)) => {
             let center = CellId::from_point(&p);
             for level in (1..=23).rev() {
                 let level = Level::new(level);
@@ -276,7 +276,7 @@ fn initial_radius(
                 }
                 let mut ranges = Vec::new();
                 for id in center.vertex_neighbors(level) {
-                    ranges.push(crate::geo::bounds::cell_range(id, version)?);
+                    ranges.push(crate::geo::bounds::cell_range(id, sphere.version)?);
                 }
                 if occupied(Bounds::union_all(ranges))? {
                     return Ok(step);

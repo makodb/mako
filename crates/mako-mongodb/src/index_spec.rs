@@ -569,6 +569,8 @@ fn validate_fields(input: &Document) -> Result<()> {
         "language_override",
         "textIndexVersion",
         "2dsphereIndexVersion",
+        geo::COARSEST,
+        geo::FINEST,
         "bits",
         "min",
         "max",
@@ -698,6 +700,17 @@ fn normalize_base_in(input: &Document, context: &Document) -> Result<Document> {
             Some("expireAfterSeconds") => (),
             Some(name) if text::OPTIONS.contains(&name) && text::is_text(input) => {
                 text::check_option(input, name, value)?;
+            }
+            Some(name @ (geo::COARSEST | geo::FINEST))
+                if !input.get_document("key").is_ok_and(|keys| {
+                    keys.values()
+                        .any(|dir| matches!(dir.as_str(), Some("2dsphere" | "2dsphere_bucket")))
+                }) =>
+            {
+                return Err(specification_context(
+                    context,
+                    Error::bad_value(format!("{name} requires a 2dsphere index")),
+                ));
             }
             Some(name) if geo::OPTIONS.contains(&name) && geo::geographic(input) => {
                 if !numeric(value) {

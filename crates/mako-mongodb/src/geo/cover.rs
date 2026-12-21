@@ -141,6 +141,10 @@ pub(super) fn refine<T: Copy, I: Iterator<Item = T>>(
     let mut cells = initial.into_iter().filter_map(classify).collect::<Vec<_>>();
     loop {
         crate::session_cache::check_interrupt()?;
+        // Refinement below a user-specified minimum level can expand
+        // every covered cell. Enforce the existing geographic key limit
+        // during expansion, before allocating a complete level.
+        super::keys::check_count(result.len() + pending.len() + cells.len())?;
         for (cell, terminal) in cells {
             if terminal {
                 result.push(cell);

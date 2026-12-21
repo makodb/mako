@@ -44,6 +44,7 @@ pub(super) fn covering(
     doc: &Document,
     path: &[FieldName],
     arrays: &mut BTreeSet<usize>,
+    sphere: Sphere,
 ) -> Result<Vec<CellId>> {
     let [data, field, rest @ ..] = path else {
         return Ok(Vec::new());
@@ -65,14 +66,7 @@ pub(super) fn covering(
             Error::from_bytes(183934, "Location183934", text)
         })?;
         cells.insert(CellId::from_point(&point));
-        if cells.len() > 100_000 {
-            return Err(Error::new(
-                16755,
-                "Location16755",
-                "Too many keys generated for geographic index",
-            ));
-        }
-        Ok(())
+        check_count(cells.len())
     };
     crate::timeseries::unpack::visit_column(column, |value| {
         if rest.is_empty() {
@@ -101,5 +95,5 @@ pub(super) fn covering(
         .into_iter()
         .map(|id| Box::new(Cell::from(id)) as Box<dyn Region>)
         .collect();
-    crate::geo::cover::keys(&RegionUnion::from_regions(regions), &coverer(3))
+    crate::geo::cover::keys(&RegionUnion::from_regions(regions), &coverer(sphere))
 }

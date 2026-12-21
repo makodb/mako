@@ -5,7 +5,9 @@ use crate::error::{Error, Result};
 use bson::{Bson, Document};
 
 pub(crate) const VERSION: &str = "2dsphereIndexVersion";
-pub(crate) const OPTIONS: [&str; 4] = ["bits", "min", "max", VERSION];
+pub(crate) const COARSEST: &str = "coarsestIndexedLevel";
+pub(crate) const FINEST: &str = "finestIndexedLevel";
+pub(crate) const OPTIONS: [&str; 6] = ["bits", "min", "max", VERSION, COARSEST, FINEST];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Grid {
@@ -17,7 +19,41 @@ pub(crate) struct Grid {
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Plane(Grid),
-    Sphere(u8),
+    Sphere(Sphere),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Sphere {
+    pub version: u8,
+    pub coarsest: u8,
+    pub finest: u8,
+}
+
+impl Sphere {
+    fn parse(spec: &Document, version: u8) -> Result<Self> {
+        let level = |name: &str, default| {
+            let Some(value) = spec.get(name) else {
+                return Ok(default);
+            };
+            as_double(value)
+                .filter(|n| (0.0..=30.0).contains(n) && n.fract() == 0.0)
+                .map(|n| n as u8)
+                .ok_or_else(|| Error::bad_value(format!("{name} must be an integer from 0 to 30")))
+        };
+        let (min, max) = if version == 3 { (2, 16) } else { (7, 14) };
+        let coarsest = level(COARSEST, min)?;
+        let finest = level(FINEST, max)?;
+        if coarsest > finest {
+            return Err(Error::bad_value(format!(
+                "{COARSEST} must not exceed {FINEST}"
+            )));
+        }
+        Ok(Self {
+            version,
+            coarsest,
+            finest,
+        })
+    }
 }
 
 pub(crate) fn geographic(spec: &Document) -> bool {
@@ -96,7 +132,7 @@ impl Kind {
                     value(&mut msg, &spec[VERSION])?;
                     return Err(Error::from_bytes(2, "BadValue", msg));
                 }
-                Ok(Some(Self::Sphere(version as u8)))
+                Ok(Some(Self::Sphere(Sphere::parse(spec, version as u8)?)))
             }
             _ => Ok(None),
         }
@@ -215,8 +251,13 @@ pub(crate) fn first_batch(spec: &mut Document) -> Result<()> {
                 output.insert("max", bound("max", grid.max));
             }
         }
-        Some(Kind::Sphere(version)) => {
-            output.insert(VERSION, i32::from(version));
+        Some(Kind::Sphere(sphere)) => {
+            output.insert(VERSION, i32::from(sphere.version));
+            for (name, level) in [(COARSEST, sphere.coarsest), (FINEST, sphere.finest)] {
+                if spec.contains_key(name) {
+                    output.insert(name, i32::from(level));
+                }
+            }
         }
         None => return Ok(()),
     }

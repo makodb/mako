@@ -1,7 +1,7 @@
 //! Geographic ranges are candidate filters. FETCH always rechecks the
 //! original geometry because a cell can intersect only part of a region.
 use super::cover;
-use super::index::Kind;
+use super::index::{Kind, Sphere};
 use super::{Pair, Part, Predicate, Shape};
 use crate::error::Result;
 use crate::index_bounds::{Bounds, Endpoint};
@@ -88,7 +88,7 @@ impl Shape {
                 };
                 grid.bounds(lo, hi)
             }
-            Kind::Sphere(3) => self.spherical_bounds(0., 3, None),
+            Kind::Sphere(sphere) if sphere.version == 3 => self.spherical_bounds(0., sphere, None),
             Kind::Sphere(_) => Ok(Bounds::all()),
         }
     }
@@ -96,7 +96,7 @@ impl Shape {
     pub(super) fn spherical_bounds(
         &self,
         inner: f64,
-        version: u8,
+        sphere: Sphere,
         mut visited: Option<&mut CellUnion>,
     ) -> Result<Bounds> {
         let coverer = RegionCoverer {
@@ -171,7 +171,9 @@ impl Shape {
         let mut ranges = Vec::new();
         // A stored curve or area may use a coarser covering than the query.
         // Include each ancestor as well as all descendant keys in the cell.
-        let coarsest = if version == 3 { 2 } else { 7 };
+        let Sphere {
+            version, coarsest, ..
+        } = sphere;
         let mut parents = BTreeSet::new();
         for mut cell in cells {
             ranges.push(cell_range(cell, version)?);

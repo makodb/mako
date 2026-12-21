@@ -272,10 +272,12 @@ impl Near {
         }
         let shape = match (kind, self.units) {
             (Kind::Plane(_), Units::Planar) => super::Shape::Circle(self.center, self.max),
-            (Kind::Sphere(3), Units::Meters(point)) => {
+            (Kind::Sphere(s), Units::Meters(point)) if s.version == 3 => {
                 super::Shape::Cap(point, self.max / EARTH_RADIUS)
             }
-            (Kind::Sphere(3), Units::Radians(point)) => super::Shape::Cap(point, self.max),
+            (Kind::Sphere(s), Units::Radians(point)) if s.version == 3 => {
+                super::Shape::Cap(point, self.max)
+            }
             _ => return Ok(Bounds::all()),
         };
         shape.bounds(kind)

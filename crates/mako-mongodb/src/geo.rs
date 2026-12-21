@@ -119,6 +119,12 @@ impl Predicate {
         if let Some(pair) = stored_pair(value).filter(|pair| pair.finite()) {
             return self.matches_pair(pair);
         }
+        // A planar predicate accepts legacy pairs only. GeoJSON points
+        // share their coordinate representation with pairs, so reject
+        // GeoJSON before the fast path that reads their coordinates.
+        if !matches!(self.shape, Shape::Cap(..) | Shape::Geometry(_)) {
+            return Ok(false);
+        }
         let Some(object) = value.document() else {
             return Ok(false);
         };
@@ -145,9 +151,6 @@ impl Predicate {
                 | "MultiPolygon"
                 | "GeometryCollection"
         ) {
-            return Ok(false);
-        }
-        if name != "Point" && !matches!(self.shape, Shape::Cap(..) | Shape::Geometry(_)) {
             return Ok(false);
         }
         let materialized;

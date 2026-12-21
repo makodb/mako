@@ -1,6 +1,6 @@
 //! Geographic index entries. The normal secondary tree, transaction and
 //! locator layers store these tuples just like ordinary BSON keys.
-use super::index::{geographic_direction, Grid, Kind};
+use super::index::{geographic_direction, Grid, Kind, Sphere};
 use super::parse::{elements, geometry, pair, text};
 use super::Part;
 use crate::arithmetic::as_double;
@@ -107,22 +107,22 @@ impl Pattern {
                             grid.keys(doc, item, &mut values)?;
                         }
                     }
-                    Kind::Sphere(version) if measurement => {
-                        let cells = bucket::covering(doc, path, arrays)?;
+                    Kind::Sphere(sphere) if measurement => {
+                        let cells = bucket::covering(doc, path, arrays, sphere)?;
                         if cells.len() > 1 {
                             arrays.insert(terminal);
                         }
                         for cell in cells {
-                            push(&mut values, cell_key(cell, version))?;
+                            push(&mut values, cell_key(cell, sphere.version))?;
                         }
                     }
-                    Kind::Sphere(version) => {
-                        if version > 1 && found.len() == 1 && empty_location(found[0]) {
+                    Kind::Sphere(sphere) => {
+                        if sphere.version > 1 && found.len() == 1 && empty_location(found[0]) {
                             found.clear();
                         }
                         for item in found {
                             crate::session_cache::check_interrupt()?;
-                            let cells = spherical_keys(doc, &path[terminal], item, version)?;
+                            let cells = spherical_keys(doc, &path[terminal], item, sphere)?;
                             if cells.len() > 1 {
                                 arrays.insert(terminal);
                             }
@@ -174,18 +174,23 @@ impl Pattern {
             count = count.saturating_mul(column.len());
             columns.push(column);
         }
-        if !has_location && !matches!(self.kind, Kind::Sphere(1)) {
+        if !has_location && !matches!(self.kind, Kind::Sphere(Sphere { version: 1, .. })) {
             return Ok(None);
         }
-        if count > 100_000 {
-            return Err(Error::new(
-                16755,
-                "Location16755",
-                "Too many keys generated for geographic index",
-            ));
-        }
+        check_count(count)?;
         Ok(Some(columns))
     }
+}
+
+pub(super) fn check_count(count: usize) -> Result<()> {
+    if count > 100_000 {
+        return Err(Error::new(
+            16755,
+            "Location16755",
+            "Too many keys generated for geographic index",
+        ));
+    }
+    Ok(())
 }
 
 #[path = "bucket.rs"]
@@ -293,10 +298,18 @@ pub(super) fn cell_key(id: CellId, version: u8) -> Bson {
     }
 }
 
-fn spherical_keys(doc: &Document, path: &FieldName, item: &Bson, version: u8) -> Result<Vec<Bson>> {
-    let result = covering(path, item, version);
+fn spherical_keys(
+    doc: &Document,
+    path: &FieldName,
+    item: &Bson,
+    sphere: Sphere,
+) -> Result<Vec<Bson>> {
+    let result = covering(path, item, sphere);
     match result {
-        Ok(cells) => Ok(cells.into_iter().map(|id| cell_key(id, version)).collect()),
+        Ok(cells) => Ok(cells
+            .into_iter()
+            .map(|id| cell_key(id, sphere.version))
+            .collect()),
         Err(e) if e.code == 2 => {
             let mut message = b"Can't extract geo keys: ".to_vec();
             bson_diagnostic::document(&mut message, doc)?;
@@ -308,26 +321,18 @@ fn spherical_keys(doc: &Document, path: &FieldName, item: &Bson, version: u8) ->
     }
 }
 
-fn coverer(version: u8) -> RegionCoverer {
-    if version == 3 {
-        RegionCoverer {
-            min_level: Level::new(2),
-            max_level: Level::new(16),
-            max_cells: 20,
-            ..Default::default()
-        }
-    } else {
-        RegionCoverer {
-            min_level: Level::new(7),
-            max_level: Level::new(14),
-            max_cells: 50,
-            ..Default::default()
-        }
+fn coverer(sphere: Sphere) -> RegionCoverer {
+    RegionCoverer {
+        min_level: Level::new(sphere.coarsest),
+        max_level: Level::new(sphere.finest),
+        max_cells: if sphere.version == 3 { 20 } else { 50 },
+        ..Default::default()
     }
 }
 
-fn covering(path: &FieldName, item: &Bson, version: u8) -> Result<Vec<CellId>> {
-    let coverer = coverer(version);
+fn covering(path: &FieldName, item: &Bson, sphere: Sphere) -> Result<Vec<CellId>> {
+    let version = sphere.version;
+    let coverer = coverer(sphere);
     let single = |p: &s2rst::s2::Point| {
         let id = CellId::from_point(p);
         vec![if version == 3 {
@@ -379,4 +384,59 @@ fn covering(path: &FieldName, item: &Bson, version: u8) -> Result<Vec<CellId>> {
         Box::new(RegionUnion::from_regions(regions))
     };
     super::cover::keys(&*region, &coverer)
+}
+
+#[cfg(test)]
+mod granularity_tests {
+    use super::*;
+    use bson::{bson, doc};
+
+    fn options(coarsest: i32, finest: i32) -> Sphere {
+        let spec = doc! {"key":{"p":"2dsphere"},"2dsphereIndexVersion":3,
+        "coarsestIndexedLevel":coarsest,"finestIndexedLevel":finest};
+        let Some(Kind::Sphere(sphere)) = Kind::parse(&spec).unwrap() else {
+            panic!()
+        };
+        sphere
+    }
+
+    #[test]
+    fn sphere_granularity_preserves_leaf_points_and_limits_lines() {
+        let line = bson!({"type":"LineString", "coordinates":[[1.0,1.0],[2.0,2.0]]});
+        let point = bson!({"type":"Point", "coordinates":[1.0,1.0]});
+        let name = FieldName::from("p");
+        for level in [0, 1, 4, 8, 11] {
+            let sphere = options(level, level);
+            for location in [&point, &bson!([1.0, 1.0])] {
+                let cells = covering(&name, location, sphere).unwrap();
+                assert_eq!(cells.len(), 1);
+                assert_eq!(cells[0].level().as_u8(), 30);
+            }
+            let cells = covering(&name, &line, sphere).unwrap();
+            assert!(!cells.is_empty());
+            assert!(cells.iter().all(|id| id.level().as_u8() == level as u8));
+        }
+    }
+
+    #[test]
+    fn sphere_granularity_rejects_invalid_level_pairs() {
+        for (low, high) in [(-1., 12.), (0., 31.), (8., 7.), (2., 5.5), (f64::NAN, 30.)] {
+            let spec =
+                doc! {"key":{"p":"2dsphere"},"coarsestIndexedLevel":low,"finestIndexedLevel":high};
+            assert!(Kind::parse(&spec).is_err());
+        }
+    }
+
+    #[test]
+    fn sphere_granularity_rejects_excessive_cell_expansion() {
+        let result = crate::geo::cover::refine(
+            [0_u8],
+            30,
+            20,
+            |level| level,
+            |level| Some((level, level == 30)),
+            |level| [level + 1; 4].into_iter(),
+        );
+        assert_eq!(result.unwrap_err().code, 16755);
+    }
 }
