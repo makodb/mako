@@ -81,6 +81,7 @@ def main():
                                           "wildcards",
                                           "boundaries",
                                           "descriptions",
+                                          "driver-settings",
                                           "legacy-handshake",
                                           "compression",
                                           "compression-client",

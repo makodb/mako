@@ -4,6 +4,16 @@
 #include <mongoc/mongoc.h>
 
 typedef struct {
+    mongoc_optional_t flag;
+    bool initialized;
+    mongoc_server_api_t *server_api;
+} settings_slot_t;
+
+bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2],
+                     const bson_t *req, bson_t *output);
+void destroy_settings(settings_slot_t slots[2]);
+
+typedef struct {
     mongoc_server_description_t *current;
     mongoc_server_description_t *copy;
     mongoc_server_description_t **array;

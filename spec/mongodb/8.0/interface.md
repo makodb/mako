@@ -1150,6 +1150,26 @@ on a standalone. It checks stored state separately after an error.
   establish successful execution of 100,000 distinct writes or the
   client's splitting behavior.
 
+### C settings and owned handles
+
+The [driver-settings histories](mongo80/client_settings.py) use
+an original and a copy. Require an empty command event list for
+local operations. Reject a changed lifetime schedule before dispatch.
+
+* A [nullable boolean](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-optional.c)
+  starts at `(present, value) = (false, false)`. Setting `b` produces
+  `(true, b)`. Copy transfers both fields. Initializing or changing
+  the source afterwards leaves the destination intact.
+* Only the exact string `1` denotes Stable API v1. Require a failed
+  parse to leave the supplied output unchanged. Reverse conversion
+  of an unnamed version gives a null pointer.
+* A fresh v1 object has two absent flags. Set strict to false and
+  deprecation errors to true. Copy, reverse the original flags and
+  release the original. Inspect and install the copy on a fresh client.
+  Reverse both flags on the copy and release it. The subsequent
+  insert and find must still send the declared version and both
+  original flags, including the explicit false value.
+
 ### C driver batch splitting
 
 The [client-only model](mongo80/client_batches.py) fixes the input

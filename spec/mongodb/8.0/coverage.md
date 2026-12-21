@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `04917788ab8cda4a`. Regenerate with `coverage --matrix`.
+Snapshot `b5a0b29bcd46bf88`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1108 | 27 | 5209 | 6 | 1 | 1616 | 1353 | 0 |
+| standalone | 1111 | 27 | 5209 | 6 | 1 | 1675 | 1355 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
@@ -280,9 +280,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 100 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1481 | 0 | 45 | 1790 | 86 | 513 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1481 | 0 | 45 | 1790 | 86 | 514 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 941 | 0 | 18 | 1254 | 9 | 380 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 941 | 0 | 18 | 1254 | 9 | 381 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 0 | 242 | 1 | 91 | 16/16 |
 
 ### Replication Commands
@@ -476,11 +476,11 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-init.h` | 0 | 2 |
 | `mongoc-log.h` | 0 | 6 |
 | `mongoc-oidc-callback.h` | 0 | 16 |
-| `mongoc-optional.h` | 0 | 5 |
+| `mongoc-optional.h` | 5 | 0 |
 | `mongoc-rand.h` | 0 | 3 |
 | `mongoc-read-concern.h` | 0 | 7 |
 | `mongoc-read-prefs.h` | 0 | 13 |
-| `mongoc-server-api.h` | 0 | 10 |
+| `mongoc-server-api.h` | 10 | 0 |
 | `mongoc-server-description.h` | 9 | 0 |
 | `mongoc-sleep.h` | 0 | 2 |
 | `mongoc-socket.h` | 0 | 17 |

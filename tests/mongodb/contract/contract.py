@@ -39,7 +39,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import boundaries, client_batches
-from mongo80 import descriptions
+from mongo80 import descriptions, client_settings
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -337,6 +337,10 @@ def validate(plans, rules, layer="wire"):
                                    for s in plan.steps):
             if plan not in boundaries.histories():
                 raise ValueError(f"invalid capacity history in {plan.name}")
+        if layer == "client" and (type(plan) is client_settings.Settings or
+                                  any("settingsSlot" in s.request for s in plan.steps)):
+            if plan not in client_settings.histories():
+                raise ValueError(f"invalid settings lifetime in {plan.name}")
         if layer == "client" and (type(plan) is descriptions.View
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if plan not in descriptions.clients():
@@ -1002,6 +1006,8 @@ def _suites():
     clients.extend(wildcard_clients)
     descriptions_clients = list(descriptions.clients())
     clients.extend(descriptions_clients)
+    settings_clients = client_settings.histories()
+    clients.extend(settings_clients)
     compression_clients = client_compression.histories()
     clients.extend(compression_clients)
     status_options_clients = list(stable_client.ordinary([status_options.client()]))
@@ -1191,6 +1197,7 @@ def _suites():
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],
+            "driver-settings": settings_clients,
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,
