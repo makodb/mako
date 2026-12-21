@@ -693,6 +693,32 @@ compilation, downloads and offline checks. The four separate reviews
 `merge.inert_accept` remain open. The mandatory capped exemption is
 still required even during review.
 
+### Full checkpoint at `ca24ef1a534f2eae`
+
+The [matrix](coverage.md) records 581 mandatory rules. Of 161 command
+pages, 55 have a required success, three have rejection witnesses only,
+100 lack a raw case and three describe removed commands. The contract
+has partial cases for 62 C entry points, 202 of 437 candidate option
+paths and citations to 86 of 271 operator pages. All 269 offline tests
+passed. The source gate verified 695 documents and libmongoc 2.6.1.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 447/447 | 3,753/3,753 | 18.9 s | source review |
+| Mako durable | 458/458 | 3,879/3,879 | 19.1 s | source review |
+| MongoDB 8.0.38 source check | 454/458 | 3,869/3,879 | 64.4 s | failed two mandatory rules |
+
+The unique inventory has 449 histories and 3,843 steps. Each full
+run added nine replica setups with four steps each. Memory omits
+eleven recovery histories. Durations exclude source verification,
+offline tests and builds. The independent check failed one
+`capped.exempt` assertion and three `explain.output` assertions.
+Six later steps were skipped because their histories stopped at the
+first failed assertion. The remaining seven source questions are
+`api.required`, `defaults.omission`, `diagnostic.host_scope`,
+`merge.inert_accept`, `metadata.sparse`, `view.natural` and
+`view.single_accept`. No command has a completeness claim.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

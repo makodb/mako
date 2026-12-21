@@ -211,9 +211,9 @@ failed. This includes the default full suite while a review is open.
 Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
 open reviews for [Stable API](progress.md#4-sessions-and-deployments),
-[hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation)
-[merge actions](progress.md#merge-action-combinations) and
-[standard views](progress.md#standard-views), plus
+[hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation),
+[merge actions](progress.md#merge-action-combinations),
+[standard views](progress.md#standard-views) and
 [global concern defaults](progress.md#global-concern-defaults).
 For a direct source conflict with no documented alternative, a
 `mandatoryReview` keeps the original rule in the required set. Its
