@@ -677,6 +677,22 @@ steps. The checks include failed declarations, matching and negated
 reads, bulk remediation, strict and moderate validation, repair,
 bypass, atomic C errors and recovery of a moderate validator.
 
+### Text index queries and score order
+
+Spec `d6587513e3228eef` covers a single text key, simple language and
+sensitivity controls, current index contents and visible score order.
+All 597 offline checks passed. `2f284aa82` enforces the aggregation
+restriction on text inside a disjunction before optimization. The
+ordinary find rule allows a separately indexed alternate branch.
+The focused Rust test, formatting and Clippy passed.
+
+Memory passed 8/8 histories and 65/65 steps. Durable passed 9/9 and
+78/78 including restart. Both require source review. The independent
+8.0.38 check passed 8/9 histories and 77/78 steps. It accepted an
+aggregation disjunction with an indexed alternate. Retain the
+documented restriction as `fulltext.aggregation_or` pending review.
+The error code is a local choice.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
