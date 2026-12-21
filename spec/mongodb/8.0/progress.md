@@ -4096,6 +4096,24 @@ Each failpoint setup remains partial. All 28 ordinary session
 cases have a link, including the three private scripts. Three
 older-version exclusions remain visible.
 
+### Published commit sequences
+
+The [commit programs](interface.md#published-commit-sequences) at
+`1cb5cecaa` account for 87 assertion sites, including 22 command
+events, six errors and nine collection outcomes. They check
+transaction state after every source operation. The impossible
+acknowledgement case also checks committed data after a failed
+C call.
+
+Contract `6108c1930a222933` passed source verification and 1,114
+offline tests. The 2,114-entry manifest reproduced from two seeds
+with exactly ten additions. Tree `953712f4f5a1` gave these independent
+results, including one replica bootstrap per run.
+
+- MongoDB 8.0.38 passed 11 histories and 206 steps in 1.951 s.
+- Memory passed 11 histories and 206 steps in 0.250 s.
+- Durable passed 11 histories and 206 steps in 0.270 s.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
