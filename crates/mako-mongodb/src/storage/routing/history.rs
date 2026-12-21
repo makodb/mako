@@ -38,12 +38,22 @@ impl DocumentTransaction<'_> {
         at: Timestamp,
         present: bool,
     ) -> Result<()> {
+        self.record_owner(ns, uuid, at, present.then_some("config"))
+    }
+
+    pub(super) fn record_owner(
+        &mut self,
+        ns: &str,
+        uuid: Option<&Bson>,
+        at: Timestamp,
+        owner: Option<&str>,
+    ) -> Result<()> {
         let mut row = doc! {"_id":ObjectId::new(),"nss":ns};
         if let Some(uuid) = uuid {
             row.insert("uuid", uuid);
         }
         row.insert("timestamp", at);
-        row.insert("shards", if present { vec!["config"] } else { Vec::new() });
+        row.insert("shards", owner.into_iter().collect::<Vec<_>>());
         self.internal_write(|tx| tx.insert("config", HISTORY, &row).map(|_| ()))
     }
 
@@ -97,14 +107,12 @@ impl DocumentTransaction<'_> {
         })?;
         for db in self.routing_rows("databases", |_| true)? {
             let name = db.get_str("_id").map_err(|_| invalid())?;
-            if db.get_str("primary") != Ok("config") {
-                return Err(invalid());
-            }
+            let primary = db.get_str("primary").map_err(|_| invalid())?;
             let stamp = db
                 .get_document("version")
                 .and_then(|v| v.get_timestamp("timestamp"))
                 .map_err(|_| invalid())?;
-            self.record_placement(name, None, stamp, true)?;
+            self.record_owner(name, None, stamp, Some(primary))?;
         }
         for row in self.routing_rows("collections", |_| true)? {
             let stamp = since.remove(&round::uuid(&row)?).ok_or_else(invalid)?;

@@ -509,7 +509,12 @@ pub(crate) fn execute(
                 .filter(|v| !matches!(v, Bson::Null | Bson::Undefined))
                 .map(|_| string(cmd, name, "primaryShard"))
                 .transpose()?;
-            store.transaction(worker, |tx| tx.assign_database(db, primary))?;
+            store.transaction(worker, |tx| {
+                if primary.is_none() && tx.remote_database(db)?.is_some() {
+                    return Ok(());
+                }
+                tx.assign_database(db, primary)
+            })?;
         }
         "movePrimary" | "changePrimary" => {
             let db = string(cmd, name, key)?;

@@ -194,18 +194,38 @@ impl Session {
     }
 
     fn exchange(&mut self, request: &Document) -> Result<Document> {
-        let body = codec::encode(request)?;
-        if body.len() > crate::MAX_MESSAGE_BYTES - 21 {
-            return Err(Error::bad_value("shard message too large"));
-        }
+        self.send(&codec::encode(request)?, None)
+    }
+
+    fn send(&mut self, body: &[u8], sequence: Option<(&str, &[Bson])>) -> Result<Document> {
         self.sequence += 1;
         let size = 21 + body.len();
+        if size > crate::MAX_MESSAGE_BYTES {
+            return Err(Error::bad_value("shard message too large"));
+        }
         let mut message = Vec::with_capacity(size);
         for word in [size as i32, self.sequence, 0, wire::OP_MSG, 0] {
             message.extend_from_slice(&word.to_le_bytes());
         }
         message.push(0);
-        message.extend_from_slice(&body);
+        message.extend_from_slice(body);
+        if let Some((name, rows)) = sequence {
+            message.push(1);
+            let start = message.len();
+            message.extend_from_slice(&[0; 4]);
+            message.extend_from_slice(name.as_bytes());
+            message.push(0);
+            for row in rows {
+                let entry = row.as_document().ok_or_else(invalid)?;
+                message.extend_from_slice(&codec::encode(entry)?);
+                if message.len() > crate::MAX_MESSAGE_BYTES {
+                    return Err(Error::bad_value("shard sequence too large"));
+                }
+            }
+            let end = message.len();
+            message[start..start + 4].copy_from_slice(&((end - start) as i32).to_le_bytes());
+            message[..4].copy_from_slice(&(end as i32).to_le_bytes());
+        }
         self.stream
             .set_write_timeout(Some(self.wait()?))
             .map_err(network)?;
@@ -236,4 +256,85 @@ impl Session {
         }
         Ok(reply)
     }
+}
+
+fn unavailable() -> Error {
+    failed("The selected primary has no matching configured data member")
+}
+
+/// The router owns placement. The selected member owns the write result,
+/// cursors, session checks and acknowledgments. Avoid a second execution
+/// or a second acknowledgment on the config member.
+pub(crate) fn route(
+    node: &Node,
+    store: &Store,
+    worker: &mut Worker,
+    name: &str,
+    command: &Document,
+    raw: Option<&[u8]>,
+    sequences: bool,
+) -> Result<Option<Document>> {
+    if !active() || command.get_bool("help") == Ok(true) {
+        return Ok(None);
+    }
+    let db = command.get_str("$db").unwrap_or("admin");
+    if matches!(db, "admin" | "config" | "local") {
+        return Ok(None);
+    }
+    let Some((_, address)) = store.read_transaction(worker, |tx| tx.remote_database(db))? else {
+        return Ok(None);
+    };
+    let peer = node
+        .shard_peer
+        .as_ref()
+        .filter(|peer| !peer.config && peer.address == address)
+        .ok_or_else(unavailable)?;
+    if !matches!(
+        canonical(name),
+        "find"
+            | "getMore"
+            | "killCursors"
+            | "aggregate"
+            | "count"
+            | "distinct"
+            | "insert"
+            | "update"
+            | "delete"
+            | "findAndModify"
+            | "listCollections"
+            | "listIndexes"
+            | "create"
+            | "createIndexes"
+            | "dropIndexes"
+            | "drop"
+    ) || command.contains_key("autocommit")
+        || command.contains_key("startTransaction")
+    {
+        return Err(Error::unsupported(
+            "Command outside the remote unsharded database profile",
+        ));
+    }
+    let mut session = peer.connect(&node.config_address()?.0)?;
+    let result = if sequences {
+        let field = match name {
+            "insert" => "documents",
+            "update" => "updates",
+            "delete" => "deletes",
+            _ => return Err(Error::bad_value("unexpected remote document sequence")),
+        };
+        let rows = command
+            .get_array(field)
+            .map_err(|_| Error::bad_value("missing document sequence"))?;
+        let body: Document = command
+            .iter()
+            .filter(|(k, _)| k.as_str() != Some(field))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        session.send(&codec::encode(&body)?, Some((field, rows)))?
+    } else if let Some(bytes) = raw {
+        session.send(bytes, None)?
+    } else {
+        session.exchange(command)?
+    };
+    Ok(Some(result))
 }

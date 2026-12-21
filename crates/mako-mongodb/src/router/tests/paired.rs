@@ -138,3 +138,71 @@ fn failed_admission_and_duplicate_registration_preserve_catalog_cardinality() {
         2
     );
 }
+
+#[test]
+fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.register_data_shard("data/localhost:20364", "east")
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.assign_database("inventory", Some("east"))?;
+            assert_eq!(
+                tx.remote_database("inventory")?,
+                Some(("east".into(), "data/localhost:20364".into()))
+            );
+            Err(Error::bad_value("abort placement"))
+        });
+        assert!(aborted.is_err());
+        store
+            .read_transaction(&mut worker, |tx| {
+                assert!(!tx.known_database("inventory")?);
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    ok(
+        &mut router,
+        doc! {"enableSharding":"inventory","primaryShard":"east"},
+    );
+    let original = first_batch(&mut router, "config", "databases", doc! {"_id":"inventory"});
+    assert_eq!(original[0]["primary"].as_str(), Some("east"));
+    ok(&mut router, doc! {"enableSharding":"inventory"});
+    ok(
+        &mut router,
+        doc! {"enableSharding":"inventory","primaryShard":"east"},
+    );
+    code(
+        &mut router,
+        doc! {"enableSharding":"inventory","primaryShard":"config"},
+        20,
+    );
+    assert_eq!(
+        original,
+        first_batch(&mut router, "config", "databases", doc! {"_id":"inventory"})
+    );
+    let history = first_batch(
+        &mut router,
+        "config",
+        "placementHistory",
+        doc! {"nss":"inventory"},
+    );
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["shards"], Bson::Array(vec!["east".into()]));
+    code(
+        &mut router,
+        doc! {"insert":"items","documents":[{"_id":23}],"$db":"inventory"},
+        96,
+    );
+    code(&mut router, doc! {"find":"items","$db":"inventory"}, 96);
+    router.routed = false;
+    assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
+}

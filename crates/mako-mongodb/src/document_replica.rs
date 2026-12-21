@@ -58,6 +58,7 @@ impl Context {
             }
         }
         let mut target = None;
+        let mut remote = None;
         let mut reply = if let Err(error) = forwarded
             .as_ref()
             .map_err(Clone::clone)
@@ -102,11 +103,24 @@ impl Context {
             .and_then(|_| super::local::rename_boundary(name, command))
             .and_then(|_| node.admit_write_time(store, name, command))
             .and_then(|_| {
-                target =
-                    crate::router::reply::target(node, store, &mut self.worker, command, name)?;
+                remote = crate::router::peer::route(
+                    node,
+                    store,
+                    &mut self.worker,
+                    name,
+                    command,
+                    raw,
+                    sequences,
+                )?;
+                if remote.is_none() {
+                    target =
+                        crate::router::reply::target(node, store, &mut self.worker, command, name)?;
+                }
                 Ok(())
             }) {
             error.response()
+        } else if let Some(reply) = remote {
+            return reply;
         } else if crate::router::handles(store, name) {
             let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
             if name == crate::router::consistency::NAME {

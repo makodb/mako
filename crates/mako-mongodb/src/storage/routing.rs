@@ -222,6 +222,28 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 
+    /// Resolve both the shard name and its canonical set address in one
+    /// catalog snapshot. Never turn an unknown primary into a local read.
+    pub(crate) fn remote_database(&mut self, db: &str) -> Result<Option<(String, String)>> {
+        if matches!(db, "admin" | "config" | "local") {
+            return Ok(None);
+        }
+        let Some(row) = self.get("config", "databases", &Bson::String(db.into()))? else {
+            return Ok(None);
+        };
+        let id = row.get_str("primary").map_err(|_| invalid())?;
+        if id == "config" {
+            return Ok(None);
+        }
+        let shard = self
+            .get("config", "shards", &Bson::String(id.into()))?
+            .ok_or_else(invalid)?;
+        Ok(Some((
+            id.into(),
+            shard.get_str("host").map_err(|_| invalid())?.into(),
+        )))
+    }
+
     pub(crate) fn assign_database(&mut self, db: &str, primary: Option<&str>) -> Result<()> {
         if db == "config" {
             return Ok(());
@@ -240,33 +262,48 @@ impl DocumentTransaction<'_> {
         {
             return Err(Error::new(72,"InvalidOptions", format!("Database {db} could not be created :: caused by :: Cannot manually create database '{db}'")));
         }
-        let Some(shard) = self.config_shard()? else {
+        let Some(config) = self.config_shard()? else {
             return Err(no_shard(db, primary.is_some()));
         };
-        if let Some(s) = primary {
+        let selected = if let Some(s) = primary {
             if s.is_empty() {
                 return Err(Error::bad_value(format!(
                     "Database {db} could not be created :: caused by :: invalid shard name: "
                 )));
             }
-            let address = shard.get_str("host").map_err(|_| invalid())?;
-            if s != "config"
-                && address != s
-                && address.split_once('/').is_none_or(|(_, host)| host != s)
-            {
-                return Err(Error::new(
+            let mut match_name = None;
+            for shard in self.registered_shards()? {
+                let address = shard.get_str("host").map_err(|_| invalid())?;
+                let id = shard.get_str("_id").map_err(|_| invalid())?;
+                if s == id
+                    || s == address
+                    || address.split_once('/').is_some_and(|(_, host)| host == s)
+                {
+                    match_name = Some(id.to_owned());
+                    break;
+                }
+            }
+            match_name.ok_or_else(|| {
+                Error::new(
                     70,
                     "ShardNotFound",
                     format!(
                         "Database {db} could not be created :: caused by :: Shard {s} not found"
                     ),
+                )
+            })?
+        } else {
+            config.get_str("_id").map_err(|_| invalid())?.to_owned()
+        };
+        if let Some(row) = self.get("config", "databases", &Bson::String(db.to_owned()))? {
+            let current = row.get_str("primary").map_err(|_| invalid())?;
+            if current != selected {
+                return Err(Error::new(
+                    20,
+                    "IllegalOperation",
+                    format!("Database {db} already has primary shard {current}"),
                 ));
             }
-        }
-        if self
-            .get("config", "databases", &Bson::String(db.to_owned()))?
-            .is_some()
-        {
             return Ok(());
         }
         // A case-insensitive claim shares the commit with the ordinary
@@ -279,12 +316,12 @@ impl DocumentTransaction<'_> {
         self.inner.put(self.table, &folded, db.as_bytes())?;
         let at = self.clock.timestamp()?;
         let version = doc! {"uuid":Uuid::new(),"timestamp":at,"lastMod":1};
-        self.record_placement(db, None, at, true)?;
+        self.record_owner(db, None, at, Some(&selected))?;
         self.internal_write(|tx| {
             tx.insert(
                 "config",
                 "databases",
-                &doc! {"_id":db,"primary":"config","version":version},
+                &doc! {"_id":db,"primary":selected,"version":version},
             )
         })?;
         Ok(())
