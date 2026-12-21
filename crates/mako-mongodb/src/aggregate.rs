@@ -790,10 +790,14 @@ impl Pipeline {
                             "the match filter must be an expression in an object",
                         )
                     })?;
+                    let document = sample::match_filter(document)?;
                     let query = if context.text_score() {
-                        Query::parse_unoptimized(document, &context.clone().with_text_score(false))?
+                        Query::parse_unoptimized(
+                            &document,
+                            &context.clone().with_text_score(false),
+                        )?
                     } else {
-                        Query::parse_unoptimized(document, context)?
+                        Query::parse_unoptimized(&document, context)?
                     };
                     if query.text().is_some() {
                         if index != 0 {
@@ -1471,16 +1475,6 @@ impl Pipeline {
         };
         if replaying {
             pipeline.close_source(0);
-        }
-        // A zero-sized sample never requests an input. Downstream stages
-        // still finish normally, including a union with a nonempty branch.
-        if let Some(zero) = pipeline
-            .stages
-            .iter()
-            .rposition(|stage| matches!(stage, Stage::Sample(sort) if sort.top == Some(0)))
-        {
-            pipeline.close_source(zero + 1);
-            return Ok(pipeline);
         }
         if collection_source {
             pipeline.split_lookup_prefix()

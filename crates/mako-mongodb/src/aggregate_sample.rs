@@ -1,6 +1,35 @@
 //! Select rows without replacement by retaining the largest independent
 //! random keys. The blocking sorter handles memory budgets and spill runs.
-use super::{sorting::Sorting, Bson, Error, Result, Value};
+use super::{sorting::Sorting, Bson, Document, Error, Result, Value};
+use crate::key::{compare_numbers, numeric_integer};
+use bson::doc;
+use std::borrow::Cow;
+
+/// Lower a top-level $match sample rate to the per-document expression
+/// specified by the manual. Preserve every other condition, including $expr.
+pub(super) fn match_filter(filter: &Document) -> Result<Cow<'_, Document>> {
+    let Some(rate) = filter.get("$sampleRate") else {
+        return Ok(Cow::Borrowed(filter));
+    };
+    if !matches!(
+        rate,
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+    ) || crate::compare::is_nan(rate)
+        || compare_numbers(rate, &Bson::Int32(0))?.is_lt()
+        || compare_numbers(rate, &Bson::Int32(1))?.is_gt()
+    {
+        return Err(Error::bad_value(
+            "$sampleRate must be a number between 0 and 1",
+        ));
+    }
+    let selection = doc! {"$expr": {"$lt": [{"$rand": {}}, rate.clone()]}};
+    if filter.len() == 1 {
+        return Ok(Cow::Owned(selection));
+    }
+    let mut rest = filter.clone();
+    rest.remove("$sampleRate");
+    Ok(Cow::Owned(doc! {"$and": [rest, selection]}))
+}
 
 pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<Sorting> {
     let spec = operand.as_document().ok_or_else(|| {
@@ -17,20 +46,21 @@ pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<Sorting> {
             message.extend_from_slice(name.as_bytes());
             return Err(Error::from_bytes(28748, "Location28748", message));
         }
-        let number = crate::key::numeric_i64(value)?.ok_or_else(|| {
+        let number = numeric_integer(value)?.ok_or_else(|| {
             Error::new(
                 28746,
                 "Location28746",
-                "size argument to $sample must be a number",
+                "size argument to $sample must be an integer",
             )
         })?;
-        size = Some(u64::try_from(number).map_err(|_| {
-            Error::new(
+        if number <= 0 {
+            return Err(Error::new(
                 28747,
                 "Location28747",
-                "size argument to $sample must not be negative",
-            )
-        })?);
+                "size argument to $sample must be positive",
+            ));
+        }
+        size = Some(number as u64);
     }
     let size = size
         .ok_or_else(|| Error::new(28749, "Location28749", "$sample stage must specify a size"))?;
@@ -47,6 +77,37 @@ pub(super) fn push(sorter: &mut Sorting, row: Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_rate_keeps_existing_expressions_and_rejects_invalid_operands() {
+        let filter = doc! {"$expr": false, "tag": 2, "$sampleRate": 1.0};
+        assert_eq!(
+            *match_filter(&filter).unwrap(),
+            doc! {"$and": [{"$expr": false, "tag": 2}, {"$expr": {"$lt": [{"$rand": {}}, 1.0]}}]}
+        );
+        assert!(filter.contains_key("$sampleRate"));
+        for rate in [
+            Bson::Double(f64::NAN),
+            Bson::Double(-0.1),
+            Bson::Int32(2),
+            Bson::Null,
+        ] {
+            assert!(match_filter(&doc! {"$sampleRate": rate}).is_err());
+        }
+    }
+
+    #[test]
+    fn sample_requires_a_positive_integral_size() {
+        for size in [0.0, -1.0, 1.5, f64::INFINITY] {
+            assert!(parse(&Bson::Document(doc! {"size": size}), false).is_err());
+        }
+        assert_eq!(
+            parse(&Bson::Document(doc! {"size": 3_i64}), false)
+                .unwrap()
+                .top,
+            Some(3)
+        );
+    }
 
     #[test]
     fn sample_spilled_runs_preserve_cardinality_and_values() {
