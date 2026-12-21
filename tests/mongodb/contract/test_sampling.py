@@ -37,7 +37,7 @@ class SamplingTests(unittest.TestCase):
 
     def test_ambiguous_and_malformed_domains_are_distinct(self):
         reviewed = contract.mandatory_reviews(contract.compile_plans("sampling"), contract.rulebook())
-        self.assertEqual(set(reviewed), {"sample.zero"})
+        self.assertEqual(set(reviewed), {"sample.zero", "sample.fraction"})
         for stage in (draw(0), draw(-1), draw(1.5), rate(2.5), rate(-0.125)):
             with self.assertRaises(ExpressionFailure):
                 pipeline(population(), [stage], set())

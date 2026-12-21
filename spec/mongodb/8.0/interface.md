@@ -1626,7 +1626,7 @@ preceding filter. For
 in a match stage, require no members at probability zero and all
 members at one. At any interior probability every subset is possible.
 Reject nonpositive and fractional sizes, and rates outside the closed unit interval.
-Track the zero-size case separately under mandatory source review.
+Track zero and fractional sizes separately under mandatory source review.
 
 The [histories](mongo80/sampling_cases.py) use terminal stages in
 a single batch. Distribution quality, successive independent draws,
