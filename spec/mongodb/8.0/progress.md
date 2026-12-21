@@ -4393,6 +4393,22 @@ adds 84 modeled and nine partial sites. This verifies first-statement
 retry flags, commit concern and local state after rejection. No case
 establishes server expiry of an abandoned transaction.
 
+### Single-router transaction recovery
+
+`d7785e0d4` freezes contract `392a6d2bfb3e7ca5` with 1,192 passing
+offline tests. The initial Mako checks failed at the first successful
+statement of each of six routed transactions. The mandatory document
+was missing. `1c5d7e15f` implements `route.transaction_token` in the
+shared statement path. In the local single-participant implementation
+the token starts empty and identifies the config shard once there are
+pending writes. Direct member responses are unchanged.
+
+On the frozen suite with its router bootstrap, memory passed 7/7 histories
+and 78/78 steps. Durable Mako passed 7/7 and 78/78. MongoDB 8.0.38 passed
+7/7 and 78/78 in its independent run. Four targeted Rust tests, formatting
+and the crate Clippy check passed. Shared pin state on a single router
+gives no evidence of failover or multi-participant commit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
