@@ -407,9 +407,12 @@ connection string or account input.
 
 The [session-access suite](mongo80/session_access.py) combines TLS,
 authorization and a one-member replica. Each history starts with its
-own initiation and primary check. It then runs 31 calls through the
-C driver, keeping the two cursor owners and the operator on separate
-clients. The MongoDB process also uses a temporary owner-only
+own initiation and primary check. The C driver keeps two cursor owners
+and an operator on separate clients. The inventory history binds local
+owner identifiers to the implicit sessions of both open cursors.
+It checks access for default, named and all-user selectors on local
+and stored lists. Stored selectors use a filter for an unused UUID.
+The MongoDB process also uses a temporary owner-only
 [member key file](https://www.mongodb.com/docs/v8.0/tutorial/deploy-replica-set-with-keyfile-access-control/).
 The one-member Mako profile has no inter-member connection. The
 checks give no coverage for peer authentication.

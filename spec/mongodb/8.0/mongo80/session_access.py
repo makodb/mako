@@ -4,10 +4,12 @@ from . import replica
 from .client import Call, ClientHistory
 from .query import fields
 from .secure import Access, ADMIN, SHA256
-from .terms import Bind, Contains, FreshPassword, Kind, Long, Ref, fail, ok, require
+from .sessions import UNUSED
+from .terms import Bind, Contains, FreshPassword, Kind, Long, NamespaceIn, Ref, SessionRows, fail, ok, require
 
 
 KILL = "killAnySession"
+LIST = "listSessions"
 IMPERSONATE = "impersonate"
 DIRECT = "killAllSessions"
 PATTERN = "killAllSessionsByPattern"
@@ -39,7 +41,7 @@ def selection(users, command):
 class SessionAccess(Access):
     def __init__(self, actions):
         super().__init__(replica=True)
-        require(actions and set(actions) <= {KILL, IMPERSONATE}, "session management actions")
+        require(actions and set(actions) <= {KILL, IMPERSONATE, LIST}, "session management actions")
         self.actions = set(actions)
         self.bootstrap()
         users = self.accounts
@@ -120,6 +122,58 @@ class SessionAccess(Access):
         for slot, owner in sorted(OWNERS.items(), key=lambda x: x[1] in closed):
             self.advance(slot, owner in closed, allowed and PATTERN in command)
         return ClientHistory("driver-owner-" + name, tuple(self.calls), replica.SECURE)
+
+
+def inventory():
+    m = SessionAccess([LIST])
+    identities = {slot: m.accounts.ref(name) for slot, name in OWNERS.items()}
+    observed = set()
+
+    def listing(caller, selector, stored=False):
+        m.slot = caller
+        everyone = selector.get("allUsers", False)
+        users = selector.get("users", [])
+        selected = {n for n, user in identities.items()
+                    if everyone or user in users or not selector and n == caller}
+        privileged = everyone or any(u != identities.get(caller) for u in users)
+        allowed = not privileged or caller == 0 and LIST in m.actions
+        stage = "$listSessions" if stored else "$listLocalSessions"
+        db = "config" if stored else "admin"
+        command = {"aggregate": "system.sessions" if stored else 1,
+                   "pipeline": [{stage: selector}], "cursor": {}}
+        if stored:
+            command["pipeline"].append({"$match": {"_id.id": UNUSED}})
+        if not allowed:
+            m.send("client.session_forbidden", db, command, fail(13), allowed=False)
+            return
+        if stored:
+            rows, ns = [], "config.system.sessions"
+            rule = "client.session_persistent"
+        else:
+            required = []
+            for slot in sorted(selected):
+                label = "owner" + str(slot)
+                owner = Ref(label, Kind.BINARY) if slot in observed else Bind(label, Kind.BINARY, fresh=True)
+                required.append((Ref("session" + str(slot)), owner))
+                observed.add(slot)
+            rows = SessionRows(tuple(required), everyone) if required else []
+            ns = NamespaceIn("admin")
+            rule = "client.session_observer" if caller == 0 else "client.session_self"
+        m.send(rule, db, command, ok(cursor=Contains({"ns": ns, "id": Long(0), "firstBatch": rows})))
+
+    for stored in (False, True):
+        for slot in OWNERS:
+            listing(slot, {}, stored)
+            listing(slot, {"users": [identities[slot]]}, stored)
+            listing(slot, {"users": [identities[3 - slot]]}, stored)
+            listing(slot, {"allUsers": True}, stored)
+        for selected in ([identities[1]], [identities[2]], list(identities.values()),
+                         [{**identities[1], "db": "elsewhere"}]):
+            listing(0, {"users": selected}, stored)
+        listing(0, {"allUsers": True}, stored)
+    for slot in OWNERS:
+        m.advance(slot, False, False)
+    return ClientHistory("driver-session-inventory", tuple(m.calls), replica.SECURE)
 
 
 def clients():

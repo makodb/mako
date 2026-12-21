@@ -631,6 +631,7 @@ def _suites():
     secure_clients = list(secure.clients())
     clients.extend(secure_clients)
     owner_clients = list(session_access.clients())
+    owner_clients.append(session_access.inventory())
     clients.extend(owner_clients)
     block_clients = list(write_block.clients())
     clients.extend(block_clients)

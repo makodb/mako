@@ -368,6 +368,19 @@ class Privileges:
 
 
 @dataclass(frozen=True)
+class SessionRows:
+    """One row per local UUID, including the named cursors of the selected owners."""
+    cursors: tuple[tuple[Ref, Bind | Ref], ...]
+    all_users: bool = False
+
+    def __post_init__(self):
+        require(type(self.all_users) is bool and self.cursors and
+                len({session.name for session, _ in self.cursors}) == len(self.cursors) and
+                all(type(session) is Ref and type(owner) in (Bind, Ref) and owner.kind is Kind.BINARY
+                    for session, owner in self.cursors), "distinct session handles and binary owners")
+
+
+@dataclass(frozen=True)
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
@@ -581,6 +594,25 @@ def _match(pattern, value, env, path):
             if key not in value:
                 raise Violation(f"{path}.{key} missing")
             _match(expected, value[key], env, f"{path}.{key}")
+        return
+    elif type(pattern) is SessionRows:
+        selected = {}
+        row = Contains({"_id": Contains({"id": Kind.UUID, "uid": Kind.BINARY}), "lastUse": Kind.WALL_TIME})
+        _match(Elements(row, minimum=len(pattern.cursors)), value, env, path)
+        for item in value:
+            key = item["_id"]
+            if key["id"] in selected:
+                raise Violation(f"{path} duplicate local session")
+            selected[key["id"]] = key["uid"]
+        owners = set()
+        for session, owner in pattern.cursors:
+            key = resolve(session, env)
+            if key not in selected:
+                raise Violation(f"{path} missing active cursor session")
+            _match(owner, selected[key], env, f"{path}._id.uid")
+            owners.add(selected[key])
+        if not pattern.all_users and set(selected.values()) != owners:
+            raise Violation(f"{path} unexpected session owner")
         return
     elif type(pattern) is Elements:
         if type(value) is list and len(value) >= pattern.minimum and (pattern.first is None or value):

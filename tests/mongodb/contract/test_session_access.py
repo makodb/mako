@@ -6,7 +6,7 @@ import unittest
 import contract
 import driver
 from mongo80 import replica, session_access as access
-from mongo80.terms import Long, Violation, check
+from mongo80.terms import Binary, Long, Millis, Violation, check
 import run
 import transport
 
@@ -15,12 +15,54 @@ class SessionAccessTests(unittest.TestCase):
     def setUp(self):
         self.plans = {p.name.removeprefix("driver-owner-"): p for p in access.clients()}
 
+    def test_session_inventory_binds_owner_from_required_cursor_only(self):
+        local = [s.expect.fields["reply"].fields["cursor"].fields["firstBatch"]
+                 for s in access.inventory().steps if "client.session_self" in s.rules]
+        own, repeat, other, _ = local
+        env = {"session1": Binary(bytes([1]) * 16, 4), "session2": Binary(bytes([2]) * 16, 4)}
+
+        def row(i, owner):
+            return {"_id": {"id": Binary(bytes([i]) * 16, 4), "uid": Binary(bytes([owner]) * 32)},
+                    "lastUse": Millis(22)}
+
+        for wrong in ([row(2, 2)], [row(1, 1), row(2, 2)], [row(1, 1), row(1, 1)], [row(1, 1), {}]):
+            with self.assertRaises(Violation):
+                check(own, wrong, env)
+            self.assertNotIn("owner1", env)
+        check(own, [row(3, 1), row(1, 1)], env)
+        check(repeat, [row(1, 1)], env)
+        with self.assertRaises(Violation):
+            check(repeat, [row(1, 3)], env)
+        with self.assertRaises(Violation):
+            check(other, [row(2, 1)], env)
+        check(other, [row(2, 2)], env)
+        named, _, both, nowhere, everyone = [s.expect.fields["reply"].fields["cursor"].fields["firstBatch"]
+                                             for s in access.inventory().steps if "client.session_observer" in s.rules]
+        self.assertEqual(nowhere, [])
+        with self.assertRaises(Violation):
+            check(named, [row(1, 1), row(2, 2)], env)
+        with self.assertRaises(Violation):
+            check(both, [row(2, 2)], env)
+        check(both, [row(2, 2), row(1, 1)], env)
+        check(everyone, [row(3, 3), row(1, 1), row(2, 2)], env)
+
+    def test_denied_selectors_are_checked_on_local_and_stored_lists(self):
+        steps = [s for s in access.inventory().steps if "client.session_forbidden" in s.rules]
+        self.assertEqual(len(steps), 8)
+        for slot in (1, 2):
+            requests = [s.request for s in steps if s.request["clientSlot"] == slot]
+            self.assertEqual([s["database"] for s in requests], ["admin", "admin", "config", "config"])
+        for step in steps:
+            self.assertFalse(step.expect.fields["success"])
+            with self.assertRaises(Violation):
+                check(step.expect.fields["reply"], {"ok": 1}, {})
+
     def test_private_members_have_scoped_credentials_and_a_primary_barrier(self):
         init, *cases = contract.compile_plans("session-access")
         self.assertEqual(init, replica.secure_bootstrap())
         self.assertEqual([s.command for s in init.steps], ["replSetInitiate", "hello"])
         self.assertIsNotNone(init.steps[1].pending)
-        self.assertEqual(cases, list(self.plans.values()))
+        self.assertEqual(cases, [*self.plans.values(), access.inventory()])
         self.assertEqual(list(run.deployments([init, *cases])), [(replica.SECURE, [init, p]) for p in cases])
         self.assertEqual(run.selected("client", cases[0].name), [init, cases[0]])
         with self.assertRaisesRegex(ValueError, "bootstrap"):
