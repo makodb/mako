@@ -863,6 +863,7 @@ def inventory(offline, write):
         import examples
         import published_bulk
         import published_reads
+        import published_keys
         import unified
         rules = rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
@@ -882,6 +883,7 @@ def inventory(offline, write):
 
         batch_inputs = list(vectors(published_bulk))
         read_inputs = list(vectors(published_reads))
+        key_inputs = list(vectors(published_keys))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
@@ -894,6 +896,7 @@ def inventory(offline, write):
                    "examples": audited, "unified": unified.extract(root, docs, audited),
                    "collection_batches": batch_inputs,
                    "published_reads": read_inputs,
+                   "stored_keys": key_inputs,
                    "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
                    "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"

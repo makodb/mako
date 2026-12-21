@@ -509,6 +509,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bul
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-reads
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite stored-keys
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-api
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge

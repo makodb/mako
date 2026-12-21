@@ -215,3 +215,62 @@
 {"suite": "estimatedDocumentCount-comment", "testIndex": 2, "status": "other-version"}
 {"suite": "db-aggregate", "testIndex": 0, "status": "checked", "assertions": ["projectedRows"], "history": "driver-local_source_0"}
 {"suite": "db-aggregate", "testIndex": 1, "status": "checked", "assertions": ["projectedRows"], "history": "driver-local_source_1"}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_insertOne_0", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_insertOne_2", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-stored_insertOne_3", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-stored_insertOne_4", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 5, "status": "checked", "history": "driver-stored_insertOne_5", "assertions": ["startedFields", "serverFailure", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 6, "status": "checked", "history": "driver-stored_insertOne_6", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 7, "status": "other-version"}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 8, "status": "checked", "history": "driver-stored_insertOne_8", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 9, "status": "other-version"}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_insertMany_0", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_insertMany_2", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-stored_insertMany_3", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-stored_insertMany_4", "assertions": ["startedFields", "optionalIdentifiers", "finalDocuments"]}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_replaceOne_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_replaceOne_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 3, "status": "other-version"}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-stored_replaceOne_4", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 5, "status": "other-version"}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 6, "status": "other-version"}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_updateOne_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-stored_updateOne_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_updateOne_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-stored_updateOne_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_updateMany_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-stored_updateMany_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_updateMany_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-stored_updateMany_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_findOneAndReplace_0", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_findOneAndReplace_2", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 3, "status": "other-version"}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-stored_findOneAndReplace_4", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 5, "status": "other-version"}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-stored_findOneAndUpdate_0", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-stored_findOneAndUpdate_1", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-stored_findOneAndUpdate_2", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-stored_findOneAndUpdate_3", "assertions": ["startedFields", "beforeImage", "finalDocuments"]}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-cb_published_bulkWrite-insertOne-dots_and_dollars_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-insertOne-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-cb_published_bulkWrite-insertOne-dots_and_dollars_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-cb_published_bulkWrite-insertOne-dots_and_dollars_4", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-cb_published_bulkWrite-replaceOne-dots_and_dollars_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 1, "status": "other-version"}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-replaceOne-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 3, "status": "other-version"}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 4, "status": "checked", "history": "driver-cb_published_bulkWrite-replaceOne-dots_and_dollars_4", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 5, "status": "other-version"}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-cb_published_bulkWrite-updateOne-dots_and_dollars_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-cb_published_bulkWrite-updateOne-dots_and_dollars_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-updateOne-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-cb_published_bulkWrite-updateOne-dots_and_dollars_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 0, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 1, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 2, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_2", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 3, "status": "checked", "history": "driver-cb_published_bulkWrite-updateMany-dots_and_dollars_3", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}

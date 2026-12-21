@@ -2899,6 +2899,39 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Literal keys in stored documents
+
+Treat a stored BSON name as one string. Apply the [field-name
+restrictions](https://www.mongodb.com/docs/v8.0/core/dot-dollar-considerations/)
+to the chosen operation. The [model](mongo80/stored_keys.py) covers
+unindexed, ordinary collections and acknowledged writes. Its bounded
+name domain adds dotted ASCII identifiers and the example names
+`$a`, nested `$b` and nested `$db`. Query paths and update operators
+retain their own grammar. A replacement cannot have a top-level
+operator. An insert can carry a top-level `$a`.
+
+For a pipeline assignment to an object O at literal key k, evaluate
+the input and value against the pre-stage row. Replace or append the
+single pair for k and preserve the remaining pairs. An embedded
+assignment changes only the named child. In a read, [`$getField`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getField/)
+looks up exactly k. Evaluating `$a.b` as a path in a document with
+only a literal `a.b` yields missing. In a projection that omits
+the output field. A dollar-prefixed name is passed through `$literal`.
+
+The [inputs](inventory/stored_keys.jsonl) retain the initial documents
+and arguments of 44 programs across 11 pinned suites. Check the
+command event, the specified counts or pre-image and a full final
+read. Only the private namespace changes. For a single embedded
+identifier, use an isolated insert followed by an unfiltered read.
+The [identifier rules](https://www.mongodb.com/docs/v8.0/core/document/#the-id-field)
+exclude a dollar-prefixed subfield. Require a server write error
+and no row. The [pinned dotted identifier example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/insertOne-dots_and_dollars.json#L379-L441)
+expects success despite the general field-name restriction. Mark
+both observations with `client.id_dotted` for mandatory source
+review. A successful run leaves this question open. General BSON
+identifier equivalence, reserved metadata names, indexes, shard
+keys, schema validation and unacknowledged writes are out of scope.
+
 ### Estimated counts and session projections
 
 For [estimated count](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.estimatedDocumentCount/)

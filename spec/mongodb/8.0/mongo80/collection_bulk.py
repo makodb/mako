@@ -265,7 +265,8 @@ def programs(vector):
             "small ordered example")
     b = CollectionBulk("published_" + vector["suite"] + "_" + str(vector["testIndex"]))
     seed = Client(b.name)
-    seed.insert(vector["documents"], many=True)
+    if vector["documents"]:
+        seed.insert(vector["documents"], many=True)
     b.data = seed.data
     b.calls.extend(seed.calls)
     if "comment" in args or "let" in args:

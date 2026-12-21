@@ -43,7 +43,7 @@ from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
-from mongo80 import callback_client, client_commit, estimated
+from mongo80 import callback_client, client_commit, estimated, stored_keys
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -348,6 +348,10 @@ def published_collection_bulks():
     return list(stable_client.ordinary(collection_bulk.published(row) for row in vectors))
 
 
+def literal_key_cases():
+    return list(stable_client.ordinary(stored_keys.histories(sources.rows("stored_keys"))))
+
+
 def collection_choice(step, index, agreements):
     """Validate a ground branch on a C result without making it a request handle."""
     key = {"update": "reply", "find": "rows"}.get(step.command)
@@ -411,7 +415,8 @@ def validate(plans, rules, layer="wire"):
                                        s.request["api"] == collection_bulk.CREATE or
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
-                batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks())}
+                batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
+                                                *literal_key_cases())}
             if batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
@@ -1261,6 +1266,8 @@ def _suites():
     published_batches = published_collection_bulks()
     published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
     clients.extend(published_reads)
+    key_cases = literal_key_cases()
+    clients.extend(key_cases)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1470,6 +1477,7 @@ def _suites():
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,
             "published-reads": published_reads,
+            "stored-keys": key_cases,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

@@ -12,14 +12,30 @@ from .terms import (Binary, Code, Contains, Decimal128, Kind, Long, Millis, Numb
                     RepeatedText, Timestamp, fail, ok, require)
 
 
-def validate(value):
+def stored_key(name, root):
+    """Small literal name domain. Command, path and modifier syntax stay separate."""
+    if type(name) is str:
+        if name == "$a" or not root and name in ("$b", "$db"):
+            return
+        if "." in name:
+            parts = name.split(".")
+            require(len(parts) <= 255 and all(p.isascii() and p.isidentifier() for p in parts),
+                    "simple dotted storage key")
+            return
+    simple(name)
+
+
+def validate(value, *, stored=False, root=True):
     if type(value) is dict:
         for key, item in value.items():
-            simple(key)
-            validate(item)
+            if stored:
+                stored_key(key, root)
+            else:
+                simple(key)
+            validate(item, stored=stored, root=False)
     elif type(value) is list:
         for item in value:
-            validate(item)
+            validate(item, stored=stored, root=False)
     elif type(value) is float:
         require(isfinite(value), "non-finite doubles are outside this domain")
     elif type(value) is Code:
@@ -49,7 +65,7 @@ def insert(data, request, rules, reject=None):
     require(type(docs) is list and docs and type(ordered) is bool, "nonempty acknowledged insert")
     for row in docs:
         require(type(row) is dict and type(row.get("_id")) is int, "explicit int32 _id required")
-        validate(row)
+        validate(row, stored=True)
     rules.add("insert.batch")
     existing = set(data)
     errors = []
@@ -177,7 +193,7 @@ def pipeline(stages, rules, scope):
             output = transform(output, name, arg, rules, scope)
             rules.add("stage." + name[1:].lower())
         [doc] = output
-        validate(doc)
+        validate(doc, stored=True)
         require(type(doc.get("_id")) is int and doc["_id"] == row["_id"], "preserve identifier")
         return deepcopy(doc)
 
@@ -192,7 +208,9 @@ def variables(request, rules):
 
 
 def replace(doc, rules, rule="update.replace"):
-    validate(doc)
+    require(type(doc) is dict and not any(type(k) is str and k.startswith("$") for k in doc),
+            "replacement without top-level operators")
+    validate(doc, stored=True)
     require("_id" not in doc or type(doc["_id"]) is int, "unsupported replacement id")
     rules.add(rule)
 

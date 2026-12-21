@@ -1,0 +1,44 @@
+{"suite": "insertOne-dots_and_dollars", "testIndex": 0, "documents": [], "arguments": {"document": {"_id": 1, "$a": 1}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 2, "documents": [], "arguments": {"document": {"_id": 1, "a.b": 1}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 3, "documents": [], "arguments": {"document": {"_id": 1, "a": {"$b": 1}}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 4, "documents": [], "arguments": {"document": {"_id": 1, "a": {"b.c": 1}}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 5, "documents": [], "arguments": {"document": {"_id": {"$a": 1}}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 6, "documents": [], "arguments": {"document": {"_id": {"a.b": 1}}}}
+{"suite": "insertOne-dots_and_dollars", "testIndex": 8, "documents": [], "arguments": {"document": {"_id": 1, "a": {"$db": "foo"}}}}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 0, "documents": [], "arguments": {"documents": [{"_id": 1, "$a": 1}]}}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 2, "documents": [], "arguments": {"documents": [{"_id": 1, "a.b": 1}]}}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 3, "documents": [], "arguments": {"documents": [{"_id": 1, "a": {"$b": 1}}]}}
+{"suite": "insertMany-dots_and_dollars", "testIndex": 4, "documents": [], "arguments": {"documents": [{"_id": 1, "a": {"b.c": 1}}]}}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a.b": 1}}}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"$b": 1}}}}
+{"suite": "replaceOne-dots_and_dollars", "testIndex": 4, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"b.c": 1}}}}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 1, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "updateOne-dots_and_dollars", "testIndex": 3, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 1, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "updateMany-dots_and_dollars", "testIndex": 3, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a.b": 1}}}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"$b": 1}}}}
+{"suite": "findOneAndReplace-dots_and_dollars", "testIndex": 4, "documents": [{"_id": 1}], "arguments": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"b.c": 1}}}}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 1, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$$ROOT"}}}]}}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "findOneAndUpdate-dots_and_dollars", "testIndex": 3, "documents": [{"_id": 1, "foo": {}}], "arguments": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$foo"}}}}]}}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 0, "documents": [], "arguments": {"requests": [{"insertOne": {"document": {"_id": 1, "$a": 1}}}]}}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 2, "documents": [], "arguments": {"requests": [{"insertOne": {"document": {"_id": 1, "a.b": 1}}}]}}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 3, "documents": [], "arguments": {"requests": [{"insertOne": {"document": {"_id": 1, "a": {"$b": 1}}}}]}}
+{"suite": "bulkWrite-insertOne-dots_and_dollars", "testIndex": 4, "documents": [], "arguments": {"requests": [{"insertOne": {"document": {"_id": 1, "a": {"b.c": 1}}}}]}}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1}], "arguments": {"requests": [{"replaceOne": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a.b": 1}}}]}}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1}], "arguments": {"requests": [{"replaceOne": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"$b": 1}}}}]}}
+{"suite": "bulkWrite-replaceOne-dots_and_dollars", "testIndex": 4, "documents": [{"_id": 1}], "arguments": {"requests": [{"replaceOne": {"filter": {"_id": 1}, "replacement": {"_id": 1, "a": {"b.c": 1}}}}]}}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateOne": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$$ROOT"}}}]}}]}}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 1, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateOne": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$$ROOT"}}}]}}]}}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateOne": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$foo"}}}}]}}]}}
+{"suite": "bulkWrite-updateOne-dots_and_dollars", "testIndex": 3, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateOne": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$foo"}}}}]}}]}}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 0, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateMany": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$$ROOT"}}}]}}]}}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 1, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateMany": {"filter": {"_id": 1}, "update": [{"$replaceWith": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$$ROOT"}}}]}}]}}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 2, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateMany": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "$a"}, "value": 1, "input": "$foo"}}}}]}}]}}
+{"suite": "bulkWrite-updateMany-dots_and_dollars", "testIndex": 3, "documents": [{"_id": 1, "foo": {}}], "arguments": {"requests": [{"updateMany": {"filter": {"_id": 1}, "update": [{"$set": {"foo": {"$setField": {"field": {"$literal": "a.b"}, "value": 1, "input": "$foo"}}}}]}}]}}
