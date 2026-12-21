@@ -6,6 +6,17 @@ from mongo80.terms import Scores, Violation, check
 
 
 class FullTextTests(unittest.TestCase):
+    def test_find_disjunction_is_distinct_from_aggregation(self):
+        index = cases.prepare("alternates").state.catalog.indexes
+        for key, expected in ((3, [1, 2, 3, 13]), (14, [1, 2, 3, 13, 14])):
+            selector = {"$or": [cases.search("tea"), {"_id": key}]}
+            answer = fulltext.select(cases.data(), index, selector, {"_id": 1}, None, set())
+            self.assertEqual([r["_id"] for r in answer], expected)
+            with self.assertRaisesRegex(fulltext.ExpressionFailure, "fulltext.aggregation_or"):
+                fulltext.pipeline(cases.data(), index, [{"$match": selector}], set())
+        self.assertEqual(set(contract.mandatory_reviews(contract.compile_plans("text-search"),
+                                                        contract.rulebook())), {"fulltext.aggregation_or"})
+
     def test_complete_terms_phrases_and_negation(self):
         m = cases.prepare("offline")
         for raw, matches in (("tea mint", [1, 2, 3, 10, 13]), ('"green tea" cake', [1]),

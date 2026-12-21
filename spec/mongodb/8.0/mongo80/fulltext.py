@@ -117,12 +117,28 @@ def search(rows, indexes, selector, rules):
 
 
 def select(rows, indexes, selector, sort, projection, rules, aggregate=False):
-    if "$text" not in selector:
-        if has_text(selector):
-            require(set(selector) == ({"$or"} if aggregate else {"$nor"}), "isolated forbidden text clause")
-            raise ExpressionFailure("fulltext.placement")
+    if "$text" in selector:
+        matched = search(rows, indexes, selector, rules)
+    elif "$or" in selector:
+        require(set(selector) == {"$or"} and len(selector["$or"]) == 2, "two text alternatives")
+        first, other = selector["$or"]
+        require(set(first) == {"$text"} and len(other) == 1, "text and scalar equality")
+        if aggregate:
+            raise ExpressionFailure("fulltext.aggregation_or")
+        key, = other
+        require(not projection and key in ("_id", "flag") and type(other[key]) is int,
+                "text or integer equality")
+        rules.add("fulltext.disjunction")
+        if key != "_id":
+            require(not any(key in i["key"] for i in indexes.values()), "unindexed text alternate")
+            raise ExpressionFailure("fulltext.disjunction")
+        matched = search(rows, indexes, first, rules)
+        matched.extend(r for r in rows if r["_id"] == other[key] and r not in matched)
+    elif has_text(selector):
+        require(set(selector) == {"$nor"} and not aggregate, "isolated forbidden text clause")
+        raise ExpressionFailure("fulltext.placement")
+    else:
         raise ExpressionFailure("fulltext.metadata")
-    matched = search(rows, indexes, selector, rules)
     by_score = has_score(sort)
     if by_score:
         require(len(sort) == 1, "score only ordering")

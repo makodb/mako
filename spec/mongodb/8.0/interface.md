@@ -2016,6 +2016,9 @@ stem example. The `none` language keeps stop words and suffixes.
 The model includes document language overrides and independent
 case and accent switches. Reject forbidden hints, natural sorts and
 clause positions. Require an initial match stage in aggregation.
+For an ordinary find with a text disjunction, allow an indexed
+alternate equality and return each match once. The aggregation
+restriction on disjunctions remains under mandatory review.
 
 [`$meta`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/)
 with `textScore` requires text search. Project a finite number in

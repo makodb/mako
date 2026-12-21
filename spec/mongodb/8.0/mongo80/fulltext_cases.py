@@ -88,15 +88,19 @@ def histories():
              "cursor": {}})
     yield m.finish()
     m = prepare("illegal")
+    for other in ({"_id": 3}, {"_id": 14}, {"flag": 1}):
+        read(m, {"$or": [search("tea"), other]})
     read(m, search("tea"), hint="_id_")
     read(m, search("tea"), sort={"$natural": 1})
     read(m, {"$nor": [search("tea")]})
     read(m, {}, projection=scores()["projection"])
-    for stages in ([{"$match": {}}, {"$match": search("tea")}],
-                   [{"$match": {"$or": [search("tea"), {"_id": 3}]}}],
-                   [{"$project": scores()["projection"]}]):
+    for stages in ([{"$match": {}}, {"$match": search("tea")}], [{"$project": scores()["projection"]}]):
         m.issue({"aggregate": m.collection, "pipeline": stages, "cursor": {}})
     read(m, search("tea"))
+    yield m.finish()
+    m = prepare("agg_or")
+    m.issue({"aggregate": m.collection, "pipeline": [{"$match": {"$or": [search("tea"), {"_id": 3}]}}],
+             "cursor": {}})
     yield m.finish()
     yield lifecycle()
 
