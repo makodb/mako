@@ -1429,7 +1429,7 @@ impl Context {
     }
 
     fn session_command(&mut self, command: &Document, name: &str) -> Result<Document> {
-        let request = crate::session_command::Request::parse(command, name)?;
+        let mut request = crate::session_command::Request::parse(command, name)?;
         if request.help {
             return Ok(crate::session_command::help(name));
         }
@@ -1444,6 +1444,8 @@ impl Context {
             }
             "endSessions" => self.engine.sessions.end(request.ids)?,
             "killSessions" | "killAllSessions" | "killAllSessionsByPattern" => {
+                request.resolve_roles(&self.engine.store, &mut self.worker)?;
+                crate::read_metadata::check_deadline(request.deadline)?;
                 self.engine.sessions.interrupt(|id| request.kills(id))?;
                 if let Some(node) = self.engine.store.replica.get() {
                     node.participants.interrupt(|id| request.kills(id))?;

@@ -36,7 +36,17 @@ impl Access {
             // Per-operation checks on parsed namespace indices precede the
             // first write. Its result cursor contains only write outcomes.
             "bulkWrite" => true,
-            "killAllSessions" | "killAllSessionsByPattern" => self.cluster("killAnySession"),
+            "killAllSessions" => self.cluster("killAnySession"),
+            "killAllSessionsByPattern" => {
+                self.cluster("killAnySession")
+                    && (self.cluster("impersonate")
+                        || !c.get_array(name).is_ok_and(|patterns| {
+                            patterns
+                                .iter()
+                                .filter_map(Bson::as_document)
+                                .any(|doc| doc.contains_key("users") || doc.contains_key("roles"))
+                        }))
+            }
             "refreshLogicalSessionCacheNow" => self.cluster("internal"),
             "listDatabases" => {
                 c.get_bool("authorizedDatabases") != Ok(false) || self.cluster("listDatabases")

@@ -19,6 +19,17 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    pub fn resolve_roles(
+        &mut self,
+        store: &crate::storage::Store,
+        worker: &mut crate::storage::Worker,
+    ) -> Result<()> {
+        if let Some(targets) = &mut self.targets {
+            targets.resolve_roles(store, worker)?;
+        }
+        Ok(())
+    }
+
     pub fn kills(&self, id: &Id) -> bool {
         match &self.targets {
             Some(targets) => targets.matches(id),

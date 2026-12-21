@@ -5,7 +5,7 @@
 use super::{graph::Inherited, privilege::Resource, *};
 use bson::Binary;
 use sha2::{Digest, Sha256};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 #[cfg(test)]
 #[path = "access_tests.rs"]
@@ -19,14 +19,36 @@ pub(crate) struct Owner {
 }
 
 impl Owner {
+    fn digest(name: &Name) -> [u8; 32] {
+        Sha256::digest(name.to_string()).into()
+    }
+
     pub(super) fn new(login: &identity::Login) -> Self {
-        let uid = Sha256::digest(login.name.to_string()).into();
         Self {
             name: login.name.clone(),
             id: login.id.clone(),
-            uid,
+            uid: Self::digest(&login.name),
         }
     }
+}
+
+/// Resolve direct assignments in one snapshot, before interrupting any
+/// sessions or acquiring the cursor registry lock.
+pub(crate) fn session_role_owners(
+    store: &Store,
+    worker: &mut Worker,
+    roles: &BTreeSet<Name>,
+) -> Result<BTreeSet<[u8; 32]>> {
+    store.read_transaction(worker, |tx| {
+        let mut owners = BTreeSet::new();
+        tx.visit_users(|doc| {
+            if users::direct(&doc)?.iter().any(|role| roles.contains(role)) {
+                owners.insert(Owner::digest(&users::identity(&doc)?));
+            }
+            Ok(())
+        })?;
+        Ok(owners)
+    })
 }
 
 #[derive(Default)]
