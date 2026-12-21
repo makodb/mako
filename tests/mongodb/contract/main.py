@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "address-rules",
                                           "internal-info",
                                           "x509",
                                           "logout",

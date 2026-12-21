@@ -591,6 +591,22 @@ case. A fresh client may still log in as the reader.
 This case checks the documented example and no-op behavior. Use
 connection closure in new applications.
 
+### Address restrictions
+
+For a single restriction document, check the client and server
+addresses against their respective lists. Each supplied list must
+contain a matching address or network. The [IPv4 model](mongo80/address_rules.py)
+checks one such document on the user and one on an inherited role.
+Both must admit the connection. The positive TLS history uses private
+loopback endpoints and verifies role membership and access, including
+denial of an insert. Other address pairings are offline predictions.
+
+Separately exercise [role creation](https://www.mongodb.com/docs/v8.0/reference/command/createRole/)
+and [user replacement](https://www.mongodb.com/docs/v8.0/reference/command/updateUser/).
+Read back the exact address documents, privileges and identity after
+each mutation. Multiple documents on one principal, IPv6 and
+authentication refusal for incompatible addresses remain open.
+
 ### Certificate users
 
 The [certificate login model](mongo80/certificate_users.py) uses a

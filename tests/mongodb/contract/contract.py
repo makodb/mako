@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import address_rules
 from mongo80 import internal_info
 from mongo80 import certificate_users
 from mongo80 import logout
@@ -556,6 +557,8 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if node.module == "ipaddress" and [a.name for a in node.names] == ["IPv4Address", "IPv4Network"]:
+                    continue
                 if node.module == "datetime" and [a.name for a in node.names] == ["datetime", "timezone"]:
                     continue
                 if node.module == "json" and [alias.name for alias in node.names] == ["loads"]:
@@ -795,6 +798,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    address_rules_wire = list(address_rules.histories())
+    plans.extend(address_rules_wire)
     internal_info_wire = list(internal_info.histories())
     plans.extend(internal_info_wire)
     x509_wire = list(certificate_users.histories())
@@ -894,6 +899,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    address_rules_clients = [address_rules.permitted()]
+    clients.extend(address_rules_clients)
     internal_info_clients = list(stable_client.ordinary([internal_info.client()]))
     clients.extend(internal_info_clients)
     x509_clients = list(certificate_users.clients())
@@ -1066,6 +1073,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "address-rules": [*address_rules_wire, *address_rules_clients],
             "internal-info": [*internal_info_wire, *internal_info_clients],
             "x509": [*x509_wire, *x509_clients],
             "logout": [*logout_wire, *logout_clients],
