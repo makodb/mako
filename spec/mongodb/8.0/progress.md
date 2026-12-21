@@ -2618,6 +2618,24 @@ documents and libmongoc 2.6.1.
 The test checks one failed merge input. No assertion about
 earlier writes in a larger merge follows from this check.
 
+### Unacknowledged index hints
+
+Contract `4eaacbd3321fdadd` covers the 26 applicable cases among
+52 examples in thirteen unified programs. All 1,031 offline checks
+passed. The two compiler seeds produced 1,855 identical digests.
+There were 26 additions to each of the deployment and peer ledgers.
+Re-extraction verified 1,271 documents and libmongoc 2.6.1.
+
+- Memory passed 26 histories and 108 steps.
+- Durable passed 26 histories and 108 steps.
+- MongoDB 8.0.38 passed 26 histories and 108 steps.
+- The C peer passed 26 unacknowledged scripts. Each received one
+  request with moreToCome and sent zero application replies. All
+  four acknowledged raw error scripts also passed.
+
+The follow-up read targets an excluded identifier. Completion of a
+write with w zero makes no durability or successful mutation claim.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
