@@ -253,7 +253,14 @@ impl Store {
             );
         };
         crate::operation::set_deadline(request.deadline);
-        self.await_write_access()?;
+        if request.repair && (self.replica.get().is_some() || self.group().is_some()) {
+            return Err(Error::unsupported(
+                "Collection repair requires a standalone server",
+            ));
+        }
+        if !request.background {
+            self.await_write_access()?;
+        }
         if let Some(reply) =
             self.read_transaction(worker, |tx| tx.validate_collection(&request, false))?
         {
@@ -464,7 +471,13 @@ impl DocumentTransaction<'_> {
             )?;
         }
         check_deadline(request.deadline)?;
-        if !stale.is_empty() && records.invalid == 0 && report.errors.is_empty() {
+        // Background checks inspect one committed snapshot. Never upgrade
+        // that read to a metadata write, even for a stale multikey flag.
+        if !request.background
+            && !stale.is_empty()
+            && records.invalid == 0
+            && report.errors.is_empty()
+        {
             if !refresh {
                 return Ok(None);
             }
@@ -527,6 +540,23 @@ mod tests {
         let mut command = doc! {"validate":"rows","$db":"check"};
         command.extend(flags);
         command
+    }
+
+    #[test]
+    fn background_inspection_leaves_multikey_refresh_for_foreground() {
+        let (store, mut worker) = with_damage(|tx, _, _| {
+            assert!(tx.delete("check", "rows", &1.into())?);
+            tx.insert("check", "rows", &doc! {"_id":2, "a":4})?;
+            Ok(())
+        });
+        for background in [true, true, false] {
+            let result = store
+                .validate(&mut worker, &command(doc! {"background":background}), None)
+                .unwrap();
+            assert_eq!(result.get_bool("valid"), Ok(true));
+            assert_eq!(result.get_bool("repaired"), Ok(!background));
+            assert_eq!(result.get_i32("nrecords"), Ok(1));
+        }
     }
 
     fn index_ok(result: &Document, name: &str) -> bool {

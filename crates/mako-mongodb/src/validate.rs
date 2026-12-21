@@ -1,4 +1,4 @@
-//! Standalone validate options, including BasicCommand boolean coercion.
+//! Collection validation options, including BasicCommand boolean coercion.
 use crate::{
     command::bson_type_name,
     error::{Error, Result},
@@ -16,6 +16,7 @@ pub(crate) struct Request<'a> {
     pub metadata: bool,
     pub conformance: bool,
     pub full: bool,
+    pub background: bool,
     pub repair: bool,
     pub deadline: Option<Instant>,
 }
@@ -117,15 +118,13 @@ impl<'a> Request<'a> {
                 "Cannot explicitly set 'checkBSONConformance: false' with full validation set.",
             ));
         }
-        if background {
-            return Err(Error::unsupported("Running the validate command with { background: true } is not supported in standalone mode"));
-        }
         Ok(Some(Self {
             database,
             collection,
             metadata,
             conformance: conformance || full,
             full: full || count,
+            background,
             repair,
             deadline,
         }))
