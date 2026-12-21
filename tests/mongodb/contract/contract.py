@@ -434,7 +434,7 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
             permitted = (owners.histories() if layer == "wire"
-                         else tuple(stable_client.ordinary([owners.client()])))
+                         else tuple(stable_client.ordinary(owners.clients())))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
         elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, owners.DataStep)
@@ -1041,7 +1041,7 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
-    owners_clients = list(stable_client.ordinary([owners.client()]))
+    owners_clients = list(stable_client.ordinary(owners.clients()))
     clients.extend(owners_clients)
     exhaust_clients = list(exhaust.clients())
     clients.extend(exhaust_clients)

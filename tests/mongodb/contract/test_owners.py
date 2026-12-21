@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import contract
 import driver
 from mongo80 import owners, replica, routing
-from mongo80.terms import Long, Violation, check, resolve
+from mongo80.terms import Long, Unsupported, Violation, check, resolve
 import run
 import targets
 import wire
@@ -18,6 +18,60 @@ class OwnerTests(unittest.TestCase):
     config, router, data = 21301, 21302, 21303
     env = {"member": "localhost:21301", "configConnection": "specRS/localhost:21301",
            "dataMember": "localhost:21303", "dataConnection": "dataRS/localhost:21303"}
+
+    def test_repeated_assignment_is_stable_and_reassignment_preserves_the_first_choice(self):
+        for initial, other in ((owners.SHARD, routing.SHARD), (routing.SHARD, owners.SHARD)):
+            first = owners.assignment("route_a", initial)
+            self.assertEqual(first, owners.assignment("route_a", initial, initial))
+            held, rejected = owners.assignment("route_a", other, initial)
+            self.assertEqual(held, initial)
+            with self.assertRaises(Violation):
+                check(rejected.expect, {"ok": 1}, {})
+            cursor = {"ns": "config.databases", "id": Long(0),
+                      "firstBatch": [{"_id": "route_a", "primary": other}]}
+            with self.assertRaises(Violation):
+                check(owners.primary_row("route_a", held).expect, {"ok": 1, "cursor": cursor}, {})
+        for db, owner in (("admin", owners.SHARD), ("route_a", "foreign"), ("route_db.a", "config")):
+            with self.assertRaises(Unsupported):
+                owners.assignment(db, owner)
+
+    def test_residency_is_independent_of_a_successful_router_read(self):
+        plan = owners.placement()
+        reads = [s for s in plan.steps if "owners.resident" in s.rules]
+        self.assertEqual(len(reads), 12)
+        for east, config in zip(reads[::2], reads[1::2], strict=True):
+            self.assertIs(type(east), owners.DataStep)
+            self.assertTrue(config.on_member)
+            self.assertEqual(east.request, config.request)
+            db = east.request["$db"]
+            role = db.split("_")[-1]
+            selected, other = (east, config) if role == owners.SHARD else (config, east)
+            rows = selected.expect.fields["cursor"].fields["firstBatch"]
+            blank = {"ok": 1, "cursor": {"id": Long(0), "ns": db + ".items", "firstBatch": []}}
+            copy = {"ok": 1, "cursor": {**blank["cursor"], "firstBatch": rows}}
+            check(selected.expect, copy, {})
+            check(other.expect, blank, {})
+            with self.assertRaises(Violation):
+                check(selected.expect, blank, {})
+            with self.assertRaises(Violation):
+                check(other.expect, copy, {})
+            self.assertTrue(all(row["label"] == role for row in rows))
+            if len(rows) == 6:
+                self.assertEqual([row["_id"] for row in rows], [1, 2, 3, 4, 5, 7])
+                self.assertEqual(rows[2]["v"], 37)
+        final = [s for s in reads if len(s.expect.fields["cursor"].fields["firstBatch"]) == 6]
+        self.assertEqual(len(final), 2)
+
+    def test_c_placement_uses_the_selected_database_including_refreshes(self):
+        first, *ops = owners.placed_client().steps
+        self.assertEqual(first.request["database"], "admin")
+        db = first.request["command"]["enableSharding"]
+        events = [e for s in ops for e in s.expect.fields["events"]]
+        self.assertEqual([e["name"] for e in events],
+                         ["insert", "find", "getMore", "getMore", "update", "delete", "aggregate", "find"])
+        self.assertTrue(all(s.request["database"] == db for s in ops))
+        self.assertTrue(all(e["database"] == db for e in events))
+        self.assertEqual([row["_id"] for row in ops[-1].expect.fields["rows"]], [7, 5, 4, 3, 2, 1])
 
     def test_registration_requires_two_bound_primaries_and_a_clean_negative_transition(self):
         steps = owners.bootstrap().steps
