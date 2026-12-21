@@ -113,8 +113,11 @@ replica, a router with one config shard, chunk and zone administration,
 key changes and concurrent writes. Remote migrations and multiple voting
 members remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,
-regular expressions, Decimal128 and binary conversions. Recorded source
-conflicts remain release blockers. A row with a successful case still needs
+regular expressions, Decimal128 and binary conversions. The
+[statistics and graph checkpoint](../../spec/mongodb/8.0/progress.md#statistics-and-graph-checkpoint)
+covers bounded window calculations, fill and densification, quartiles
+and cyclic graph traversal. Recorded source conflicts remain release
+blockers. A row with a successful case still needs
 option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
 
