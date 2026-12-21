@@ -124,8 +124,13 @@ check existing and new TLS connections across reload and repair.
 The [time series model](../../spec/mongodb/8.0/interface.md#time-series-collections)
 adds measurement identity, catalog changes, routing and cursor
 continuation with the actual returned namespace. Background deletion
-has an independent control with expiration disabled.
-Remote migrations, rollback and network
+has an independent control with expiration disabled. The
+[operations and measurements checkpoint](../../spec/mongodb/8.0/progress.md#operations-and-measurements-checkpoint)
+also covers controlled shutdown and audit restrictions. Later schedules
+check [clustered index recovery](../../spec/mongodb/8.0/progress.md#clustered-index-metadata-and-recovery),
+index options, namespace moves, validation modes and
+[partial read flags on healthy shards](../../spec/mongodb/8.0/progress.md#routed-batches-and-migration-options).
+Remote migrations, partial results during shard loss, rollback and network
 partitions remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,
 regular expressions, Decimal128 and binary conversions. The

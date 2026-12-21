@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `074f7ef9521df1e4`. Regenerate with `coverage --matrix`.
+Snapshot `311b9d6fb26c4bdb`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 131 have a required successful reply, 8 lack a raw example and 3 were removed.
@@ -21,13 +21,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 |
-| replica | 230 | 4 | 1421 | 642 | 367 | 2 |
-| router | 94 | 0 | 780 | 145 | 148 | 0 |
+| replica | 246 | 4 | 1473 | 660 | 385 | 2 |
+| router | 99 | 0 | 840 | 151 | 157 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 |
 | secure | 9 | 0 | 4 | 120 | 96 | 0 |
 | secure-replica | 25 | 0 | 2 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 |
-| standalone | 982 | 22 | 4599 | 1392 | 1275 | 0 |
+| standalone | 1053 | 26 | 4976 | 1429 | 1312 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 |
 | voters | 8 | 1 | 81 | 3 | 3 | 0 |
 
@@ -73,6 +73,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `cluster.single` remains mandatory during review. The setter reference limits a request to one parameter. The two-setting rejection failed independent 8.0.38 validation. Keep it mandatory pending source clarification.
 - `cluster.standalone` remains mandatory during review. The 8.0 setter reference explicitly excludes standalone deployments. Rejection did not validate independently on 8.0.38. Keep the restriction and verify deployment identity first.
 - `cluster_catalog.balance` remains mandatory during review. The 8.0.10+ field table specifies an integer chunkSize in MiB. The independent 8.0.38 check failed this type requirement. Keep the integer check pending source clarification.
+- `clustered.count` remains mandatory during review. The 8.0 manual defines counts as the number of indexes and says every collection has an identifier index. The C suite lists that index for clustered collections. The first secondary build failed independent validation of the initial count. Retain the logical index count and check the catalog separately. Clarify whether the build command has a special accounting convention for indexes stored with the data.
 - `convert.binary_identity` remains mandatory during review. The 8.0-specific note states that the original value and subtype are retained. This qualifies the earlier strings-only constraint. The generic-to-UUID probe failed independent 8.0.38 validation. Preserve the versioned rule pending clarification.
 - `convert.double_edge` remains mandatory during review. The toInt and convert pages both state that the truncated double must fit in int32. The two boundary fractions and the guarded conversion did not validate independently on 8.0.38. Retain range checks after truncation pending clarification.
 - `date.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
@@ -85,8 +86,10 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `geo.exclude_box` remains mandatory during review. The box definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
 - `geo.exclude_center` remains mandatory during review. The center definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
 - `geo.exclude_polygon` remains mandatory during review. The polygon definition expressly excludes GeoJSON. The mixed-location assertion on 8.0.38 returned an extra result. Retain the documented exclusion pending clarification.
+- `inspect.background` remains mandatory during review. The 8.0 manual describes background validation without specifying a topology restriction. The standalone prediction after a flush failed independent 8.0.38 validation. Keep the requirement in place, test the replica case separately and seek a source that resolves standalone eligibility.
 - `log.comment` remains mandatory during review. The manual says the optional message is logged at rotation. The message did not validate independently for the server selector with auditing disabled on 8.0.38. Clarify the destination and timing. Retain the full requirement and exercise both modes separately without a comment.
 - `maint.same` remains mandatory during review. The 8.0 blocking rule covers a call made during active compaction. It gives no exception for an identical continuous configuration. The rejection did not validate independently on 8.0.38. Keep the rule open pending clarification of the meaning of active and the treatment of repeated enable requests.
+- `migration.throttle` remains mandatory during review. The 8.0 manual requires enabled throttling for a migration concern. The same-owner validation prediction failed independent 8.0.38 testing. Keep the requirement. The source does not specify whether a no-op is recognized before validating the options. Exercise a distinct recipient separately.
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
@@ -111,11 +114,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 30 | 0 | 6 | 4 | 19 | 9 | 1421 | 780 | 33 | 4 | 2 | 24 | 4599 | 22 | 81 |
-| `wire.bson` | 3 | 0 | 0 | 0 | 14 | 2 | 380 | 147 | 4 | 0 | 0 | 0 | 2100 | 0 | 0 |
+| `wire.body` | 30 | 0 | 6 | 4 | 19 | 9 | 1473 | 840 | 33 | 4 | 2 | 24 | 4976 | 22 | 81 |
+| `wire.bson` | 3 | 0 | 0 | 0 | 14 | 2 | 396 | 157 | 4 | 0 | 0 | 0 | 2164 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
-| `wire.frame` | 30 | 0 | 6 | 4 | 19 | 6 | 1421 | 780 | 33 | 4 | 2 | 24 | 4599 | 22 | 81 |
+| `wire.frame` | 30 | 0 | 6 | 4 | 19 | 6 | 1473 | 840 | 33 | 4 | 2 | 24 | 4976 | 22 | 81 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
@@ -135,19 +138,19 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `autoCompact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 12 | 4 | 8 | 2/2 |
 | `cloneCollectionAsCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 3 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 45 | 17 | 13 | — |
+| `collMod` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 3 | 0 | 0 | 0 | 0 | 50 | 0 | 0 | 45 | 21 | 13 | — |
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 63 | 4 | 0 | 0 | 0 | 96 | 0 | 0 | 176 | 21 | 25 | 18/22 |
-| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 36 | 0 | 0 | 0 | 0 | 126 | 0 | 2 | 161 | 22 | 39 | 22/24 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 67 | 4 | 0 | 0 | 0 | 124 | 0 | 0 | 196 | 33 | 33 | 21/22 |
+| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 36 | 0 | 0 | 0 | 0 | 177 | 0 | 2 | 202 | 34 | 42 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 10 | 1 | 0 | 4/4 |
-| `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 18 | 0 | 4 | 2/2 |
+| `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 18 | 0 | 8 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 4 | 3 | 2/2 |
 | `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 4 | 0 | 0 | 2/2 |
-| `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 19 | 12 | 3 | 3/3 |
+| `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 27 | 16 | 3 | 3/3 |
 | `filemd5` | partial, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 28 | 0 | 14 | — |
-| `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 25 | 0 | 0 | 30 | 0 | 2 | 3/3 |
+| `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 1 | 29 | 0 | 0 | 35 | 0 | 2 | 3/3 |
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 8 | 0 | 2 | — |
 | `getAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | — |
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
@@ -155,13 +158,13 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `getParameter` | partial | 20 | 0 | 0 | 0 | 0 | 0 | 7 | 1 | 0 | 0 | 0 | 0 | 48 | 0 | 0 | 75 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 44 | 0 | 19 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 8 | 2 | 0 | 0 | 0 | 101 | 0 | 0 | 135 | 0 | 14 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 8 | 2 | 0 | 0 | 0 | 166 | 0 | 0 | 210 | 0 | 17 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 10 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 70 | 0 | 0 | 0 | 0 | 95 | 0 | 4 | 191 | 0 | 35 | 2/2 |
+| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 73 | 0 | 0 | 0 | 0 | 162 | 0 | 4 | 269 | 0 | 38 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 4 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 2 | 5 | — |
 | `removeQuerySettings` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 8 | 1 | 1 | — |
-| `renameCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 3 | 1 | 0 | 2/4 |
+| `renameCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 8 | 10 | 4 | 4/4 |
 | `rotateCertificates` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 2 | 2 | 1/1 |
 | `setAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 2/2 |
 | `setClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 41 | 5 | 12 | — |
@@ -177,7 +180,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 2 | 0 | 130 | 70 | 11 | 0 | 0 | 9 | 868 | 0 | 0 | 709 | 375 | 330 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 2 | 0 | 130 | 77 | 11 | 0 | 0 | 9 | 868 | 0 | 0 | 716 | 375 | 330 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 22 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 11 | 10 | 6 | 15/15 |
@@ -186,9 +189,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createSearchIndexes` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1/4 |
-| `dropSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/2 |
-| `updateSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 2/3 |
+| `createSearchIndexes` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 4/4 |
+| `dropSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 2/2 |
+| `updateSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 3/3 |
 
 ### Auditing Commands
 
@@ -208,7 +211,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `buildInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | — |
-| `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 34 | 0 | 0 | 1/1 |
+| `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 46 | 0 | 0 | 1/1 |
 | `connPoolStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | — |
 | `connectionStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 123 | 1/1 |
 | `dataSize` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 6 | 2 | 0 | 4/4 |
@@ -225,7 +228,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 1 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `top` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 7 | 0 | 0 | — |
-| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 1/5 |
+| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 9 | 6 | 2 | 5/5 |
 | `validateDBMetadata` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 11 | 0 | 2 | 3/3 |
 | `whatsmyuri` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/whatsmyuri.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
@@ -234,7 +237,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 148 | 3 | 0 | 0 | 0 | 0 | 52 | 0 | 0 | 179 | 24 | 266 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 148 | 6 | 0 | 0 | 0 | 0 | 53 | 0 | 0 | 182 | 25 | 269 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -251,9 +254,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 74 | 0 | 0 | 98 | 0 | 60 | 10/10 |
-| `find` | partial | 3 | 0 | 0 | 0 | 8 | 1 | 217 | 78 | 2 | 0 | 0 | 3 | 1380 | 0 | 32 | 1643 | 78 | 471 | 21/22 |
+| `find` | partial | 3 | 0 | 0 | 0 | 8 | 1 | 227 | 84 | 2 | 0 | 0 | 3 | 1439 | 0 | 32 | 1715 | 81 | 484 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 1 | 0 | 0 | 0 | 7 | 1 | 191 | 86 | 2 | 0 | 0 | 0 | 839 | 0 | 14 | 1127 | 6 | 348 | 6/6 |
+| `insert` | partial | 1 | 0 | 0 | 0 | 7 | 1 | 201 | 90 | 2 | 0 | 0 | 0 | 890 | 0 | 14 | 1192 | 6 | 362 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 186 | 0 | 0 | 226 | 1 | 91 | 16/16 |
 
 ### Replication Commands
@@ -313,9 +316,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `addShardToZone` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 2 | 1/1 |
 | `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `balancerCollectionStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 5 | — |
-| `balancerStart` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 2 | 1/1 |
+| `balancerStart` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 1 | 2 | 1/1 |
 | `balancerStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 0 | — |
-| `balancerStop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 1 | 3 | 1/1 |
+| `balancerStop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 1 | 3 | 1/1 |
 | `checkMetadataConsistency` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 1 | 4/4 |
 | `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | — |
 | `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -327,21 +330,21 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 1 | 1 | — |
-| `listShards` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 34 | 2 | 7 | — |
+| `listShards` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 37 | 2 | 7 | — |
 | `mergeAllChunksOnShard` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2/2 |
-| `mergeChunks` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 6 | 2 | 1/1 |
-| `moveChunk` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 3/7 |
+| `mergeChunks` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 6 | 2 | 1/1 |
+| `moveChunk` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 7/7 |
 | `moveCollection` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
 | `movePrimary` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `moveRange` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 3/6 |
+| `moveRange` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 6/6 |
 | `refineCollectionShardKey` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 5 | 1 | 1/1 |
 | `removeShard` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 | `removeShardFromZone` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
 | `reshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 0 | 7/7 |
 | `setAllowMigrations` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 2 | 1/1 |
-| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 69 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 56 | 13 | 11 | 8/8 |
+| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 73 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 60 | 13 | 12 | 8/8 |
 | `shardingState` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 3 | 1 | 0 | — |
-| `split` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 6 | 5 | 3/3 |
+| `split` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 6 | 5 | 3/3 |
 | `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | — |
 | `transitionToDedicatedConfigServer` | no required success | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 | `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -430,7 +433,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
 | `mongoc-client.h` | 9 | 36 |
-| `mongoc-collection.h` | 19 | 24 |
+| `mongoc-collection.h` | 20 | 23 |
 | `mongoc-cursor.h` | 13 | 7 |
 | `mongoc-database.h` | 6 | 20 |
 | `mongoc-error.h` | 0 | 1 |
