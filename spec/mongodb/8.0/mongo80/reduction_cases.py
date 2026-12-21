@@ -1,5 +1,7 @@
 """Operand boundaries, numeric widths, BSON ordering and standard deviations."""
 
+from dataclasses import replace
+
 from .aggregate_cases import run
 from .array_cases import project
 from .client import Client
@@ -57,8 +59,12 @@ def grouped():
 
 
 def window():
-    return ordered(stage({**statistics(), "one": {"$stdDevSamp": "$s", "window": {"documents": [0, 0]}},
-                          "adjacent": {"$stdDevPop": "$p", "window": {"documents": [-1, 0]}},
+    return ordered(stage({**statistics(), "one": {"$stdDevSamp": "$s", "window": {"documents": [0, 0]}}},
+                         {"_id": 1}))
+
+
+def sliding():
+    return ordered(stage({"adjacent": {"$stdDevPop": "$p", "window": {"documents": [-1, 0]}},
                           "prior": {"$stdDevPop": "$p", "window": {"documents": [-1, -1]}}},
                          {"_id": 1}))
 
@@ -79,6 +85,7 @@ def histories():
                 sample={"$stdDevSamp": ["$v", {"$add": ["$v", 4]}, {"$add": ["$v", 2]}, None]})])
     yield run("group_std", groups(), [grouped()])
     yield run("window_std", groups(), [window()])
+    yield run("window_std_single", groups(), [sliding()])
 
 
 def clients():
@@ -89,3 +96,8 @@ def clients():
         for pipeline in stages:
             c.aggregate(pipeline, batchSize=5)
         yield c.finish()
+    c = Client("bounded_deviation")
+    c.insert(groups(), many=True)
+    c.aggregate(sliding(), batchSize=5)
+    h = c.finish()
+    yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.single_deviation"))))

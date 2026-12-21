@@ -2,9 +2,10 @@
 
 from . import selections
 from .accumulators import fold
-from .reductions import REDUCTIONS
 from .expressions import MISSING, value
+from .predicate import NUMBERS
 from .query import fields, simple
+from .reductions import REDUCTIONS, reduce_values
 from .terms import Long, Millis, require
 
 RANKS = {"$rank", "$denseRank", "$documentNumber"}
@@ -122,6 +123,11 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         if op in ("$push", "$addToSet"):
             return []
         return None
+    if op == "$stdDevPop" and window.get("documents", ["unbounded"])[0] != "unbounded":
+        values = [value(arg, member, rules, scope) for member in members]
+        if sum(type(x) in NUMBERS for x in values) == 1:
+            rules.add("window.single_deviation")
+        return reduce_values(op, values)
     return fold(members, {op: arg}, bool(sort), rules, scope, role="window")
 
 

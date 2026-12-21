@@ -4,7 +4,7 @@ import contract
 from mongo80.aggregation import pipeline
 from mongo80.decimal128 import parse
 from mongo80.expressions import MISSING, value
-from mongo80.reduction_cases import grouped, groups, window
+from mongo80.reduction_cases import grouped, groups, sliding, window
 from mongo80.reductions import deviation, reduce_values
 from mongo80.terms import Long, Millis, Unsupported, Violation, check
 
@@ -57,8 +57,13 @@ class ReductionTests(unittest.TestCase):
         self.assertNotIn("window.stddevpop", rules)
         rules.clear()
         result = pipeline(groups(), window(), rules)
-        self.assertTrue({"window.stddevpop", "window.stddevsamp", "window.empty"} <= rules)
+        self.assertTrue({"window.stddevpop", "window.stddevsamp"} <= rules)
         self.assertNotIn("acc.stddevpop", rules)
+        self.assertNotIn("window.single_deviation", rules)
+        self.assertTrue(all(row["one"] is None for row in result))
+        result = pipeline(groups(), sliding(), rules)
+        self.assertTrue({"window.empty", "window.single_deviation"} <= rules)
         self.assertIsNone(result[0]["prior"])
         check(result[1]["adjacent"], 2.0, {})
-        self.assertTrue(all(row["one"] is None for row in result))
+        with self.assertRaises(Violation):
+            check(result[0]["adjacent"], 0, {})
