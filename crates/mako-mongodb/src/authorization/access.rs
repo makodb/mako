@@ -231,6 +231,16 @@ pub(super) fn permitted(check: impl FnOnce(&Access) -> bool) -> bool {
     ACTIVE.with_borrow(|active| active.as_deref().is_none_or(check))
 }
 
+// An unprivileged client also observes the barrier in development mode.
+// Only an explicit authorization grant exempts the current operation.
+pub(crate) fn bypass_write_block() -> bool {
+    ACTIVE.with_borrow(|active| {
+        active
+            .as_ref()
+            .is_some_and(|a| a.cluster("bypassWriteBlockingMode"))
+    })
+}
+
 pub(crate) fn check_restore(db: &str, action: &str, command: &Document) -> Result<()> {
     if permitted(|a| a.allows(command, action, db)) {
         Ok(())

@@ -74,6 +74,61 @@ fn initialize_exactly_once_in_memory() {
 }
 
 #[test]
+fn user_write_block_fences_pending_batch_and_survives_restart() {
+    let path = tempfile::tempdir().unwrap();
+    let insert = doc! {"insert":"reports","documents":[{"_id":1}],"$db":"work"};
+    {
+        let store = Store::open(path.path()).unwrap();
+        let engine = open(store.clone(), 27018).unwrap();
+        let mut ctx = Context::new(engine.clone()).unwrap();
+        run(&mut ctx, doc! {"replSetInitiate":1});
+        drop(ctx);
+        let node = store.replica.get().unwrap();
+        let _member = Scope::enter(node);
+        let mut worker = store.attach_worker().unwrap();
+        let batch = store.begin_batch(&mut worker).unwrap();
+        worker.attach_batch(batch);
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("work", "reports", &doc! {"_id":1})
+            })
+            .unwrap();
+        let pending = worker.take_batch();
+        let previous = node.last();
+        std::thread::spawn(move || {
+            let mut controller = Context::new(engine).unwrap();
+            run(
+                &mut controller,
+                doc! {"setUserWriteBlockMode":1,"global":true,"reason":"DiskUseThresholdExceeded"},
+            );
+        })
+        .join()
+        .unwrap();
+        assert!(node.last() > previous);
+        let result = store.commit_batch(&mut worker, pending, |_| Ok(()));
+        assert_eq!(result.unwrap_err().code, 371);
+    }
+    {
+        let store = Store::open(path.path()).unwrap();
+        let mut ctx = Context::new(open(store, 27018).unwrap()).unwrap();
+        assert_eq!(ctx.execute(&insert, 1).get_i32("code"), Ok(371));
+        let conflict = ctx.execute(
+            &doc! {"setUserWriteBlockMode":1,"global":true,"$db":"admin"},
+            1,
+        );
+        assert_eq!(conflict.get_i32("code"), Ok(20));
+        assert!(conflict
+            .get_str("errmsg")
+            .unwrap()
+            .contains("DiskUseThresholdExceeded"));
+        run(&mut ctx, doc! {"setUserWriteBlockMode":1,"global":false});
+    }
+    let store = Store::open(path.path()).unwrap();
+    let mut ctx = Context::new(open(store, 27018).unwrap()).unwrap();
+    assert_eq!(ctx.execute(&insert, 1).get_i32("n"), Ok(1));
+}
+
+#[test]
 fn durable_election_rechecks_endpoint_before_installing_term() {
     let directory = tempfile::tempdir().unwrap();
     let store = || Store::open(directory.path()).unwrap();

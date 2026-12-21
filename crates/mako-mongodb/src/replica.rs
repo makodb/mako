@@ -8,7 +8,7 @@ use bson::{doc, oid::ObjectId, Bson, DateTime, Document, Timestamp};
 use std::{
     net::SocketAddr,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
@@ -63,6 +63,13 @@ impl Drop for Scope {
 const COLLECTION: &str = "system.replset";
 pub(crate) const OPLOG: &str = "oplog.rs";
 
+pub(crate) fn valid_block_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "Unspecified" | "ClusterToClusterMigrationInProgress" | "DiskUseThresholdExceeded"
+    )
+}
+
 pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
     if matches!(
         (db, name),
@@ -99,6 +106,7 @@ pub(crate) struct Node {
     pub(crate) metrics: metrics::Metrics,
     defaults: Mutex<defaults::Defaults>,
     pub(crate) query_settings: crate::query_settings::Catalog,
+    pub(crate) user_writes_blocked: AtomicBool,
     pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
@@ -219,6 +227,7 @@ impl Node {
             metrics: metrics::Metrics::default(),
             defaults: Mutex::default(),
             query_settings: Default::default(),
+            user_writes_blocked: AtomicBool::new(false),
             limits,
         };
         let mut worker = store.attach_worker()?;
@@ -244,6 +253,8 @@ impl Node {
             let previous = previous.ok_or_else(invalid_state)?;
             node.restore_defaults(tx)?;
             node.query_settings.restore(tx)?;
+            node.user_writes_blocked
+                .store(tx.user_write_block()?.is_some(), Ordering::Release);
             let term = config
                 .get_i32("term")
                 .ok()
@@ -287,6 +298,15 @@ impl Node {
 
     pub(crate) fn single_voter(&self) -> bool {
         self.peers.is_none() && !self.config_server
+    }
+
+    pub(crate) fn check_user_write(&self) -> Result<()> {
+        if self.user_writes_blocked.load(Ordering::Acquire)
+            && !crate::authorization::access::bypass_write_block()
+        {
+            return Err(Error::new(371, "UserWritesBlocked", "User writes blocked"));
+        }
+        Ok(())
     }
     // The commit path already holds the store gate. Never take the topology
     // lock there, as reconfiguration publishes the catalog under that lock.
@@ -461,6 +481,7 @@ impl Node {
                 | "replSetSyncFrom"
                 | "getDefaultRWConcern"
                 | "setDefaultRWConcern"
+                | "setUserWriteBlockMode"
         )
     }
 
@@ -518,6 +539,7 @@ impl Node {
         };
         match name {
             "appendOplogNote" => self.note(store, worker, cmd),
+            "setUserWriteBlockMode" => store.set_user_write_block(worker, self, cmd),
             "replSetGetStatus" => self.status(store, &primary, role),
             "replSetGetConfig" => {
                 let mut result = doc! {"config":&primary.config};

@@ -77,6 +77,7 @@ pub(crate) mod timeseries_output;
 pub(crate) mod ttl;
 mod validate;
 mod views;
+mod write_block;
 
 const RECORD_GENERATION_KIND: u8 = 7;
 pub(crate) const RECORD_LOCATOR_ID_KIND: u8 = 8;
@@ -457,7 +458,14 @@ impl Store {
             }
             if transaction.journal.requires_primary() {
                 if let Some(node) = self.replica.get() {
-                    if let Err(error) = node.check_writable_term() {
+                    if let Err(error) = node.check_writable_term().and_then(|_| {
+                        // Admission can precede a block, especially for a staged
+                        // transaction. Recheck the journal under the commit gate.
+                        if crate::replica::active() && !transaction.journal.entries.is_empty() {
+                            node.check_user_write()?;
+                        }
+                        Ok(())
+                    }) {
                         transaction.inner.rollback();
                         return Err(error);
                     }

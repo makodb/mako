@@ -146,7 +146,7 @@ impl Command {
         }
         let writes = matches!(
             name,
-            "appendOplogNote" | "setDefaultRWConcern" | "cleanupOrphaned"
+            "appendOplogNote" | "setDefaultRWConcern" | "setUserWriteBlockMode" | "cleanupOrphaned"
         );
         crate::operation::set_deadline(request.check_options(self.admin, writes)?);
         if let Some((node, store, worker)) = member {
@@ -200,6 +200,15 @@ fn defaults(name: &str, fields: &Fields<'_>) -> Result<()> {
                     return Err(wrong_type(&path, &field.value, "bool"));
                 }
                 global = true;
+            }
+            ("setUserWriteBlockMode", Some("reason")) => {
+                let reason = field
+                    .value
+                    .as_str()
+                    .ok_or_else(|| wrong_type(&path, &field.value, "string"))?;
+                if !crate::replica::valid_block_reason(reason) {
+                    return Err(Error::bad_value("invalid user write block reason"));
+                }
             }
             ("setDefaultRWConcern", Some("defaultReadConcern")) => {
                 if field.is_null() {

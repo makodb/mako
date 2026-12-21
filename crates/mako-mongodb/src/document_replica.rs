@@ -36,7 +36,7 @@ impl Context {
         );
         let local = command.get_str("$db") == Ok("local");
         let private = store.member_local().is_some() && super::local::selects_local(name, command);
-        if write
+        let mutation = write
             || matches!(
                 name,
                 "drop"
@@ -46,8 +46,9 @@ impl Context {
                     | "dropIndexes"
                     | "reIndex"
                     | "convertToCapped"
-            )
-        {
+                    | "cloneCollectionAsCapped"
+            );
+        if mutation {
             if let (Ok(db), Some(coll)) = (
                 command.get_str("$db"),
                 command.values().next().and_then(Bson::as_str),
@@ -64,6 +65,15 @@ impl Context {
             .and_then(|_| node.observe_time(command, engine.authentication().enabled))
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
+            .and_then(|_| {
+                if !local
+                    && command.get_bool("help") != Ok(true)
+                    && (mutation || matches!(name, "dropDatabase" | "renameCollection"))
+                {
+                    node.check_user_write()?;
+                }
+                Ok(())
+            })
             .and_then(|_| super::local::rename_boundary(name, command))
             .and_then(|_| node.admit_write_time(store, name, command))
             .and_then(|_| {
