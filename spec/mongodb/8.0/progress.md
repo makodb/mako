@@ -750,6 +750,23 @@ pipelines do not prove the gate allowed parsing. The local stage does
 not cover hosted search, full explain expansion, tied input ranks
 or external storage for the combination step.
 
+### Hosted search-index boundary
+
+Contract `c437884b5279da3d` at `ca498bef8` extracts 13 applicable
+examples from six pinned C driver unified test files. Nine distinct
+commands include plural creation with or without models, ordinary and
+vector definitions, named updates and drops, and listing with optional
+name and batch size. Every request has an example explicitly requiring
+the Atlas error. Each replica wire case preserves the collection and
+ordinary index list. The C cases check command events, failed replies
+or cursor errors. Generic collection calls carry the requested commands.
+
+The gate passed 622 offline checks and verified 1,095 documents and
+libmongoc 2.6.1. Each focused run passed the replica setup and 18
+histories, 67/67 steps, with status 0 on memory, durable and independent
+8.0.38. This moves three command pages to rejection only. Hosted index
+lifecycle and query execution remain untested.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
