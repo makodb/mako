@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from . import aggregation, catalog, collation, crud_options, joins, query, reads, writes
 from .catalog import Catalog
+from .expressions import ExpressionFailure
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Step, fail, ok, require
 
@@ -243,7 +244,7 @@ class Model:
             try:
                 values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
                                               sources=sources)
-            except aggregation.buckets.InvalidBucket as error:
+            except (aggregation.buckets.InvalidBucket, ExpressionFailure) as error:
                 rules.add(str(error))
                 return fail(), None
             size = nat(request["cursor"].get("batchSize", 101))

@@ -616,6 +616,28 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### Array expressions
+
+The [array evaluator](mongo80/array_expressions.py) extends the lexical
+environment for each map and filter element. Reduction passes the
+preceding value to the next element, returning the initial value on
+empty input. Mapping and filtering preserve order. Sorting documents
+requires unique tuples because
+[`$sortArray`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortArray/#sort-stability)
+leaves tie order unspecified. Reverse affects the outer array only.
+
+An [out-of-bounds element](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayElemAt/#behavior)
+omits a projected field. An undefined input array gives null.
+Size requires an array even when the input field is absent. Guard a
+size computation with a lazy conditional and an array type check.
+Exercise signed slices, bounded positive and negative strides, nested
+membership, first occurrence in a subrange, concatenation and zip
+with short, long and padded output. The [histories](mongo80/array_cases.py)
+separate invalid operand types and option restrictions from unmodeled
+cases. They finish by reading the source. Large arrays, non-simple
+collation, sort ties, mixed numeric ordering and error precedence
+for multiple invalid expressions remain open.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),

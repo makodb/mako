@@ -14,6 +14,10 @@ class Missing(Enum):
 MISSING = Missing.VALUE
 
 
+class ExpressionFailure(ValueError):
+    """A documented command error, separate from an unmodeled expression."""
+
+
 def path(current, parts):
     for part in parts:
         simple(part)
@@ -25,14 +29,18 @@ def path(current, parts):
     return current
 
 
+def user_name(name):
+    simple(name)
+    require(name.isascii() and name[0].islower()
+            and all(c.isalnum() or c == "_" for c in name), "ASCII user variable")
+    return name
+
+
 def bindings(spec, row, rules, scope):
     require(type(spec) is dict, "variable document")
     result = dict(scope)
     for name, expr in spec.items():
-        simple(name)
-        require(name.isascii() and name[0].islower()
-                and all(c.isalnum() or c == "_" for c in name), "ASCII user variable")
-        result[name] = value(expr, row, rules, scope)
+        result[user_name(name)] = value(expr, row, rules, scope)
     return result
 
 
@@ -116,4 +124,5 @@ def value(expr, row, rules, scope=None):
             if truth(evaluate(branch["case"])):
                 return evaluate(branch["then"])
         return evaluate(arg["default"])
-    require(False, f"unknown expression {name}")
+    from .array_expressions import array_value
+    return array_value(name, arg, row, rules, scope)

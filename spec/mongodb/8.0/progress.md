@@ -295,6 +295,13 @@ memory, durable and independent MongoDB 8.0.38 runs each passed 52
 steps. Uneven automatic cuts, ties crossing a cut and general preferred
 series generation remain outside this model.
 
+### Ordered array expressions
+
+Spec `903d23256ea8cc73` adds 14 array expressions, seven failure
+rules and C aggregation cases with batching. All 337 offline tests
+and pinned source verification passed. Memory, durable and independent
+MongoDB 8.0.38 each passed seven histories and 42 steps.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
