@@ -2599,6 +2599,25 @@ Only the published unbound variable and independent point deletes
 are added to the unordered model. The peer scripts exercise reply
 processing without claiming deployment failpoint behavior.
 
+### Raw write and database cursor replies
+
+Contract `7ef662350b1ba7b1` adds four synthetic command rejection
+histories and separate wire and cursor histories for one failed
+inline merge. Two seeds produced 1,803 identical history digests.
+The offline suite passed 1,027 tests. Re-extraction verified 1,271
+documents and libmongoc 2.6.1.
+
+- Memory passed both merge histories and all six steps.
+- Durable passed both merge histories and all six steps.
+- MongoDB 8.0.38 passed both merge histories and all six steps.
+- The C peer passed all four write error cases. Each single write
+  retained the raw command document in a one-element errorReplies
+  array. All three client bulk scripts passed after generalizing
+  the document sequence checker.
+
+The test checks one failed merge input. No assertion about
+earlier writes in a larger merge follows from this check.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
