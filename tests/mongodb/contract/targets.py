@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tarfile
 import tempfile
+from threading import Lock
 import time
 
 from sources import CACHE, HOME, obtain
@@ -102,10 +103,22 @@ def port_for_mako(proc, role="LISTEN"):
     return port
 
 
+_port_lock = Lock()
+_assigned_ports = set()
+
+
 def available_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    # Concurrent deployments must never select the same still-unbound
+    # loopback port. Explicit restarts retain the member's existing port.
+    with _port_lock:
+        for _ in range(64):
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            if port not in _assigned_ports:
+                _assigned_ports.add(port)
+                return port
+    raise RuntimeError("could not allocate a distinct loopback port")
 
 
 def wait_for_mongodb(proc, port):

@@ -7,6 +7,7 @@ import contract
 from mongo80 import redistribution as changes, replica
 from mongo80.terms import Long, Millis, Violation, check
 import run
+import targets
 import wire
 
 
@@ -69,6 +70,27 @@ class RedistributionTests(unittest.TestCase):
         self.assertEqual(result["passingWitnesses"], {"setup": len(groups), **dict.fromkeys(names, 2)})
         self.assertEqual(result["passedSteps"], sum(len(g[0].steps) for _, g in groups))
         self.assertEqual(result["passedHistories"], len(groups))
+        self.assertEqual([time["last"] for time in result["deploymentTimes"]], names)
+        for item in result["deploymentTimes"]:
+            self.assertEqual(set(item), {"profile", "first", "last", "histories", "seconds"})
+            self.assertEqual((item["profile"], item["first"], item["histories"]),
+                             (replica.ROUTER, replica.ROUTER_INIT, 2))
+            self.assertGreaterEqual(item["seconds"], 0)
+
+    def test_isolated_routers_leave_the_foreground_free(self):
+        groups = list(run.deployments(run.selected("redistribution", None)))
+        short = next((profile, group) for profile, group in groups if not run.private_replacement(group[-1]))
+        other = next(run.deployments(run.selected("graph", None)))
+        sync = Barrier(2, timeout=10)
+        with patch.object(run, "run_group", side_effect=lambda *args: sync.wait()):
+            report = run.evaluate_groups("memory", None, [short, other], None)
+        self.assertEqual([d["profile"] for d in report["deploymentTimes"]], [replica.ROUTER, other[0]])
+
+    def test_unbound_ephemeral_ports_cannot_be_allocated_twice(self):
+        with patch.object(targets, "_assigned_ports", set()), patch.object(targets.socket, "socket") as create:
+            sock = create.return_value.__enter__.return_value
+            sock.getsockname.side_effect = [("127.0.0.1", n) for n in (25001, 25001, 25002)]
+            self.assertEqual([targets.available_port(), targets.available_port()], [25001, 25002])
 
     def test_shared_deployments_are_ineligible_for_long_jobs(self):
         groups = list(run.deployments(run.selected("reshard-clock", None)))

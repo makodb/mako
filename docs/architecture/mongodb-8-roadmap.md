@@ -87,8 +87,10 @@ and the background purge wait. Exercise those directly when touching
 the relevant rules. Keep the default full runs on each applicable
 target for checkpoints. Use the frozen Git index for long runs.
 Automatic resharding, both full key removals and the zone and
-collation rejection cases get independent deployments. Overlap
-potential five-minute waits without changing suite membership.
+collation rejection cases get independent deployments. Start them first,
+then schedule other private routers with up to six workers. Report
+deployment durations in plan order to locate slow checks. Preserve
+every applicable history, including its setup and review requirements.
 
 Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
 runnable commands, covered domains, exclusions and the next open work.

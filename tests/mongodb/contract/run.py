@@ -226,24 +226,32 @@ def private_replacement(plan):
 
 
 def evaluate_groups(target, binary, groups, adapter):
-    """Overlap only independent, long-running replacements with the foreground."""
-    long = set()
+    """Prioritize long clocks, then overlap other isolated routers with the foreground."""
+    long, private = [], []
     for i, (profile, group) in enumerate(groups):
+        alone = profile == replica.ROUTER and len(group) == 2 and group[0].name == replica.ROUTER_INIT
         if any(private_replacement(h) for h in group):
-            if profile != replica.ROUTER or len(group) != 2 or group[0].name != replica.ROUTER_INIT:
+            if not alone:
                 raise ValueError("long replacement requires a private router")
-            long.add(i)
+            long.append(i)
+        elif alone:
+            private.append(i)
 
     results = [empty_counts() for _ in groups]
+    timings = [None] * len(groups)
 
     def evaluate(i):
         profile, group = groups[i]
+        start = time.monotonic()
         run_group(target, binary, profile, group, results[i], adapter)
+        timings[i] = {"profile": profile, "first": group[0].name, "last": group[-1].name,
+                      "histories": len(group), "seconds": round(time.monotonic() - start, 3)}
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        futures = [pool.submit(evaluate, i) for i in sorted(long)]
+    background = long + private
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(evaluate, i) for i in background]
         for i in range(len(groups)):
-            if i not in long:
+            if i not in background:
                 evaluate(i)
         for task in futures:
             task.result()
@@ -257,6 +265,7 @@ def evaluate_groups(target, binary, groups, adapter):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
+    summary["deploymentTimes"] = timings
     return summary
 
 

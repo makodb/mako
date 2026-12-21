@@ -287,13 +287,16 @@ It still checks cleanup metrics and the `reshard-control` cases.
 `redistribution` includes all three suites. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 
-The three long replacements and two rejection cases can run alongside
-the foreground checks on up to five additional private deployments
-of the selected target. A server that misses the zone or collation
+Run up to six independent private routers alongside the foreground
+checks on the selected target. Give the three long replacements
+and two rejection cases first priority. A server that misses the zone or collation
 prerequisite could spend the entire replacement interval on the command.
 The rejection cases remain in the fast suite.
 They have distinct directories, processes, ports and results. The
 report merges counts in plan order and includes every bootstrap.
+`deploymentTimes` records elapsed seconds, profile, history count and the
+first and last history names for each group. Overlapping durations do
+not add up to the total wall time. Timing has no effect on expectations.
 Each Mako run takes a private executable copy before hashing it.
 Even if Cargo rebuilds the program, all restarts use that same copy.
 
