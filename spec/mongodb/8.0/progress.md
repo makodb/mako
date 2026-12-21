@@ -2021,6 +2021,27 @@ The single 19-step history passed in 60.624 s on memory, in
 was required. These timings describe the observed runs only. They
 establish no removal latency guarantee.
 
+### Routed measurement cursors
+
+Contract `dc4bb3c32f9dcd3d` at `9139cd5c2` required every measurement
+cursor to repeat the public collection name. The memory schedule
+passed 9/9 histories and 51/51 steps. Independent 8.0 validation
+passed 6/9 histories and 48/51 steps. Three find assertions required
+source review, including a C command call.
+
+The [catalog example and cursor specification](interface.md#measurement-cursor-names)
+support the public and bucket names and require continuation using
+the returned name. Commit `54b72ff30` limits both standalone and
+routed reads to that pair. It adds a live cursor history and negative
+checks for substitution, cross-database movement and omissions.
+With contract `38ca69e1ceca639d`, harness `e194cb8fe7ae5ba` and
+768 offline checks, memory passed 10/10 router histories and
+55/55 steps, plus 35/35 standalone histories and 138/138 steps.
+The independent 8.0 check passed 10/10 router histories and
+55/55 steps, plus 36/36 standalone histories and 145/145 steps
+including recovery. No server change followed the review. The
+subsequent checkpoint adds typed C cursor calls on each deployment.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
