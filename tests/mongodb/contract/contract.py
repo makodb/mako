@@ -31,7 +31,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
-from mongo80 import retry_writes
+from mongo80 import retry_batches, retry_writes
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -423,7 +423,9 @@ def transaction_write_cases():
 
 
 def published_retry_cases():
-    return list(stable_client.ordinary(retry_writes.compile_program(item) for item in sources.rows("retry_writes")))
+    programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
+    programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
+    return list(stable_client.ordinary(programs))
 
 
 def concern_error_cases():
@@ -451,7 +453,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "client" and (plan.name.startswith("driver-published_retry_")
-                                  or any(retry_writes.RULES.intersection(s.rules) or "writeFaults" in s.request
+                                  or any((retry_writes.RULES | retry_batches.RULES).intersection(s.rules)
+                                         or "writeFaults" in s.request
                                          or {"writeFaultsApplied", "lostWriteReplies"}.intersection(s.expect.fields)
                                          for s in plan.steps)):
             if published_retries is None:
@@ -568,7 +571,7 @@ def validate(plans, rules, layer="wire"):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(),
-                                                *concern_error_cases())}
+                                                *concern_error_cases(), *published_retry_cases())}
             if not versioned_program and not causal_program and batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View

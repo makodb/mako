@@ -262,9 +262,16 @@ class Metric:
 
 
 @dataclass(frozen=True)
+class WriteNumber:
+    """Next eligible command on this session within a collection bulk."""
+    session: Ref
+    prior: tuple[tuple[Ref, Ref], ...]
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | WriteNumber
     fresh: bool = False
 
 
@@ -620,6 +627,13 @@ def _match(pattern, value, env, path):
                 return
             if type(pattern.delta) is int and pattern.delta >= 0 and value == previous + pattern.delta:
                 return
+    if type(pattern) is WriteNumber and Kind.TXN_NUMBER.accepts(value):
+        session = resolve(pattern.session, env)
+        for previous, number in reversed(pattern.prior):
+            if resolve(previous, env) == session:
+                _match(Increment(number, 1), value, env, path)
+                return
+        return
     if type(pattern) is Increment:
         baseline = resolve(pattern.base, env)
         if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:

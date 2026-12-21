@@ -321,6 +321,21 @@
 {"suite": "retryable_writes/unified/aggregate-out-merge", "testIndex": 0, "status": "checked", "history": "driver-published_retry_aggregate_out_merge_0", "assertions": ["writeSuccess", "commandEvents"]}
 {"suite": "retryable_writes/unified/aggregate-out-merge", "testIndex": 1, "status": "checked", "history": "driver-published_retry_aggregate_out_merge_1", "assertions": ["writeSuccess", "commandEvents"]}
 {"suite": "retryable_writes/unified/unacknowledged-write-concern", "testIndex": 0, "status": "checked", "history": "driver-published_retry_unacknowledged_write_concern_0", "assertions": ["writeSuccess", "commandEvents"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 0, "status": "checked", "history": "driver-published_retry_bulkwrite_0", "assertions": ["faultPlacement", "writeResult", "commandEvents", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 1, "status": "checked", "history": "driver-published_retry_bulkwrite_1", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 2, "status": "checked", "history": "driver-published_retry_bulkwrite_2", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 3, "status": "checked", "history": "driver-published_retry_bulkwrite_3", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 4, "status": "checked", "history": "driver-published_retry_bulkwrite_4", "assertions": ["faultPlacement", "writeResult", "commandEvents", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 5, "status": "checked", "history": "driver-published_retry_bulkwrite_5", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 6, "status": "checked", "history": "driver-published_retry_bulkwrite_6", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 7, "status": "checked", "history": "driver-published_retry_bulkwrite_7", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 8, "status": "checked", "history": "driver-published_retry_bulkwrite_8", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 9, "status": "checked", "history": "driver-published_retry_bulkwrite_9", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 10, "status": "checked", "history": "driver-published_retry_bulkwrite_10", "assertions": ["writeSuccess", "commandEvents"]}
+{"suite": "retryable_writes/unified/bulkWrite", "testIndex": 11, "status": "checked", "history": "driver-published_retry_bulkwrite_11", "assertions": ["writeSuccess", "commandEvents"]}
+{"suite": "retryable_writes/unified/bulkWrite-serverErrors", "testIndex": 0, "status": "checked", "history": "driver-published_retry_bulkwrite_0_ack", "assertions": ["faultPlacement", "writeResult", "commandEvents", "finalDocuments"]}
+{"suite": "retryable_writes/unified/insertOne-serverErrors", "testIndex": 0, "status": "checked", "history": "driver-published_retry_ack", "assertions": ["faultPlacement", "writeResult", "commandEvents", "finalDocuments"]}
+{"suite": "retryable_writes/unified/insertOne-noWritesPerformedError", "testIndex": 0, "status": "checked", "history": "driver-published_retry_none", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}

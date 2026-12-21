@@ -924,6 +924,7 @@ def inventory(offline, write):
         transaction_writes = list(vectors(published_txn_writes))
         concern_errors = list(vectors(published_concern_errors))
         retry_writes = list(vectors(published_retry_writes))
+        retry_batches = list(vectors(published_retry_writes, extractor="extract_batches"))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -981,6 +982,7 @@ def inventory(offline, write):
                    "transaction_writes": transaction_writes,
                    "concern_errors": concern_errors,
                    "retry_writes": retry_writes,
+                   "retry_batches": retry_batches,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

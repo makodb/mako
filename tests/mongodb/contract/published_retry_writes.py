@@ -3,8 +3,8 @@
 import json
 
 from examples import implies, require_success
-from mongo80 import retry_writes as model
-from mongo80.terms import Bind, Kind, Ref, check
+from mongo80 import collection_bulk, retry_batches as batches, retry_writes as model
+from mongo80.terms import Bind, Kind, Labels, Long, Ref, WriteNumber, check
 from unified import eligible
 
 
@@ -17,14 +17,17 @@ def setup(data, suite, test):
         client["useMultipleMongoses"] = suite in model.MULTI
     db = {"id": "database0", "client": "client0", "databaseName": model.DATABASE}
     name = "coll0" if suite in (model.SILENT, model.OUTPUT) else "coll"
+    if suite == batches.NONE:
+        name = batches.EMPTY
+        client["observeEvents"] = ["commandFailedEvent"]
     collection = {"id": "collection0", "database": "database0", "collectionName": name}
     if suite == model.SILENT:
         collection["collectionOptions"] = {"writeConcern": {"w": 0}}
     if data["createEntities"] != [{"client": client}, {"database": db}, {"collection": collection}]:
         raise ValueError("unexpected retryable write actors")
-    if suite == model.SILENT:
+    if suite in (model.SILENT, batches.NONE):
         if "initialData" in data:
-            raise ValueError("unacknowledged write requires an unused namespace")
+            raise ValueError("write requires an unused namespace")
         return []
     initial, = data["initialData"]
     if (set(initial) != {"databaseName", "collectionName", "documents"}
@@ -54,24 +57,33 @@ def inputs(data, suite, index):
     return row
 
 
-def audit_events(call, published):
+def audit_events(call, published, *, statements=False):
     events = []
     for event in call.expect.fields["events"]:
         command = event["command"]
+        if statements:
+            name = event["name"]
+            items = collection_bulk.ARRAYS[name]
+            if event["database"] != "contract" or not command.fields[name].startswith("c_"):
+                raise ValueError("missing namespace mapping")
+            events.append({"commandStartedEvent": {"commandName": name, "databaseName": model.DATABASE,
+                                                   "command": {name: "coll", items: command.fields[items]}}})
+            continue
         numbered = "txnNumber" in command.fields
         if numbered:
-            kind = Bind if not events else Ref
             number = command.fields["txnNumber"]
-            if type(number) is not kind or number.kind != Kind.TXN_NUMBER:
+            if not (type(number) is Ref and number.kind in (None, Kind.TXN_NUMBER)
+                    or type(number) is Bind and (number.kind == Kind.TXN_NUMBER or type(number.kind) is WriteNumber)):
                 raise ValueError("expected a positive transaction number")
         elif "txnNumber" not in command.absent:
             raise ValueError("txnNumber presence is unconstrained")
         events.append({"commandStartedEvent": {"commandName": event["name"],
                                                "command": {"txnNumber": {"$$exists": numbered}}}})
-    check([{"client": "client0", "events": events}], published, {}, "write events")
+    projection = [{"client": "client0", "events": events}]
+    check(projection, published, {}, "write events")
 
 
-def audit(plan, test):
+def audit(plan, test, *, statements=False):
     call, = (s for s in plan.steps if model.RULES.intersection(s.rules))
     assertions = []
     if "writeFaults" in call.request:
@@ -100,7 +112,7 @@ def audit(plan, test):
         else:
             assertions.append("writeSuccess")
     if "expectEvents" in test:
-        audit_events(call, test["expectEvents"])
+        audit_events(call, test["expectEvents"], statements=statements)
         assertions.append("commandEvents")
     if "outcome" in test:
         require_success(plan.steps[-1])
@@ -120,3 +132,68 @@ def extract(root):
             plan = model.compile_program(row)
             yield row, {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
                         "assertions": audit(plan, test)}
+
+
+def audit_batches(row, plan, test):
+    suite = row["suite"]
+    call, = (s for s in plan.steps if batches.RULES.intersection(s.rules))
+    result = call.expect.fields
+    assertions = []
+    if "fault" in row:
+        if not call.request["writeFaults"] or call.request["writeFaults"] != result["writeFaultsApplied"]:
+            raise ValueError("missing batch interruption")
+        assertions.append("faultPlacement")
+    op = test["operations"][-1]
+    if suite == batches.NONE:
+        expected = op["expectError"]
+        error = result["error"].fields
+        labels = result["reply"].fields["errorLabels"]
+        if (result["success"] is not False or type(labels) is not Labels
+                or expected != {"errorCode": error["code"], "errorLabelsContain": list(labels.required)}):
+            raise ValueError("incomplete NoWritesPerformed error")
+        assertions.append("writeError")
+    else:
+        if "expectError" in op:
+            issue = op["expectError"]
+            if (result["server"] != Long(0) or "message" not in result or set(issue) != {"isError", "expectResult"}
+                    or issue["isError"] is not True or "expectResult" in op):
+                raise ValueError("expected ordered failure with partial counts")
+            expected = issue["expectResult"]
+            assertions.append("writeError")
+        else:
+            require_success(call)
+            expected = op.get("expectResult")
+            assertions.append("writeResult" if expected is not None else "writeSuccess")
+        if expected is not None:
+            reply = result["reply"]
+            if suite == batches.INSERT:
+                expected = expected["$$unsetOrMatches"]
+                modeled = reply
+            else:
+                if "insertedIds" in expected and set(expected["insertedIds"]) != {"$$unsetOrMatches"}:
+                    raise ValueError("C bulk result omits the optional inserted id map")
+                modeled = collection_bulk.unified_result(reply)
+            implies(expected, modeled, "batch result")
+    if "expectEvents" in test:
+        audit_events(call, test["expectEvents"], statements=suite in (batches.CONCERN, batches.INSERT))
+        assertions.append("commandEvents")
+    if "outcome" in test:
+        require_success(plan.steps[-1])
+        name = batches.EMPTY if suite == batches.NONE else "coll"
+        check([{"databaseName": model.DATABASE, "collectionName": name,
+                "documents": plan.steps[-1].expect.fields["rows"]}], test["outcome"], {}, "batch outcome")
+        assertions.append("finalDocuments")
+    return assertions
+
+
+def extract_batches(root):
+    for suite in batches.SUITES:
+        name = model.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        for index, test in enumerate(data["tests"]):
+            if eligible(data, test)["gate"] != "candidate":
+                continue
+            row = inputs(data, suite, index)
+            plan = batches.compile_program(row)
+            yield row, {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
+                        "assertions": audit_batches(row, plan, test)}

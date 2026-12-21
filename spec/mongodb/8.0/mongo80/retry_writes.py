@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from .atomic_client import AtomicClient
-from .terms import Bind, Contains, IfPresent, Kind, Labels, Number, Ref, ok, require
+from .terms import Bind, Contains, IfPresent, Kind, Labels, Number, Ref, WriteNumber, ok, require
 
 
 PREFIX = "retryable_writes/unified/"
@@ -43,10 +43,10 @@ def schedule(fault):
     return ["lose"]
 
 
-def attempt(event, reference=False, *, numbered=True, acknowledged=True, suffix=""):
+def attempt(event, reference=False, *, numbered=True, acknowledged=True, suffix="", prior=()):
     command = event["command"]
     fields = dict(command.fields)
-    absent = [*command.absent, "autocommit", "startTransaction"]
+    absent = [k for k in command.absent if k != "txnNumber"] + ["autocommit", "startTransaction"]
 
     def variable(name, kind):
         return Ref(name + suffix, kind) if reference else Bind(name + suffix, kind)
@@ -57,7 +57,12 @@ def attempt(event, reference=False, *, numbered=True, acknowledged=True, suffix=
         absent.append("lsid")
         fields["writeConcern"] = {"w": 0}
     if numbered:
-        fields["txnNumber"] = variable("writeNumber", Kind.TXN_NUMBER)
+        if prior:
+            current = Ref("writeSession" + suffix, Kind.UUID4)
+            key = "writeNumber" + suffix
+            fields["txnNumber"] = Ref(key) if reference else Bind(key, WriteNumber(current, tuple(prior)))
+        else:
+            fields["txnNumber"] = variable("writeNumber", Kind.TXN_NUMBER)
     else:
         absent.append("txnNumber")
     return {**event, "command": Contains(fields, tuple(absent))}

@@ -42,7 +42,7 @@ def disposition(row, site):
         if event:
             return evidence("commandEvents")
         if kind == "success" and subject == "failPoint":
-            return evidence("connectionLoss", partial=True)
+            return evidence("faultPlacement" if "faultPlacement" in audited else "connectionLoss", partial=True)
         if kind in ("success", "result", "error", "outcome"):
             return evidence({"success": "writeSuccess", "result": "writeResult",
                              "error": "writeError", "outcome": "finalDocuments"}[kind])

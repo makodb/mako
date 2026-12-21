@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `6440adbde32713c3`. Regenerate with `coverage --matrix`.
+Snapshot `685e7b43f008dd4b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
-| replica | 429 | 4 | 1566 | 0 | 9 | 2518 | 765 | 1170 | 2 |
+| replica | 444 | 4 | 1566 | 0 | 9 | 2779 | 765 | 1250 | 2 |
 | router | 110 | 0 | 877 | 0 | 0 | 320 | 0 | 168 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
@@ -284,11 +284,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 72 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 117 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1487 | 0 | 534 | 45 | 2328 | 90 | 1123 | 22/22 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 123 | 10/10 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1487 | 0 | 534 | 45 | 2328 | 90 | 1138 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 106 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 945 | 0 | 71 | 18 | 1333 | 9 | 945 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 209 | 16/16 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 945 | 0 | 71 | 18 | 1333 | 9 | 986 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 227 | 16/16 |
 
 ### Replication Commands
 
@@ -471,14 +471,14 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 28 | 28 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 36 | 36 |
-| retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 32 | 32 |
+| retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 47 | 47 |
 | server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 0 | 0 |
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 16 | 16 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 492 | 492 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 507 | 507 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 27 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -488,16 +488,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 222 | 111 | 1000 | 936 | 0 |
-| result | 921 | 303 | 22 | 183 | 413 | 0 |
-| error | 698 | 129 | 10 | 207 | 352 | 0 |
+| success | 2269 | 224 | 124 | 985 | 936 | 0 |
+| result | 921 | 312 | 22 | 174 | 413 | 0 |
+| error | 698 | 133 | 10 | 203 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 408 | 4 | 267 | 522 | 0 |
-| events | 2953 | 625 | 4 | 874 | 1450 | 0 |
+| eventGroups | 1201 | 414 | 4 | 261 | 522 | 0 |
+| events | 2953 | 638 | 4 | 861 | 1450 | 0 |
 | expectLogMessages | 50 | 0 | 0 | 44 | 6 | 0 |
 | messages | 144 | 0 | 0 | 123 | 21 | 0 |
-| outcome | 467 | 200 | 1 | 122 | 144 | 0 |
-| Total | 8705 | 1887 | 152 | 2820 | 3844 | 2 |
+| outcome | 467 | 213 | 1 | 109 | 144 | 0 |
+| Total | 8705 | 1934 | 165 | 2760 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -516,14 +516,14 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | mongodb-handshake | 8 | 6 | 2 | 0 | 0 | 0 |
 | read_write_concern | 70 | 27 | 33 | 0 | 10 | 0 |
 | retryable_reads | 618 | 147 | 55 | 0 | 416 | 0 |
-| retryable_writes | 497 | 98 | 27 | 95 | 277 | 0 |
+| retryable_writes | 497 | 145 | 40 | 35 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 0 | 0 | 431 | 103 | 0 |
 | server_selection | 64 | 0 | 0 | 59 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 130 | 2 | 551 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 1887 | 152 | 2820 | 3844 | 2 |
+| Total | 8705 | 1934 | 165 | 2760 | 3844 | 2 |
 
 ## C driver entry points
 

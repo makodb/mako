@@ -1577,6 +1577,33 @@ the session. Its subsequent ordered read checks the effect. The loopback
 relay observes command boundaries only. Server failpoint configuration
 and internal commit timing remain partial in the assertion inventory.
 
+### Collection groups and labeled failures
+
+The [batch transition](mongo80/retry_batches.py) partitions a small
+collection bulk at each change of command type. Eligibility is a property
+of each resulting group. A multi update or multi delete excludes its
+group. Assign a positive int64 to each eligible group and increment it
+once if that same session has already issued an eligible command in the
+bulk. A retry repeats the group's original identity. A subsequent group
+may acquire a different implicit session. See the
+[numbering rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/retryable-writes.md#L252-L273)
+and [dirty session lifetime](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L672-L676).
+
+After each logical group, retain its abstract response, cumulative counts,
+upsert indices in original request coordinates and resulting documents.
+Two pre-dispatch disconnects in an ordered group require a failed execute,
+the preceding prefix's counts and documents, and no later commands.
+For loss inside a multi-statement group check the client-visible retry
+with a withheld group reply. The exact statement where the server was
+interrupted is outside this model.
+
+A labeled acknowledgment error preserves a private successful response
+and adds a write concern error plus a top-level retry label. The retry
+must succeed without duplicate effects. Two labeled no-write errors are
+delivered before dispatch. Check both labels, code 64, stable generated
+identifier and an empty namespace. These equal errors do not distinguish
+which response took precedence. Only the input vector may select a fault.
+
 ## Retryable reads
 
 For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)

@@ -11,12 +11,17 @@ import wire
 
 
 def add_concern(message, request_id, error):
-    """Preserve every existing reply element and append one write concern error."""
+    return add_fields(message, request_id, {"writeConcernError": error})
+
+
+def add_fields(message, request_id, fields):
+    """Preserve every original element, including metadata and BSON widths."""
     original = wire.reply(message, request_id)
     if (message[12:21] != struct.pack("<iiB", wire.OP_MSG, 0, 0) or original.get("ok") != 1
-            or "writeConcernError" in original or "writeErrors" in original):
+            or not fields or set(fields) - {"writeConcernError", "errorLabels"}
+            or set(fields).intersection(original) or "writeConcernError" in original or "writeErrors" in original):
         raise Violation("write concern injection requires a plain successful OP_MSG reply")
-    extra = wire.encode({"writeConcernError": error})[4:-1]
+    extra = wire.encode(fields)[4:-1]
     size = len(message) + len(extra)
     if size > wire.MAX_FRAME:
         raise Violation("oversized write concern reply")
@@ -54,12 +59,28 @@ class Attempts:
     def __init__(self, prefix, names, actions):
         if (not 1 <= len(actions) <= len(names) <= 64 or len(prefix) > 64
                 or not set(names) <= {"insert", "update", "delete", "findAndModify", "bulkWrite"}
-                or any(action not in ("close", "lose", "send") for action in actions)):
+                or not all(self.valid(action) for action in actions)):
             raise ValueError("invalid write fault sequence")
         self.prefix = [(key, None) for key in prefix if key in names]
         self.script = list(zip(names, actions))
         self.applied = []
         self.replies = []
+
+    @staticmethod
+    def valid(action):
+        if type(action) is not dict:
+            return action in ("close", "lose", "send")
+        if len(action) != 1:
+            return False
+        (key, reply), = action.items()
+        if type(reply) is not dict:
+            return False
+        if key == "append":
+            return ("writeConcernError" in reply and not set(reply) - {"writeConcernError", "errorLabels"}
+                    and type(reply["writeConcernError"]) is dict)
+        return (key == "error" and reply.get("ok") == 0 and type(reply.get("code")) is int
+                and type(reply.get("errmsg")) is str and bool(reply["errmsg"])
+                and not set(reply) - {"ok", "code", "errmsg", "errorLabels", "codeName"})
 
     def next_action(self, name):
         # The lock spans all connections, including the one selected for a retry.
@@ -108,6 +129,10 @@ class Connection(socketserver.BaseRequestHandler):
                             raise Violation("faults require acknowledged operations")
                         if action == "close":
                             return
+                        if type(action) is dict and "error" in action:
+                            response = wire.frame(93, action["error"])
+                            self.request.sendall(response[:8] + request[4:8] + response[12:])
+                            continue
                     if server.before and name == server.command:
                         result = self.intercept(request)
                         if result == "close":
@@ -125,6 +150,11 @@ class Connection(socketserver.BaseRequestHandler):
                         with server.lock:
                             server.attempts.replies.append(wire.reply(response, request_id))
                         return
+                    if type(action) is dict and "append" in action:
+                        request_id, = struct.unpack_from("<i", request, 4)
+                        response, receipt = add_fields(response, request_id, action["append"])
+                        with server.lock:
+                            server.attempts.replies.append(receipt)
                     if not server.before and name == server.command:
                         with server.lock:
                             if server.skip:

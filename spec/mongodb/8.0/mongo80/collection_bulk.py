@@ -133,7 +133,7 @@ class CollectionBulk(SessionClient):
         else:
             self.record(api, invalid_rule, args, queued=False, **INVALID)
 
-    def dispatch(self, *, first=None):
+    def dispatch(self, *, first=None, trace=None):
         groups = groupby(self.operations, key=lambda item: item[0])
         events, errors, upserts = [], [], []
         totals = {"nInserted": 0, "nMatched": 0, "nModified": 0, "nRemoved": 0, "nUpserted": 0}
@@ -182,6 +182,10 @@ class CollectionBulk(SessionClient):
                     index = item.fields["index"].value
                     target.append(Contains({**item.fields, "index": index + offset}))
             offset += len(ops)
+            if trace is not None:
+                # Record only abstract transitions. A failed ordered group can
+                # expose the cumulative result and state of its preceding groups.
+                trace.append((deepcopy(result), dict(totals), deepcopy(upserts), deepcopy(self.data)))
             if self.ordered and errors:
                 break
         reply = {**totals, "writeErrors": errors}
@@ -201,14 +205,14 @@ class CollectionBulk(SessionClient):
         self.calls.append(Call(rules, events[0]["name"], {"api": PREFIX + "execute"}, Contains(fields, absent)))
         self.record("get_server_id", "settings", value=descriptions.IDENTITY)
 
-    def submit(self, *, first=None):
+    def submit(self, *, first=None, trace=None):
         require(not self.executed and self.local == (not self.operations), "one execution in its proper profile")
         self.executed = True
         profile = "replica" if self.active else "standalone"
         if self.local:
             self.record("execute", "empty", server=Long(0), reply={}, **INVALID)
         else:
-            self.dispatch(first=first)
+            self.dispatch(first=first, trace=trace)
         self.record("destroy", "batch")
         if self.active:
             self.end()
