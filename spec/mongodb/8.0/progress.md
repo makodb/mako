@@ -4424,6 +4424,16 @@ remain stable through completion and the session accessor must agree.
 These checks leave independent router loss, multiple transaction
 participants and cross-process state transfer open.
 
+### Public session ownership
+
+The [four ordinary unpin programs](interface.md#published-pin-transitions)
+in `90ead3248` connect 22 published assertion sites to a C session on
+two routers. Contract `5cbe4af0efcbe644` passed 1,197 offline tests.
+The memory verdict covers 5/5 histories and 53/53 steps. The durable
+verdict covers 5/5 and 53/53. The independent MongoDB 8.0.38 verdict
+covers 5/5 and 53/53. This includes the private deployment bootstrap,
+abort and three paths after commit. Interrupted operations remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
