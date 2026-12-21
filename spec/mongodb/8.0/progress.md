@@ -4130,6 +4130,16 @@ Durable passed 3/3 and 38/38 in 1.123 s. MongoDB 8.0.38 validation
 passed 3/3 and 38/38 in 2.109 s. All include replica setup, dirty-session
 checks, abort and the subsequent read on a different session.
 
+**GridFS read retries and file revisions.** Contract `41f600e34`
+passed 1,128 offline tests. The 34 published cases have 139 modeled
+and 53 partial assertion sites. These include 32 fault installations,
+four disabled-client setups and 17 outcomes from a composition of file
+methods. The optional by-name helper is absent from libmongoc.
+Four additional programs select revisions with distinct dates.
+Including replica setup, the memory run passed 39/39 histories and
+357/357 steps in 13.557 s. Durable passed 39/39 and 357/357 in 13.610 s.
+MongoDB 8.0.38 validation passed 39/39 and 357/357 in 16.527 s.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
