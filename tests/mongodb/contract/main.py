@@ -61,6 +61,7 @@ def main():
                                           "query-analyzer",
                                           "query-stats",
                                           "driver-operators",
+                                          "maintenance",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

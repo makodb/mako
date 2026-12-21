@@ -154,7 +154,7 @@ def deployments(plans):
                                              "removeShardFromZone", "updateZoneKeyRange", "reshardCollection",
                                              "unshardCollection", "moveCollection", "movePrimary",
                                              "addShard", "removeShard", "transitionToDedicatedConfigServer",
-                                             "cleanupOrphaned", "flushRouterConfig") or
+                                             "cleanupOrphaned", "flushRouterConfig", "autoCompact") or
                                s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
                                for s in plan.steps)
                 (private if isolated else shared).append(plan)
@@ -183,7 +183,7 @@ def deployments(plans):
             continue
         shared = []
         private = {"setParameter", "setClusterParameter", "validateDBMetadata", "createUser", "usersInfo", "updateUser",
-                   "fsyncUnlock", "currentOp", "profile"}
+                   "fsyncUnlock", "currentOp", "profile", "autoCompact"}
         for plan in group:
             if any(s.command in private for s in plan.steps):
                 if shared:

@@ -1,0 +1,89 @@
+import unittest
+
+import contract
+import run
+from mongo80 import maintenance as m
+from mongo80.terms import Long, Unsupported, Violation, check
+
+
+class MaintenanceTests(unittest.TestCase):
+    def test_foreground_counters_are_disjoint_nonnegative_integers(self):
+        for dry, key in ((True, "estimatedBytesFreed"), (False, "bytesFreed")):
+            other = "bytesFreed" if dry else "estimatedBytesFreed"
+            for good in (0, Long(1 << 32)):
+                check(m.freed(dry), {"ok": 1, key: good}, {})
+            for bad in ({}, {key: False}, {key: -1}, {key: 1.5}, {other: 3}, {key: 0, other: 0}):
+                with self.assertRaises(Violation):
+                    check(m.freed(dry), {"ok": 1, **bad}, {})
+
+    def test_topology_and_rebuild_constraints(self):
+        for profile in ("replica", "router"):
+            h = m.topology(profile)
+            self.assertEqual(h.profile, profile)
+            for step in h.steps:
+                if step.command not in {"compact", "reIndex", "autoCompact"}:
+                    continue
+                if step.command == "compact" and profile == "replica" and step.request["force"]:
+                    check(step.expect, {"ok": 1, "bytesFreed": 0}, {})
+                else:
+                    with self.assertRaises(Violation):
+                        check(step.expect, {"ok": 1, "bytesFreed": 0}, {})
+        plan = m.foreground()
+        inventories = [s for s in plan.steps if s.command == "listIndexes"]
+        self.assertGreaterEqual(len(inventories), 3)
+        for observation in inventories:
+            cursor = observation.expect.fields["cursor"]
+            with self.assertRaises(Violation):
+                check(cursor.fields["firstBatch"], [], {})
+        duplicate = plan.steps[-2]
+        self.assertEqual(duplicate.command, "insert")
+        with self.assertRaises(Violation):
+            check(duplicate.expect, {"ok": 1, "n": 1}, {})
+
+    def test_running_configuration_is_retained_on_error_and_cleared_on_restart(self):
+        state = m.Background("offline")
+        with self.assertRaises(Unsupported):
+            state.stop()
+        state.start()
+        state.start(once=True)
+        self.assertTrue(state.active)
+        with self.assertRaises(Violation):
+            check(state.model.steps[-1].expect, {"ok": 1}, {})
+        with self.assertRaises(Unsupported):
+            state.finish()
+        state.reopen()
+        self.assertTrue(state.model.steps[-2].reopen_before)
+        self.assertIn("maint.reset", state.model.steps[-1].rules)
+        check(state.model.steps[-1].expect, {"ok": 1}, {})
+        state.stop()
+        self.assertFalse(state.active)
+        state.finish()
+
+    def test_background_tasks_are_process_local(self):
+        plans = run.selected("maintenance", None)
+        private = [g for profile, g in run.deployments(plans) if profile == "standalone"
+                   and any(s.command == "autoCompact" for h in g for s in h.steps)]
+        self.assertEqual(len(private), 4)
+        self.assertTrue(all(len(group) == 1 for group in private))
+        for profile, group in run.deployments(contract.compile_plans("all")):
+            if any(s.command == "autoCompact" for h in group for s in h.steps):
+                self.assertEqual(len(group), 2 if profile == "router" else 1)
+        reopened = [s for h in contract.compile_plans("maintenance") for s in h.steps
+                    if getattr(s, "reopen_before", False)]
+        self.assertEqual([s.command for s in reopened], ["find"])
+
+    def test_privilege_matrix_exercises_every_pair(self):
+        seen = {}
+        for s in m.permissions().steps:
+            if "username" in s.request:
+                principal = s.request["username"]
+            if "client.maint_access" in s.rules:
+                expected = s.expect.fields
+                seen[principal, s.command] = expected["success"]
+                if not expected["success"]:
+                    check(expected["reply"], {"ok": 0, "code": 13, "errmsg": "denied"}, {})
+                    with self.assertRaises(Violation):
+                        check(expected["reply"], {"ok": 0, "code": 2, "errmsg": "invalid"}, {})
+        self.assertEqual(len(seen), 12)
+        self.assertEqual({pair for pair, allowed in seen.items() if allowed}, {
+            ("local", "compact"), ("build", "reIndex"), ("host", "autoCompact")})

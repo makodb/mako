@@ -26,6 +26,7 @@ from mongo80 import scripting_cases
 from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
+from mongo80 import maintenance
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -616,6 +617,8 @@ def _suites():
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
     placement = list(placement_cases.histories())
     plans.extend(routed)
+    maintenance_wire = list(maintenance.histories())
+    plans.extend(maintenance_wire)
     plans.extend(placement)
     cluster_routed = [cluster_catalog.routed("wire"), cluster_catalog.balancing()]
     plans.extend(cluster_routed)
@@ -635,6 +638,8 @@ def _suites():
     storage.append(index_reopen)
     storage.append(schema_restart)
     storage.append(text_restart)
+    maintenance_restart = maintenance.background(reopen=True)
+    storage.append(maintenance_restart)
     storage.append(mapreduce_restart)
     storage.append(proximity_restart)
     storage.append(regions_restart)
@@ -740,6 +745,8 @@ def _suites():
     clients.extend(script_clients)
     stats_access = query_stats.access()
     clients.append(stats_access)
+    maintenance_clients = [*stable_client.ordinary(maintenance.clients()), maintenance.permissions()]
+    clients.extend(maintenance_clients)
     disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
     clients.extend(disabled_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
@@ -808,6 +815,7 @@ def _suites():
             "scripting": script_wire + script_clients,
             "query-stats": [*stats_wire, stats_access],
             "driver-operators": operator_driver,
+            "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
