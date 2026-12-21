@@ -263,9 +263,7 @@ impl Function {
         match value.scalar() {
             Some(Bson::DateTime(value)) => Ok(value.timestamp_millis()),
             Some(Bson::Timestamp(value)) => Ok(i64::from(value.time) * 1000),
-            Some(Bson::ObjectId(value)) => {
-                Ok(i64::from(i32::from_be_bytes(value.bytes()[..4].try_into().unwrap())) * 1000)
-            }
+            Some(Bson::ObjectId(value)) => Ok(value.timestamp().timestamp_millis()),
             _ if self.classic => Err(error(
                 16006,
                 format!(
@@ -487,4 +485,38 @@ fn bytes_error(code: i32, message: Vec<u8>) -> Error {
         _ => unreachable!("registered date error"),
     };
     Error::from_bytes(code, name, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::{doc, oid::ObjectId};
+
+    #[test]
+    fn objectid_calendar_time_uses_unsigned_big_endian_seconds() -> Result<()> {
+        for (seconds, year) in [
+            (0u32, 1970),
+            (0x7fff_ffff, 2038),
+            (0x8000_0000, 2038),
+            (0xffff_ffff, 2106),
+        ] {
+            let mut bytes = [0xff; 12];
+            bytes[..4].copy_from_slice(&seconds.to_be_bytes());
+            let oid = ObjectId::from_bytes(bytes);
+            let row = Value::from_document(doc! {"id": oid})?;
+            for source in [Bson::from("$id"), Bson::ObjectId(oid)] {
+                let evaluate = |name: &str| -> Result<Bson> {
+                    let expr = Bson::Document(doc! { (name): source.clone() });
+                    let parsed = Expression::parse(&expr, &Context::default())?.optimize()?;
+                    parsed.evaluate(&row, None)?.unwrap().materialize(128)
+                };
+                assert_eq!(
+                    evaluate("$toDate")?,
+                    Bson::DateTime(bson::DateTime::from_millis(i64::from(seconds) * 1000))
+                );
+                assert_eq!(evaluate("$year")?, Bson::Int32(year));
+            }
+        }
+        Ok(())
+    }
 }

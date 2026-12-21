@@ -383,11 +383,7 @@ fn date(value: &Bson) -> Result<DateTime> {
             DateTime::from_millis(integer(value, false)?)
         }
         Bson::Timestamp(value) => DateTime::from_millis(i64::from(value.time) * 1000),
-        Bson::ObjectId(value) => {
-            // The server coerces an ObjectId to date using signed seconds.
-            let seconds = i32::from_be_bytes(value.bytes()[..4].try_into().unwrap());
-            DateTime::from_millis(i64::from(seconds) * 1000)
-        }
+        Bson::ObjectId(value) => value.timestamp(),
         value if value.as_string_bytes().is_some() => calendar::parse(text(value)?)?,
         _ => return Err(unsupported(bson_type_name(value), "date")),
     })
