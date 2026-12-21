@@ -3683,15 +3683,29 @@ impl Context {
                         } = &cursor.source
                         {
                             let api_strict = command.get_bool("apiStrict").unwrap_or(false);
-                            let index = match sort {
-                                Some(sort) => tx.automatic_sort_index(
-                                    database, collection, query, sort, api_strict, &policy,
-                                )?,
-                                None => tx.automatic_read_index(
-                                    database, collection, query, api_strict, &policy,
+                            let mut indexes = match sort {
+                                Some(sort) => tx
+                                    .automatic_sort_index(
+                                        database, collection, query, sort, api_strict, &policy,
+                                    )?
+                                    .into_iter()
+                                    .collect(),
+                                None => tx.bounded_read_indexes(
+                                    database,
+                                    collection,
+                                    query,
+                                    api_strict,
+                                    &policy,
+                                    usize::MAX,
                                 )?,
                             };
-                            if let Some(index) = index {
+                            let compete = explain.is_none()
+                                && !return_key
+                                && !projection.needs_index_key()
+                                && crate::secondary_scan::Competition::supports_unsorted(
+                                    query, &indexes,
+                                );
+                            if indexes.len() == 1 || compete {
                                 let mut source = crate::secondary_scan::Cursor::new(
                                     query.clone(),
                                     (**projection).clone(),
@@ -3702,10 +3716,21 @@ impl Context {
                                 if return_key {
                                     source.return_keys();
                                 }
-                                source.resolve_automatic_index(
-                                    index,
-                                    command.get_bool("apiStrict").unwrap_or(false),
-                                )?;
+                                if compete {
+                                    source.resolve_unsorted(
+                                        tx,
+                                        (database, collection),
+                                        indexes,
+                                        api_strict,
+                                        skip,
+                                        cursor.remaining,
+                                    )?;
+                                } else {
+                                    source.resolve_automatic_index(
+                                        indexes.pop().unwrap(),
+                                        api_strict,
+                                    )?;
+                                }
                                 cursor.source = CursorSource::Secondary(Box::new(source));
                             }
                         }

@@ -1,4 +1,4 @@
-//! Read trials where different indexes can filter and supply the sort order.
+//! Read trials where different indexes can filter or supply the sort order.
 //! A buffered result, including known EOF, belongs to the winning cursor.
 use super::*;
 use crate::{
@@ -15,6 +15,24 @@ pub(crate) struct Competition {
 }
 
 impl Competition {
+    /// One bounded, scalar scan per candidate. More complex families
+    /// can need unions, multikey assignments or distinct cache identities.
+    pub(crate) fn supports_unsorted(query: &Query, indexes: &[Index]) -> bool {
+        indexes.len() > 1
+            && !query.uses_expression()
+            && !query.root_disjunction()
+            && indexes.iter().all(|index| {
+                index.wildcard.is_none()
+                    && !index.dedup()
+                    && index.spec.get_bool("unique") != Ok(true)
+                    && index.spec.get_bool("sparse") != Ok(true)
+                    && !index.spec.contains_key("partialFilterExpression")
+                    && index.spec.get_document("key").is_ok_and(|key| {
+                        key.len() == 1 && key.values().all(|v| !matches!(v, bson::Bson::String(_)))
+                    })
+            })
+    }
+
     pub(crate) fn two_scans(&self) -> bool {
         self.plans.len() == 2 && self.positions == [0, 1]
     }
@@ -197,6 +215,40 @@ impl Competition {
 }
 
 impl Cursor {
+    pub(crate) fn resolve_unsorted(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        namespace: (&str, &str),
+        indexes: Vec<Index>,
+        strict: bool,
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<()> {
+        debug_assert!(self.sort.is_none());
+        let output = crate::plan_trial::Output::Find {
+            query: Box::new(self.query.clone()),
+            projection: Box::new(self.projection.clone()),
+        };
+        let mut key =
+            crate::plan_cache::Key::new(&self.query, output.cache_fields(), None, strict)?;
+        for index in &indexes {
+            key = key.with_secondary(index);
+        }
+        // A cached ordinal selects one scan. Never retain a partial
+        // intersection or carry its second scan across cursor batches.
+        let positions: Vec<_> = (0..indexes.len()).collect();
+        let mut trial = Executor::read_choices_with_limits(
+            &self.query,
+            &indexes,
+            &positions,
+            output,
+            Vec::new(),
+            false,
+        )?;
+        trial.set_cache(Some(key));
+        self.select_scan(tx, namespace, indexes, trial, skip, limit)
+    }
+
     pub(crate) fn resolve_competition(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -210,11 +262,113 @@ impl Cursor {
             query: Box::new(self.query.clone()),
             projection: Box::new(self.projection.clone()),
         };
-        let (mut indexes, mut trial) =
+        let (indexes, trial) =
             competition.trial(&self.query, &sort, output, Vec::new(), self.allow_disk)?;
+        self.select_scan(tx, namespace, indexes, trial, skip, limit)
+    }
+
+    fn select_scan(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        namespace: (&str, &str),
+        mut indexes: Vec<Index>,
+        mut trial: Executor,
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<()> {
         let selected = trial.prepare_sorted(tx, &indexes, namespace, skip, limit)?;
         self.index = Some(indexes.swap_remove(selected));
         self.trial = Some(trial);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::doc;
+
+    #[test]
+    fn unsorted_winner_rebuilds_bounds_and_keeps_trial_rows_across_batches() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 0..260 {
+                    tx.insert("trial", "items", &doc! {"_id": id, "a": id % 2, "b": id})?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let definitions = [
+            doc! {"key": {"a": 1}, "name": "by_a"},
+            doc! {"key": {"b": 1}, "name": "by_b"},
+        ]
+        .iter()
+        .map(crate::index_spec::normalize)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+        store
+            .create_indexes(&mut worker, "trial", "items", &definitions)
+            .unwrap();
+        for (parity, floor, skip, limit) in [
+            (0, 0, 0, None),
+            (0, 0, 0, None),
+            (1, 27, 0, None),
+            (1, 27, 5, Some(19)),
+        ] {
+            let query = Query::parse(&doc! {"a": parity, "b": {"$gt": floor}}).unwrap();
+            let projection = Projection::parse(&doc! {"_id": 1}).unwrap();
+            let mut cursor = Cursor::new(query, projection, None, false, false);
+            let mut ids = Vec::new();
+            let mut pending = skip;
+            let mut remaining = limit;
+            store
+                .read_transaction(&mut worker, |tx| {
+                    let indexes = tx.bounded_read_indexes(
+                        "trial",
+                        "items",
+                        &cursor.query,
+                        false,
+                        &Policy::default(),
+                        usize::MAX,
+                    )?;
+                    assert!(Competition::supports_unsorted(&cursor.query, &indexes));
+                    cursor.resolve_unsorted(tx, ("trial", "items"), indexes, false, skip, limit)
+                })
+                .unwrap();
+            loop {
+                let (rows, more) = store
+                    .read_transaction(&mut worker, |tx| {
+                        cursor.page(
+                            tx,
+                            "trial",
+                            "items",
+                            7,
+                            ids.is_empty(),
+                            &mut pending,
+                            &mut remaining,
+                        )
+                    })
+                    .unwrap();
+                ids.extend(rows.iter().map(|row| row.get_i32("_id").unwrap()));
+                if !more {
+                    break;
+                }
+                assert!(!rows.is_empty() && ids.len() <= 130);
+            }
+            ids.sort_unstable();
+            let all: Vec<_> = (0..260)
+                .filter(|id| id % 2 == parity && *id > floor)
+                .collect();
+            if let Some(count) = limit {
+                assert_eq!(ids.len(), count);
+                assert!(ids.iter().all(|id| all.contains(id)));
+                assert!(ids.windows(2).all(|w| w[0] != w[1]));
+            } else {
+                assert_eq!(ids, all);
+            }
+        }
     }
 }
