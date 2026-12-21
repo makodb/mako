@@ -530,6 +530,22 @@ two unsigned ObjectId checks failed for parts and formatting. Two
 later steps were skipped. Both use the existing open rule
 `calendar.unsigned`.
 
+### Date displacement and boundary counts
+
+Spec `7b05dae977c602d9` passed 549 offline tests. Re-extraction
+verified 1,025 documents and libmongoc. Mako `e7dc4e2df` shares one
+conversion for calendar operands. Rust retains a nonnegative fraction
+when passing whole seconds to the timezone library. Formatting, Clippy,
+the expression test and the calendar test passed. The latter includes
+the signed 64-bit limits as implementation checks.
+
+Memory passed 30 histories and 110 steps in 0.491 s. Durable passed
+them in 0.571 s. Both returned 3. Independent 8.0.38 validation
+passed 21 histories and 91 steps in 1.255 s and returned 1. Four
+ObjectId checks and five negative-date checks failed. Ten later steps
+were skipped. Keep the original signed millisecond interpretation
+under review for the raw and C cases, including zero displacement.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
