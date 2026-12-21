@@ -62,10 +62,10 @@ def main():
         import build_driver
         build_driver.build(args.offline)
     elif args.action == "run":
-        before = contract.contract_id()
+        before = contract.contract_id(), contract.harness_id()
         check()
-        if before != contract.contract_id():
-            raise RuntimeError("specification changed while checking it")
+        if before != (contract.contract_id(), contract.harness_id()):
+            raise RuntimeError("specification or harness changed during the offline check")
         import run as runner
         runner.run(args)
     else:

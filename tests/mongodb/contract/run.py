@@ -211,6 +211,7 @@ def run_group(target, binary, profile, group, report, adapter):
 
 def run(args):
     version = contract.contract_id()
+    harness = contract.harness_id()
     plans = selected(args.suite, args.case)
     excluded = []
     if args.target == "memory":
@@ -224,7 +225,7 @@ def run(args):
     binary = targets.binary_for(args.target, args.offline)
     report = {
         "target": args.target, "suite": args.suite, "binarySHA256": targets.binary_id(binary),
-        "specSHA256": version, "timeUTC": datetime.now(timezone.utc).isoformat(),
+        "specSHA256": version, "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
         "additionalReplicaBootstraps": len(scheduled) - len(plans),
         "passedHistories": 0, "passedSteps": 0, "failures": [], "inapplicable": excluded,
@@ -245,6 +246,8 @@ def run(args):
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")
+    if harness != contract.harness_id():
+        raise RuntimeError("harness changed during the run")
     print(f"{args.target} {report['passedHistories']}/{len(scheduled)} histories, "
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
     reviews = report["sourceReviews"]

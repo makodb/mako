@@ -11,17 +11,23 @@ mkdir -p "$target" "$cargo_cache"
 mounts=(-v "$cargo_cache:/mako-cargo")
 if [ "${1:-}" = --staged ]; then
   shift
-  # Freeze the index before starting a long run. The isolated mount includes
-  # the Cargo workspace's path dependencies and the pinned Lion gitlink.
+  # Freeze the index before starting a long run.
   tree=$(git -C "$checkout" write-tree)
   snapshot=$(mktemp -d "${TMPDIR:-/tmp}/mako-mongodb.XXXXXXXX")
   trap 'rm -rf -- "$snapshot"' EXIT
   printf 'Testing staged tree %s\n' "$tree"
-  git -C "$checkout" archive "$tree" -- crates scripts spec/mongodb tests/mongodb third-party \
-    src/cluster src/deptran/raft src/srpc | tar -xf - -C "$snapshot"
-  lion=src/srpc/third-party/lion
-  revision=$(git -C "$checkout" rev-parse "$tree:$lion")
-  git -C "$checkout/$lion" archive "$revision" | tar -xf - -C "$snapshot/$lion"
+  if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
+        "${3:-}" == run && "${4:-}" == mongodb ]]; then
+    # The independent product check has no Rust or submodule dependency.
+    git -C "$checkout" archive "$tree" -- scripts/mongodb_in_container.sh scripts/test_mongodb.sh \
+      spec/mongodb/8.0 tests/mongodb/contract tests/mongodb/reference.json | tar -xf - -C "$snapshot"
+  else
+    git -C "$checkout" archive "$tree" -- crates scripts spec/mongodb tests/mongodb third-party \
+      src/cluster src/deptran/raft src/srpc | tar -xf - -C "$snapshot"
+    lion=src/srpc/third-party/lion
+    revision=$(git -C "$checkout" rev-parse "$tree:$lion")
+    git -C "$checkout/$lion" archive "$revision" | tar -xf - -C "$snapshot/$lion"
+  fi
   # Keep the binary and Cargo fingerprints separate from ongoing edits.
   # Share toolchains and verified inputs. Keep the staged build isolated.
   mkdir -p "$target/staged"

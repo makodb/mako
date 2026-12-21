@@ -243,6 +243,16 @@ the read-limits suite and the wait for background pre-image deletion.
 It still checks the cleanup metrics. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 
+To keep developing during a longer independent check, commit or stage
+the intended specification and harness first. Run
+`scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline`.
+It prints the Git tree ID and mounts a read-only archive of the
+specification, contract harness, launch scripts and reference lock.
+Unstaged changes are excluded. This path needs no Mako build or
+submodule. The runner verifies separate specification and harness
+digests before and after execution. They identify the rules and the
+code used to evaluate them in each report.
+
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo
 artifacts. A run writes one fresh JSON verdict under

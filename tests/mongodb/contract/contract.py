@@ -49,6 +49,19 @@ def contract_id():
     return sha.hexdigest()
 
 
+def harness_id(home=sources.HOME):
+    """Identify the runner, scheduler, adapters and offline tests separately."""
+    sha = hashlib.sha256()
+    root = home.parents[2]
+    files = [p for p in home.iterdir() if p.suffix in (".py", ".h", ".c") and p.is_file()]
+    files.extend([home.parent / "reference.json", root / "scripts/mongodb_in_container.sh",
+                  root / "scripts/test_mongodb.sh"])
+    for path in sorted(files):
+        sha.update(path.relative_to(root).as_posix().encode() + b"\0")
+        sha.update(hashlib.sha256(path.read_bytes()).digest())
+    return sha.hexdigest()
+
+
 def handles(pattern, *, allow_agreement=False):
     if isinstance(pattern, CatalogPage):
         if list(handles(pattern.members)):
