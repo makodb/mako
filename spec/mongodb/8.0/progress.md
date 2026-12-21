@@ -1835,6 +1835,37 @@ Independent 8.0 validation passed 2 and 22 in 29.753 s. The offline
 gate passed 708 tests. Verification covered 1,155 documents and
 libmongoc 2.6.1. The memory backend cannot run this profile.
 
+### Live quorum change
+
+Contract `c436a0e6c` required the complete two-index group to remain
+pending while one voter was stopped. Mako completed early in both
+histories. Commit `cbb87a141` records the shared quorum in the pending
+catalog. The primary waits outside the write gate for peer application
+through the scanned keys. It rechecks the current threshold before
+publishing and checks uniqueness across intervening writes. Ten
+focused Rust tests and the formatting and Clippy checks passed.
+
+Commit `51d03b6d5` overlaps at most two such deployments within the
+six-worker limit. The full run of `aed3ff8dec2088c5` used harness
+`184c8ed688f90a7`. A later source verification found that the
+duplicate-key citation ended five lines beyond the end of the insert
+page. Treat this run as diagnostic only. Mako memory passed 1,376
+histories and 9,515 steps in 300.303 s. Mako durable passed 1,418
+histories and 9,960 steps in 300.228 s. Each returned status 3.
+Independent 8.0 validation passed 1,320/1,418 histories and 9,702/9,960
+steps in 404.793 s. All 98 failed assertions have open mandatory
+reviews. No deployment was blocked.
+
+Commit `9c144cd29` corrected the source range with no change to the
+obligation and added offline bounds for all locked documents and
+cited C source files. Source verification passed for 1,156 documents
+and libmongoc 2.6.1. Contract `a6c3ee72558662f5` passed 713 offline
+tests. The live quorum suite passed 4 histories and 43 steps on Mako
+durable in 2.702 s and independently on 8.0 in 27.802 s. The
+concurrent duplicate aborted the whole build while preserving both
+documents. Tag-based thresholds, election during the build and
+resumption of replicated pending builds remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
