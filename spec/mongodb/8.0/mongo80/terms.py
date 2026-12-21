@@ -368,6 +368,25 @@ class Labels:
 
 
 @dataclass(frozen=True)
+class GrantedActions:
+    """Named actions present in a built-in role, independent of resource grouping."""
+    required: tuple[str, ...]
+
+    def accepts(self, value):
+        if type(value) is not list or not self.required:
+            return False
+        available = set()
+        for item in value:
+            if type(item) is not dict or type(item.get("resource")) is not dict or not item["resource"]:
+                return False
+            names = item.get("actions")
+            if type(names) is not list or not names or any(type(name) is not str or not name for name in names):
+                return False
+            available.update(names)
+        return set(self.required) <= available
+
+
+@dataclass(frozen=True)
 class Privileges:
     """Exact resource/action relation, independent of array order and grouping."""
     database: str
@@ -561,7 +580,7 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
-    if type(pattern) in (Kind, NamespaceIn, Privileges):
+    if type(pattern) in (Kind, NamespaceIn, Privileges, GrantedActions):
         if pattern.accepts(value):
             return
     elif type(pattern) is OneOf:

@@ -297,6 +297,9 @@ def operator_notices(docs, path):
         notice("Atlas procedure", r"^ *:description: Learn how to toggle \$queryStats log output in Atlas,")
         included("Atlas logging policy", "aggregation/queryStats/logging-intro.rst",
                  r"MongoDB records \|queryStats\| operations in the :atlas:\x60deployment logs")
+    if name == "queryStats":
+        included("unsupported", "aggregation/queryStats/unsupported-warning.rst",
+                 r"The \x60\x60\$queryStats\x60\x60 aggregation stage is unsupported")
     return result
 
 

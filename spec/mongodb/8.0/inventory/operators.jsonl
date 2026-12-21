@@ -174,7 +174,7 @@
 {"page": "aggregation/project.txt", "declarations": [["pipeline", "$project", 21]]}
 {"page": "aggregation/push.txt", "declarations": [["group", "$push", 17]]}
 {"page": "aggregation/querySettings.txt", "declarations": [["pipeline", "$querySettings", 19]]}
-{"page": "aggregation/queryStats.txt", "declarations": [["pipeline", "$queryStats", 19]]}
+{"page": "aggregation/queryStats.txt", "declarations": [["pipeline", "$queryStats", 19]], "notices": {"unsupported": ["manual/reference/operator/aggregation/queryStats.txt#L21", "manual/includes/aggregation/queryStats/unsupported-warning.rst#L3"]}}
 {"page": "aggregation/queryStats/toggle-logging.txt", "declarations": [], "notices": {"Atlas procedure": ["manual/reference/operator/aggregation/queryStats/toggle-logging.txt#L8"], "Atlas logging policy": ["manual/reference/operator/aggregation/queryStats/toggle-logging.txt#L20", "manual/includes/aggregation/queryStats/logging-intro.rst#L1"]}}
 {"page": "aggregation/radiansToDegrees.txt", "declarations": [["expression", "$radiansToDegrees", 19]]}
 {"page": "aggregation/rand.txt", "declarations": [["expression", "$rand", 19]]}

@@ -59,6 +59,7 @@ def main():
                                           "cluster-catalog",
                                           "session-store",
                                           "query-analyzer",
+                                          "query-stats",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

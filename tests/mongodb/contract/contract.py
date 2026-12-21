@@ -24,6 +24,7 @@ from mongo80 import fulltext_cases
 from mongo80 import map_reduce
 from mongo80 import scripting_cases
 from mongo80 import stream_split
+from mongo80 import query_stats
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -589,6 +590,8 @@ def _suites():
     plans.extend(crud_wire)
     script_wire = list(scripting_cases.histories())
     plans.extend(script_wire)
+    stats_wire = list(query_stats.histories())
+    plans.extend(stats_wire)
     disabled_wire = list(scripting_cases.disabled())
     plans.extend(disabled_wire)
     plans.append(shape_local)
@@ -731,6 +734,8 @@ def _suites():
     clients.extend(mapreduce_clients)
     script_clients = list(stable_client.ordinary(scripting_cases.clients()))
     clients.extend(script_clients)
+    stats_access = query_stats.access()
+    clients.append(stats_access)
     disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
     clients.extend(disabled_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
@@ -797,6 +802,7 @@ def _suites():
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
             "scripting": script_wire + script_clients,
+            "query-stats": [*stats_wire, stats_access],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
