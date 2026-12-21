@@ -121,7 +121,7 @@ def field_tables(page):
                     return cell.strip()[2:].strip().strip("\x60").lower()
             return ""
 
-        has_types = next_column(i) == "type"
+        has_types = next_column(i) in ("type", "field type")
         for j in range(i + 1, len(lines)):
             line = lines[j]
             if line.strip() and not line.startswith(indent):

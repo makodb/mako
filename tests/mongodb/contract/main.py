@@ -39,7 +39,8 @@ def main():
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "joins", "roles", "users", "secure", "locks",
-                                          "interrupt", "cache", "concern", "defaults", "replica", "topology", "sessions",
+                                          "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
+                                          "topology", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

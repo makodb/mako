@@ -1057,6 +1057,37 @@ an integer or a single decimal digit. Track numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
 
+## Persistent query settings
+
+[Query settings](https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/)
+require a replica set or sharded cluster. The contract has positive
+histories on a private one-voter set and rejection cases on standalone.
+The comment example targets 8.0.4 and later. The
+[model](mongo80/query_settings.py) installs one shape at a time.
+It binds the opaque hexadecimal query identifier to a representative
+command, including its database, and a settings document. Distinguish
+this identifier from the plan cache key and shape.
+
+Changing the numeric threshold of the same `find`, `distinct` or
+`aggregate` predicate preserves the shape. A change of sort field
+does not. [Rejection](https://www.mongodb.com/docs/v8.0/tutorial/operation-rejection-filters/)
+blocks a matching read with code 411. An explanation remains available
+with the applicable settings. Enabling a blocked query with a nonempty
+setting restores reads. Setting only `reject: false` on a rejection-only
+entry fails and leaves it in place.
+
+The [inventory](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querySettings/)
+exposes the representative query and settings. Optional debug output
+substitutes a numeric type marker in the predicate. A singleton hint
+can use a document or list. A matching natural hint overrides the
+command hint, including a missing index. Remove the setting by its
+bound identifier or by an equivalent shape with different values.
+Confirm the former hint has no effect afterward. A restart test
+preserves the deployment address and the installed shape identifier,
+then repeats recovery after removal. Arbitrary query forms, framework
+selection beyond classic, in-flight changes and cross-node propagation
+remain open.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed

@@ -568,6 +568,16 @@ changed bounds, projection, skip and limit. Formatting and Clippy
 passed for the crate with the existing six vendored BSON warnings.
 Mixed index families and general cost-based planning remain open.
 
+### Persistent query settings
+
+Spec `778a826d2f8aebe4` adds the two query settings commands and
+`$querySettings`. The extractor recognizes the alternate field-type
+heading and the ledger follows the nested settings object. The source
+gate verified 754 documents and libmongoc, and 314 offline tests passed.
+Independent MongoDB 8.0.38 passed 19 scheduled histories and 118
+steps including replica recovery. Mako memory rejected `shape.create`
+on a configured member before implementation work.
+
 ### Backup locks and operation filters
 
 Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate

@@ -93,6 +93,10 @@ def locate(command, table, line, symbol):
         return "unresolved", None
     if symbol == command:
         return "argument", symbol
+    if pair == ("setQuerySettings", 156):
+        # Both command syntaxes nest these fields in settings. A single
+        # indexHints document may omit the enclosing array (lines 98-145).
+        return "option", "settings." + symbol.replace("indexHints.", "indexHints[].")
     if symbol == "sort" and command == "update":
         # The syntax at update.txt lines 59 through 74 places sort in updates[].
         return "option", "updates[].sort"
@@ -118,6 +122,8 @@ def values(doc, path):
     if type(doc) is not dict or key not in doc:
         return []
     items = doc[key] if array else [doc[key]]
+    if key == "indexHints" and array and type(items) is dict:
+        items = [items]
     if not tail:
         return items
     return [v for item in items for v in values(item, tail)]
@@ -125,13 +131,15 @@ def values(doc, path):
 
 def compatible(label, value):
     """Check supported positive forms only. Unrecognized labels require review."""
-    if label in ("any", "any type"):
+    if label in ("any", "any type", "bson type"):
         return True
     if value == Ref("member"):
         # The replica deployment supplies this address before the first command.
         return label == "string"
     if type(value) is FreshPassword:
         return label == "string"
+    if type(value) is Ref and value.kind is Kind.HEX:
+        return label in ("string", "document or string")
     if label == "int, string, document":
         return type(value) in (int, Long, str, dict)
     if label == "string, document, array,  or integer":

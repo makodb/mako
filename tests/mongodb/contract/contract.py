@@ -27,7 +27,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults, interrupt, locks, plan_cache, role_cases, secure, topology, user_cases
+from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -214,11 +214,17 @@ def validate(plans, rules, layer="wire"):
                         or setup.get("showCredentials", False) is not False):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
-                if step.preserve and (not step.reopen_before or step.command != "usersInfo"
+                replica_restart = step.reopen_before and plan.profile == "replica"
+                if replica_restart and (step != query_settings.recovery_wait(bool(step.preserve))
+                                        or plan != query_settings.recovery()):
+                    raise ValueError(f"invalid replica recovery in {plan.name}")
+                if step.preserve and not replica_restart and (not step.reopen_before or step.command != "usersInfo"
                                       or not set(step.preserve) <= identities):
                     raise ValueError(f"invalid persistent identity in {plan.name}")
                 if step.reopen_before:
                     bound = {name: bound[name] for name in step.preserve}
+                    if replica_restart:
+                        bound["member"] = Kind.STRING
                     identities.intersection_update(bound)
                 if type(step.expect) is OneOf and step.expect.agreement is not None:
                     name = step.expect.agreement
@@ -226,7 +232,8 @@ def validate(plans, rules, layer="wire"):
                             or list(handles(step.expect, allow_agreement=True))):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
-                if "interrupt.observe" not in step.rules and (step.pending or "stream.await" in step.rules):
+                if (not replica_restart and "interrupt.observe" not in step.rules
+                        and (step.pending or "stream.await" in step.rules)):
                     wait = (plan.profile == "replica" and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if "stream.await" in step.rules:
@@ -363,6 +370,10 @@ def _suites():
     rs.extend(global_defaults)
     members = list(topology.histories())
     rs.extend(members)
+    shapes = list(query_settings.histories())
+    rs.extend(shapes)
+    shape_local = query_settings.unsupported()
+    shape_restart = query_settings.recovery()
     diagnostic = [*diagnostics.histories(), *diagnostics.invalid(), *statistics.histories(),
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
@@ -378,6 +389,7 @@ def _suites():
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
     plans.extend(crud_wire)
+    plans.append(shape_local)
     roles = list(role_cases.histories())
     plans.extend(roles)
     role_restart = role_cases.permissions(reopen=True)
@@ -397,6 +409,7 @@ def _suites():
     storage.append(role_restart)
     storage.append(user_restart)
     storage.append(cache_reopen)
+    storage.append(shape_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -419,6 +432,8 @@ def _suites():
     clients.extend(barrier_clients)
     cache_clients = list(stable_client.ordinary(plan_cache.clients()))
     clients.extend(cache_clients)
+    shape_clients = list(stable_client.ordinary(query_settings.clients()))
+    clients.extend(shape_clients)
     session_clients = list(stable_client.ordinary(session_client.histories()))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -463,7 +478,7 @@ def _suites():
     validate(clients, rules, "client")
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
-            "replica": rs + [c for c in clients if c.profile == "replica"],
+            "replica": rs + [shape_restart] + [c for c in clients if c.profile == "replica"],
             "defaults": global_defaults + default_clients,
             "topology": members + topology_clients,
             "roles": roles + role_clients + [role_restart],
@@ -472,6 +487,7 @@ def _suites():
             "locks": barriers + barrier_clients,
             "interrupt": interruptions,
             "cache": caches + cache_clients + [cache_reopen],
+            "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

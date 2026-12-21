@@ -70,6 +70,8 @@ def execute(target, plans, deployment, report, adapter):
                             sockets.close()
                             deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
+                            if plan.profile == "replica":
+                                env["member"] = f"localhost:{deployment.port}"
                             connection = sockets.enter_context(wire.connect(deployment.port))
                         if index in early:
                             number, write = early[index]
@@ -166,7 +168,7 @@ def run(args):
     if args.target == "memory":
         excluded = [p.name for p in plans if any(getattr(s, "reopen_before", False) for s in p.steps)]
         plans = [p for p in plans if p.name not in excluded]
-        if not plans:
+        if not plans or excluded and all(p.name == replica.BOOTSTRAP for p in plans):
             raise ValueError("recovery histories require a persistent target")
     groups = list(deployments(plans))
     scheduled = [plan for _, group in groups for plan in group]

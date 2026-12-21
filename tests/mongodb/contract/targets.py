@@ -125,8 +125,8 @@ class Deployment:
         self._start()
         return self
 
-    def _start(self):
-        child = server(self.target, self.binary, self.data, self.profile)
+    def _start(self, replica_port=None):
+        child = server(self.target, self.binary, self.data, self.profile, replica_port)
         try:
             self.endpoint = self.stack.enter_context(child)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
@@ -154,22 +154,24 @@ class Deployment:
             raise RuntimeError("expected controlled interruption of the owned child process")
         self.endpoint.interrupted = True
         self.stack.close()
-        self._start()
+        self._start(self.port if self.profile == "replica" else None)
 
 
 @contextmanager
-def server(target, binary, data, profile):
+def server(target, binary, data, profile, replica_port=None):
     """Each target gets an empty temporary directory, never the user's data."""
     log = data / "startup.log"
     if target == "mongodb":
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        port = replica_port
+        if port is None:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
         args = [binary, "--bind_ip", "127.0.0.1", "--port", str(port),
                 "--dbpath", data, "--logpath", data / "mongod.log", "--logappend",
                 "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"]
     elif target == "durable":
-        args = [binary, "--bind", "127.0.0.1:0", "--dbpath", data / "mako"]
+        args = [binary, "--bind", f"127.0.0.1:{replica_port or 0}", "--dbpath", data / "mako"]
     elif target == "memory":
         args = [binary]
     else:

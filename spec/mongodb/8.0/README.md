@@ -183,6 +183,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sec
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-settings
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -273,6 +274,12 @@ changes and cross-database catalog checks isolated. The [configured standalone p
 passes a fixed set of server parameters to the owned process.
 The settings suite checks controlled restarts with and without
 startup overrides in the persistent profiles.
+
+The [query-settings suite](mongo80/query_settings.py) checks standalone
+rejections and uses a fresh configured replica member per catalog history.
+The persistent case reuses the same port and directory after each
+interruption. It waits for the member to become writable again without
+reinitializing its replica configuration.
 
 The [replica profile](mongo80/replica.py) uses one local member. Its
 setup is itself a checked history. A filtered case includes the required
