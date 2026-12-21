@@ -14,19 +14,19 @@ FRACTIONS = (2.3, 2.2, 2.9)
 
 
 def histories():
-    m = Model("index_key_inline", "items")
+    m = Model("index_key_inline", "index_key_inline")
     m.issue({"aggregate": 1, "pipeline": [{"$documents": [{"val": TEXT}]},
              {"$addFields": {"hashedVal": {OP: "$val"}}}], "cursor": {}})
     yield m.finish()
 
-    m = Model("index_key_text", "items")
+    m = Model("index_key_text", "index_key_text")
     m.issue({"insert": m.collection, "documents": docs(TEXT)})
     for options in ({}, {"collation": french()}):
         stages = project(value={OP: "$v"}, literal={OP: TEXT})
         m.issue({"aggregate": m.collection, "pipeline": stages, "cursor": {}, **options})
     yield m.finish()
 
-    m = Model("index_key_numeric", "items")
+    m = Model("index_key_numeric", "index_key_numeric")
     values = docs(*FRACTIONS, Long(2))
     m.issue({"insert": m.collection, "documents": values})
     rows = [{"_id": doc["_id"], "key": Bind("index_key", Kind.INT64) if i == 0 else Ref("index_key", Kind.INT64)}

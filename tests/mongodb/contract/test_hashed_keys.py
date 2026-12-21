@@ -7,6 +7,11 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class HashedKeyTests(unittest.TestCase):
+    def test_each_seed_is_private_to_its_history(self):
+        namespaces = [(step.request["$db"], step.request["insert"])
+                      for plan in keys.histories() for step in plan.steps if "insert" in step.request]
+        self.assertEqual(len(set(namespaces)), 2)
+
     def test_exact_published_example_and_bson_width(self):
         example, _ = sources.rows("hashed_keys")
         self.assertEqual(example["input"], keys.TEXT)
