@@ -12,6 +12,7 @@ import driver
 import run
 import targets
 import voter_target
+import wire
 from mongo80 import fields, replica, voters
 from mongo80.terms import Long, Unsupported, Violation, check, resolve
 
@@ -334,12 +335,34 @@ class VoterTests(unittest.TestCase):
         plan = voters.sync_primary()
         polls = [s for s in plan.steps if "voter.sync_status" in s.rules]
         self.assertEqual([s.via for s in polls], ["primary", "left", "left", "primary"])
-        self.assertEqual([bool(s.pending) for s in polls], [False, True, False, False])
+        self.assertEqual([bool(s.pending) for s in polls], [False, True, True, False])
         self.assertTrue(all(not s.pending for s in plan.steps if s.command == "replSetSyncFrom"))
-        self.assertEqual(polls[1].expect, polls[2].expect)
+        self.assertEqual(polls[1], polls[2])
         self.assertEqual(polls[1].pending.choices,
                          (voters.source_status("left", "right"), voters.source_status("left", None)))
         self.assertNotIn(polls[1].expect, polls[1].pending.choices)
+
+    def test_oplog_fetch_can_trigger_reselection_but_never_changes_the_required_source(self):
+        env = voters.bindings(ADDRESSES, {"primary": 0, "left": 1, "right": 2})
+        poll = voters.sync_primary().steps[-2]
+
+        def status(i):
+            source = {"syncSourceId": i, "syncSourceHost": ADDRESSES[i] if i >= 0 else ""}
+            members = [{"name": name} for name in ADDRESSES]
+            members[1].update({"_id": 1, "self": True, "state": 2, "stateStr": "SECONDARY", **source})
+            return {"set": replica.SET_NAME, "myState": 2, "ok": 1, "members": members, **source}
+
+        with patch("wire.observe", side_effect=[status(-1), status(2), status(0)]) as read, patch("wire.time.sleep"):
+            wire.exchange(None, 12, poll, env)
+            self.assertEqual(read.call_count, 3)
+            self.assertTrue(all(call.args[2].command == "replSetGetStatus" for call in read.call_args_list))
+        with patch("wire.observe", return_value=status(2)), patch("wire.time.monotonic", side_effect=[0, 31]):
+            with self.assertRaisesRegex(TimeoutError, "sync source"):
+                wire.exchange(None, 12, poll, env)
+        for bad in (status(1), {**status(2), "syncSourceId": 0}, {**status(0), "myState": 1}):
+            with patch("wire.observe", return_value=bad) as read, self.assertRaises(Violation):
+                wire.exchange(None, 12, poll, env)
+            read.assert_called_once()
 
     def test_idle_abort_never_credits_a_real_catchup(self):
         plan = voters.abort_idle()

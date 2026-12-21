@@ -324,7 +324,11 @@ require the source address and ID in both the outer document and the
 local member row. The primary always reports the empty string and
 `-1`. While the follower selects a source, allow the other follower
 or an empty source transiently. Require the primary as the final source
-before and after a replicated write. The override is temporary. A
+before and after a replicated write. Both status reads have the
+same 30-second convergence bound because
+[fetching an oplog batch triggers source evaluation](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.maxNumSyncSourceChangesPerHour).
+Reject contradictory address and ID pairs immediately. Never retry
+the write or the selection request. The override is temporary. A
 different upstream follower, disabled chaining, initial synchronization
 and expiry after disconnection, lag or restart are separate obligations.
 

@@ -174,6 +174,8 @@ def exchange(connection, number, step, env, *, workload=None):
                     raise TimeoutError("no synchronized session within the 30 second test window")
                 if "voter.visible" in step.rules:
                     raise TimeoutError("no follower convergence within the 30 second test window")
+                if "voter.sync_status" in step.rules:
+                    raise TimeoutError("the requested sync source did not converge within 30 seconds")
                 if "quorum.observe" in step.rules:
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
                 if "reshape.observe" in step.rules:

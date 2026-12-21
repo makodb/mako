@@ -279,10 +279,13 @@ def sync_primary():
     secondary = replace(secondary, rules=(*secondary.rules, "voter.sync_status"),
                         expect=source_status("left", "primary"))
     interim = OneOf((source_status("left", "right"), source_status("left", None)))
+    # Fetching the next oplog batch can trigger another source evaluation.
+    # Both reads must settle on the requested peer. Never repeat selection.
+    secondary = replace(secondary, pending=interim)
     steps = [write(rows[:1], collection=coll),
              *(read(member, rows[:1], [], collection=coll) for member in ROLES[1:]),
              primary, select("primary", db=DB), select("left"), read("left", rows[:1], collection=coll),
-             select("primary"), replace(secondary, pending=interim), write(rows[1:], collection=coll),
+             select("primary"), secondary, write(rows[1:], collection=coll),
              read("left", rows, rows[:1], collection=coll), secondary, primary]
     return History("voter_sync_primary", tuple(steps), replica.VOTERS)
 
