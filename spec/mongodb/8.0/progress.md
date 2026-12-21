@@ -595,6 +595,24 @@ carry-forward order, an empty field instruction and four checks of
 previously occupied positions failed. Five later steps were skipped.
 All four rules including the C cursor remain under source review.
 
+### Medians and percentiles
+
+Spec `aace596487f9a8a9` checks the requested order and repetitions,
+method and probability validation, odd-sample medians, exact quartile
+positions and constant approximate groups. Re-extraction verified
+1,049 documents and five paired score examples. All 571 offline tests
+passed. `4c15da850` gives empty numeric summaries neutral extrema
+during flush and merge. The two targeted Rust tests, formatting and
+Clippy passed.
+
+Each Mako profile passed 13/13 histories and 56/56 steps with mandatory
+review. Independent 8.0.38 validation passed 10/13 histories and 51/56
+steps. Three checks failed for the upper percentile of a zero or
+negative constant group, including a monitored C cursor. Two subsequent
+steps were skipped. Keep `quantile.maximum` and `client.quantile_maximum`
+under review. The manual allows approximation but gives no error bound
+for nonconstant groups. No such bound is inferred from server output.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
