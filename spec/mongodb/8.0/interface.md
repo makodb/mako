@@ -1,6 +1,6 @@
 # Executable interface semantics
 
-Version 8.0, private standalone, single-member replica and router profiles.
+Version 8.0, private standalone, one-member and three-member replicas and a router.
 Writers follow explicit schedules. This is a **partial specification**.
 [Rules](rules.json) identify the approved obligations and evidence.
 [The transition system](mongo80/model.py) and its pure subroutines define
@@ -246,6 +246,57 @@ interior point. Check ownership, absence of orphans and every record
 on both sides of the boundary. This does not establish that every
 unobserved chunk version stayed fixed.
 
+## Three voting members
+
+The [three-voter model](mongo80/voters.py) uses three distinct
+localhost endpoints with the same set name and data-bearing members
+of equal priority. [Initiate](https://www.mongodb.com/docs/v8.0/reference/command/replSetInitiate/)
+once. Select any initial permutation with exactly one writable primary
+and two secondaries. Bind the endpoints to the initial roles for the
+rest of the history. Require matching membership, self address, primary
+address and role in [hello](https://www.mongodb.com/docs/v8.0/reference/command/hello/).
+Check each member's own status directly so an old peer heartbeat
+cannot stand in for a current observation.
+
+After an insert acknowledged by all three, observe each follower
+using secondary read preference. During application lag, accept only
+the modeled earlier rows in identity order. A secondary write must fail
+and leave all rows intact. For the C client, supply three seeds,
+`replicaSet=specRS` and `directConnection=false`. Require
+[discovery](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L296-L313)
+through the public driver, the insert and update command sequences
+and the updated result of a default read.
+
+### Controlled primary change
+
+First verify a common prefix on all members. [Freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
+the first secondary for 180 seconds and ask the primary to
+[step down](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/)
+without force for 120 seconds. The other secondary is the sole
+eligible candidate. Require all members to report the new primary and
+their new roles before either exclusion expires. Release the freeze
+with zero. Insert on the new primary, then check both the prefix and
+the new row on every member. Test rejection of an abort separately on
+a stable set where no primary catch-up is taking place.
+
+### Failure and rejoin
+
+Request [journal acknowledgment](https://www.mongodb.com/docs/v8.0/reference/write-concern/)
+from all three and observe row 1 on each secondary. Stop one secondary
+without changing the configured membership. The two survivors can
+acknowledge row 2 by majority. For row 3, request three acknowledgments
+with a 500 ms timeout. The insert succeeds with a write concern error
+and the supplied concern. Require row 3 on both survivors.
+
+Reopen the stopped process with the original address, data directory
+and membership. Allow a nonwritable transition before secondary status.
+Require ordered prefixes starting at row 1 while the secondary
+[catches up](https://www.mongodb.com/docs/v8.0/core/replica-set-sync/).
+After it shows all three rows, require an all-member acknowledgment
+for row 4 and read the complete sequence from all three. Deadlines
+bound the experiments. Election latency, primary loss during a write,
+rollback, arbiters and network partitions remain open.
+
 ## Single-member replica set
 
 The [replica profile](mongo80/replica.py) starts with an unconfigured
@@ -277,8 +328,8 @@ With no secondary, the primary has no upstream. The majority read point
 cannot exceed the last committed operation timestamp. Reject an attempt
 to sync from self, a maintenance toggle on the primary and an unforced
 step-down without an electable replacement. Check writability and member
-state after each refusal. Secondary success cases, forced changes,
-rollback, elections between members and timing guarantees remain open.
+state after each refusal. The [three-member profile](#three-voting-members)
+exercises a successful handoff. Forced step-down remains open.
 
 ### Oplog notes and limits
 

@@ -110,8 +110,11 @@ profiles. Document semantics and deployment work continue in parallel
 with the release audit. The [routing and redistribution checkpoint](../../spec/mongodb/8.0/progress.md#routing-and-redistribution-checkpoint)
 includes process recovery, authenticated clients on a private single-member
 replica, a router with one config shard, chunk and zone administration,
-key changes and concurrent writes. Remote migrations and multiple voting
-members remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
+key changes and concurrent writes. The
+[three-voter model](../../spec/mongodb/8.0/interface.md#three-voting-members)
+adds driver discovery, an election with a frozen voter and an isolated
+secondary interruption. Remote migrations, rollback and network
+partitions remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,
 regular expressions, Decimal128 and binary conversions. The
 [statistics and graph checkpoint](../../spec/mongodb/8.0/progress.md#statistics-and-graph-checkpoint)

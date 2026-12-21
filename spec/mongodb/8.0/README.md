@@ -416,7 +416,11 @@ listener for initiation. On Mako that listener must belong to the
 initial Raft leader. The launcher requests a local readiness message.
 Only the public MongoDB interface can establish a member's subsequent
 role and conformance. The client gets three seeds and an explicit set
-name. Do not expose this test deployment to untrusted clients.
+name. Each election change and member interruption gets a fresh private
+set. The recovery history interrupts only the owned secondary and
+reuses its port and storage without another bootstrap. Select it with
+`--suite voters --case voter_restart` on a persistent target.
+Do not expose this test deployment to untrusted clients.
 
 Each history changing cluster-wide concerns or membership settings or
 requesting a role or sync-source change runs on a private replica set.
