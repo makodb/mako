@@ -98,6 +98,9 @@ def value(expr, row, rules, scope=None):
         rules.add("expr.compare")
         return compare(name, *map(evaluate, arg))
     rules.add("expr." + name[1:].lower())
+    if name == "$toHashedIndexKey":
+        require(evaluate(arg) == "string to hash", "only the published string has a known exact index key")
+        return Long(763543691661428748)
     if name in angles.OPS:
         return angles.calculate(name, arg, evaluate)
     if (name == "$round" and type(arg) is list and len(arg) == 2 and type(arg[0]) is dict

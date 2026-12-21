@@ -52,6 +52,8 @@ def literal_projection(spec):
         if type(expr) is not dict or len(expr) != 1:
             return False
         op, arg = next(iter(expr.items()))
+        if op == "$toHashedIndexKey" and type(arg) is str:
+            continue
         if op not in REPLACE | patterns.OPS or type(arg) is not dict or any(type(x) is not str for x in arg.values()):
             return False
     return True

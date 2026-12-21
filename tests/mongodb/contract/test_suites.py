@@ -4,6 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
+from mongo80 import hashed_cases
 from mongo80 import fusion_cases
 from mongo80 import angle_cases
 from mongo80 import sampling_cases
@@ -58,6 +59,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):
         families = {"facet": facet_cases, "buckets": bucket_cases, "joins": join_cases,
+                    "hashed-keys": hashed_cases,
                     "fusion": fusion_cases,
                     "angles": angle_cases,
                     "sampling": sampling_cases,

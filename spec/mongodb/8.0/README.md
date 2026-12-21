@@ -249,6 +249,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gra
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite redaction
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sampling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite angles
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite hashed-keys
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite fusion
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows

@@ -408,6 +408,21 @@ def derivative_examples(docs):
         yield {"start": float(a), "end": float(b), "milliseconds": elapsed, "hourly": float(speed)}
 
 
+def hashed_examples(docs):
+    operator = docs["manual/reference/operator/aggregation/toHashedIndexKey.txt"]
+    index = docs["manual/core/indexes/index-types/index-hashed.txt"]
+    strings = re.findall(r'val: "([^"]+)"', operator)
+    values = re.findall(r"""val: '([^']+)', hashedVal: Long\("(-?\d+)"\)""", operator)
+    if len(values) != 1 or strings != [values[0][0]] or '$toHashedIndexKey: "$val"' not in operator:
+        raise ValueError("review the published hashed-index string result")
+    yield {"input": strings[0], "long": int(values[0][1])}
+    block = index.split("uses the same hash to store the", 1)
+    nums = [float(x) for x in re.findall(r"\x60\x60(\d+\.\d+)\x60\x60", block[-1].split("This is", 1)[0])]
+    if len(block) != 2 or len(nums) != 3 or len(set(map(int, nums))) != 1:
+        raise ValueError("review the documented numeric index-key conversion")
+    yield {"equivalent": nums, "whole": int(nums[0])}
+
+
 def score_examples(docs):
     from mongo80 import quantiles
     from mongo80.terms import check
@@ -512,6 +527,7 @@ def inventory(offline, write):
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
+                   "hashed_keys": hashed_examples(docs),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
@@ -580,6 +596,7 @@ def summary():
         "unifiedSuites": len(suites),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
+        "hashedKeyExamples": len(rows("hashed_keys")),
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
