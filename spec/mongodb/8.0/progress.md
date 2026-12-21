@@ -466,6 +466,22 @@ passed eleven in 2.131 s. All returned 0. The persistent profiles
 include an interrupted process and a journaled read after restart.
 No Mako change was needed for these representations.
 
+### Scalar conversions
+
+Spec `7cda87db4c93b49d` covers seven conversion shorthands, named and
+numeric identifiers, per-document targets, null and error fallbacks,
+and a pipeline update. All 525 offline tests passed. Re-extraction
+verified 1,011 documents and libmongoc. Mako `955b008d0` checks the
+range of a double after truncating toward zero. Formatting, Clippy and
+the focused Rust test passed, including nonfinite rejection.
+
+Memory passed 34 histories and 141 steps in 0.456 s. Durable passed
+them in 0.489 s. Both returned 3. The independent 8.0.38 check passed
+31 histories and 135 steps in 1.183 s and returned 1. Both endpoint
+fractions and the guarded double conversion failed. Three subsequent
+steps were skipped. Preserve the requirement to check the truncated
+value under mandatory review. Decimal boundary checks passed.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
