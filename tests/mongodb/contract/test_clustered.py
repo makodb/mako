@@ -12,7 +12,9 @@ class ClusteredTests(unittest.TestCase):
             self.assertFalse(cl.valid({**cl.BASE, "key": key}))
         for flag in (1, "true", None, False):
             self.assertFalse(cl.valid({**cl.BASE, "unique": flag}))
-        for rejected in list(cl.histories(sources.rows("clustered_dates")))[3:]:
+        rejected_cases = [p for p in cl.histories(sources.rows("clustered_dates")) if "invalid_" in p.name]
+        self.assertEqual(len(rejected_cases), 7)
+        for rejected in rejected_cases:
             create, listing = rejected.steps
             with self.assertRaises(Violation):
                 check(create.expect, {"ok": 1}, {})
@@ -63,3 +65,17 @@ class ClusteredTests(unittest.TestCase):
             check(pattern, rows[::-1], {})
             with self.assertRaises(Violation):
                 check(pattern, [rows[0], *rows[:-1]], {})
+
+    def test_logical_count_includes_clustered_index_even_without_secondary_space(self):
+        for plan in (cl.products(), cl.products(True)):
+            build, repeat = [s for s in plan.steps if s.command == "createIndexes"]
+            for step, before in ((build, 1), (repeat, 2)):
+                self.assertIn("clustered.count", step.rules)
+                check(step.expect, {"ok": 1, "numIndexesBefore": before, "numIndexesAfter": 2}, {})
+                with self.assertRaises(Violation):
+                    check(step.expect, {"ok": 1, "numIndexesBefore": before - 1, "numIndexesAfter": 1}, {})
+            stats = [s.expect for s in plan.steps if s.command == "collStats"]
+            for expected, n in zip(stats, (1, 2, 1), strict=True):
+                check(expected, {"ok": 1, "nindexes": n}, {})
+                with self.assertRaises(Violation):
+                    check(expected, {"ok": 1, "nindexes": n - 1}, {})

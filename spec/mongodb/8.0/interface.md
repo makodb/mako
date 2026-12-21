@@ -2146,6 +2146,16 @@ defines creation, identifier order, uniqueness and limitations.
   it in the index list. Require a single clustered unique identifier
   index. Hiding or dropping that index fails. Create, list and remove
   a secondary index without losing the original.
+* The [index count fields](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/)
+  describe the number of indexes. The
+  [collection statistics](https://www.mongodb.com/docs/v8.0/reference/command/collStats/)
+  explicitly count at least the identifier index. The C suite lists
+  that logical index. Keep the prediction of one to two on a build,
+  then two to two on repetition, under mandatory review. The clustered
+  key shares document storage, which explains size accounting. The
+  sources give no separate build counter definition for this case.
+  A separate history checks the catalog and statistics across the
+  change independent of the build counter question.
 * The ordered insert transition accepts the prefix before a duplicate
   key, reports that index and leaves the old value untouched. In a
   second history interrupt the standalone process after a journaled

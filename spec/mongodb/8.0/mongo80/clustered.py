@@ -69,18 +69,31 @@ class Collection:
             rows.append(Contains(SECONDARY))
         self.send({"listIndexes": self.name}, batch(self.name, Bag(rows)), "clustered.indexes")
 
-    def protect(self):
+    def stats(self):
+        self.send({"collStats": self.name}, ok(nindexes=Number(1 + int(self.secondary), True)), "clustered.stats")
+
+    def protect(self, *, count=True):
         name = self.spec["name"]
         self.send({"collMod": self.name, "index": {"name": name, "hidden": True}}, fail(), "clustered.fixed")
         self.send({"dropIndexes": self.name, "index": name}, fail(), "clustered.fixed")
         self.indexes()
-        self.send({"createIndexes": self.name, "indexes": [SECONDARY]},
-                  ok(numIndexesBefore=Number(1, True), numIndexesAfter=Number(2, True)), "catalog.build")
+        self.stats()
+        build = {"createIndexes": self.name, "indexes": [SECONDARY]}
+        if count:
+            self.send(build, ok(numIndexesBefore=Number(1, True), numIndexesAfter=Number(2, True)),
+                      "catalog.build", "clustered.count")
+        else:
+            self.send(build, ok(), "clustered.secondary")
         self.secondary = True
         self.indexes()
+        self.stats()
+        if count:
+            self.send(build, ok(numIndexesBefore=Number(2, True), numIndexesAfter=Number(2, True)),
+                      "catalog.build", "clustered.count")
         self.send({"dropIndexes": self.name, "index": SECONDARY["name"]}, ok(), "catalog.drop_index")
         self.secondary = False
         self.indexes()
+        self.stats()
 
     def insert(self, documents, journal=False):
         require(self.spec and documents, "existing clustered collection")
@@ -150,6 +163,11 @@ def histories(dates):
     example, = dates
     yield dated(example)
     yield products()
+    for name, counts in (("empty_build", True), ("catalog_only", False)):
+        c = Collection(name)
+        c.create({**BASE, "name": "orders clustered key"})
+        c.protect(count=counts)
+        yield c.finish()
     c = Collection("anonymous")
     c.create(BASE)
     c.catalog()
