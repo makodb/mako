@@ -419,6 +419,23 @@ operators remain under mandatory review. Separately, the negative index
 example for `$indexOfBytes` conflicts with its documented error rule.
 All three questions remain open.
 
+### String transformations
+
+Spec `50fceb4b7a18bead` covers ten operators and 25 histories, including
+a pipeline update, a collated collection, monitored C cursors, ASCII
+length boundaries and a multibyte trim probe. All 504 offline tests
+passed. Re-extraction verified 1,004 documents and libmongoc. Mako
+`39cb16f3c` rejects explicit null split operands. The focused Rust
+test covered constants and fields. Formatting and Clippy passed.
+
+Memory passed all 87 steps in 0.369 s and durable passed them in
+0.336 s. Both returned 3. The independent 8.0.38 check passed 23
+histories and 83 steps in 1.174 s and returned 1. Two explicit null
+split assertions failed and two reads were skipped. Retain the
+documented two-string requirement under mandatory review. The separate
+multibyte probe did not validate the character interpretation of the
+trim length limit. That unit question remains unresolved.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
