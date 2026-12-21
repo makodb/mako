@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b9dd38d39544cb79`. Regenerate with `coverage --matrix`.
+Snapshot `c36cd8c52725274f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,13 +22,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
-| replica | 267 | 4 | 1539 | 0 | 9 | 675 | 400 | 2 |
-| router | 101 | 0 | 850 | 0 | 0 | 151 | 157 | 0 |
+| replica | 270 | 4 | 1541 | 0 | 9 | 744 | 400 | 2 |
+| router | 104 | 0 | 852 | 0 | 0 | 220 | 157 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1092 | 27 | 5155 | 6 | 1 | 1547 | 1353 | 0 |
+| standalone | 1095 | 27 | 5157 | 6 | 1 | 1616 | 1353 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
@@ -118,12 +118,12 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1539 | 850 | 33 | 30 | 2 | 24 | 5155 | 22 | 116 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1541 | 852 | 33 | 30 | 2 | 24 | 5157 | 22 | 116 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 431 | 159 | 4 | 0 | 0 | 0 | 2222 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1539 | 850 | 33 | 30 | 2 | 24 | 5155 | 22 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1541 | 852 | 33 | 30 | 2 | 24 | 5157 | 22 | 116 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
@@ -287,7 +287,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 9 | 4 | 17 | 1 | 2 | 30 | 16 | 11 | 106 | 0 | 3 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 11 | 4 | 17 | 1 | 2 | 32 | 16 | 11 | 112 | 0 | 3 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 17 | 0 | 2 | 2/2 |
@@ -456,7 +456,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 12 | 29 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 12 | 33 |
+| `mongoc-client.h` | 16 | 29 |
 | `mongoc-collection.h` | 20 | 23 |
 | `mongoc-cursor.h` | 13 | 7 |
 | `mongoc-database.h` | 6 | 20 |
@@ -475,7 +475,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-read-concern.h` | 0 | 7 |
 | `mongoc-read-prefs.h` | 0 | 13 |
 | `mongoc-server-api.h` | 0 | 10 |
-| `mongoc-server-description.h` | 0 | 9 |
+| `mongoc-server-description.h` | 9 | 0 |
 | `mongoc-sleep.h` | 0 | 2 |
 | `mongoc-socket.h` | 0 | 17 |
 | `mongoc-ssl.h` | 0 | 1 |

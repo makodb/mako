@@ -4,6 +4,19 @@
 #include <mongoc/mongoc.h>
 
 typedef struct {
+    mongoc_server_description_t *current;
+    mongoc_server_description_t *copy;
+    mongoc_server_description_t **array;
+    size_t count;
+    bool have_array;
+    uint32_t id;
+} description_state_t;
+
+bool invoke_description(mongoc_client_t *client, description_state_t *state,
+                        const bson_t *req, bson_t *output);
+void destroy_descriptions(description_state_t *state);
+
+typedef struct {
     mongoc_gridfs_bucket_t *bucket;
     mongoc_stream_t *stream;
     bool upload;

@@ -15,7 +15,7 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import certificate_users, lifecycle, replica, rotation, shard_analysis
+from mongo80 import certificate_users, descriptions, lifecycle, replica, rotation, shard_analysis
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -79,6 +79,8 @@ def execute(target, plans, deployment, report, adapter):
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
+                if type(plan) is descriptions.View:
+                    env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
                                 else driver.observe(native, port, plan))

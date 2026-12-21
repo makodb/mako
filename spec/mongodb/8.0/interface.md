@@ -1079,6 +1079,33 @@ kind-1 section supplies a named document sequence missing from the body.
 Unknown optional high flag bits are ignored. Unknown required bits make
 a reply invalid. A present checksum covers all bytes before the checksum.
 
+### Advertised bounds and C server descriptions
+
+On a default standalone, single-member replica primary or router,
+two [hello](https://www.mongodb.com/docs/v8.0/reference/command/hello/)
+responses must each advertise wire version 25, 16 MiB for BSON,
+48,000,000 bytes per message and 100,000 writes per batch. Require
+the configured set name on a replica and `isdbgrid` on a router.
+These [capacity checks](mongo80/descriptions.py) concern advertised
+values. Oversize requests and batch splitting are independent obligations.
+
+For each profile, create one client with the default configuration
+and another with Stable API v1 and zlib. A write selection supplied
+with read preferences fails locally. The description list remains
+empty. Select a server for writes without preferences and bind its
+positive opaque ID. Observe the harness-supplied address, server type,
+last update in microseconds, round-trip measurement in milliseconds,
+chosen codec ID and the latest hello. The times are nonnegative.
+
+Make a [deep copy](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-description.c#L831-L858),
+free the source, and repeat the observations on the copy with the
+same ID and exact time readings. Look up that ID, check the one-entry
+description array and keep a copy across array destruction. Require
+the same ID on a read selection. Release the independently owned
+handles. Do not free the borrowed URI, hello response or host record.
+Selection and discovery issue no application command events. Multi-node
+selection, refresh while observing, failover and pooling remain open.
+
 ### The 8.0 handshake exception
 
 The [server-only handshake histories](mongo80/legacy_hello.py) use
@@ -3748,8 +3775,8 @@ about when an arbitrary operation reaches an interrupt point.
 
 ## Domain and obligations still open
 
-The wire ceiling is fixed to 25. Size limits are required to be positive
-in the standalone handshake. The model includes specific large change
+The wire ceiling is fixed to 25. Default size advertisements have
+exact checks on the three single-endpoint profiles. The model includes specific large change
 events and uses a finite expression language. Numeric domains and
 overflow policies vary by operator. It does not yet specify all capacity boundaries, general
 locale comparison, numeric promotion, all malformed requests, arbitrary

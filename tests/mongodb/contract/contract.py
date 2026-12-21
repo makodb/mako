@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import descriptions
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -326,6 +327,10 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and (type(plan) is descriptions.View
+                                  or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
+            if plan not in descriptions.clients():
+                raise ValueError(f"invalid description lifetime in {plan.name}")
         if layer == "wire" and any(isinstance(step, legacy_hello.Greeting)
                                    or step.command in ("isMaster", "ismaster")
                                    or "wire.query_hello" in step.rules for step in plan.steps):
@@ -433,6 +438,8 @@ def validate(plans, rules, layer="wire"):
         accounts = set()
         logins = {}
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
+        if type(plan) is descriptions.View:
+            bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
         if plan.profile == replica.VOTERS:
             bound = {ref.name: ref.kind for ref in (*voters.HOSTS, *voters.MEMBERS.values(),
                                                      *voters.MEMBER_IDS.values())}
@@ -839,6 +846,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    descriptions_wire = list(descriptions.histories())
+    plans.extend(descriptions_wire)
     legacy_handshake_wire = list(legacy_hello.histories())
     plans.extend(legacy_handshake_wire)
     compression_wire = list(wire_compression.histories())
@@ -956,6 +965,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    descriptions_clients = list(descriptions.clients())
+    clients.extend(descriptions_clients)
     compression_clients = client_compression.histories()
     clients.extend(compression_clients)
     status_options_clients = list(stable_client.ordinary([status_options.client()]))
@@ -1143,6 +1154,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "descriptions": [*descriptions_wire, *descriptions_clients],
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,

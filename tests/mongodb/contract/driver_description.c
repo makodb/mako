@@ -1,0 +1,130 @@
+/* Observe the public libmongoc selection and description APIs. Each handle
+ * is owned independently. Accessors only borrow from a live handle. */
+#include "driver.h"
+#include <string.h>
+
+typedef mongoc_server_description_t description_t;
+
+static void release_array(description_state_t *state) {
+    if (state->have_array) {
+        mongoc_server_descriptions_destroy_all(state->array, state->count);
+        state->array = NULL;
+        state->count = 0;
+        state->have_array = false;
+    }
+}
+
+void destroy_descriptions(description_state_t *state) {
+    release_array(state);
+    mongoc_server_description_destroy(state->current);
+    mongoc_server_description_destroy(state->copy);
+    state->current = state->copy = NULL;
+}
+
+static description_t *source(const description_state_t *state, const bson_t *req) {
+    const char *name = text(req, "from");
+    if (!strcmp(name, "current")) {
+        return state->current;
+    }
+    if (!strcmp(name, "copy")) {
+        return state->copy;
+    }
+    if (!strcmp(name, "array") && state->array && state->count) {
+        return state->array[0];
+    }
+    return NULL;
+}
+
+static bool observe(description_state_t *state, const char *api, const bson_t *req, bson_t *output) {
+    description_t *sd = source(state, req);
+    if (!sd) {
+        return false;
+    }
+    if (!strcmp(api, "mongoc_server_description_new_copy")) {
+        if (state->copy) {
+            return false;
+        }
+        state->copy = mongoc_server_description_new_copy(sd);
+        return state->copy != NULL;
+    }
+    if (!strcmp(api, "mongoc_server_description_destroy")) {
+        if (sd == state->current) {
+            state->current = NULL;
+        } else if (sd == state->copy) {
+            state->copy = NULL;
+        } else {
+            return false;
+        }
+        mongoc_server_description_destroy(sd);
+        return true;
+    }
+    if (!strcmp(api, "mongoc_server_description_id")) {
+        state->id = mongoc_server_description_id(sd);
+        return BSON_APPEND_INT64(output, "value", (int64_t) state->id);
+    }
+    if (!strcmp(api, "mongoc_server_description_host")) {
+        const mongoc_host_list_t *host = mongoc_server_description_host(sd);
+        return host && BSON_APPEND_UTF8(output, "value", host->host_and_port);
+    }
+    if (!strcmp(api, "mongoc_server_description_type")) {
+        return BSON_APPEND_UTF8(output, "value", mongoc_server_description_type(sd));
+    }
+    if (!strcmp(api, "mongoc_server_description_hello_response")) {
+        return BSON_APPEND_DOCUMENT(output, "value", mongoc_server_description_hello_response(sd));
+    }
+    if (!strcmp(api, "mongoc_server_description_compressor_id")) {
+        return BSON_APPEND_INT32(output, "value", mongoc_server_description_compressor_id(sd));
+    }
+    if (!strcmp(api, "mongoc_server_description_last_update_time")) {
+        return BSON_APPEND_INT64(output, "value", mongoc_server_description_last_update_time(sd));
+    }
+    if (!strcmp(api, "mongoc_server_description_round_trip_time")) {
+        return BSON_APPEND_INT64(output, "value", mongoc_server_description_round_trip_time(sd));
+    }
+    return false;
+}
+
+bool invoke_description(mongoc_client_t *client, description_state_t *state,
+                        const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    bool success = false;
+    if (!strcmp(api, "mongoc_client_select_server")) {
+        bson_iter_t it;
+        if (!state->current && bson_iter_init_find(&it, req, "write") && BSON_ITER_HOLDS_BOOL(&it)) {
+            bson_error_t error = {0};
+            mongoc_read_prefs_t *prefs = NULL;
+            if (bson_has_field(req, "preferences") && !strcmp(text(req, "preferences"), "secondary")) {
+                prefs = mongoc_read_prefs_new(MONGOC_READ_SECONDARY);
+            }
+            state->current = mongoc_client_select_server(client, bson_iter_bool(&it), prefs, &error);
+            mongoc_read_prefs_destroy(prefs);
+            success = state->current != NULL;
+            if (!success) {
+                BSON_APPEND_BOOL(output, "selectionError",
+                                 error.domain == MONGOC_ERROR_SERVER_SELECTION &&
+                                 error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
+            }
+        }
+    } else if (!strcmp(api, "mongoc_client_get_server_description")) {
+        if (state->id && !state->current) {
+            state->current = mongoc_client_get_server_description(client, state->id);
+            success = state->current != NULL;
+        }
+    } else if (!strcmp(api, "mongoc_client_get_server_descriptions")) {
+        if (!state->have_array) {
+            state->array = mongoc_client_get_server_descriptions(client, &state->count);
+            state->have_array = true;
+            success = state->array != NULL || !state->count;
+            BSON_APPEND_INT32(output, "count", (int32_t) state->count);
+        }
+    } else if (!strcmp(api, "mongoc_server_descriptions_destroy_all")) {
+        success = state->have_array;
+        release_array(state);
+    } else if (!strncmp(api, "mongoc_server_description_", strlen("mongoc_server_description_"))) {
+        success = observe(state, api, req, output);
+    } else {
+        return false;
+    }
+    BSON_APPEND_BOOL(output, "success", success);
+    return true;
+}

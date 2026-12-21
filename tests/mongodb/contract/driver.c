@@ -437,6 +437,7 @@ typedef struct {
     mongoc_client_t *client;
     const mongoc_uri_t *borrowed;
     mongoc_uri_t *copy;
+    description_state_t descriptions;
     mongoc_client_session_t *session;
     mongoc_change_stream_t *stream;
     mongoc_cursor_t *cursor;
@@ -545,6 +546,7 @@ int main(int argc, char **argv) {
         } else if (!actor->client) {
             return 2;
         } else if (!uri_operation(actor, req, &result, &monitor) &&
+                   !invoke_description(actor->client, &actor->descriptions, req, &result) &&
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
@@ -567,6 +569,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
         mongoc_uri_destroy(actor->copy);
+        destroy_descriptions(&actor->descriptions);
         if (actor->client) {
             destroy_grid(&actor->grid);
             mongoc_cursor_destroy(actor->cursor);

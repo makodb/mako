@@ -9,7 +9,7 @@ import bsoncodec
 import build_driver
 import client_frames
 import loss
-from mongo80 import certificate_users, client_compression, replica
+from mongo80 import certificate_users, client_compression, descriptions, replica
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -32,6 +32,7 @@ def compile_adapter(directory, offline):
         "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c",
+        HOME / "driver_description.c",
         "-o", binary, *shlex.split(flags),
     ], check=True, env=env)
     return binary
@@ -100,6 +101,10 @@ def connection_string(port, plan, trust):
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
+    if type(plan) is descriptions.View and plan.codec:
+        if plan not in descriptions.clients():
+            raise ValueError("invalid endpoint description")
+        uri += "&compressors=" + plan.codec
     if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")
     if trust is not None:
