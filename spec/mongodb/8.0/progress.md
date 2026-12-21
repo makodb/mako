@@ -2245,6 +2245,21 @@ Independent 8.0.38 validation passed 3 histories and 14 steps. The
 failed `locks.report` and `locks.router` obligations remain under review
 and three dependent checks were skipped.
 
+### Included field tables and address restrictions
+
+`3be7b6e01` follows ten reviewed include sites, preserving their
+source positions. They add 24 request option rows, 31 result rows
+and five shell parameters. This resolves an omission in the previous
+437-path inventory. The revised ledger covers only recognized tables.
+It still requires syntax and prose reviews.
+
+`77e042acf` checks replacement of role and user address restrictions
+and an admitted TLS connection with explicit and inherited restrictions.
+The IPv4 predicate tests nonmatching pairs offline. All 819 offline
+checks passed. Contract `66925f221ff48c84` passed 3 histories and
+22 steps independently on memory, durable and MongoDB 8.0.38.
+Live rejection of incompatible grants and IPv6 are outside this case.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
