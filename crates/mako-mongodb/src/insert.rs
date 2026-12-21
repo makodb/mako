@@ -13,6 +13,7 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 pub(crate) const GROUP_DOCUMENTS: usize = 500;
 pub(crate) const GROUP_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_STORED_BYTES: usize = MAX_BSON_BYTES + 17;
+const MAX_STORED_LEVELS: usize = 100;
 
 pub(crate) struct Prepared {
     document: Document,
@@ -41,9 +42,7 @@ pub(crate) fn validate_size_depth(document: &Document) -> Result<usize> {
             ),
         ));
     }
-    for value in document.values() {
-        validate_depth(value, 1)?;
-    }
+    validate_storage_depth(document)?;
     Ok(bytes)
 }
 
@@ -79,23 +78,35 @@ pub(crate) fn prepare_with(
     })
 }
 
-fn validate_depth(value: &Bson, depth: usize) -> Result<()> {
+// The storage profile counts the document root once and includes empty
+// containers. The wire decoder has its own bound for command envelopes.
+pub(crate) fn validate_storage_depth(document: &Document) -> Result<()> {
+    for value in document.values() {
+        validate_depth(value, 1)?;
+    }
+    Ok(())
+}
+
+fn validate_depth(value: &Bson, parent_levels: usize) -> Result<()> {
     let children: &mut dyn Iterator<Item = &Bson> = match value {
-        Bson::Document(document) if !document.is_empty() => &mut document.values(),
-        Bson::Array(values) if !values.is_empty() => &mut values.iter(),
+        Bson::Document(document) => &mut document.values(),
+        Bson::Array(values) => &mut values.iter(),
+        Bson::JavaScriptCodeWithScope(code) => &mut code.scope.values(),
+        Bson::RawLegacy(legacy) => match legacy.as_ref() {
+            bson::RawLegacy::JavaScriptCodeWithScope { scope, .. } => &mut scope.values(),
+            _ => return Ok(()),
+        },
         _ => return Ok(()),
     };
-    // The default storage limit is the BSON limit (200) minus 20 system levels.
-    // An empty object or array does not add a level.
-    if depth >= 180 {
+    if parent_levels >= MAX_STORED_LEVELS {
         return Err(Error::new(
             15,
             "Overflow",
-            "document exceeds 180 levels of nesting",
+            format!("document exceeds {MAX_STORED_LEVELS} levels of nesting"),
         ));
     }
     for child in children {
-        validate_depth(child, depth + 1)?;
+        validate_depth(child, parent_levels + 1)?;
     }
     Ok(())
 }
@@ -113,7 +124,7 @@ mod tests {
         });
         let clock = Clock::default();
         let mut nested = Bson::Int32(1);
-        for _ in 0..180 {
+        for _ in 0..100 {
             nested = Bson::Document(doc! { "x": nested });
         }
         assert_eq!(
@@ -132,7 +143,7 @@ mod tests {
         );
         assert!(clock.current().is_none());
         let mut nested = Bson::Document(Document::new());
-        for _ in 0..179 {
+        for _ in 0..98 {
             nested = Bson::Document(doc! { "x": nested });
         }
         let value = prepare(
@@ -145,5 +156,40 @@ mod tests {
         assert_eq!(value.document.keys().next().unwrap(), "_id");
         assert_eq!(value.bytes, codec::encode(&value.document).unwrap().len());
         assert!(clock.current().is_none());
+    }
+
+    #[test]
+    fn storage_depth_counts_empty_containers_and_scopes() {
+        for leaf in [
+            Bson::Document(Document::new()),
+            Bson::Array(vec![]),
+            Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                code: String::new(),
+                scope: Document::new(),
+            }),
+        ] {
+            let value = (0..98).fold(leaf, |value, _| Bson::Array(vec![value]));
+            let allowed = doc! { "v": value };
+            validate_storage_depth(&allowed).unwrap();
+            let excessive = doc! { "v": allowed };
+            assert_eq!(validate_storage_depth(&excessive).unwrap_err().code, 15);
+        }
+    }
+
+    #[test]
+    fn storage_depth_permits_trimming_legacy_data_and_no_op_updates() {
+        use crate::{query::Query, update::Update};
+        let deep = (0..100).fold(Bson::Int32(0), |value, _| Bson::Array(vec![value]));
+        let old = doc! { "_id": 1, "v": deep, "n": 0 };
+        let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+        let apply = |change| {
+            Update::parse(&Bson::Document(change), false, &[])
+                .unwrap()
+                .apply(&old, &query, false, false, &Clock::default())
+        };
+        assert!(!apply(doc! { "$set": { "n": 0 } }).unwrap().modified);
+        assert_eq!(apply(doc! { "$set": { "n": 1 } }).err().unwrap().code, 15);
+        let trimmed = apply(doc! { "$unset": { "v": true } }).unwrap();
+        assert_eq!(trimmed.document, doc! { "_id": 1, "n": 0 });
     }
 }

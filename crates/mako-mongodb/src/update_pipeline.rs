@@ -80,8 +80,8 @@ impl Pipeline {
         for stage in &self.stages {
             value = stage.apply(&value)?;
         }
-        // The reference accepts deep intermediate documents. The final BSON
-        // serialization allows 180 container levels on the pinned server.
+        // Bound materialization here. The common update path checks the
+        // final document against the storage profile after restoring _id.
         if value.depth() > 180 {
             return Err(Error::new(
                 15,

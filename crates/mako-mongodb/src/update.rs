@@ -468,6 +468,9 @@ impl Update {
                 "updated document exceeds 16 MiB",
             ));
         }
+        if inserting || modified {
+            crate::insert::validate_storage_depth(&ordered)?;
+        }
         Ok(Applied {
             document: ordered,
             modified,
