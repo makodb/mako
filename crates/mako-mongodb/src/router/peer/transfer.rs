@@ -211,7 +211,7 @@ impl Session {
         Ok(())
     }
 
-    fn replicate(&mut self, s: &Source<'_>, copy: &Copy) -> Result<Uuid> {
+    pub(super) fn replicate(&mut self, s: &Source<'_>, copy: &Copy) -> Result<Uuid> {
         self.vacant(s)?;
         let db = s.db;
         let stage = format!("makoTransfer_{}", Uuid::new());

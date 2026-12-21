@@ -7,7 +7,9 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
+mod ranges;
 mod transfer;
+pub(crate) use ranges::gather;
 
 pub(crate) struct Peer {
     pub(crate) config: bool,
@@ -39,7 +41,7 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
     }
     let guard = if matches!(
         name,
-        "movePrimary" | "changePrimary" | "addShard" | "removeShard"
+        "movePrimary" | "changePrimary" | "addShard" | "removeShard" | "moveChunk"
     ) {
         Admission::Change {
             _guard: peer.changes.try_write().map_err(|_| conflict())?,
@@ -376,8 +378,14 @@ pub(crate) fn route(
             name
         })
         .ok();
-    let Some((address, placed)) =
-        store.read_transaction(worker, |tx| tx.remote_target(db, coll))?
+    let Some((address, placed)) = store.read_transaction(worker, |tx| {
+        if let Some(coll) = coll {
+            if let Some(map) = tx.distributed(db, coll)? {
+                return ranges::route(&map, canonical(name), command);
+            }
+        }
+        tx.remote_target(db, coll)
+    })?
     else {
         return Ok(None);
     };

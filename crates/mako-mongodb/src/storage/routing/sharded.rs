@@ -336,7 +336,7 @@ impl DocumentTransaction<'_> {
             return Ok(());
         };
         replacement::idle(&row)?;
-        if self.foreign_collection(&row)?.is_some() {
+        if self.foreign_collection(&row)?.is_some() || self.distributed(db, coll)?.is_some() {
             return Err(Error::unsupported(
                 "Cannot retire a remote placement locally",
             ));

@@ -10,6 +10,7 @@ mod distribution;
 mod history;
 pub(crate) mod movement;
 mod owners;
+pub(crate) mod partition;
 mod refine;
 pub(crate) mod replacement;
 mod reshard;

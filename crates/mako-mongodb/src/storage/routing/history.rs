@@ -48,12 +48,22 @@ impl DocumentTransaction<'_> {
         at: Timestamp,
         owner: Option<&str>,
     ) -> Result<()> {
+        self.record_owners(ns, uuid, at, owner.into_iter().collect())
+    }
+
+    pub(super) fn record_owners(
+        &mut self,
+        ns: &str,
+        uuid: Option<&Bson>,
+        at: Timestamp,
+        owners: Vec<&str>,
+    ) -> Result<()> {
         let mut row = doc! {"_id":ObjectId::new(),"nss":ns};
         if let Some(uuid) = uuid {
             row.insert("uuid", uuid);
         }
         row.insert("timestamp", at);
-        row.insert("shards", owner.into_iter().collect::<Vec<_>>());
+        row.insert("shards", owners);
         self.internal_write(|tx| tx.insert("config", HISTORY, &row).map(|_| ()))
     }
 

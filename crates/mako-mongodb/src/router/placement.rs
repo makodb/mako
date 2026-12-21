@@ -181,6 +181,15 @@ impl<'a> Placement<'a> {
     ) -> Result<Document> {
         let start = Instant::now();
         let _binary = crate::collation::Collation::default().enter();
+        if let Self::Chunk { ns, to } = *self {
+            if let Some(peer) = node
+                .shard_peer
+                .as_ref()
+                .filter(|p| !p.config && to != "config")
+            {
+                return peer.move_chunk(node, store, worker, ns, to, cmd);
+            }
+        }
         if let Self::Collection { ns, to } = *self {
             if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
                 return peer.move_collection(node, store, worker, ns, to);
@@ -346,7 +355,7 @@ pub(super) fn local_shard(tx: &mut DocumentTransaction<'_>, name: &str) -> Resul
             .is_some_and(|(_, host)| host == name))
 }
 
-fn target(map: &ChunkMap, query: Option<&Document>, cmd: &Document) -> Result<usize> {
+pub(super) fn target(map: &ChunkMap, query: Option<&Document>, cmd: &Document) -> Result<usize> {
     let key = map.key()?;
     if let Some(query) = query {
         let Some(point) = find_key(key, query)? else {

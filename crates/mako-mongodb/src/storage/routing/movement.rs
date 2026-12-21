@@ -66,10 +66,16 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn move_source(&mut self, s: &Source<'_>) -> Result<Uuid> {
+        if self.routing_entry(s.db, s.coll)?.is_some() {
+            return Err(unsupported());
+        }
+        self.eligible_source(s)
+    }
+
+    pub(super) fn eligible_source(&mut self, s: &Source<'_>) -> Result<Uuid> {
         if matches!(s.db, "config" | "admin" | "local")
             || s.coll.starts_with("system.")
             || s.owner == "config"
-            || self.routing_entry(s.db, s.coll)?.is_some()
             || !self
                 .get("config", "databases", &Bson::String(s.db.into()))?
                 .is_some_and(|r| r.get_str("primary") == Ok("config"))
@@ -108,10 +114,17 @@ impl DocumentTransaction<'_> {
                 "Donor collection changed",
             ));
         }
+        Ok(Copy {
+            uuid,
+            rows: self.bounded_rows(s.db, s.coll)?,
+        })
+    }
+
+    pub(crate) fn bounded_rows(&mut self, db: &str, coll: &str) -> Result<Vec<Vec<u8>>> {
         let mut after = None;
         let mut bytes = 0;
         let mut rows = Vec::new();
-        while let Some((k, row)) = self.scan(s.db, s.coll, after.as_deref(), 1)?.pop() {
+        while let Some((k, row)) = self.scan(db, coll, after.as_deref(), 1)?.pop() {
             crate::operation::check_wait()?;
             let encoded = codec::encode(&row)?;
             bytes += encoded.len();
@@ -123,7 +136,7 @@ impl DocumentTransaction<'_> {
             rows.push(encoded);
             after = Some(k);
         }
-        Ok(Copy { uuid, rows })
+        Ok(rows)
     }
 
     /// Drop of the local records and publication of their remote owner

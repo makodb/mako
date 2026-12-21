@@ -3491,6 +3491,72 @@ impl Context {
                 "find bounds require an ordinary index scan",
             ));
         }
+        if crate::router::active() {
+            if let Some(rows) = crate::router::peer::gather(
+                &self.engine.store,
+                &mut self.worker,
+                database,
+                collection,
+                filter,
+            )? {
+                if text
+                    || proximity
+                    || tailable
+                    || hint.explicit()
+                    || range.is_some()
+                    || explain.is_some()
+                    || natural_sort.is_some()
+                    || return_key
+                    || command.get_bool("showRecordId") == Ok(true)
+                {
+                    return Err(Error::unsupported(
+                        "Distributed find requires an ordinary document query",
+                    ));
+                }
+                // Apply the query once to the combined owner-filtered rows.
+                // Pagination, projection and cursor ownership stay at the router.
+                let sort = match sort {
+                    Some(sort) => sort,
+                    None => Sort::parse(&doc! {"_id":1})?
+                        .ok_or_else(|| Error::bad_value("Invalid sort"))?,
+                };
+                let remaining = (limit > 0).then_some(limit);
+                let mut sorter = Sorter::new(
+                    sort,
+                    allow_disk,
+                    remaining.and_then(|n| n.checked_add(skip)),
+                );
+                for row in rows.docs {
+                    crate::operation::check_wait()?;
+                    if query.matches(&row)? {
+                        sorter.push(row, &projection)?;
+                    }
+                }
+                let mut cursor = Cursor {
+                    diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+                    database: database.into(),
+                    collection: collection.into(),
+                    api: command::ApiParameters::from_validated(command),
+                    collation: crate::collation::current(),
+                    session: crate::session::Metadata::parse(command)?.id,
+                    generation: Some(rows.generation),
+                    identifier: None,
+                    source: CursorSource::Sorted {
+                        rows: sorter.finish()?,
+                        projection: Box::new(projection),
+                        query,
+                        filter: false,
+                        defer_limit_eof: false,
+                    },
+                    remaining,
+                    skip,
+                    remaining_time: None,
+                    touched: Instant::now(),
+                };
+                let (batch, more) = self.page(&mut cursor, batch_size)?;
+                return self.first_batch(cursor, batch, more && !single_batch);
+            }
+        }
         let (cursor, explanation, batch, more) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 projection.bind_record_id(tx, database, collection, return_key)?;

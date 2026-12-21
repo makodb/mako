@@ -343,3 +343,104 @@ fn stale_or_rolled_back_collection_copy_keeps_the_donor_and_placement() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn chunk_publication_revalidates_the_map_and_rolls_back_documents_and_history() {
+    use crate::storage::routing::movement::Source;
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    ok(&mut router, doc! {"balancerStop":1});
+    ok(
+        &mut router,
+        doc! {"insert":"parts","documents":[{"_id":-1},{"_id":0},{"_id":3},{"_id":4}],"$db":"db"},
+    );
+    ok(
+        &mut router,
+        doc! {"shardCollection":"db.parts","key":{"_id":1}},
+    );
+    for k in [0, 4] {
+        ok(&mut router, doc! {"split":"db.parts","middle":{"_id":k}});
+    }
+    std::thread::spawn(move || {
+        let mut worker = store.attach_worker().unwrap();
+        let s = Source {
+            db: "db",
+            coll: "parts",
+            owner: "east",
+            peer: "data/localhost:20368",
+        };
+        store
+            .transaction(&mut worker, |tx| tx.register_data_shard(s.peer, s.owner))
+            .unwrap();
+        let prepare = |tx: &mut crate::storage::DocumentTransaction<'_>| {
+            let map = chunk::ChunkMap::load(tx, "db.parts", false)?;
+            tx.prepare_range(&s, map, 1)
+        };
+        let initial = store.read_transaction(&mut worker, prepare).unwrap();
+        assert_eq!(initial.copy.rows.len(), 2);
+        store
+            .transaction(&mut worker, |tx| {
+                let mut map = chunk::ChunkMap::load(tx, "db.parts", false)?;
+                tx.split_chunk(&mut map, 2, doc! {"_id":6})
+            })
+            .unwrap();
+        let stale = store.transaction(&mut worker, |tx| tx.publish_range(&s, &initial));
+        assert_eq!(stale.unwrap_err().code, 117);
+        let ready = store.read_transaction(&mut worker, prepare).unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.publish_range(&s, &ready)?;
+            assert!(tx.get("db", "parts", &0.into())?.is_none());
+            Err(Error::bad_value("rollback migration"))
+        });
+        assert_eq!(aborted.unwrap_err().code, 2);
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(tx.scan("db", "parts", None, 6)?.len(), 4);
+                assert!(tx.distributed("db", "parts")?.is_none());
+                assert!(tx
+                    .routing_rows("placementHistory", |r| r
+                        .get_array("shards")
+                        .is_ok_and(|v| v.len() > 1))?
+                    .is_empty());
+                tx.publish_range(&s, &ready)
+            })
+            .unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                let map = tx.distributed("db", "parts")?.unwrap();
+                assert_eq!(map.address, s.peer);
+                for key in [-1, 0, 3, 4, 6] {
+                    assert_eq!(map.remote(&key.into())?, (0..4).contains(&key));
+                }
+                assert_eq!(tx.scan("db", "parts", None, 6)?.len(), 2);
+                assert_eq!(
+                    tx.routing_rows("placementHistory", |r| r
+                        .get_array("shards")
+                        .is_ok_and(|v| v.len() > 1))?
+                        .len(),
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        first_batch(&mut router, "db", "parts", doc! {"_id":4}).len(),
+        1
+    );
+    code(
+        &mut router,
+        doc! {"find":"parts","filter":{"_id":0},"$db":"db"},
+        96,
+    );
+    code(
+        &mut router,
+        doc! {"insert":"parts","documents":[{"_id":2}],"$db":"db"},
+        96,
+    );
+    router.routed = false;
+    assert_eq!(first_batch(&mut router, "db", "parts", doc! {}).len(), 2);
+}
