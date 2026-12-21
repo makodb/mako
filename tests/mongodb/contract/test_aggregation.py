@@ -1,7 +1,7 @@
 import unittest
 
 import contract
-from mongo80.accumulators import total
+from mongo80.reductions import total
 from mongo80.aggregation import pipeline
 from mongo80.expressions import value
 from mongo80.model import Model

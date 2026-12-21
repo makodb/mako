@@ -2,6 +2,7 @@
 
 from . import selections
 from .accumulators import fold
+from .reductions import REDUCTIONS
 from .expressions import MISSING, value
 from .query import fields, simple
 from .terms import Long, Millis, require
@@ -9,7 +10,7 @@ from .terms import Long, Millis, require
 RANKS = {"$rank", "$denseRank", "$documentNumber"}
 IMPLICIT = RANKS | {"$shift"}
 SELECTIONS = selections.SLICES | selections.EXTREMA | selections.RANKED
-FOLDS = {"$count", "$sum", "$avg", "$min", "$max", "$first", "$last", "$push", "$addToSet"} | SELECTIONS
+FOLDS = {"$count", "$first", "$last", "$push", "$addToSet"} | SELECTIONS | REDUCTIONS
 UNITS = {"millisecond": 1, "second": 1000, "minute": 60000, "hour": 3600000}
 
 

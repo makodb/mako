@@ -2,7 +2,7 @@
 
 from enum import Enum
 
-from . import bitwise, numeric, object_expressions as objects, selections, set_expressions as sets
+from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .predicate import NUMBERS, equals
 from .query import fields, simple
@@ -111,6 +111,8 @@ def value(expr, row, rules, scope=None):
         return date_forms.calculate(name, arg, evaluate, rules)
     if name in date_math.OPS:
         return date_math.calculate(name, arg, evaluate, rules)
+    if name in reductions.REDUCTIONS:
+        return reductions.expression(name, arg, evaluate)
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:

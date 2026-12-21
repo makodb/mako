@@ -219,6 +219,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bin
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite calendar
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite date-forms
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite date-math
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reductions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

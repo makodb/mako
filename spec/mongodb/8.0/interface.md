@@ -1358,6 +1358,27 @@ Decimal128, general real powers, nonfinite inputs, zero divisors,
 cancellation after intermediate overflow and precision-sensitive
 transcendental values remain open.
 
+### Numeric reductions
+
+The [reduction rules](mongo80/reductions.py) use a single array's
+elements or two or more separately evaluated operands. Keep arrays in
+the latter form intact. Sum, mean and deviation ignore nonnumbers.
+Extrema discard null and missing values, then select in
+[BSON order](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/).
+Compare arrays of integers lexicographically. Exclude mixed-width
+numeric ties at the selected extremum. With no contributing values
+the sum is zero and the other results are null.
+
+For each of the three roles, compute standard deviation from numeric
+values in one expression, group or window. For `n` observations set
+`y = 2x` and `S = n * sum(y²) - sum(y)²`. The population variance is
+`S / (4n²)` and the sample variance is `S / (4n(n-1))`. A single
+observation has zero population deviation and null sample deviation.
+Check the root as a BSON double only if the exact rational identity
+holds. The [cases](mongo80/reduction_cases.py) use bounded integer
+and half-integer data. Decimal reductions, inexact roots, nonfinite
+inputs and general array ordering remain open.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)
