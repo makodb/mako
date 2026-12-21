@@ -199,6 +199,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite buc
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite array-expressions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite object-expressions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite numeric
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-units
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate

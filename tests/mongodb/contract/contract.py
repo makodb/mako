@@ -19,6 +19,7 @@ from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, ra
 from mongo80 import refinement
 from mongo80 import redistribution
 from mongo80 import routing_admin
+from mongo80 import text_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -423,6 +424,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    text_cases_wire = list(text_cases.histories())
+    aggregate.extend(text_cases_wire)
     bit_expressions = list(bit_cases.expressions())
     aggregate.extend(bit_expressions)
     window_stages = list(window_cases.histories())
@@ -618,6 +621,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    text_cases_clients = list(stable_client.ordinary(text_cases.clients()))
+    clients.extend(text_cases_clients)
     bit_clients = list(stable_client.ordinary(bit_cases.clients()))
     clients.extend(bit_clients)
     window_clients = list(stable_client.ordinary(window_cases.clients()))
@@ -701,6 +706,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "text-units": text_cases_wire + text_cases_clients,
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             "joins": joins + join_clients,

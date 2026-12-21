@@ -1046,6 +1046,37 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### UTF-8 strings and BSON lengths
+
+The [text model](mongo80/text_units.py) treats a valid string as a
+sequence of Unicode scalar values and separately as its UTF-8 byte
+sequence. It does no normalization. A combining mark and a four-byte
+supplementary character each contribute one code point. Lengths include
+embedded zero bytes. For [byte slices](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substrBytes/)
+validate both endpoints before decoding, including an empty slice.
+Code-point slices cannot split a scalar. Limit the deprecated
+`$substr` form and its negative start and length cases to ASCII.
+
+Search a bounded interval for the first complete nonempty substring.
+Return an absolute position in the specified units or `-1`. Missing
+or null haystacks yield null. For substring extraction they yield an
+empty string. For string lengths they are errors. A numeric haystack
+or a null needle is an error. The
+[`$indexOfBytes` behavior and negative-start example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexOfBytes/#behavior)
+disagree. Limit the alternatives to that exact example and retain a
+separate review of the error requirement. Other negative byte starts
+and empty needles remain outside the model.
+
+Compute [document length](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/)
+recursively from a five-byte envelope plus a tag, terminated UTF-8
+field name and payload per element. Arrays are documents with decimal
+index keys. A string payload includes its length and terminator, and a
+generic binary payload includes its length and subtype. Neither overhead
+contributes to [content size](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/binarySize/).
+Both operators propagate explicit null. The [length calculation](mongo80/statistics.py)
+is independent of the adapter's encoder. Storage statistics retain
+their flat-document restriction.
+
 ### Array expressions
 
 The [array evaluator](mongo80/array_expressions.py) extends the lexical

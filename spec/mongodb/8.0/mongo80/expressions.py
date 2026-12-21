@@ -2,7 +2,7 @@
 
 from enum import Enum
 
-from . import bitwise, numeric, object_expressions as objects, selections, set_expressions as sets
+from . import bitwise, numeric, object_expressions as objects, selections, set_expressions as sets, text_units
 from .predicate import NUMBERS, equals
 from .query import fields, simple
 from .terms import Bag, Kind, Long, require
@@ -96,6 +96,8 @@ def value(expr, row, rules, scope=None):
         rules.add("expr.compare")
         return compare(name, *map(evaluate, arg))
     rules.add("expr." + name[1:].lower())
+    if name in text_units.OPS:
+        return text_units.calculate(name, arg, evaluate, rules)
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:

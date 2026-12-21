@@ -1,21 +1,46 @@
 """Logical BSON sizes and relations among implementation-defined allocations."""
 
 from .model import Model
-from .terms import Bind, Contains, Kind, Number, Ref, Step, Total, ok, require
+from .terms import Binary, Bind, Contains, Kind, Long, Millis, Number, ObjectId, Ref, Step, Total, ok, require
 
 
-def octets(row):
-    """Flat documents with int32 and string values in the statistics profile."""
+def payload(value):
+    if type(value) is str:
+        return 5 + len(value.encode("utf-8"))
+    if type(value) is Binary:
+        require(value.subtype == 0 and type(value.data) is bytes, "generic BSON binary")
+        return 5 + len(value.data)
+    if type(value) is list:
+        return encoded_size({str(i): v for i, v in enumerate(value)})
+    if type(value) is dict:
+        return encoded_size(value)
+    if type(value) is int:
+        require(-(2**31) <= value < 2**31, "BSON int32")
+        return 4
+    if type(value) is ObjectId:
+        require(type(value.data) is bytes and len(value.data) == 12, "12-byte object identifier")
+        return 12
+    fixed = {type(None): 0, bool: 1, float: 8, Long: 8, Millis: 8}
+    require(type(value) in fixed, "known BSON payload")
+    return fixed[type(value)]
+
+
+def encoded_size(row):
+    """Byte count from the abstract BSON tree, independent of the wire codec."""
+    require(type(row) is dict, "BSON document")
     size = 5
     for key, value in row.items():
         require(type(key) is str and "\0" not in key, "BSON field name")
         size += 2 + len(key.encode("utf-8"))
-        if type(value) is str:
-            size += 5 + len(value.encode("utf-8"))
-        else:
-            require(type(value) is int and -(2**31) <= value < 2**31, "int32 statistics value")
-            size += 4
+        size += payload(value)
     return size
+
+
+def octets(row):
+    """Keep the separate storage statistics model limited to flat rows."""
+    require(type(row) is dict and all(type(v) in (int, str) for v in row.values()),
+            "flat int32 and string statistics values")
+    return encoded_size(row)
 
 
 def sample(key, size):
