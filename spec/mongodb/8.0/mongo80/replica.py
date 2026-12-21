@@ -7,7 +7,8 @@ SET_NAME = "specRS"
 BOOTSTRAP = "replica-init"
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
-                    "replSetSyncFrom", "setQuerySettings", "removeQuerySettings"}
+                    "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
+                    "killAllSessions", "killAllSessionsByPattern"}
 
 
 def simple_admin(name, rule, steps):

@@ -113,3 +113,62 @@ class SessionTests(unittest.TestCase):
             run.selected("sessions", "missing")
         with self.assertRaisesRegex(ValueError, "unknown deployment"):
             contract.validate([replace(plans[0], profile="auto")], contract.rulebook())
+
+    def test_empty_array_means_every_session_for_both_commands(self):
+        for command in ("killAllSessions", "killAllSessionsByPattern"):
+            m = Sessions("test")
+            a, b = m.start(), m.start()
+            m.terminate_all(command)
+            self.assertEqual({a, b}, m.killed)
+            self.assertEqual(set(), m.active)
+            self.assertEqual([], m.finish().steps[-1].request[command])
+
+    def test_patterns_select_the_union_and_cannot_revive_a_cursor(self):
+        plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-uuid_patterns")
+        operation, = [s for s in plan.steps if s.command == "killAllSessionsByPattern"]
+        self.assertEqual([Ref("session3"), UNUSED, Ref("session1")],
+                         [p["lsid"]["id"] for p in operation.request[operation.command]])
+        first, second, third = [s for s in plan.steps if s.command == "getMore"]
+        for step in (first, third):
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1, "cursor": {"id": Long(0), "nextBatch": []}}, {})
+        with self.assertRaises(Violation):
+            check(second.expect, {"ok": 0, "code": 43}, {})
+        self.assertIn("session.owner", second.rules)
+        self.assertNotIn("session.reuse", second.rules)
+
+    def test_uuid_pattern_never_defaults_to_all_on_invalid_input(self):
+        m = Sessions("test")
+        a = m.start()
+        with self.assertRaises(Unsupported):
+            m.terminate_all("killAllSessions", a)
+        with self.assertRaises(Unsupported):
+            m.terminate_all("killAllSessionsByPattern", Ref("unknown"))
+        self.assertEqual({a}, m.active)
+
+    def test_session_termination_gets_private_replica_bootstrap(self):
+        deployments = list(run.deployments(run.selected("sessions", None)))
+        isolated = [group for _, group in deployments if any(
+            s.command in ("killAllSessions", "killAllSessionsByPattern") for p in group for s in p.steps)]
+        self.assertEqual(6, len(isolated))
+        for setup, case in isolated:
+            self.assertEqual("replica-init", setup.name)
+            self.assertNotEqual(setup.name, case.name)
+
+    def test_cached_owner_is_typed_and_shared(self):
+        plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-uid")
+        first, second, third = [s for s in plan.steps if "session.cached" in s.rules]
+        env = {"session" + str(i): Binary(UNUSED.data[:15] + bytes([i]), 4) for i in (1, 2, 3)}
+        owner = Binary(b"a" * 32, 0)
+
+        def row(s, uid):
+            batch = [{"_id": {"id": env[s], "uid": uid}}]
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": "admin.$cmd.aggregate", "firstBatch": batch}}
+
+        check(first.expect, row("session1", owner), env)
+        with self.assertRaises(Violation):
+            check(second.expect, row("session2", Binary(b"b" * 32, 0)), env)
+        check(second.expect, row("session2", owner), env)
+        check(third.expect, row("session3", owner), env)
+        kill, = [s for s in plan.steps if "session.uid" in s.rules]
+        self.assertEqual([{"uid": owner}], resolve(kill.request[kill.command], env))

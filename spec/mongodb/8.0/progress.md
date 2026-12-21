@@ -486,6 +486,20 @@ model establishes this condition with a majority write in each
 configuration. Offline counterexamples reject an absent or mistyped
 flag and a false flag once both conditions are established.
 
+### Session selectors
+
+Spec `7093cadf9ed5537b` adds local session inventory and the two
+bulk termination commands with empty lists, a binary owner and UUID
+selectors. Each history runs on a private member. All 319 offline
+tests passed. Independent MongoDB 8.0.38 validation passed 17 of 19
+scheduled session histories and 135 of 142 steps. The UUID-only
+selector in the [8.0 command table](https://www.mongodb.com/docs/v8.0/reference/command/killAllSessionsByPattern/#syntax)
+did not validate on the raw or C paths. Keep both `session.pattern`
+and `client.session_pattern` mandatory under review. Five subsequent
+steps in the raw history were skipped. Before implementation the Mako
+memory check failed both UUID-only rules. The existing parser required
+an additional owner in the nested identifier.
+
 ### Global concern defaults
 
 At `b776a7259d2a8e89` all 263 offline tests passed. The source gate

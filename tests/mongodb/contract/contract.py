@@ -434,7 +434,7 @@ def _suites():
     clients.extend(cache_clients)
     shape_clients = list(stable_client.ordinary(query_settings.clients()))
     clients.extend(shape_clients)
-    session_clients = list(stable_client.ordinary(session_client.histories()))
+    session_clients = list(stable_client.ordinary([*session_client.histories(), *sessions.clients()]))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
     clients.extend(txn_clients)

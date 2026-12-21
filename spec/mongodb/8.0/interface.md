@@ -193,8 +193,29 @@ After a mismatch, request cleanup without assuming the cursor survived.
 [Killing a session](https://www.mongodb.com/docs/v8.0/reference/command/killSessions/)
 closes its associated cursors. Another session can finish its own cursor.
 A subsequent use of the killed identifier cannot revive a closed cursor.
-The histories exclude ownership under authentication, prepared transactions
-and clock-driven expiration.
+
+For [killAllSessions](https://www.mongodb.com/docs/v8.0/reference/command/killAllSessions/)
+and [killAllSessionsByPattern](https://www.mongodb.com/docs/v8.0/reference/command/killAllSessionsByPattern/)
+an empty array selects the full active set. With UUID patterns, select
+the intersection of the active set with the union of named identifiers.
+Remove precisely the live cursors whose owners are selected and leave
+unrelated continuations intact. The C client uses the simple command
+helper with explicit UUID and empty lists. Each termination history
+gets a private member. In a separate case,
+[$listLocalSessions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listLocalSessions/#output)
+with a match on each UUID binds one shared, binary owner. Pass only
+this opaque owner as a uid pattern. Every owned cursor must close.
+User and role selection, in-flight operations, prepared transactions
+and clock-driven expiration remain outside these cases.
+
+The UUID-only pattern in the command table is mandatory and under
+source review on both the raw and C paths. The session identifier
+also contains an owner according to
+[startSession](https://www.mongodb.com/docs/v8.0/reference/command/startSession/#output).
+Use the current principal in the single-owner case, as described for
+[killSessions](https://www.mongodb.com/docs/v8.0/reference/command/killSessions/#behavior).
+The command table separately permits the uid selector. Do not silently
+substitute a uid selector for the UUID pattern, which would broaden its scope.
 
 The [C session client](mongo80/session_client.py) uses the
 [public getter](https://mongoc.org/libmongoc/current/mongoc_client_session_get_lsid.html)

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .histories import seed
 from .model import Model
-from .terms import Binary, Bind, Contains, Kind, Number, Ref, Step, fail, ok, require
+from .terms import Binary, Bind, Contains, Kind, Long, NamespaceIn, Number, Ref, Step, fail, ok, require
 
 
 # A fixed valid v4 client ID for operations on an otherwise unused session.
@@ -43,15 +43,40 @@ class Sessions:
             require(not affected, "no immediate reclamation guarantee for expired sessions")
             self.active.difference_update(sessions)
         elif command == "killSessions":
-            for ref in affected:
-                del self.owners[ref]
-                del self.model.state.live[ref.name]
-                self.model.state.closed.add(ref.name)
-            self.killed.update(self.active.intersection(sessions))
-            self.active.difference_update(sessions)
+            self._terminate(sessions)
         rule = {"refreshSessions": "session.refresh", "endSessions": "session.end",
                 "killSessions": "session.kill"}[command]
         self._admin(rule, {command: [{"id": s} for s in sessions]}, ok())
+
+    def _terminate(self, selected):
+        selected = set(selected) & self.active
+        for ref, owner in tuple(self.owners.items()):
+            if owner in selected:
+                del self.owners[ref]
+                del self.model.state.live[ref.name]
+                self.model.state.closed.add(ref.name)
+        self.killed.update(selected)
+        self.active.difference_update(selected)
+
+    def terminate_all(self, command, *identifiers):
+        require(command in ("killAllSessions", "killAllSessionsByPattern"), "session termination scope")
+        require(not identifiers or command == "killAllSessionsByPattern", "UUID selectors need patterns")
+        require(all(s in self.active or s == UNUSED for s in identifiers), "tracked UUID selectors")
+        self._terminate(identifiers or self.active)
+        patterns = [{"lsid": {"id": s}} for s in identifiers]
+        self._admin("session.pattern" if patterns else "session.every", {command: patterns}, ok())
+
+    def terminate_owner(self, *sessions):
+        require(sessions and set(sessions) == self.active, "check every session for this owner")
+        owner = Ref("local_owner", Kind.BINARY)
+        for pos, session in enumerate(sessions):
+            uid = owner if pos else Bind(owner.name, owner.kind)
+            row = Contains({"_id": Contains({"id": session, "uid": uid})})
+            stages = [{"$listLocalSessions": {"allUsers": True}}, {"$match": {"_id.id": session}}]
+            self._admin("session.cached", {"aggregate": 1, "pipeline": stages, "cursor": {}},
+                        ok(cursor=Contains({"ns": NamespaceIn("admin"), "id": Long(0), "firstBatch": [row]})))
+        self._terminate(sessions)
+        self._admin("session.uid", {"killAllSessionsByPattern": [{"uid": owner}]}, ok())
 
     def issue(self, request, session=None):
         cmd = next(iter(request))
@@ -137,3 +162,40 @@ def histories():
     m.issue({"find": c, "sort": {"_id": 1}}, a)
     m.manage("endSessions", a, b)
     yield m.finish()
+
+    for name, cmd, selective in (
+        ("all", "killAllSessions", False),
+        ("all_patterns", "killAllSessionsByPattern", False),
+        ("uuid_patterns", "killAllSessionsByPattern", True),
+        ("uid", "killAllSessionsByPattern", False),
+    ):
+        m = Sessions(name)
+        c = m.collection
+        owners = [m.start() for _ in range(3)]
+        m.issue({"insert": c, "documents": seed()}, owners[0])
+        find = {"find": c, "sort": {"_id": 1}, "batchSize": 1}
+        aggregate = {"aggregate": c, "pipeline": [{"$sort": {"_id": 1}}], "cursor": {"batchSize": 1}}
+        cursors = [m.issue(find, owners[0]), m.issue(find, owners[1]), m.issue(aggregate, owners[2])]
+        if name == "uid":
+            m.terminate_owner(*owners)
+        elif selective:
+            m.terminate_all(cmd, owners[2], UNUSED, owners[0])
+        else:
+            m.terminate_all(cmd)
+        for owner, handle in zip(owners, cursors):
+            m.issue({"getMore": handle, "collection": c}, owner)
+        m.issue({"find": c, "sort": {"_id": 1}}, owners[2])
+        m.manage("endSessions", *owners)
+        yield m.finish()
+
+
+def clients():
+    from .replica import simple_admin
+
+    m = Sessions("all_driver")
+    m.terminate_all("killAllSessionsByPattern")
+    m.terminate_all("killAllSessions")
+    yield simple_admin("session-termination", "client.session_scope", m.finish().steps)
+    m = Sessions("uuid_driver")
+    m.terminate_all("killAllSessionsByPattern", UNUSED)
+    yield simple_admin("session-uuid", "client.session_pattern", m.finish().steps)
