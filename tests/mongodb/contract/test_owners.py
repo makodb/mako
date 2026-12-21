@@ -90,6 +90,12 @@ class OwnerTests(unittest.TestCase):
             self.assertIsNone(remove[0].pending)
             self.assertIsNone(remove[1].pending)
             self.assertEqual(remove[2].pending, owners.ongoing())
+            if paused:
+                for removal in remove[:2]:
+                    prior = plan.steps[plan.steps.index(removal)-1]
+                    self.assertEqual(prior.command, "balancerStatus")
+                    self.assertEqual(prior.expect.fields["mode"], "off")
+                self.assertIn("mandatoryReview", contract.rulebook()["owners.wait_balancer"])
             bad = replace(plan, steps=(*plan.steps[:2], *plan.steps[3:]))
             with self.assertRaisesRegex(ValueError, "two-shard"):
                 contract.validate([bad], contract.rulebook())

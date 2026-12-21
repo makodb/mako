@@ -166,8 +166,10 @@ distinct barriers to completion.
   and an ongoing response with one database remaining. Move the
   primary to config and verify the new assignment.
 * With no assigned database, stop the balancer before the first
-  removal call. Require an ongoing response and continued membership
-  before restarting the balancer.
+  removal call. Verify the off state before both removal calls.
+  Require an ongoing response and continued membership before
+  restarting the balancer. The explicit disabled-balancer condition
+  in the manual stays mandatory under review.
 
 In both cases require the ongoing remaining counts to be integral,
 with dbs = |B| and zero chunks, jumboChunks and collectionsToMove.

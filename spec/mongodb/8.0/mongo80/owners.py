@@ -257,7 +257,8 @@ def drain(*, paused=False):
                  collectionsToMove=IfPresent([]))
     steps.extend((routing.admin("owners.drain", request, started), draining()))
     if paused:
-        steps.extend((routing.admin("owners.wait_balancer", request, ongoing()), draining(),
+        steps.extend((routing.admin("balance.status", {"balancerStatus": 1}, ok(mode="off")),
+                      routing.admin("owners.wait_balancer", request, ongoing()), draining(),
                       routing.admin("balance.toggle", {"balancerStart": 1}, ok())))
     else:
         steps.extend((routing.admin("owners.wait_primary", request, ongoing(db)), primary_row(db, SHARD),
