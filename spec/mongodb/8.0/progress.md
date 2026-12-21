@@ -779,6 +779,33 @@ across histories and stopped at a duplicate seed. Commit `0e14ebbe2`
 separated their namespaces and added an offline regression. All 646
 offline tests passed and extraction covered 1,125 documents.
 
+### JavaScript values, predicates and accumulators
+
+Contracts `984034286`, `7a3d0c016` and `d6820333b` cover BSON Code
+with and without scope, string and Code predicates, function bodies
+and group, bucket and automatic bucket accumulators. The arithmetic
+model recognizes a finite set of functions and never runs a script.
+It checks numeric results independent of BSON number width. The two
+manual movie examples give slightly different digits for each of
+four groups. Extraction retains both verbatim numbers in the inventory.
+Executable means use exact binary fractions and check reversed inputs.
+
+The manual's `initArgs` example uses a document key with a named
+field. That case requires per-group weights. The original scalar-key
+extrapolation failed the independent check. The prediction remains
+under separate review as `script.scalar_init`. The required checks
+enforce group identities, sums and a consistent resolution of the
+field across both input orders.
+
+Mako `4590da2f9` enforces constant initializers in automatic buckets
+after optimizing expressions. Two focused Rust tests, formatting and
+Clippy passed. Spec `19f98ef28ccbfe87` passed 656 offline tests.
+Re-extraction verified 1,137 documents and libmongoc 2.6.1. Each
+independent run passed all 31 histories and 88 mandatory steps with
+status 3 for the scalar-key question. Actual merge scheduling, general
+scripting semantics, disabled execution and deprecation logs remain
+open at this checkpoint.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
