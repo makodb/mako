@@ -113,11 +113,13 @@ impl Targets {
                     })?);
                 }
                 Some("lsid") => {
+                    // A UUID-only selector inherits the current owner. Keep
+                    // the full identifier so another owner's UUID cannot match.
                     let id = Id::parse_at(value, &prefix)?;
                     if value
                         .as_document()
                         .and_then(|d| d.get("uid"))
-                        .is_none_or(|v| matches!(v, Bson::Null | Bson::Undefined))
+                        .is_some_and(|v| matches!(v, Bson::Null | Bson::Undefined))
                     {
                         return Err(missing(&format!("{prefix}.uid")));
                     }
@@ -151,5 +153,30 @@ impl Targets {
 
     pub fn matches(&self, id: &Id) -> bool {
         self.all || self.users.contains(id.uid()) || self.sessions.contains(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::{doc, Binary};
+
+    #[test]
+    fn uuid_only_pattern_keeps_the_owner_boundary() {
+        let uuid = Binary {
+            subtype: BinarySubtype::Uuid,
+            bytes: vec![1; 16],
+        };
+        let owner = Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![2; 32],
+        };
+        let pattern = Bson::Array(vec![Bson::Document(doc! {"lsid":{"id":&uuid}})]);
+        let targets = Targets::parse("killAllSessionsByPattern", Some(&pattern)).unwrap();
+        let own = Id::parse_at(&Bson::Document(doc! {"id":&uuid}), "lsid").unwrap();
+        let foreign = Id::parse_at(&Bson::Document(doc! {"id":&uuid,"uid":owner}), "lsid").unwrap();
+        assert!(targets.matches(&own));
+        assert!(!targets.matches(&foreign));
+        assert!(!targets.matches(&Id::new()));
     }
 }
