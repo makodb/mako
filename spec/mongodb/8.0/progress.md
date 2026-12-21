@@ -2653,6 +2653,24 @@ cases have selected assertions checked from source. The remaining
 126 target other versions. At this snapshot 109 of the 238 case
 audits still lack a named executable history.
 
+### Published CRUD programs checkpoint
+
+Tree `ab037586aef9`, contract `3229a5e2c316622d`, passed the pinned
+source audit and 1,039 offline tests. The 109 additions bring the
+CRUD directory to 238 linked ordinary candidates. The other 126
+have version guards outside 8.0. Of the linked cases, nine require
+a synthetic peer. An audit checks the selected assertions in the
+[case index](README.md#published-driver-cases).
+
+The focused `crud-programs` run includes one replica bootstrap. The
+MongoDB 8.0.38 check passed 110 histories and 345 steps in 4.617 s.
+The independent memory check passed 110 histories and 345 steps
+in 1.990 s. The durable check passed 110 histories and 345 steps
+in 2.193 s. The cases include multi-database writes, inherited
+concerns, failure postconditions and successful reply events on
+sorted writes. They leave routing, arbitrary failures, concurrency
+and other C driver families open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
