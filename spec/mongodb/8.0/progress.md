@@ -2723,6 +2723,20 @@ and 24 steps in 0.083 s. The schedules distinguish an individual
 write error from a failed command and correlate connection ids with
 an explicit hello. Topology events and pooled callbacks remain open.
 
+### Published monitored reads
+
+Contract `2a5fb4dadf045aca` on tree `c53d72fed491` passed source
+verification and 1,057 offline checks. The six new
+[monitored read histories](interface.md#command-callbacks) include
+a split cursor, primary key projection, bounded sorting, a generated
+identifier and rejected logical filters. The published earlier-server
+case remains version-gated.
+
+In the `monitored-reads` suite MongoDB 8.0.38 passed six histories
+and 62 steps in 0.990 s. Memory passed six and 62 in 0.149 s. Durable
+passed six and 62 in 0.172 s. The specific numeric error for the
+malformed filter and access paths under other sorts remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
