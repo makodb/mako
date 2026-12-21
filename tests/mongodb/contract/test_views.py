@@ -86,7 +86,10 @@ class ViewTests(unittest.TestCase):
             check(step.expect, {"ok": 1, "values": values[::-1]}, {})
             with self.assertRaises(Violation):
                 check(step.expect, {"ok": 1, "values": [*values, 4]}, {})
-        for key in ("x.01", "x.2", "$x", "y"):
+        rules = set()
+        self.assertEqual(query.distinct([{"x": [9, 10]}], "y", None, rules), [])
+        self.assertIn("read.distinct_missing", rules)
+        for key in ("x.01", "x.2", "$x", "y.child"):
             with self.assertRaises(Unsupported):
                 query.distinct([{"x": [9, 10]}], key, None, set())
 

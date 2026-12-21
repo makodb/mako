@@ -39,7 +39,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
-from mongo80 import partition_atomic
+from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -334,10 +334,10 @@ def paired_schedules(layer):
         return (*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
-                partition_atomic.history())
+                partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
     return tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
                                          *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
-                                         partition_atomic.client()]))
+                                         partition_atomic.client(), partition_reduce.client()]))
 
 
 def validate(plans, rules, layer="wire"):
@@ -552,7 +552,7 @@ def validate(plans, rules, layer="wire"):
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
-                                                     collection_move.move(restart=True)):
+                                                     collection_move.move(restart=True), partition_reduce.history(reopen=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
@@ -961,6 +961,8 @@ def _suites():
     plans.extend(growth)
     routed_atomic = partition_atomic.history()
     plans.append(routed_atomic)
+    distributed_reads = partition_reduce.history()
+    plans.append(distributed_reads)
     intervals = interval_moves.histories()
     plans.extend(intervals)
     loss = outage.loss()
@@ -1011,6 +1013,8 @@ def _suites():
     storage.append(index_reopen)
     owner_restart = owners.recovery()
     storage.append(owner_restart)
+    reads_restart = partition_reduce.history(reopen=True)
+    storage.append(reads_restart)
     move_restart = collection_move.move(restart=True)
     storage.append(move_restart)
     rejoin = outage.loss(restore=True)
@@ -1104,6 +1108,8 @@ def _suites():
     clients.append(grown_client)
     atomic_owner, = stable_client.ordinary([partition_atomic.client()])
     clients.append(atomic_owner)
+    reduce_client, = stable_client.ordinary([partition_reduce.client()])
+    clients.append(reduce_client)
     interval_client, = stable_client.ordinary([interval_moves.client()])
     clients.append(interval_client)
     exhaust_clients = list(exhaust.clients())
@@ -1314,6 +1320,7 @@ def _suites():
             "intervals": intervals + [interval_client],
             "partition-growth": growth + [grown_client],
             "partition-atomic": [routed_atomic, atomic_owner],
+            "partition-results": [distributed_reads, reduce_client, reads_restart],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],

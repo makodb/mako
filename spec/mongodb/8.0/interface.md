@@ -321,6 +321,33 @@ document to a different shard by modifying its shard key, queries
 without full equality, retry deduplication and multi-shard
 transactions remain outside this profile.
 
+### Counts and groups across range owners
+
+The [reduction model](mongo80/partition_reduce.py) checks disjoint
+residence after blocking cleanup and again around a two-store
+restart. Use the union of owned rows for the following operations.
+
+* For a nonempty predicate with `n` matches, [count](https://www.mongodb.com/docs/v8.0/reference/command/count/)
+  starts with `max(n - skip, 0)` and caps that at a positive limit.
+  A zero or absent limit leaves the result uncapped. The history
+  excludes orphaned records and metadata-only estimates.
+* [Distinct](https://www.mongodb.com/docs/v8.0/reference/command/distinct/)
+  returns an unordered set. Flatten an array by one level and
+  deduplicate across owners. For top-level fields we derive the
+  missing-value case from field/value pairs and the [field presence
+  definition](https://www.mongodb.com/docs/v8.0/reference/operator/query/exists/).
+  An absent field supplies no value. Explicit BSON null is one
+  value. No inference about missing nested array paths is required.
+* Evaluate the read pipeline on the logical collection. For
+  [group](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/group/)
+  combine each rank's cardinality and identifier sum across both
+  owners. Sort by decreasing count with rank as the tie breaker.
+  Additional programs check an empty count and a global selection
+  window followed by projection. Check the C driver's [count
+  pipeline](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-collection.c#L564-L595)
+  including the zero returned for no group. The pipeline profile
+  excludes foreign namespaces, indexes, diagnostics and writes.
+
 ### Growth after a range move
 
 The [growth histories](mongo80/partition_growth.py) move the interval

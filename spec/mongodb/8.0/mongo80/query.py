@@ -35,14 +35,19 @@ def distinct(rows, key, mode, rules):
     require(all(not p.isdecimal() or p.isascii() and len(p) <= 6 and str(int(p)) == p for p in parts),
             "ordinary array offsets")
     values = [path_values(row, parts) for row in rows]
-    require(all(values), "present distinct fields")
+    if not all(values):
+        require(len(parts) == 1, "missing top-level distinct field")
+        rules.add("read.distinct_missing")
     if len(parts) > 1:
         rules.add("query.path")
     if any(type(v) is list for group in values for v in group) or any(p.isdecimal() for p in parts):
         rules.add("read.distinct_array")
     items = [v for group in values for v in members(group)]
     require(not mode or all(type(v) is int for v in items), "collated distinct projects integer keys")
-    require(all(type(v) in (str, int) for v in items), "scalar distinct values")
+    if None in items:
+        require(len(parts) == 1, "nullable top-level distinct field")
+        rules.add("read.distinct_missing")
+    require(all(v is None or type(v) in (str, int) for v in items), "scalar distinct values")
     return list(dict.fromkeys(items))
 
 

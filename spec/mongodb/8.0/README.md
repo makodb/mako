@@ -694,6 +694,8 @@ Run `partition-growth` for [distributed reads after additional writes](interface
 on both owners, including large payloads and a C driver cursor.
 Run `partition-atomic` for [targeted findAndModify operations](interface.md#atomic-writes-on-a-range-owner)
 and owner-by-owner state checks.
+Run `partition-results` for [counts, distinct and grouped results](interface.md#counts-and-groups-across-range-owners).
+The persistent profiles also reopen both members and repeat the reads.
 The [partition-loss](interface.md#one-unavailable-range-owner) suite
 interrupts one private member after a flush. Its persistent case
 restores the same data path and endpoint. The memory profile exercises
