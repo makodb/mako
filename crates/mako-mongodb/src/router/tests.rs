@@ -6,6 +6,7 @@ use crate::{
 use std::sync::Arc;
 mod consistency;
 mod history;
+mod paired;
 mod resharding;
 
 fn startup() -> Startup {

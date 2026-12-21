@@ -87,6 +87,7 @@ pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
 pub(crate) struct Node {
     name: String,
     config_server: bool,
+    pub(crate) shard_peer: Option<crate::router::peer::Peer>,
     pub(crate) balancer: crate::router::Balancer,
     pub(crate) observed: crate::router::version::Observed,
     pub(crate) replacements: crate::router::replacement::Coordinator,
@@ -211,6 +212,7 @@ impl Node {
         let node = Self {
             name,
             config_server: store.config_server(),
+            shard_peer: None,
             balancer: Default::default(),
             observed: Default::default(),
             replacements: Default::default(),

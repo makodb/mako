@@ -131,6 +131,39 @@ impl DocumentTransaction<'_> {
         self.get("config", "shards", &Bson::String("config".into()))
     }
 
+    pub(crate) fn registered_shards(&mut self) -> Result<Vec<Document>> {
+        let rows = self.scan("config", "shards", None, 3)?;
+        if rows.len() > 2 {
+            return Err(invalid());
+        }
+        Ok(rows.into_iter().map(|(_, row)| row).collect())
+    }
+
+    pub(crate) fn register_data_shard(&mut self, address: &str, name: &str) -> Result<()> {
+        if self.config_shard()?.is_none() {
+            return Err(Error::unsupported(
+                "activate the config shard before adding a peer",
+            ));
+        }
+        for shard in self.registered_shards()? {
+            let id = shard.get_str("_id").map_err(|_| invalid())?;
+            if id != "config" || id == name {
+                if id == name && shard.get_str("host") == Ok(address) {
+                    return Ok(());
+                }
+                return Err(Error::new(
+                    20,
+                    "IllegalOperation",
+                    "conflicting shard membership",
+                ));
+            }
+        }
+        let at = self.clock.timestamp()?;
+        let row = doc! {"_id":name, "host":address, "state":1, "topologyTime":at};
+        self.internal_write(|tx| tx.insert("config", "shards", &row))?;
+        Ok(())
+    }
+
     pub(crate) fn publish_shard_config(&mut self, version: i32) -> Result<()> {
         let Some(mut shard) = self.config_shard()? else {
             return Ok(());

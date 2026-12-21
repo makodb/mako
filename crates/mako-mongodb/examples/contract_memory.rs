@@ -9,10 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
     let mut args: Vec<_> = std::env::args().collect();
+    let fixed = args.iter().any(|a| a == "--bind");
     args.extend(["--dbpath".into(), ":memory:".into()]);
     let startup = Startup::parse(args)?.ok_or("expected server arguments")?;
+    let address: std::net::SocketAddr =
+        if fixed { &startup.bind } else { "127.0.0.1:0" }.parse()?;
+    if !address.ip().is_loopback() {
+        return Err("contract endpoint must use loopback".into());
+    }
+    let listener = TcpListener::bind(address)?;
     let router = startup.router.map(TcpListener::bind).transpose()?;
     let store = if router.is_some() {
         Store::in_memory_config()?

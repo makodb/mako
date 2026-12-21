@@ -9,6 +9,7 @@ pub struct Startup {
     pub dbpath: String,
     pub(crate) replica_set: Option<String>,
     pub router: Option<std::net::SocketAddr>,
+    pub(crate) shard_peer: Option<crate::router::peer::Peer>,
     pub(crate) peers: Option<crate::replica::peers::Peers>,
     pub(crate) oplog: crate::replica::oplog::Options,
     pub(crate) limits: std::sync::Arc<crate::parameters::Limits>,
@@ -42,6 +43,8 @@ impl Startup {
         let mut dbpath = None;
         let mut replica_set = None;
         let mut router = None;
+        let mut shard_server = false;
+        let mut shard_peer = None;
         let mut endpoints = None;
         let mut bootstrap = None;
         let mut oplog = crate::replica::oplog::Options::default();
@@ -96,6 +99,19 @@ impl Startup {
                         .ok_or("--oplogMinRetentionHours requires a finite nonnegative number")?;
                     if oplog.hours.replace(hours).is_some() {
                         return Err("duplicate --oplogMinRetentionHours".into());
+                    }
+                }
+                "--shardsvr" => {
+                    if std::mem::replace(&mut shard_server, true) {
+                        return Err("duplicate --shardsvr".into());
+                    }
+                }
+                "--makoConfig" | "--makoShard" => {
+                    let endpoint = args.next().ok_or("expected a local replica set address")?;
+                    let peer =
+                        crate::router::peer::Peer::parse(endpoint, argument == "--makoConfig")?;
+                    if shard_peer.replace(peer).is_some() {
+                        return Err("specify one local shard peer".into());
                     }
                 }
                 "--makoRouter" => {
@@ -237,6 +253,34 @@ impl Startup {
             net.insert("port", i32::from(port));
         }
         let tls = tls.configure(&mut net)?;
+        if shard_server {
+            if router.is_some() || peers.is_some() || replica_set.is_none() {
+                return Err("--shardsvr requires a separate single-member replica set".into());
+            }
+            parsed.insert("sharding", doc! {"clusterRole":"shardsvr"});
+        }
+        if let Some(peer) = &shard_peer {
+            if peer.config != shard_server || (!shard_server && router.is_none()) {
+                return Err("use --makoConfig on a shard server or --makoShard on a router".into());
+            }
+            if replica_set.as_deref() == Some(peer.set()) {
+                return Err("shard and config set names must be distinct".into());
+            }
+            if authorization == Some(true) || tls.mode("tlsMode") != "disabled" {
+                return Err(
+                    "local shard peers require the unauthenticated loopback profile".into(),
+                );
+            }
+            if let Some(value) = &bind {
+                let endpoint = value.parse().map_err(|_| "expected a loopback address")?;
+                peer.check_listener(endpoint, !shard_server)
+                    .map_err(|e| e.to_string())?;
+            }
+            parsed
+                .get_document_mut("sharding")
+                .expect("sharding role")
+                .insert(peer.option(), peer.address.as_str());
+        }
         if !net.is_empty() {
             parsed.insert("net", net);
         }
@@ -281,6 +325,7 @@ impl Startup {
             dbpath,
             replica_set,
             router,
+            shard_peer,
             peers,
             oplog,
             limits,

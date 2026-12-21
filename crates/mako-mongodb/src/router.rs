@@ -1,6 +1,5 @@
-//! Embedded mongos endpoint for a config server with an optional local
-//! shard. Data and the authoritative catalog share storage so there is no
-//! remote routing cache or stale version to refresh on this endpoint.
+//! Embedded router and authoritative placement catalog. A deployment can
+//! explicitly pair a config shard with an independent loopback data shard.
 use crate::{
     administrative::Request,
     ddl_request::{missing, wrong_type},
@@ -18,6 +17,7 @@ pub(crate) mod collection;
 pub(crate) mod consistency;
 mod history;
 pub(crate) mod metadata;
+pub(crate) mod peer;
 mod placement;
 mod registration;
 pub(crate) mod replacement;
@@ -120,6 +120,14 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
 pub(crate) fn handles(store: &Store, name: &str) -> bool {
     if active() {
         command(name)
+    } else if name == "shardingState"
+        && store
+            .replica
+            .get()
+            .and_then(|node| node.shard_peer.as_ref())
+            .is_some_and(|peer| peer.config)
+    {
+        true
     } else {
         store.config_server()
             && matches!(
@@ -399,6 +407,11 @@ pub(crate) fn execute(
     if let Some(change) = reshard {
         return change.execute(node, store, worker);
     }
+    if name == "shardingState" {
+        if let Some(peer) = node.shard_peer.as_ref().filter(|peer| peer.config) {
+            return peer.membership(node);
+        }
+    }
     let (address, host) = node.config_address()?;
     if name == "netstat" {
         return Ok(doc! {"configserver":address,"isdbgrid":1,"ok":1.0});
@@ -444,10 +457,7 @@ pub(crate) fn execute(
             )
         }
         "listShards" => {
-            let shards: Vec<_> = store
-                .read_transaction(worker, |tx| tx.config_shard())?
-                .into_iter()
-                .collect();
+            let shards = store.read_transaction(worker, |tx| tx.registered_shards())?;
             return Ok(doc! {"shards":shards,"ok":1.0});
         }
         "transitionFromDedicatedConfigServer" => {

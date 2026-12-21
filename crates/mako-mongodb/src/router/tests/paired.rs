@@ -1,0 +1,140 @@
+//! Regression checks for the bounded owners.member and owners.admit profile.
+use super::*;
+use crate::wire;
+use std::net::TcpListener;
+
+fn parse(tail: &str) -> std::result::Result<Option<Startup>, String> {
+    Startup::parse(
+        format!("server --dbpath test {tail}")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+#[test]
+fn shard_peers_must_be_distinct_loopback_members_with_complementary_roles() {
+    let router = "--replSet cfg --makoRouter 127.0.0.1:0 --makoShard";
+    assert!(parse(&format!("{router} a/localhost:12345")).is_ok());
+    assert!(parse("--replSet a --shardsvr --makoConfig cfg/127.0.0.1:27017").is_ok());
+    for value in [
+        "cfg/localhost:12345",
+        "a/localhost:0",
+        "a/localhost:001",
+        "a/localhost:65536",
+        "a/server.invalid:12345",
+        "a/0.0.0.0:12345",
+        "a/localhost:12345,localhost:23456",
+        "a/localhost:12345 --bind 0.0.0.0:31000",
+        "a/localhost:12345 --bind 127.0.0.1:12345",
+        "a/localhost:12345 --auth",
+        "a/localhost:12345 --shardsvr",
+        "a/localhost:12345 --makoConfig other/localhost:32456",
+    ] {
+        assert!(parse(&format!("{router} {value}")).is_err(), "{value}");
+    }
+    for args in [
+        "--shardsvr",
+        "--replSet a --makoShard b/localhost:3210",
+        "--replSet a --makoConfig cfg/localhost:3456",
+        "--replSet a --shardsvr --makoShard b/localhost:3210",
+    ] {
+        assert!(parse(args).is_err(), "{args}");
+    }
+}
+
+fn paired_router(peer: &str) -> Context {
+    let config = parse(&format!(
+        "--replSet cfg --makoRouter 127.0.0.1:0 --makoShard {peer}"
+    ))
+    .unwrap()
+    .unwrap();
+    let engine = Engine::for_listener(
+        Store::in_memory_config().unwrap(),
+        config,
+        "127.0.0.1:27017".parse().unwrap(),
+    )
+    .unwrap();
+    let mut router = Context::new(engine).unwrap();
+    ok(
+        &mut router,
+        doc! {"replSetInitiate":{"_id":"cfg","configsvr":true,
+        "members":[{"_id":0,"host":"localhost:27017"}]}},
+    );
+    router.routed = true;
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    router
+}
+
+#[test]
+fn never_use_a_seed_from_the_command_to_choose_a_new_endpoint() {
+    let candidate = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("other/{}", candidate.local_addr().unwrap());
+    let mut router = paired_router("data/localhost:27019");
+    let result = run(&mut router, doc! {"addShard":address, "name":"east"});
+    assert_eq!(result.get_f64("ok"), Ok(0.0));
+    candidate.set_nonblocking(true).unwrap();
+    assert_eq!(
+        candidate.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        first_batch(&mut router, "config", "shards", doc! {}).len(),
+        1
+    );
+}
+
+#[test]
+fn failed_admission_and_duplicate_registration_preserve_catalog_cardinality() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let member = listener.local_addr().unwrap().to_string();
+    let peer = format!("data/{member}");
+    let mut router = paired_router(&peer);
+    let worker = std::thread::spawn(move || {
+        for mode in ["other", "nonempty", "empty"] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut respond = |name: &str, reply, id| {
+                let req = wire::read_request(&mut socket).unwrap().unwrap();
+                assert_eq!(req.command.keys().next().unwrap().as_str(), Some(name));
+                wire::write_response(&mut socket, &req, id, &reply).unwrap();
+            };
+            let set = if mode == "other" { "wrong" } else { "data" };
+            respond(
+                "hello",
+                doc! {"ok":1.0,"isWritablePrimary":true,"setName":set,"me":&member,
+                "hosts":[&member]},
+                10,
+            );
+            if mode == "other" {
+                continue;
+            }
+            respond(
+                "getCmdLineOpts",
+                doc! {"ok":1.0,"parsed":{"sharding":{"clusterRole":"shardsvr",
+                "makoConfig":"cfg/localhost:27017"}}},
+                11,
+            );
+            let mut databases = vec![doc! {"name":"local"}];
+            if mode == "nonempty" {
+                databases.push(doc! {"name":"occupied"});
+            }
+            respond("listDatabases", doc! {"ok":1.0, "databases":databases}, 12);
+        }
+    });
+    let add = doc! {"addShard":&peer,"name":"east"};
+    for _ in 0..2 {
+        code(&mut router, add.clone(), 96);
+        assert_eq!(
+            first_batch(&mut router, "config", "shards", doc! {}).len(),
+            1
+        );
+    }
+    ok(&mut router, add.clone());
+    worker.join().unwrap();
+    ok(&mut router, add);
+    code(&mut router, doc! {"addShard":peer,"name":"west"}, 20);
+    assert_eq!(
+        first_batch(&mut router, "config", "shards", doc! {}).len(),
+        2
+    );
+}

@@ -1,5 +1,5 @@
-//! Registration and retries against the embedded config shard. Validate the
-//! seed list without using client input to open outbound connections.
+//! Registration and retries against the config shard and a startup peer.
+//! The seed list can select an existing peer but cannot supply an endpoint.
 use super::*;
 use crate::server_admin::parse_host;
 
@@ -169,7 +169,29 @@ pub(super) fn add(
             return Err(Error::new(96, "OperationFailed", format!("host is part of set {set}; use replica set url format <setname>/<server1>,<server2>, ...")));
         }
     }
-    Err(Error::unsupported(
-        "Adding a separate shard requires a configured data owner",
-    ))
+    let peer = store
+        .replica
+        .get()
+        .and_then(|node| node.shard_peer.as_ref())
+        .filter(|peer| !peer.config && peer.address == input)
+        .ok_or_else(|| {
+            Error::unsupported("Adding a separate shard requires a configured data owner")
+        })?;
+    let id = name.unwrap_or(peer.set());
+    if id == "config" || id.contains('\0') {
+        return Err(conflict("Invalid name for a separate data shard"));
+    }
+    let current = store.read_transaction(worker, |tx| tx.registered_shards())?;
+    if let Some(registered) = current.iter().find(|row| row.get_str("host") == Ok(input)) {
+        if registered.get_str("_id") == Ok(id) {
+            return Ok(doc! {"shardAdded":id,"ok":1.0});
+        }
+        return Err(conflict(
+            "The data member already belongs to a different shard",
+        ));
+    }
+    // No transaction or catalog lock spans the outbound readiness probe.
+    peer.check_empty(address)?;
+    store.transaction(worker, |tx| tx.register_data_shard(&peer.address, id))?;
+    Ok(doc! {"shardAdded":id,"ok":1.0})
 }

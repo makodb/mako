@@ -620,7 +620,10 @@ impl Engine {
                     "replica set already running",
                 ));
             }
-            let node = crate::replica::Node::open(
+            if let Some(peer) = &startup.shard_peer {
+                peer.check_listener(address, store.config_server())?;
+            }
+            let mut node = crate::replica::Node::open(
                 &store,
                 name,
                 address,
@@ -628,6 +631,7 @@ impl Engine {
                 startup.oplog,
                 startup.peers.take(),
             )?;
+            node.shard_peer = startup.shard_peer.take();
             store
                 .replica
                 .set(node)
