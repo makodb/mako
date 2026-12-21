@@ -578,6 +578,16 @@ Independent MongoDB 8.0.38 passed 19 scheduled histories and 118
 steps including replica recovery. Mako memory rejected `shape.create`
 on a configured member before implementation work.
 
+Mako change `d4c7f0b97` adds a per-member catalog, typed shape
+matching, explain annotations and find index selection. The memory
+run passed 17 histories and 101 steps. The durable run passed 19
+histories and 118 steps, including the two restarts. Three focused
+Rust tests, formatting and Clippy passed for the crate. The vendored
+BSON crate still reports six lifetime warnings.
+The full memory run passed 493 histories and 4,179 mandatory steps.
+The full durable run passed 509 histories and 4,371 mandatory steps.
+Both returned status 3 for the eleven existing source reviews.
+
 ### Backup locks and operation filters
 
 Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate

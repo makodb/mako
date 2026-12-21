@@ -280,6 +280,13 @@ rejections and uses a fresh configured replica member per catalog history.
 The persistent case reuses the same port and directory after each
 interruption. It waits for the member to become writable again without
 reinitializing its replica configuration.
+Mako currently accepts a bounded grammar for named collections. It covers
+scalar comparisons, sort keys, distinct keys and match/sort pipelines.
+Find index settings accept one matching namespace. The identifier comes
+from Mako's typed shape encoding. It is stable across restarts within
+this implementation and has no promised identity across products.
+SBE, broader shape syntax, multi-namespace hints, multi-voter propagation,
+concurrent changes and authorization of settings need separate checks.
 
 The [replica profile](mongo80/replica.py) uses one local member. Its
 setup is itself a checked history. A filtered case includes the required
