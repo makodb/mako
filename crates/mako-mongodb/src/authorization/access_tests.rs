@@ -44,6 +44,27 @@ fn namespace_patterns_respect_special_databases_and_system_collections() {
 }
 
 #[test]
+fn query_stats_transformation_requires_an_additional_cluster_grant() {
+    let basic = doc! {"aggregate":1,"pipeline":[{"$queryStats":{}}],"cursor":{}};
+    let transformed = doc! {"aggregate":1,"pipeline":[{"$queryStats":{"transformIdentifiers":{
+        "algorithm":"hmac-sha-256","hmacKey":Binary {
+            subtype: bson::spec::BinarySubtype::from(8), bytes: vec![0;32],
+        }
+    }}}],"cursor":{}};
+    let mut reader = actor("reader", &[]);
+    assert!(!reader.allows(&basic, "aggregate", "admin"));
+    assert!(!reader.allows(&transformed, "aggregate", "admin"));
+    let grant = doc! {"resource":{"cluster":true},"actions":["queryStatsRead"]};
+    reader.inherited.grants =
+        privilege::Grant::parse(&[Bson::Document(grant)], "privileges").unwrap();
+    assert!(reader.allows(&basic, "aggregate", "admin"));
+    assert!(!reader.allows(&transformed, "aggregate", "admin"));
+    let monitor = actor("metrics", &[Name::new("admin", "clusterMonitor")]);
+    assert!(monitor.allows(&basic, "aggregate", "admin"));
+    assert!(monitor.allows(&transformed, "aggregate", "admin"));
+}
+
+#[test]
 fn nested_reads_outputs_and_write_options_have_independent_checks() {
     let writer = actor("writer", &[Name::new("example", "readWrite")]);
     let aggregate = |stage: Document| {

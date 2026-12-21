@@ -195,7 +195,16 @@ impl Access {
                     Some("$listClusterCatalog") if !self.cluster("listClusterCatalog") => {
                         return false
                     }
-                    Some("$queryStats") if !self.cluster("queryStatsRead") => return false,
+                    Some("$queryStats") => {
+                        let transform = operand
+                            .as_document()
+                            .is_some_and(|opts| opts.contains_key("transformIdentifiers"));
+                        if !self.cluster("queryStatsRead")
+                            || (transform && !self.cluster("queryStatsReadTransformed"))
+                        {
+                            return false;
+                        }
+                    }
                     Some("$querySettings") if !self.cluster("querySettings") => return false,
                     Some("$listSampledQueries") if !self.cluster("listSampledQueries") => {
                         return false
