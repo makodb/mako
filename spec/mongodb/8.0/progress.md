@@ -2844,6 +2844,31 @@ issued. This leaves one non-removed command page without a raw witness.
 The published collection method alone cannot establish the
 `analyzeShardKey` command's raw syntax.
 
+### Additional request syntax, client identity and planner measurements
+
+The [syntax ledger](inventory/syntax.jsonl) supplements field tables for
+38 pages. All 104 selected input paths have typed witnesses. Three
+other active pages have no usable raw template. Example documents
+establish those specific forms only.
+
+Prepared index conversion passed five histories and 55 steps in
+memory. Both persistent profiles independently passed six histories
+and 70 steps, including reopen after preparation and conversion.
+C witnesses include write concern construction and command submission.
+Discovery of a disposable account's mechanisms, foreign session access
+denials and transaction comments passed four histories and 31 steps
+on each target.
+
+The [status projection](interface.md#status-sections-on-a-data-bearing-server)
+contract `95fc52f72b04b3b6` passed all 846 offline checks. Source
+re-extraction verified 1,258 documents and libmongoc 2.6.1. Each
+target passed four histories and 26 steps. Three Rust tests cover
+bucket boundaries, listener isolation and the effect of a real
+two-index query on counters after a nested filter. Formatting and
+Clippy passed. Mako records work in its row-based planner. It has no
+slot-based planner. The replica section exposes selected membership
+fields. Other server status fields remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
