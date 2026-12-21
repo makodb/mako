@@ -2671,6 +2671,23 @@ concerns, failure postconditions and successful reply events on
 sorted writes. They leave routing, arbitrary failures, concurrency
 and other C driver families open.
 
+### Versioned driver programs
+
+Tree `7aadc14fffbe`, contract `121b28a21a19b571`, passed the source
+audit and 1,045 offline tests. The [versioned programs](interface.md#stable-api-selection)
+add 35 CRUD cases plus two transactions to the deployment registry.
+The 37 ordinary candidates check 53 published command-start events,
+including six groups in an ordered batch, cursor continuation, strict
+errors and both transaction outcomes. Four cases require explicit
+server parameters and have no deployment check.
+
+The focused `api-programs` checks include three bootstraps. MongoDB
+8.0.38 passed 40 histories and 230 steps in 7.374 s. Memory passed
+40 histories and 230 steps in 1.057 s. Durable passed 40 histories
+and 230 steps in 1.041 s. These results cover one declaration at a
+time on a single client. They leave pooled use and other API options
+open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
