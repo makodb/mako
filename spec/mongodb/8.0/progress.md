@@ -1631,6 +1631,34 @@ in this TLS case. Stored records for multiple authenticated users after
 synchronization and a refresh concurrent with local enumeration remain
 open.
 
+### Query analyzer settings and sampled requests
+
+Settings contract `ebeb606d7` and workload contract `66fb4e7da`
+exercise a fresh replica and a single config shard. The timed profile
+uses a replica. It requires an active sampler, a sampled find and
+matched update, read and write metrics, namespace isolation and
+the disappearance of a stored UUID after the retention interval.
+Source verification covered 1,123 documents and libmongoc 2.6.1.
+All 641 offline tests passed.
+
+Mako `881ea2424` stores UUID-checked settings and sampled requests
+in private key ranges. Three focused Rust checks, formatting and Clippy
+passed. The first implementation covers ordinary find and update
+requests outside transactions. It limits a sample to 512 KiB and the
+pending queue to 8,192 entries or 16 MiB. A full queue, a failed command
+or oversized input can leave the operation unsampled. Unflushed samples
+can be lost on interruption. Other command types, multi-member rates
+and longer workload measurements remain open.
+
+At `823942df55bfff22` memory and durable each passed 15 configuration
+histories and 72 steps. Both returned status 3. Independent 8.0.38
+validation passed 14 histories and 71 steps. The documented ignored
+rate in off mode was rejected. `sampler.ignored` remains mandatory
+under review in `85218bec5`. The `ns` example passed its separate
+check but the stage reference still names `namespace`. The timed
+suite passed 3 histories and 33 steps on each target. Its waits
+took about a minute and stay out of the fast suite.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
