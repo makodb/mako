@@ -32,6 +32,7 @@ pub(crate) fn raw_options(raw: &bson::RawDocument) -> Result<Vec<(usize, &bson::
 #[derive(Default)]
 pub(crate) struct Options {
     all_users: bool,
+    local_ops: bool,
     idle_connections: bool,
     idle_cursors: bool,
     pub truncate: bool,
@@ -129,6 +130,7 @@ impl Options {
         }
         Ok(Self {
             all_users: spec.get_bool("allUsers").unwrap_or(false),
+            local_ops: spec.get_bool("localOps").unwrap_or(false),
             idle_connections: spec.get_bool("idleConnections").unwrap_or(false),
             idle_cursors: spec.get_bool("idleCursors").unwrap_or(false),
             truncate: spec.get_bool("truncateOps").unwrap_or(false),
@@ -158,9 +160,18 @@ impl Source {
             let mut rows = self
                 .registry
                 .visible(self.options.idle_connections, self.options.all_users)?;
-            if self.options.idle_cursors {
-                if let Some(engine) = self.engine.upgrade() {
+            if let Some(engine) = self.engine.upgrade() {
+                if self.options.idle_cursors {
                     rows.extend(engine.idle_cursors(self.registry.host(), self.options.all_users)?);
+                }
+                // Coordinator work belongs to the config shard. Check the
+                // active caller again when a deferred snapshot runs at getMore.
+                if self.options.all_users
+                    && !self.options.local_ops
+                    && crate::router::active()
+                    && crate::authorization::access::may_observe(None, true)
+                {
+                    rows.extend(engine.resharding_operations()?);
                 }
             }
             // Truncation is applied to the diagnostic copy, never the command

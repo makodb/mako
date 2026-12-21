@@ -51,6 +51,50 @@ impl Job {
     fn wait(&self) -> Result<Document> {
         self.wait_for_result()?.result.clone().ok_or_else(invalid)?
     }
+
+    fn current_operation(&self, now: DateTime) -> Result<Option<Document>> {
+        let record = &self.record;
+        if record.get_str("provenance") != Ok("reshardCollection") {
+            return Ok(None);
+        }
+        let phase = {
+            let state = self.state.lock().map_err(|_| invalid())?;
+            if state.result.is_some() {
+                return Ok(None);
+            }
+            match state.abort {
+                Some(true) => "aborting",
+                Some(false) => "committing",
+                None if state.finishing => "committing",
+                None => "applying",
+            }
+        };
+        let id = bson::Uuid::from_bytes(crate::session::uuid(
+            "_id",
+            record.get("_id").ok_or_else(invalid)?,
+        )?);
+        let ns = record.get_str("ns").map_err(|_| invalid())?;
+        let start = record.get_datetime("startTime").map_err(|_| invalid())?;
+        let elapsed = now
+            .timestamp_millis()
+            .saturating_sub(start.timestamp_millis())
+            .max(0);
+        let arguments = record.get_document("arguments").map_err(|_| invalid())?;
+        let key = arguments.get_document("key").map_err(|_| invalid())?;
+        // Expose only the documented command fields. The durable record also
+        // carries internal UUIDs, split points and temporary namespaces.
+        Ok(Some(doc! {
+            "type": "op", "op": "command", "shard": "config", "ns": ns,
+            "desc": format!("ReshardingMetricsCoordinatorService {id}"),
+            "originatingCommand": {
+                "reshardCollection": ns, "key": key, "unique": false, "collation": {"locale": "simple"}
+            },
+            "coordinatorState": phase,
+            "totalOperationTimeElapsedSecs": elapsed / 1000,
+            "provenance": "reshardCollection"
+        }))
+    }
+
     fn wait_for_result(&self) -> Result<MutexGuard<'_, State>> {
         let mut state = self.state.lock().map_err(|_| invalid())?;
         loop {
@@ -80,6 +124,14 @@ fn absent(name: &str, ns: &str) -> Error {
 }
 
 impl Coordinator {
+    pub(crate) fn current_operations(&self) -> Result<Vec<Document>> {
+        let jobs: Vec<_> = self.lock()?.values().cloned().collect();
+        let now = DateTime::now();
+        jobs.iter()
+            .filter_map(|job| job.current_operation(now).transpose())
+            .collect()
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, Arc<Job>>>> {
         self.jobs.lock().map_err(|_| invalid())
     }
@@ -386,6 +438,49 @@ impl<'a> Command<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resharding_coordinator_snapshot_tracks_the_live_decision() {
+        let ns = "data.events";
+        let registry = Coordinator::default();
+        let key = doc! {"region":1, "seq":1};
+        let record = doc! {
+            "_id":bson::Uuid::new(), "ns":ns, "provenance":"reshardCollection",
+            "startTime":DateTime::from_millis(3000), "sourceUUID":bson::Uuid::new(),
+            "arguments":{"key":&key, "zones":[], "collectionUUID":bson::Uuid::new()}
+        };
+        let job = Coordinator::publish(&mut registry.lock().unwrap(), record.clone()).unwrap();
+        let row = job
+            .current_operation(DateTime::from_millis(5999))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i64("totalOperationTimeElapsedSecs"), Ok(2));
+        assert_eq!(row.get_str("coordinatorState"), Ok("applying"));
+        assert!(!row.contains_key("sourceUUID"));
+        let command = row.get_document("originatingCommand").unwrap();
+        assert_eq!(command.get_document("key"), Ok(&key));
+        assert!(!command.contains_key("collectionUUID"));
+        assert!(!command.contains_key("zones"));
+        job.state.lock().unwrap().abort = Some(true);
+        let rows = registry.current_operations().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get_str("coordinatorState"), Ok("aborting"));
+        registry
+            .complete(ns, &job, Err(Error::bad_value("cancelled")))
+            .unwrap();
+        assert!(registry.current_operations().unwrap().is_empty());
+        assert!(job.current_operation(DateTime::now()).unwrap().is_none());
+
+        let mut restored = record;
+        restored.insert("state", "committing");
+        let row = Job::new(restored)
+            .current_operation(DateTime::from_millis(0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i64("totalOperationTimeElapsedSecs"), Ok(0));
+        assert_eq!(row.get_str("coordinatorState"), Ok("committing"));
+    }
+
     #[test]
     fn completion_notifies_only_the_matching_operation() {
         let registry = Coordinator::default();

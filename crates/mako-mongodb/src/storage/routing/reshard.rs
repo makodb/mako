@@ -78,6 +78,10 @@ impl DocumentTransaction<'_> {
             {
                 return Err(Error::bad_value(format!("The collation for reshardCollection must be {{locale: 'simple'}}, but found: {}",format_key(collation)?)));
             }
+        } else if row.contains_key("defaultCollation") {
+            return Err(Error::bad_value(
+                "reshardCollection requires explicit simple collation for a collection with a non-simple default collation",
+            ));
         }
         if args.contains_key("_presetReshardedChunks") {
             return Err(Error::bad_value("Test commands must be enabled when a value is provided for field: _presetReshardedChunks"));

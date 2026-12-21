@@ -523,6 +523,13 @@ impl Cursor {
 }
 
 impl Engine {
+    pub(crate) fn resharding_operations(&self) -> Result<Vec<Document>> {
+        match self.store.replica.get() {
+            Some(node) if node.writable_primary() => node.replacements.current_operations(),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     pub(crate) fn idle_cursors(&self, host: &str, all_users: bool) -> Result<Vec<Document>> {
         let snapshots: Vec<_> = self
             .cursors
