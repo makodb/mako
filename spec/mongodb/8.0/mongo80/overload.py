@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from . import api_programs, estimated, overload_catalog as catalog, retry_writes
+from . import api_programs, estimated, overload_bulk as bulk, overload_catalog as catalog, retry_writes
 from .atomic_client import AtomicClient
 from .client import Call, event
 from .terms import Bind, CollectionOf, Contains, Kind, Long, NamespaceIn, Number, Ref, Sample, ok, require
@@ -26,7 +26,8 @@ ONE = "client.overload_one"
 CONTINUE = "client.overload_more"
 WATCH = "client.overload_watch"
 CHECKOUT = "client.overload_checkout"
-RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, WATCH, CHECKOUT, catalog.LIST, catalog.SESSION))
+RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, WATCH, CHECKOUT,
+                   catalog.LIST, catalog.SESSION, bulk.CLIENT, bulk.COLLECTION))
 
 
 def schedule(fault, name, enabled):
@@ -251,14 +252,19 @@ def compile_program(row):
             and all(type(v) is bool for v in opts.values()), "published client options")
     tag = "loop" if suite == LOOP else "max"
     c = AtomicClient(f"overload_{tag}_{row['testIndex']}")
+    if row["operation"] == "bulkWrite":
+        c.collection = "c_cb_" + c.name
     if row["documents"]:
         c.insert(deepcopy(row["documents"]), many=True)
     else:
         cmd = {"create": c.collection}
         c.call("write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
     initial = deepcopy(c.data)
-    if row["operation"] == "createChangeStream":
-        watch(c, row)
+    if row["operation"] in (*bulk.NAMES, "createChangeStream"):
+        if row["operation"] in bulk.NAMES:
+            bulk.compile_batch(c, row, schedule, notifications, (RETRY, EVENTS, WRITE))
+        else:
+            watch(c, row)
         c.find({}, sort={"_id": 1})
         return replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
                        retry_writes=opts.get("retryWrites", True))

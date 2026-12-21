@@ -1672,6 +1672,13 @@ session fixed on every continuation. A sorted success returns all three
 documents once and closes with ID zero. Failure leaves an unordered prefix
 of two distinct documents and requires a matching `killCursors` pair.
 
+For a single insert in a collection bulk, require the selected server ID
+on success. A final rejection returns zero, leaves each count zero and
+carries both error labels. The client bulk uses the 8.0 `bulkWrite`
+command with one namespace. A final rejection yields a top-level exception
+with the supplied reply and no partial result. Both paths check the target
+collection after the call.
+
 Watch initialization at collection, database and client scope returns
 an owned stream. Ask the error accessor about the last attempt before
 destroying it. A successful empty first batch binds the cursor, namespace

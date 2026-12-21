@@ -4,7 +4,7 @@ import json
 
 from examples import require_success
 from mongo80 import overload as model
-from mongo80.terms import Contains, check
+from mongo80.terms import Contains, Long, check
 from unified import eligible
 
 
@@ -70,7 +70,9 @@ def inputs(data, suite, index):
                          "arguments": {"client": setup, "failPoint": command}}
             or set(op) - {"name", "object", "arguments", "expectError"} - (
                 {"expectResult"} if suite == model.MORE else set())
-            or set(test) != {"description", "operations", "expectEvents"}):
+            or set(test) - {"runOnRequirements"} != {"description", "operations", "expectEvents"}
+            or test.get("runOnRequirements") != ([{"minServerVersion": "8.0"}]
+                                                   if op["name"] == "clientBulkWrite" else None)):
         raise ValueError("unexpected overload setup")
     initial, = data.get("initialData", [{"collectionName": "coll", "databaseName": suite, "documents": []}])
     collection, db = ("default", "default") if suite == model.MORE else ("coll", "retryable-writes-tests")
@@ -104,9 +106,16 @@ def audit(row, plan, test):
             raise ValueError("unchecked stream status")
         assertions.append("streamStatus")
     if "expectError" in op:
-        if "hasError" not in status and status["success"] is not False:
-            raise ValueError("expected failure, found success")
-        failure = status if "hasError" in status else status["error"].fields
+        if model.bulk.COLLECTION in call.rules:
+            if status["server"] != Long(0):
+                raise ValueError("expected zero server id")
+            failure = status
+        elif "hasError" in status:
+            failure = status
+        else:
+            if status["success"] is not False:
+                raise ValueError("expected failure, found success")
+            failure = status["exception" if model.bulk.CLIENT in call.rules else "error"].fields
         if (op["expectError"] != {"isError": True, "isClientError": False}
                 or failure["domain"] != "server" or failure["code"] != row["fault"]["data"]["errorCode"]):
             raise ValueError("unverified overload command error")
@@ -142,7 +151,8 @@ def extract(root):
         for index, test in enumerate(data["tests"]):
             op = test["operations"][-1]
             if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
-                    or op["name"] in (*model.catalog.CASES, "runCommand", "createChangeStream") or suite == model.MORE):
+                    or op["name"] in (*model.catalog.CASES, *model.bulk.NAMES, "runCommand", "createChangeStream")
+                    or suite == model.MORE):
                 continue
             row = inputs(data, suite, index)
             plan = model.compile_program(row)

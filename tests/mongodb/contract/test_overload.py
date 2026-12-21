@@ -25,8 +25,12 @@ class Overload(unittest.TestCase):
             control = self.inputs[key]["options"]
             fields = step.expect.fields
             self.assertEqual(len(fields["attemptEvents"]), 2 if control else 6)
-            successful = (not plan.steps[plan.steps.index(step) + 1].expect.fields["hasError"]
-                          if model.WATCH in step.rules else fields["success"])
+            if model.WATCH in step.rules:
+                successful = not plan.steps[plan.steps.index(step) + 1].expect.fields["hasError"]
+            elif model.bulk.COLLECTION in step.rules:
+                successful = fields["server"] != 0
+            else:
+                successful = fields["success"]
             self.assertEqual(successful, key[0] == model.LOOP and not control)
             self.assertEqual(len(fields["events"]) * 2, len(fields["attemptEvents"]))
             self.assertEqual(fields["overloadApplied"], step.request["overloadFaults"])
@@ -34,6 +38,25 @@ class Overload(unittest.TestCase):
             plan = self.plans[model.LOOP, i]
             self.assertFalse(plan.retry_reads and plan.retry_writes)
             self.assertTrue(plan.retry_reads or plan.retry_writes)
+
+    def test_client_and_collection_bulk_different_failure_channels(self):
+        for i, expected in ((6, {"_id": 8, "x": 88}), (57, {"_id": 2, "x": 22})):
+            valid = self.plans[model.LOOP, i]
+            self.assertEqual(valid.steps[-1].expect.fields["rows"], [expected])
+            rejected = self.plans[model.LOOP, i + 1]
+            self.assertEqual(rejected.steps[-1].expect.fields["rows"], [])
+            selected, = (s for s in rejected.steps if model.RETRY in s.rules)
+            fields = selected.expect.fields
+            self.assertIn("txnNumber", fields["events"][0]["command"].absent)
+            if i == 6:
+                self.assertIs(fields["success"], False)
+                self.assertIn("result", selected.expect.absent)
+                self.assertIs(fields["exception"].fields["topLevelError"], True)
+                self.assertEqual(fields["exception"].fields["errorReply"].fields["code"], 2)
+            else:
+                self.assertEqual(fields["server"], Long(0))
+                self.assertEqual(fields["reply"].fields["nInserted"], 0)
+                self.assertEqual(fields["domain"], "server")
 
     def test_watch_handles_do_not_imply_open_cursors(self):
         for index in (4, 17, 35):
