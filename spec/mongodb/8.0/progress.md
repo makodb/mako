@@ -2786,6 +2786,36 @@ and skipped 191 dependent steps. Every failure fell within the
 recorded review set. A further 20 distinct source questions applied
 to persistent profiles. Both classes of review block release.
 
+### Identity and shared field checkpoint
+
+Frozen commit `eb29a33aa`, tree `e78363f03fa6`, used contract
+`8b96e3c9a8e774d5` and harness `85aae3ed059b364`. All 821 offline
+checks passed. Re-extraction verified 1,252 documents and libmongoc
+2.6.1. Collection method calls are subsequent work.
+
+The model generated 1,499 distinct histories and 10,733 steps from
+1,647 mandatory rules. It exercised 77 C entry points and cited 318
+of 320 operator pages. Of 161 command pages, 135 had a required success,
+18 had only rejections, two had other outcomes, three lacked a raw
+history and three were removed. Every recognized argument and option
+row had an input checked against its modeled type (92 and 461 rows).
+The ledger separately classified 138 result rows, five variants and
+five helper parameters. There were 44 pages without a recognized field
+table. Table coverage says nothing about semantics or unlisted fields.
+
+| Independent target | Histories passed | Mandatory steps passed | Deployments | Run time with startup | Verdict |
+|---|---:|---:|---:|---:|---|
+| Mako memory | 1,579 / 1,579 | 10,830 / 10,830 | 222 | 300.293 s | Source review |
+| Mako durable | 1,628 / 1,628 | 11,383 / 11,383 | 239 | 302.948 s | Source review |
+| MongoDB 8.0.38 | 1,521 / 1,628 | 11,082 / 11,383 | 239 | 481.604 s | Failed |
+
+Memory excluded 41 histories and repeated 121 setups. Persistent runs
+repeated 129 setups. No deployment was blocked. The independent 8.0.38
+check failed 107 steps on 57 of 59 mandatory rules under review and
+skipped 194 dependent steps. No failure fell outside those reviews.
+There were also 20 distinct source questions across persistent profiles.
+Both types of unresolved review prevent release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
