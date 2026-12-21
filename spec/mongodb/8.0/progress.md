@@ -578,6 +578,23 @@ Each returned 3. The separate null prediction for one population
 covariance observation was unsatisfied in each run. Keep the conflict
 between the shared note and worked example open.
 
+### Missing fields and missing coordinates
+
+Spec `429f16341a9b3012` passed 566 offline tests. Re-extraction
+verified 1,036 documents and libmongoc. Mako `ed4a9ec48` rejects
+missing method order and empty field instructions. The local parser
+uses 40414 for absent sortBy and 6050200 for an empty instruction.
+Neither error number has conformance credit. The full-range generator
+keeps the first real position pending during prefix generation.
+Two focused Rust tests, formatting and Clippy passed.
+
+Memory passed 23 histories and 89 steps in 0.465 s. Durable passed
+them in 0.449 s. Both returned 3. The independent 8.0.38 check
+passed 17 histories and 78 steps in 1.202 s and returned 1. Missing
+carry-forward order, an empty field instruction and four checks of
+previously occupied positions failed. Five later steps were skipped.
+All four rules including the C cursor remain under source review.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
