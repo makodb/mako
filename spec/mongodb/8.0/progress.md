@@ -3317,6 +3317,39 @@ This snapshot predates the empty-primary change, draining profile
 and disabled-balancer review. The synthetic driver peer has its own
 results and contributes no deployment credit.
 
+### Full checkpoints through mixed-owner writes
+
+On `87a8cceb0`, tree `b75d48df807e` and contract
+`d4aa43f593a588e0`, 941 offline checks passed. The generator
+covered 1,613 histories, 12,506 steps and 1,785 mandatory rules.
+The memory run completed 1,697 histories and 12,609 steps in
+312.442 seconds with source review pending. Durable storage
+passed 1,756 of 1,757 histories and 13,382 of 13,406 steps in
+324.690 seconds. Concurrent inspection could prevent a move from
+starting. The failure at step 13 of `move_complete` skipped 23
+later steps. The independent MongoDB 8.0.38 run completed 1,639 of
+1,757 histories and 13,080 of 13,406 steps in 671.905 seconds.
+
+The next checkpoint includes mixed-owner batches and the bounded
+admission fix with its regression checks. Commit `0f6b50e07`,
+tree `7844bd825a6d`, contract `3dd4ebd72148c51b`, 945 offline
+checks passed. It predates the explicit `moveRange` examples.
+
+| Target | Histories passed | Steps passed | Seconds including deployment | Verdict |
+| --- | --- | --- | --- | --- |
+| Mako memory | 1,707 / 1,707 | 12,810 / 12,810 | 314.153 | Source review |
+| Mako durable | 1,767 / 1,767 | 13,607 / 13,607 | 329.067 | Source review |
+| MongoDB 8.0.38 | 1,649 / 1,767 | 13,281 / 13,607 | 671.985 | Failed |
+
+The latter counts include 136 extra setup histories on memory and
+149 each on persistent storage. For both checkpoints memory excluded
+47 histories and carried 62 mandatory review IDs and 19 separate
+questions. Both persistent runs carried 63 mandatory review IDs and
+20 separate questions. Each independent MongoDB check had 118
+failing steps involving 60 existing mandatory review IDs, 208 steps
+skipped and no blocked histories. The pending reviews preclude a
+release verdict even where every scheduled history passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
