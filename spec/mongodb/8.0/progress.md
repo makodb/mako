@@ -4114,6 +4114,14 @@ results, including one replica bootstrap per run.
 - Memory passed 11 histories and 206 steps in 0.250 s.
 - Durable passed 11 histories and 206 steps in 0.270 s.
 
+**Transaction writes.** Contract `2fba21854` models 32 assertion sites
+across three client bulk programs and the first retryable write program.
+Each run includes replica setup. Offline validation passed 1,119 tests.
+The memory run passed 5/5 histories and 82/82 steps in 0.277 s. Durable
+passed 5/5 and 82/82 in 0.235 s. The MongoDB 8.0.38 validation run passed
+5/5 and 82/82 in 1.948 s. Interrupted transactions require separate
+transport obligations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
