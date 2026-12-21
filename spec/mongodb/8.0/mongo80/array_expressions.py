@@ -84,8 +84,10 @@ def array_value(name, arg, row, rules, scope):
             arg = arg[0]
         items = evaluate(arg)
         if name == "$isArray":
-            return type(items) is list
+            return type(items) in (list, Bag)
         if name == "$size":
+            if type(items) is Bag:
+                return len(items.members)
             return len(as_array(items, nullable=False))
         items = as_array(items)
         return list(reversed(items)) if items is not None else None

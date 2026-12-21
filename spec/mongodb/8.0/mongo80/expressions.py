@@ -77,7 +77,7 @@ def value(expr, row, rules, scope=None):
             return MISSING
         if name in ("ROOT", "CURRENT"):
             require(row is not None, "command expression cannot depend on a row")
-            return path(row, parts)
+            return path(scope.get("ROOT", row) if name == "ROOT" else row, parts)
         require(name in scope, "unbound variable")
         return path(scope[name], parts)
     if type(expr) is str and expr.startswith("$"):

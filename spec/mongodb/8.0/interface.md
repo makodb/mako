@@ -1597,6 +1597,23 @@ output fields and quiescent collections in one database. Dotted paths,
 missing and null target keys, sharded data, spills and collations
 remain open.
 
+### Recursive redaction
+
+[`$redact`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/redact/)
+holds `$$ROOT` fixed at the top-level input document. Set
+`$$CURRENT` to the visited document, so a relative path is local
+to that document. `$$KEEP` copies the whole subtree. `$$PRUNE`
+omits it. Neither visits the children. `$$DESCEND` preserves
+scalars and visits embedded documents, including those in arrays.
+Retain array order after exclusions and preserve empty arrays.
+An invalid decision on a reached node fails the command.
+
+The [model](mongo80/redaction.py) uses separate control values for
+the three variables. [Histories](mongo80/redaction_cases.py) test
+relative levels, inherited limits and the size of an unordered tag
+intersection. String representations of control values, shadowing,
+dotted array paths and collations remain open.
+
 ### Writing aggregation results
 
 The [output model](mongo80/output.py) tracks distinct input and output

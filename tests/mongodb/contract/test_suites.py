@@ -4,6 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
+from mongo80 import redaction_cases
 from mongo80 import graph_cases
 from mongo80 import quantile_cases
 from mongo80 import gap_cases
@@ -48,6 +49,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):
         families = {"facet": facet_cases, "buckets": bucket_cases, "joins": join_cases,
+                    "redaction": redaction_cases,
                     "graph": graph_cases,
                     "quantiles": quantile_cases,
                     "gaps": gap_cases,
