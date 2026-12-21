@@ -176,11 +176,20 @@ pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Resu
             }
             let input = Expression::parse(&Bson::String(format!("${field}")), context)?;
             columns.push(Column::fill(field_path(field)?, input, method == "linear"));
+        } else {
+            return Err(Error::new(
+                6050200,
+                "Location6050200",
+                "Each fill output specification must have a method or value",
+            ));
         }
     }
     let partition = options.partition(context, !columns.is_empty())?;
     let mut stages = Vec::new();
     if !columns.is_empty() {
+        if options.sort.is_none() {
+            return Err(missing("$fill.sortBy"));
+        }
         stages.extend(window::build(partition, options.sort, columns, allow_disk)?);
     }
     if !assignments.is_empty() {
@@ -189,4 +198,22 @@ pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Resu
         stages.push(Stage::Transform(Box::new(transform)));
     }
     Ok(stages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_methods_require_order_and_value_replacement_does_not() {
+        let request = |options| parse(&Bson::Document(options), &Context::default(), false);
+        for method in ["linear", "locf"] {
+            let mut spec = doc! {"output": {"v": {"method": method}}};
+            assert!(request(spec.clone()).is_err());
+            spec.insert("sortBy", doc! {"x": 1});
+            assert!(request(spec).is_ok());
+        }
+        assert!(request(doc! {"output": {"v": {}}}).is_err());
+        assert!(request(doc! {"output": {"v": {"value": 0}}}).is_ok());
+    }
 }

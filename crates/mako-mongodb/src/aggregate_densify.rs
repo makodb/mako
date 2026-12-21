@@ -230,12 +230,10 @@ impl Densify {
                     if compare(start, &point)? == Ordering::Equal {
                         return Ok(Some(row));
                     }
+                    // Emit the prefix while the real row is still pending.
+                    // A real point exactly one step after the minimum must
+                    // advance the grid before we release it.
                     *previous = self.step.before(start)?;
-                    // A partition starting within one step of the global
-                    // minimum defers its prefix until its next row or EOF.
-                    if compare(&point, &self.step.advance(start)?)? != Ordering::Greater {
-                        return Ok(Some(row));
-                    }
                 }
             }
             Bounds::Partition if first => return Ok(Some(row)),
@@ -375,5 +373,55 @@ impl Densify {
             self.clear();
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_range_skips_the_first_occupied_grid_position() -> Result<()> {
+        for positions in [vec![2], vec![2, 6], vec![1, 6], vec![3, 6]] {
+            let spec = doc! {"field": "x", "partitionByFields": ["p"],
+            "range": {"bounds": "full", "step": 2}};
+            let [_, Stage::Densify(mut state)] = parse(&Bson::Document(spec), false)? else {
+                panic!("expected a densification stage");
+            };
+            let mut observations = vec![(0, 1), (4, 1)];
+            observations.extend(positions.iter().map(|&x| (x, 2)));
+            observations.sort_unstable();
+            let mut actual = Vec::new();
+            let mut collect = |row: Value| {
+                let get = |name| row.get(name).unwrap().scalar().unwrap().as_i32().unwrap();
+                if get("p") == 2 {
+                    actual.push((get("x"), row.get("source").is_some()));
+                }
+            };
+            for &(x, p) in &observations {
+                if let Some(row) =
+                    state.push(Value::from_document(doc! {"x": x, "p": p, "source": true})?)?
+                {
+                    collect(row);
+                }
+                while let Some(row) = state.next()? {
+                    collect(row);
+                }
+            }
+            state.finish()?;
+            while let Some(row) = state.next()? {
+                collect(row);
+            }
+            let mut expected: Vec<_> = positions.iter().map(|&x| (x, true)).collect();
+            for x in (0..=observations.last().unwrap().0).step_by(2) {
+                if !positions.contains(&x) {
+                    expected.push((x, false));
+                }
+            }
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected);
+        }
+        Ok(())
     }
 }
