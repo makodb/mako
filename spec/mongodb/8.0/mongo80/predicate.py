@@ -1,16 +1,14 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
-from . import bitwise, patterns
-from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
-
-TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
-         type(None): "null", list: "array", dict: "object", ObjectId: "objectId",
-         Binary: "binData", Millis: "date", Decimal128: "decimal", Timestamp: "timestamp"}
-NUMBERS = (int, Long, float)
+from . import bitwise, bson_types, patterns
+from .bson_types import NUMBERS
+from .terms import BsonLimit, Decimal128, Long, Regex, require
 LOGIC = ("$and", "$or", "$nor")
 
 
 def equals(a, b):
+    if type(a) is BsonLimit or type(b) is BsonLimit:
+        return a is b
     require(type(a) is not Decimal128 and type(b) is not Decimal128, "decimal comparison")
     if type(a) in NUMBERS and type(b) in NUMBERS:
         return a == b
@@ -43,7 +41,8 @@ def members(values):
 
 
 def validate(value):
-    require(type(value) in TYPES and type(value) is not Decimal128, "unsupported comparison type")
+    require((type(value) in bson_types.TYPES or type(value) is BsonLimit)
+            and type(value) not in (Decimal128, Regex), "unsupported comparison type")
     if type(value) is int:
         require(-(2**31) <= value < 2**31, "out-of-range int32")
     if type(value) is list:
@@ -99,11 +98,13 @@ def operator(name, arg, rules, options):
         rules.add("query.exists")
         return lambda vs: bool(vs) == arg
     if name == "$type":
-        aliases = arg if type(arg) is list else [arg]
-        require(aliases and all(x in TYPES.values() or x == "number" for x in aliases),
-                "unknown type alias")
+        selectors = arg if type(arg) is list else [arg]
+        require(selectors, "empty type selector")
+        aliases = [bson_types.selector(item) for item in selectors]
+        if any(type(item) is int for item in selectors):
+            rules.add("query.type_code")
         rules.add("query.type")
-        return lambda vs: any(TYPES[type(v)] in aliases or
+        return lambda vs: any(bson_types.name(v) in aliases or
                               ("number" in aliases and type(v) in (*NUMBERS, Decimal128))
                               for v in vs + members(vs))
     if name == "$not":

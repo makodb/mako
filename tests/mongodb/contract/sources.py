@@ -507,6 +507,45 @@ def source_lines(docs, driver, rules):
         yield {"source": path, "lines": len(body.splitlines())}
 
 
+def bson_tags(docs, root):
+    """Reconcile signed manual selectors with the bytes defined in libbson."""
+    from mongo80 import bson_cases, bson_types
+
+    manual = docs["manual/includes/fact-bson-types.rst"].splitlines()
+    header = (root / "src/libbson/src/bson/bson-types.h").read_text().splitlines()
+    values = {}
+    for number, line in enumerate(header, 1):
+        item = re.fullmatch(r" *(BSON_TYPE_\w+) = (0x\w+),", line)
+        if item and item[1] != "BSON_TYPE_EOD":
+            tag = int(item[2], 16)
+            if tag in values:
+                raise ValueError("duplicate BSON tag in libbson")
+            values[tag] = (item[1], number)
+    active = {bson_types.name(row["v"]) for row in bson_cases.typed() if "v" in row}
+    if active != set(bson_types.CODES.values()):
+        raise ValueError("native type sample coverage changed")
+    rows = []
+    for i, title in enumerate(manual):
+        if not title.startswith("   * - ") or not re.fullmatch(r" +- -?\d+", manual[i + 1]):
+            continue
+        code = int(manual[i + 1].split()[-1])
+        alias = json.loads(manual[i + 2].split("- ", 1)[1])
+        if not -1 <= code <= 127 or code % 256 not in values:
+            raise ValueError("unrecognized manual BSON selector")
+        symbol, number = values.pop(code % 256)
+        deprecated = "Deprecated" in manual[i + 3]
+        if alias in active and bson_types.CODES.get(code) != alias:
+            raise ValueError("native type selector disagrees with the manual")
+        if not deprecated and alias not in active:
+            raise ValueError("missing ordinary BSON type")
+        rows.append({"alias": alias, "selector": code, "byte": code % 256, "symbol": symbol,
+                     "manualLine": i + 1, "headerLine": number, "deprecated": deprecated,
+                     "witness": "bson_native" if alias in active else None})
+    if values or active - {r["alias"] for r in rows} or len(rows) != 21:
+        raise ValueError("incomplete BSON type inventory")
+    return rows
+
+
 def case_rows(root):
     tests = root / "src/libmongoc/tests/json"
     for path in sorted(tests.rglob("*.json")):
@@ -958,6 +997,7 @@ def inventory(offline, write):
         obligations.summarize(unified_rows, sites)
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
+                   "bson_tags": bson_tags(docs, root),
                    "gridfs": gridfs_rows(docs),
                    "gridfs_downloads": gridfs_downloads(docs),
                    "commands": commands, "syntax": syntax_rows(docs, commands), "operators": operators,

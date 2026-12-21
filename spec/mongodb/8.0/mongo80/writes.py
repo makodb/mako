@@ -5,11 +5,12 @@ from math import isfinite
 
 from . import collation, current_date, projection
 from .array_updates import ARRAY, compile_change
+from .bson_types import comparison_key
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
 from .reshape import transform
-from .terms import (Binary, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId,
-                    RepeatedText, Timestamp, fail, ok, require)
+from .terms import (Binary, BsonLimit, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId,
+                    Regex, RepeatedText, Timestamp, fail, ok, require)
 
 
 def stored_key(name, root):
@@ -49,7 +50,7 @@ def validate(value, *, stored=False, root=True):
         require(-(2**63) <= value.value < 2**63, "datetime range")
     elif type(value) is Timestamp:
         require(value.value != 0, "nonzero timestamp to avoid automatic initialization")
-    elif value is not None and type(value) not in (Long, Decimal128, RepeatedText):
+    elif value is not None and type(value) not in (Long, Decimal128, BsonLimit, Regex, RepeatedText):
         literal(value)
 
 
@@ -118,13 +119,17 @@ def modifications(update, rules, selector, filters):
             simple(key)
             require(key not in changed and key != "_id", "conflicting or immutable field")
             changed.add(key)
-            if name in ("$inc", "$mul", "$min", "$max"):
+            if name in ("$inc", "$mul"):
                 require(type(value) is int, "int32 amounts only")
             if name == "$rename":
                 simple(value)
                 require(value != "_id" and value not in changed, "conflicting rename")
                 changed.add(value)
-            if name in ("$set", "$setOnInsert"):
+            if name in ("$min", "$max"):
+                require(type(value) is not list, "scalar extrema")
+                comparison_key(value)
+                validate(value)
+            elif name in ("$set", "$setOnInsert"):
                 validate(value)
             elif name == "$bit":
                 require(type(value) is dict and len(value) == 1, "one bitwise operator")
@@ -138,12 +143,17 @@ def modifications(update, rules, selector, filters):
         result = deepcopy(row)
         for name, args in update.items():
             for key, value in args.items():
-                if name in ("$inc", "$mul", "$min", "$max"):
-                    current = row.get(key, value if name in ("$min", "$max") else 0)
+                if name in ("$min", "$max"):
+                    current = row.get(key, value)
+                    require(type(current) is not list, "scalar extrema")
+                    if type(current) is not int or type(value) is not int:
+                        rules.add("modify.bson_order")
+                    pick = min if name == "$min" else max
+                    result[key] = pick(current, value, key=comparison_key)
+                elif name in ("$inc", "$mul"):
+                    current = row.get(key, 0)
                     require(type(current) is int, "int32 target required")
-                    change = {"$inc": current + value, "$mul": current * value,
-                              "$min": min(current, value), "$max": max(current, value)}
-                    result[key] = literal(change[name])
+                    result[key] = literal(current + value if name == "$inc" else current * value)
                 elif name == "$bit":
                     mode, mask = next(iter(value.items()))
                     current = row.get(key)

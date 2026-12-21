@@ -2099,6 +2099,42 @@ message sequence `insert, find, getMore` and the chosen codec separately
 from command-started events, error status and cursor contents. No raw
 message or application value is retained in the transport report.
 
+### Native BSON types and scalar comparison
+
+The [tag inventory](inventory/bson_tags.jsonl) joins the
+[manual type table](https://www.mongodb.com/docs/v8.0/reference/bson-types/)
+to the [libbson enum](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libbson/src/bson/bson-types.h#L203-L228)
+by unsigned byte. For each signed selector s the wire byte is s modulo
+256. The zero document terminator is outside the table. In particular,
+MinKey has selector -1 and byte 255. MaxKey has selector and byte 127.
+Both have empty payloads. Check native tags, nested values, the two code
+forms and widths during insertion, cursor iteration and journaled recovery.
+The [type model](mongo80/bson_types.py) currently covers 18 of the 21 rows.
+The table marks the three deprecated types without witnesses.
+
+The [query operator](https://www.mongodb.com/docs/v8.0/reference/operator/query/type/)
+accepts numeric and string selectors. Evaluate it on a present field and
+on the immediate members if that field is an array. The number alias
+recognizes int32, int64, double and Decimal128. The
+[expression](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/type/)
+returns one alias for the value as a whole, including array. It reports
+missing for an absent path. A validator's bsonType property also inspects
+the value itself. Neither integer -1 nor a singleton array of MinKey is a
+scalar MinKey. Stored JavaScript values are inert data in these histories.
+
+The [simple comparison model](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/)
+first orders supported scalar types and then compares their values. Missing
+and null tie for sorting. Finite doubles and integer widths use a common
+numeric order. Compare UTF-8 strings by bytes. For BinData compare length,
+subtype and unsigned payload bytes in that order. Dates precede timestamps.
+Use a unique final key to resolve ties and check both scan and hinted reads.
+Aggregation compares across these types. Group extrema exclude null and
+missing values when a present operand exists. Update extrema initialize an
+absent field and require a strict comparison for replacement. Ordinary
+numeric and string query ranges retain their type brackets. Decimal ordering,
+array sort keys and range predicates with a boundary value as the operand
+remain outside this scalar profile.
+
 ### Decimal128
 
 The [decimal value model](mongo80/decimal128.py) keeps the full unsigned

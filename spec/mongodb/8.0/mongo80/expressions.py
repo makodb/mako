@@ -4,10 +4,11 @@ from enum import Enum
 
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
-from .predicate import NUMBERS, equals
+from .predicate import equals
 from . import angles, quantiles
 from .query import fields, simple
-from .terms import Bag, Kind, Long, Regex, require
+from .bson_types import comparison_key
+from .terms import Bag, BsonLimit, Kind, Long, Regex, require
 
 
 class Missing(Enum):
@@ -50,8 +51,8 @@ def bindings(spec, row, rules, scope):
 def compare(name, left, right):
     if name in ("$eq", "$ne"):
         return equals(left, right) == (name == "$eq")
-    require(type(left) in NUMBERS and type(right) in NUMBERS
-            or type(left) is str and type(right) is str, "comparable scalar operands")
+    require(type(left) is not list and type(right) is not list, "scalar comparison operands")
+    left, right = comparison_key(left), comparison_key(right)
     return {"$gt": left > right, "$gte": left >= right,
             "$lt": left < right, "$lte": left <= right,
             "$cmp": (left > right) - (left < right)}[name]
@@ -87,7 +88,7 @@ def value(expr, row, rules, scope=None):
     if type(expr) is list:
         return [None if v is MISSING else v for v in map(evaluate, expr)]
     if type(expr) is not dict:
-        require(expr is None or type(expr) in (int, str, bool, Long, float, Regex), "literal or field path")
+        require(expr is None or type(expr) in (int, str, bool, Long, float, Regex, BsonLimit), "literal or field path")
         return expr
     if not any(k.startswith("$") for k in expr):
         return {simple(k): item for k, e in expr.items() if (item := evaluate(e)) is not MISSING}

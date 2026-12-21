@@ -1,8 +1,8 @@
 """Object access by name, pair conversion, ordered merge and BSON type tests."""
 
-from .predicate import NUMBERS, TYPES
+from .bson_types import NUMBERS, name as bson_name
 from .query import fields
-from .terms import require
+from .terms import Decimal128, require
 
 
 UNARY = {"$objectToArray", "$arrayToObject", "$type", "$isNumber"}
@@ -45,10 +45,9 @@ def object_value(name, arg, evaluate, rules):
         if name == "$type":
             if item is MISSING:
                 return "missing"
-            require(type(item) in TYPES, "recognized BSON type")
-            return TYPES[type(item)]
+            return bson_name(item)
         if name == "$isNumber":
-            return type(item) in NUMBERS
+            return type(item) in (*NUMBERS, Decimal128)
         if name == "$arrayToObject":
             return pairs(item)
         require(type(item) is dict, "object required")

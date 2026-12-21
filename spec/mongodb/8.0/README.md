@@ -145,6 +145,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `search_indexes` | Arguments, started command and error predicates for 8.0 replica examples | Uses collection commands and aggregation on a self-managed deployment. No hosted success credit. |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
+| `bson_tags` | Signed query selectors and aliases joined to native libbson bytes and enum names | Each row records manual and header lines, deprecation and an optional storage witness. |
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
 | `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
 | `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
@@ -652,6 +653,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tex
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite strings
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite patterns
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bson-decimal
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bson-values --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-values --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite conversions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite binary
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite calendar

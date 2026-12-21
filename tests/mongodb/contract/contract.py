@@ -69,6 +69,7 @@ from mongo80 import engine_options
 from mongo80 import query_analyzer
 from mongo80 import observed_queries
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
+from mongo80 import bson_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
 from mongo80 import hashed_cases
@@ -123,6 +124,7 @@ AGGREGATE_FAMILIES = {
     "date-forms": date_form_cases,
     "calendar": calendar_cases,
     "binary": binary_cases,
+    "bson-values": bson_cases,
     "conversions": conversion_cases,
     "patterns": pattern_cases,
     "strings": text_transform_cases,
@@ -1298,6 +1300,9 @@ def _suites():
     storage.append(parameter_restart)
     decimal_restart = decimal_cases.roundtrip(reopen=True)
     storage.append(decimal_restart)
+    native_restart = bson_cases.type_cases(reopen=True)
+    storage.append(native_restart)
+    focused["bson-values"].append(native_restart)
     grid_restart = gridfs.explicit(grid_vectors, "grid_recovery", reopen=True)
     storage.append(grid_restart)
     clean_restart = lifecycle.recovery()

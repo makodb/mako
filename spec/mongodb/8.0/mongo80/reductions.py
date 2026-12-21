@@ -1,9 +1,9 @@
 """Exact statistics for expression lists, arrays, groups and windows."""
 
-from math import isfinite, isqrt
+from math import isqrt
 
-from .predicate import NUMBERS
-from .terms import Decimal128, Long, Millis, ObjectId, Timestamp, require
+from .bson_types import NUMBERS, comparison_key
+from .terms import Decimal128, Long, require
 
 
 DEVIATIONS = {"$stdDevPop", "$stdDevSamp"}
@@ -26,25 +26,6 @@ def deviation(numbers, sample):
     a, b = result.as_integer_ratio()
     require(a * denominator == b * root, "exact double standard deviation")
     return result
-
-
-def comparison_key(v):
-    if type(v) in NUMBERS:
-        require(isfinite(v), "finite order")
-        return 0, v
-    if type(v) is str:
-        return 1, v.encode("utf-8")
-    if type(v) is list:
-        require(all(type(x) is int for x in v), "arrays of int32")
-        return 2, tuple(v)
-    if type(v) is ObjectId:
-        return 3, v.data
-    if type(v) is bool:
-        return 4, v
-    if type(v) is Millis:
-        return 5, v.value
-    require(type(v) is Timestamp, "covered comparison types")
-    return 6, v.value
 
 
 def reduce_values(name, values):

@@ -3,7 +3,8 @@
 from math import isfinite
 
 from . import patterns
-from .predicate import NUMBERS, TYPES, equals
+from .bson_types import ALIASES, NUMBERS, name as bson_name
+from .predicate import equals
 from .terms import Decimal128, require
 
 
@@ -65,7 +66,7 @@ def validate(schema, rules):
                 valid(set(choices) <= JSON)
                 rules.add("schema.json_type")
             else:
-                require(set(choices) <= set(TYPES.values()) | {"number"}, "known BSON aliases")
+                require(set(choices) <= ALIASES, "known BSON aliases")
                 rules.add("schema.bson_type")
         elif key in ("title", "description"):
             valid(type(arg) is str)
@@ -116,8 +117,7 @@ def validate(schema, rules):
 
 
 def fits(value, choices):
-    name = TYPES.get(type(value))
-    require(name is not None, "known BSON instance")
+    name = bson_name(value)
     return any(name == alias or alias == "number" and type(value) in (*NUMBERS, Decimal128)
                or alias == "boolean" and type(value) is bool
                for alias in ([choices] if type(choices) is str else choices))
