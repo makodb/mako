@@ -44,6 +44,29 @@ fn namespace_patterns_respect_special_databases_and_system_collections() {
 }
 
 #[test]
+fn maintenance_actions_distinguish_node_and_collection_scope() {
+    let mut user = actor("maintenance", &[]);
+    let target = doc! {"db": "reports", "collection": "items"};
+    for (resource, action, allowed) in [
+        (target.clone(), "compact", "compact"),
+        (target, "reIndex", "reIndex"),
+        (doc! {"cluster": true}, "compact", "autoCompact"),
+    ] {
+        let grant = doc! {"resource": resource, "actions":[action]};
+        user.inherited.grants =
+            privilege::Grant::parse(&[Bson::Document(grant)], "privileges").unwrap();
+        for (cmd, name, db) in [
+            (doc! {"compact":"items"}, "compact", "reports"),
+            (doc! {"reIndex":"items"}, "reIndex", "reports"),
+            (doc! {"autoCompact":true}, "autoCompact", "admin"),
+        ] {
+            assert_eq!(user.allows(&cmd, name, db), allowed == name);
+        }
+        assert!(!user.allows(&doc! {"compact":"other"}, "compact", "reports"));
+    }
+}
+
+#[test]
 fn query_stats_transformation_requires_an_additional_cluster_grant() {
     let basic = doc! {"aggregate":1,"pipeline":[{"$queryStats":{}}],"cursor":{}};
     let transformed = doc! {"aggregate":1,"pipeline":[{"$queryStats":{"transformIdentifiers":{

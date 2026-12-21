@@ -1,4 +1,4 @@
-//! Standalone foreground and background compaction. The legacy foreground
+//! Node-local foreground and background compaction. The legacy foreground
 //! command validates its options after admission. The typed autoCompact
 //! command validates the same options before help and database checks.
 use super::*;
@@ -16,7 +16,7 @@ use std::{
 pub(crate) const COMPACT_HELP: &str = "compact collection\nwarning: this operation has blocking behaviour and is slow. You can cancel with killOp()\n{ compact : <collection_name>, [dryRun:<bool>], [force:<bool>], [freeSpaceTargetMB:<int64_t>] }\n  dryRun - runs only the estimation phase of the compact operation\n  force - allows to run on a replica set primary\n  freeSpaceTargetMB - minimum amount of space recoverable for compaction to proceed\n";
 pub(crate) const AUTO_HELP: &str = "enable auto compaction for a database\nwarning: compact operation has blocking behaviour and is slow, enabling auto compact will allow compact to run on any collection at any time. You can cancel by disabling auto compact.\n{ autoCompact : <bool>, [freeSpaceTargetMB:<int64_t>], [runOnce:<bool>] }\n  freeSpaceTargetMB - minimum amount of space recoverable for compaction to proceed\n  runOnce - executes compaction on the database only once\n";
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct Settings {
     target_mb: i64,
     once: bool,
@@ -55,7 +55,7 @@ fn options(request: &Request<'_>, name: &str) -> Result<Options> {
                 match key {
                     "runOnce" => result.settings.once = flag,
                     "dryRun" => result.dry_run = flag,
-                    "force" => (), // No replica primary on a standalone.
+                    "force" => (), // Replica admission has already checked the primary.
                     _ => unreachable!(),
                 }
             }
@@ -267,10 +267,10 @@ impl Compactor {
             if let Some(pass) = active.take() {
                 pass.disabled.store(true, Ordering::Release);
             }
-        } else if let Some(pass) = active.as_ref() {
-            if pass.settings != settings {
-                return Err(Error::bad_value("Failed to configure auto compact, please double check it is not already enabled. 22: Invalid argument"));
-            }
+        } else if active.is_some() {
+            return Err(Error::bad_value(
+                "stop active background compaction before enabling it again",
+            ));
         } else {
             *active = Some(Arc::new(Pass {
                 settings,
@@ -375,8 +375,12 @@ mod tests {
         };
         background.configure(true, settings).unwrap();
         let first = background.next(None, Instant::now(), &shutdown).unwrap();
-        background.configure(true, settings).unwrap();
+        assert!(background.configure(true, settings).is_err());
         assert!(background.configure(true, Settings::default()).is_err());
+        assert!(Arc::ptr_eq(
+            &first,
+            background.active.lock().unwrap().as_ref().unwrap()
+        ));
         background.configure(false, settings).unwrap();
         assert!(first.disabled.load(Ordering::Acquire));
         background.configure(true, settings).unwrap();

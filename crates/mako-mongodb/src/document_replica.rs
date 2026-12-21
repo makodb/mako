@@ -44,7 +44,6 @@ impl Context {
                     | "collMod"
                     | "createIndexes"
                     | "dropIndexes"
-                    | "reIndex"
                     | "convertToCapped"
                     | "cloneCollectionAsCapped"
             );
@@ -66,6 +65,31 @@ impl Context {
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| {
+                // Check topology before dispatch can switch to the private
+                // local database, whose store has no replica metadata.
+                if command.get_bool("help") != Ok(true) {
+                    match name {
+                        "reIndex" => {
+                            return Err(Error::new(
+                                20,
+                                "IllegalOperation",
+                                "reIndex requires a standalone server",
+                            ))
+                        }
+                        "compact"
+                            if !self.routed
+                                && node.writable_primary()
+                                && command.get_bool("force") != Ok(true) =>
+                        {
+                            return Err(Error::new(
+                                20,
+                                "IllegalOperation",
+                                "compact on a replica primary requires force: true",
+                            ));
+                        }
+                        _ => (),
+                    }
+                }
                 node.read_limit.apply(name, command);
                 if !local
                     && command.get_bool("help") != Ok(true)

@@ -129,6 +129,7 @@ impl Access {
             "dropDatabase" | "dbHash" | "dbStats" => database(name),
             "dropIndexes" | "deleteIndexes" => has("dropIndex"),
             "createIndexes" | "setIndexCommitQuorum" => has("createIndex"),
+            "autoCompact" => self.cluster("compact"),
             "listIndexes"
             | "reIndex"
             | "validate"

@@ -321,6 +321,26 @@ fn request(ctx: &mut Context, id: &Document, n: i64, mut command: Document) -> D
 }
 
 #[test]
+fn maintenance_admission_covers_replicated_and_member_local_data() {
+    let mut ctx = Context::new(primary(Store::in_memory().unwrap())).unwrap();
+    for db in ["sample", "local"] {
+        let insert = doc! {"insert":"reports","documents":[{"_id":1}],"$db":db};
+        assert_eq!(ctx.execute(&insert, 1).get_f64("ok"), Ok(1.0));
+        for request in [
+            doc! {"reIndex":"reports","$db":db},
+            doc! {"compact":"reports","$db":db},
+            doc! {"compact":"reports","force":false,"$db":db},
+        ] {
+            assert_eq!(ctx.execute(&request, 1).get_f64("ok"), Ok(0.0));
+        }
+        let allowed = doc! {"compact":"reports","force":true,"$db":db};
+        let result = ctx.execute(&allowed, 1);
+        assert_eq!(result.get_f64("ok"), Ok(1.0), "{result:?}");
+        assert!(result.contains_key("bytesFreed"));
+    }
+}
+
+#[test]
 fn retry_is_per_session_and_statement_across_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let id = crate::session::Id::new().to_client();
