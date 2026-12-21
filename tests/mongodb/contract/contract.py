@@ -17,6 +17,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
+from mongo80 import redistribution
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -202,10 +203,13 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
-        if any(getattr(s, "start_before", 0) or s.command == "killOp"
-               or "interrupt.observe" in s.rules for s in plan.steps):
+        if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
             if layer != "wire" or plan != interrupt.interrupted():
                 raise ValueError("invalid private interruption schedule")
+        elif any(getattr(s, "start_before", 0) or "reshape.observe" in s.rules
+                 or s.command in ("commitReshardCollection", "abortReshardCollection") for s in plan.steps):
+            if layer != "wire" or plan not in redistribution.schedules():
+                raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
@@ -269,7 +273,7 @@ def validate(plans, rules, layer="wire"):
                             or list(handles(step.expect, allow_agreement=True))):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
-                if (not replica_restart and "interrupt.observe" not in step.rules
+                if (not replica_restart and not {"interrupt.observe", "reshape.observe"}.intersection(step.rules)
                         and (step.pending or {"stream.await", "expiry.await"}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
@@ -494,6 +498,8 @@ def _suites():
     plans.extend(ranges)
     refinement_wire = list(refinement.histories())
     plans.extend(refinement_wire)
+    redistribution_wire = list(redistribution.histories())
+    plans.extend(redistribution_wire)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -606,15 +612,22 @@ def _suites():
     clients.extend(range_clients)
     refinement_clients = list(stable_client.ordinary(refinement.clients()))
     clients.extend(refinement_clients)
+    redistribution_clients = list(stable_client.ordinary(redistribution.clients()))
+    clients.extend(redistribution_clients)
     validate(clients, rules, "client")
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
     deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe())}
+    timed = redistribution.automatic()
+    deferred.add(timed.name)
+    controls = [h for h in redistribution_wire + redistribution_clients if h.name != timed.name]
     fast = [h for h in plans + clients if h.name not in deferred]
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "router": routed + route_clients,
+            "redistribution": redistribution_wire + redistribution_clients,
+            "reshard-control": controls, "reshard-clock": [timed],
             "refinement": refinement_wire + refinement_clients,
             "placement": placement + placement_clients,
             "ranges": ranges + range_clients,

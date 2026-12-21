@@ -82,7 +82,8 @@ inferred from the number of passing examples.
 
 For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. The last command defers restart histories,
-read-limit workloads and the background purge wait. Exercise those
+read-limit workloads, automatic resharding and the background purge
+wait. Exercise those
 directly when touching the relevant rules. Keep the default full runs
 on each applicable target for checkpoints.
 

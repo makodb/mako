@@ -1,0 +1,177 @@
+"""Operation lifetimes and key replacement on a single donor/recipient shard."""
+
+from dataclasses import replace
+
+from . import replica
+from .client import simple_commands
+from .histories import read_all
+from .placement import RANGE, SIMPLE, WIRE, Placement, cursor
+from .ranges import Zones
+from .refinement import Refinement, finish
+from .routing import SHARD, admin
+from .terms import Bind, Contains, Elements, Kind, OrderedDocument, Ref, Step, WallDelay, fail, ok, require
+
+
+NEW = {"v": 1}
+FIVE_MINUTES_MS = 300_000
+
+
+def toggle(start):
+    command = "balancerStart" if start else "balancerStop"
+    return admin("reshape.toggle", {command: 1}, ok())
+
+
+def command(p, same=False):
+    require(p.key == RANGE and p.migratable and p.balancing and len(p.m.state.data) >= 3,
+            "existing populated, migratable collection")
+    key = RANGE if same else NEW
+    body = {"reshardCollection": p.ns, "key": key, "unique": False, "numInitialChunks": 1}
+    if same:
+        body["forceRedistribution"] = True
+    return body
+
+
+def publish(p, key):
+    require(p.key == RANGE and key == NEW and "auto" not in p.catalog, "fresh replacement")
+    p.key = key.copy()
+    p.catalog["auto"] = {"key": p.key, "unique": False, "collation": SIMPLE}
+
+
+def observe(namespace, key):
+    stage = {"$currentOp": {"allUsers": True, "localOps": False}}
+    query = {"type": "op", "originatingCommand.reshardCollection": namespace}
+    body = {"aggregate": 1, "pipeline": [stage, {"$match": query}], "cursor": {}}
+    origin = Contains({"reshardCollection": namespace, "key": OrderedDocument(key)})
+    row = Contains({"type": "op", "shard": SHARD, "op": "command", "desc": Kind.NONEMPTY, "ns": namespace,
+                    "originatingCommand": origin, "totalOperationTimeElapsedSecs": Kind.NONNEGATIVE})
+    live = admin("reshape.observe", body, cursor(Elements(row, minimum=1)))
+    return replace(live, pending=cursor([]))
+
+
+def overlap(action):
+    require(action in ("commit", "abort", "redistribute"), "private resharding schedule")
+    p = Refinement("reshape_" + action)
+    steps = p.m.steps
+    steps.append(toggle(False))
+    body = command(p, same=action == "redistribute")
+    cancel = action != "commit"
+    if action == "commit":
+        body.update(numSamplesPerChunk=1, collation=SIMPLE, zones=[])
+    # The command is dispatched on its own socket before observation.
+    start = len(steps)
+    steps.append(observe(p.ns, body["key"]))
+    p.insert((4, 15))
+    decision = "abortReshardCollection" if cancel else "commitReshardCollection"
+    steps.append(admin("reshape.abort" if cancel else "reshape.commit", {decision: p.ns}, ok()))
+    result = admin("reshape.cancelled" if cancel else "reshape.replace", body, fail() if cancel else ok())
+    if action == "redistribute":
+        result = replace(result, rules=(*result.rules, "reshape.force"))
+    steps.append(replace(result, start_before=len(steps) - start))
+    if not cancel:
+        publish(p, body["key"])
+    steps.append(toggle(True))
+    p.indexes()
+    p.protect("support")
+    p.insert((5, 20))
+    return finish(p)
+
+
+def automatic():
+    p = Refinement("reshape_timed")
+    p.m.steps.append(toggle(False))
+    before = Bind("beforeReshard", Kind.WALL_TIME)
+    after = WallDelay(Ref(before.name, Kind.WALL_TIME), FIVE_MINUTES_MS)
+    p.m.steps.append(admin("reshape.clock", {"hello": 1}, ok(msg="isdbgrid", localTime=before)))
+    p.m.steps.append(admin("reshape.replace", command(p), ok()))
+    p.m.steps.append(admin("reshape.clock", {"hello": 1}, ok(msg="isdbgrid", localTime=after)))
+    publish(p, NEW)
+    p.m.steps.append(toggle(True))
+    p.indexes()
+    p.protect("support")
+    return finish(p)
+
+
+def ordinary(p):
+    require(p.key is None, "unsharded namespace")
+    stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": p.ns}}]
+    p.m.steps.append(admin("placement.unsharded", {"aggregate": 1, "pipeline": stages, "cursor": {}}, cursor([])))
+    read_all(p.m)
+
+
+def unshard(label, explicit):
+    p = Refinement("unshard_" + label)
+    p.m.steps.append(toggle(False))
+    request = {"unshardCollection": p.ns}
+    if explicit:
+        request["toShard"] = SHARD
+    p.m.steps.append(admin("reshape.single", request, ok()))
+    p.key = None
+    p.m.steps.append(toggle(True))
+    ordinary(p)
+    # This unique key omits the old shard key. Its admission independently
+    # tests the absence of a shard-key prefix requirement.
+    index = {"name": "ordinary", "key": NEW, "unique": True}
+    build = {"createIndexes": p.c, "indexes": [index], "$db": p.db}
+    p.m.steps.append(Step((*WIRE, "reshape.free"), build, ok()))
+    p.catalog[index["name"]] = index
+    p.insert((4, 20))
+    if explicit:
+        p.m.issue({"insert": p.c, "documents": [{"_id": 5, "code": 30, "v": 10}]})
+    ordinary(p)
+    return p.finish()
+
+
+def invalid():
+    p = Refinement("ineligible")
+    p.m.steps.append(toggle(False))
+    p.m.steps.append(admin("reshape.unique", {**command(p), "unique": True}, fail()))
+    p.m.steps.append(admin("reshape.move_sharded", {"moveCollection": p.ns, "toShard": SHARD}, fail()))
+    p.m.steps.append(admin("reshape.recipient", {"unshardCollection": p.ns, "toShard": "unknown"}, fail()))
+    p.m.steps.append(Step((*WIRE, "reshape.admin"), {"unshardCollection": p.ns, "$db": p.db}, fail()))
+    p.m.steps.append(toggle(True))
+    p.protect("support")
+    yield finish(p)
+
+    p = Placement("unshard_already")
+    p.insert((1, 2))
+    p.m.steps.append(admin("reshape.ordinary", {"unshardCollection": p.ns}, fail()))
+    p.m.steps.append(admin("reshape.recipient", {"moveCollection": p.ns, "toShard": "unknown"}, fail()))
+    p.m.steps.append(admin("reshape.primary", {"movePrimary": p.db, "to": "unknown"}, fail()))
+    ordinary(p)
+    yield p.finish()
+
+    p = Zones("unshard")
+    p.m.steps.append(toggle(False))
+    p.add("Local")
+    p.update(0, 20, "Local")
+    p.insert((1, 4))
+    p.m.steps.append(admin("reshape.zone", {"unshardCollection": p.ns, "toShard": SHARD}, fail()))
+    p.remove("Local")
+    p.update(0, 20, None)
+    p.remove("Local")
+    p.m.steps.append(toggle(True))
+    yield finish(p)
+
+    p = Placement("reshard_collation", collated=True)
+    p.shard(simple=True)
+    p.insert((1, 5), (2, 6), (3, 9))
+    p.m.steps.append(toggle(False))
+    p.m.steps.append(admin("reshape.collation", command(p), fail()))
+    p.m.steps.append(toggle(True))
+    yield finish(p)
+
+
+def schedules():
+    return tuple(overlap(name) for name in ("commit", "abort", "redistribute"))
+
+
+def histories():
+    yield from invalid()
+    yield unshard("explicit", True)
+    yield from schedules()
+    yield automatic()
+
+
+def clients():
+    h = unshard("client", False)
+    yield replace(simple_commands(h.name, "client.unshard", h.steps), profile=replica.ROUTER)

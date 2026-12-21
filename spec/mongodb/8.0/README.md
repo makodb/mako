@@ -204,6 +204,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rou
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite redistribution
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-control
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reshard-clock
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite oplog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
@@ -239,7 +242,10 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
-the read-limits suite and the wait for background pre-image deletion.
+the read-limits suite, the wait for background pre-image deletion
+and the automatic resharding clock. `reshard-control` exercises the
+control cases. `reshard-clock` budgets ten minutes to observe automatic
+completion. `redistribution` includes both.
 It still checks the cleanup metrics. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 

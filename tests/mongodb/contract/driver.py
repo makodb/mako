@@ -71,8 +71,9 @@ def invoke(binary, port, plan, *, trust=None):
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
     direct = "false" if plan.profile == replica.ROUTER else "true"
+    wait = 600 if any("client.unshard" in s.rules and s.command == "unshardCollection" for s in steps) else 10
     uri = (f"mongodb://127.0.0.1:{port}/?directConnection={direct}&retryWrites={retry}"
-           f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
+           f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
     if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")
     if trust is not None:
@@ -80,9 +81,9 @@ def invoke(binary, port, plan, *, trust=None):
     batch = b"".join(inputs(plan))
     try:
         result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,
-                                capture_output=True, timeout=35)
+                                capture_output=True, timeout=wait + 25)
     except subprocess.TimeoutExpired as error:
-        raise ValueError("libmongoc adapter did not respond within 35 seconds") from error
+        raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:
         if trust or any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
             raise ValueError(f"account adapter exited {result.returncode}")

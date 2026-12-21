@@ -77,9 +77,23 @@ def receive(connection, number):
     return reply(prefix + read_exact(connection, length - 4), number)
 
 
+def completion(connection, number, step):
+    # The documented minimum for automatic resharding exceeds ordinary
+    # socket budgets. An expired transport deadline is always a failure.
+    if step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
+                             "abortReshardCollection", "moveCollection"):
+        return receive(connection, number)
+    previous = connection.gettimeout()
+    try:
+        connection.settimeout(600)
+        return receive(connection, number)
+    finally:
+        connection.settimeout(previous)
+
+
 def observe(connection, number, step, env):
     dispatch(connection, number, step, env)
-    return None if step.expect is None else receive(connection, number)
+    return None if step.expect is None else completion(connection, number, step)
 
 
 def exchange(connection, number, step, env):
@@ -104,6 +118,8 @@ def exchange(connection, number, step, env):
             if time.monotonic() >= deadline:
                 if expiry:
                     raise TimeoutError("no completed pre-image purge within the test window")
+                if "reshape.observe" in step.rules:
+                    raise TimeoutError("no private resharding operation visible within 30 seconds")
                 if step.command == "getMore":
                     raise TimeoutError("no matching change event within 30 seconds")
                 if step.command == "currentOp":

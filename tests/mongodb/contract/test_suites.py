@@ -4,7 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
-from mongo80 import expiry
+from mongo80 import expiry, redistribution
 from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, object_cases, window_cases
 
 
@@ -26,6 +26,7 @@ class SuiteTests(unittest.TestCase):
     def test_fast_keeps_every_other_history_in_full_run_order(self):
         omitted = {h.name for h in contract.compile_plans("storage") + contract.compile_plans("read-limits")}
         omitted.add(expiry.observe().name)
+        omitted.add(redistribution.automatic().name)
         expected = [h for h in contract.compile_plans("all") if h.name not in omitted]
         self.assertEqual(contract.compile_plans("fast"), expected)
         self.assertIn(expiry.metrics(), expected)

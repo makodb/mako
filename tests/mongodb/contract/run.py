@@ -88,7 +88,7 @@ def execute(target, plans, deployment, report, adapter):
                             wire.dispatch(peer, number, write, env)
                             inflight[number] = peer
                         if step.start_before:
-                            check(step.expect, wire.receive(inflight.pop(index), index), env)
+                            check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
                         else:
                             matched = wire.exchange(connection, index, step, env)
@@ -148,7 +148,8 @@ def deployments(plans):
                 # Cluster-wide settings and global consistency checks need
                 # a fresh deployment even if an earlier history failed.
                 isolated = any(s.command in ("balancerStart", "balancerStop", "addShardToZone",
-                                             "removeShardFromZone", "updateZoneKeyRange") or
+                                             "removeShardFromZone", "updateZoneKeyRange", "reshardCollection",
+                                             "unshardCollection", "moveCollection", "movePrimary") or
                                s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
                                for s in plan.steps)
                 (private if isolated else shared).append(plan)

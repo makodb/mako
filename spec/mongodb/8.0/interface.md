@@ -163,6 +163,37 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Redistribution and key removal
+
+The [redistribution model](mongo80/redistribution.py) runs on private
+deployments with a single donor that is also the recipient. Stop the
+balancer. For automatic completion on a different key, bracket the
+command with UTC date observations on the same router. The elapsed
+interval must span at least the documented
+[five minutes](https://www.mongodb.com/docs/v8.0/core/sharding-reshard-a-collection/#minimum-duration-of-a-resharding-operation).
+The transport budget is an adapter bound and contributes no success
+evidence. A completed operation preserves prior indexes, adds support
+for the new key and permits dropping the old single-field index.
+
+The three concurrent cases are fixed before dispatch. Send the
+initiating operation on its own connection before the
+[monitoring pipeline](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/steps-reshard-a-collection.yaml#L45-L96).
+Poll only on an empty, exhausted cursor. Check the namespace, shard,
+key and timing metadata on every returned operation. Once visible,
+insert a document and request early commit or cancellation. Check the
+initiator's outstanding reply. Cancellation must preserve the old
+index and key, including on a forced same-key redistribution. Both
+decisions preserve the concurrent insert. Only these schedules may
+address a live resharding operation.
+
+Unsharding requires a sharded namespace without active zone ranges.
+Verify absence from the distribution stage and eligibility for a
+unique secondary key unrelated to the old key. The driver case omits
+the recipient and runs on the sole available shard. Use the explicit
+recipient in the wire case. Move commands have rejection examples
+only. Actual movement between owners, metadata cleanup after a primary
+failure and multi-shard synchronization require other profiles.
+
 ## Single-member replica set
 
 The [replica profile](mongo80/replica.py) starts with an unconfigured
