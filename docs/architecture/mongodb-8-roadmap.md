@@ -113,6 +113,38 @@ each review checkpoint. Read target verdicts separately in the
 The old checkpoint's pending `dbCheck` and `waitForFailPoint` work must
 also pass through source review before receiving any credit.
 
+## Two-shard work within milestone 4
+
+Use a config shard and one independently started data shard. Give each
+a distinct replica set name, loopback listener and storage directory.
+The [deployment procedure](https://www.mongodb.com/docs/v8.0/tutorial/deploy-shard-cluster/)
+allows a single member per set for testing. Use a private router. Bind
+addresses from the processes the runner owns. Exclude external seeds,
+production traffic and credentials. Keep existing one-shard histories
+on their original profile so that a new assumption cannot change them.
+
+1. **Membership.** Establish two writable primaries. Register the empty
+   data shard under an explicit name. Check member identity before and
+   after registration, invalid options without a membership change,
+   unordered membership on the router, the published config metadata
+   and a separate C client view. A failed bootstrap blocks its dependents.
+2. **Placement.** Assign two application databases explicitly, one per
+   shard. Reject a conflicting assignment and preserve both owners.
+   Use the router for writes and cursor reads. Check the selected owner
+   independently and establish that the other shard has no copy.
+   Include updates, deletions, C client operations and durable restarts.
+3. **Movement and loss.** Track ownership and retained data through
+   primary changes and range movement. Require reads across owners,
+   explicit partial-result behavior during a controlled loss, repair
+   and absence of missed or duplicate rows. Confirm draining and
+   removal of an empty shard. Keep rollback and distributed transaction
+   recovery open until separately modeled.
+
+For each step first specify observable transitions and counterexamples.
+Run source, model and independent target gates before assigning credit.
+A catalog entry establishes membership only. Claim data placement or
+movement only after the corresponding data checks pass.
+
 ## Milestone status
 
 The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)
