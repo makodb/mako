@@ -244,7 +244,7 @@ class Model:
             try:
                 values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
                                               sources=sources)
-            except (aggregation.buckets.InvalidBucket, ExpressionFailure) as error:
+            except (aggregation.buckets.InvalidBucket, aggregation.windows.InvalidWindow, ExpressionFailure) as error:
                 rules.add(str(error))
                 return fail(), None
             size = nat(request["cursor"].get("batchSize", 101))

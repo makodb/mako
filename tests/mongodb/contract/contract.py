@@ -26,7 +26,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
-from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases
+from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
@@ -354,6 +354,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    window_stages = list(window_cases.histories())
+    aggregate.extend(window_stages)
     joins = list(join_cases.histories())
     aggregate.extend(joins)
     outputs = list(output.histories())
@@ -460,8 +462,8 @@ def _suites():
     clients.extend(diag_clients)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
-    windows = list(stable_client.ordinary(cursor_client.histories()))
-    find_clients = [*stable_client.ordinary(find_cases.clients()), *windows]
+    cursor_calls = list(stable_client.ordinary(cursor_client.histories()))
+    find_clients = [*stable_client.ordinary(find_cases.clients()), *cursor_calls]
     clients.extend(find_clients)
     collated_clients = list(stable_client.ordinary(collation_cases.clients()))
     clients.extend(collated_clients)
@@ -489,6 +491,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    window_clients = list(stable_client.ordinary(window_cases.clients()))
+    clients.extend(window_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
     validate(clients, rules, "client")
@@ -515,7 +519,7 @@ def _suites():
             "capped": capped_wire + tail_clients + [capped_reopen],
             "tail": tail_wire + tail_clients,
             "reads": find_wire + find_clients,
-            "cursors": windows + tail_clients,
+            "cursors": cursor_calls + tail_clients,
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,
             "output": outputs + output_levels + output_clients + [output_reopen],
@@ -529,6 +533,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "windows": window_stages + window_clients,
             "joins": joins + join_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}

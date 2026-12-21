@@ -694,6 +694,28 @@ Decimal128, general real powers, nonfinite inputs, zero divisors,
 cancellation after intermediate overflow and precision-sensitive
 transcendental values remain open.
 
+### Window functions
+
+[`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)
+uses a separate logical order per partition. Append each output to
+the original row after evaluating all functions against one snapshot.
+For document frames, select by inclusive relative position. For range
+frames use the current key plus the specified offsets, scaled to the
+declared unit for dates. An unbounded endpoint reaches the partition
+edge. A missing frame spans the whole partition for aggregate functions.
+Empty sum and count return zero, push and addToSet return empty arrays,
+and the covered scalar aggregates return null. Check the final stream
+without imposing order unless a later sort supplies one.
+
+The [model](mongo80/windows.py) computes rank with gaps and dense rank
+without gaps. Tied ranks do not imply a known position among peers.
+Require total order for relative shifts, document numbers and ordered
+folds. Shifts beyond a partition return the constant default or null.
+The [cases](mongo80/window_cases.py) include invalid order, implicit
+frame, unit and bound combinations and a batched C cursor. More
+window functions, calendar units, compound partitions, collation,
+resource limits and snapshot isolation remain open.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),

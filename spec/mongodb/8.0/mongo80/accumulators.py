@@ -25,12 +25,12 @@ def total(numbers):
     return pos + neg
 
 
-def fold(rows, accumulator, ordered, rules, scope):
+def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
     require(type(accumulator) is dict and len(accumulator) == 1, "one accumulator per field")
     name, arg = next(iter(accumulator.items()))
     if name == "$count":
         fields(arg, [])
-        rules.add("acc.count")
+        rules.add(role + ".count")
         return len(rows)
     if name in ("$firstN", "$lastN"):
         fields(arg, ["input", "n"])
@@ -38,7 +38,7 @@ def fold(rows, accumulator, ordered, rules, scope):
         require(n > 0, "positive n required")
         arg = arg["input"]
     values = [value(arg, row, rules, scope) for row in rows]
-    rules.add("acc." + name[1:].lower())
+    rules.add(role + "." + name[1:].lower())
     if name in ("$sum", "$avg"):
         numbers = [x for x in values if type(x) in NUMBERS]
         result = total(numbers)

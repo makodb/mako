@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import buckets, collation, joins
+from . import buckets, collation, joins, windows
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -124,6 +124,9 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             ordered = False
         elif name in ("$lookup", "$unionWith"):
             rows = joins.expand(name, arg, rows, rules, scope, sources, pipeline)
+            ordered = False
+        elif name == "$setWindowFields":
+            rows = windows.apply(rows, arg, rules, scope)
             ordered = False
         elif name in ("$bucket", "$bucketAuto"):
             require(name != "$bucketAuto" or position + 1 == len(stages), "automatic bounds are terminal predicates")

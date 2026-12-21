@@ -344,6 +344,17 @@ and 56 steps. Both returned status 3 for the precision source review.
 A focused Rust check exercised both execution paths using integer,
 long and double precision arguments. Crate formatting and Clippy passed.
 
+### Window frames and rankings
+
+Spec `ac533adc6e862d98` covers 13 window functions and seven invalid
+configurations. The source gate verified 882 documents and libmongoc,
+and 363 offline tests passed. The initial focused run selected cursor
+histories through a reused local name. Discard that run. After fixing
+selection, memory, durable and independent MongoDB 8.0.38 each passed
+six window histories and 40 steps. Offline checks now reconcile each
+focused suite with the full plan and verify exact membership of seven
+aggregation families. No Mako change was needed.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

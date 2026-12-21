@@ -39,7 +39,7 @@ def main():
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
-                                          "object-expressions", "numeric", "roles", "users", "secure", "locks",
+                                          "object-expressions", "numeric", "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
                                           "topology", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
