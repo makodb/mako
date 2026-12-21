@@ -636,6 +636,25 @@ monitor cannot establish the contents of an internal login exchange.
 Complex subject escaping, certificate revocation, renewal during a
 session and membership authentication remain open.
 
+### Mechanism discovery and session selectors
+
+Create the first disposable account over loopback TLS on a fresh
+standalone deployment. Give the account a single credential mechanism.
+Request [mechanism discovery](https://www.mongodb.com/docs/v8.0/reference/command/hello/)
+for its qualified name, then omit the selector. Require the configured
+mechanism alone in the first response and an absent field in the
+second. The explicit C calls use structured comments, omit speculative
+authentication and expose the request through the started event.
+No credential or generated password is part of this projection.
+
+The anonymous connection has no right to interrupt this other user.
+Require Unauthorized on a direct user selector, a user pattern and a
+role pattern. Re-check the public projection after each rejection.
+The authenticated cursor schedules below separately test permitted
+termination. On a single replica member, structured comments on
+transaction completion leave visibility unchanged. The aborted insert
+stays invisible and the later committed insert becomes visible.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)

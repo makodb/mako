@@ -140,7 +140,9 @@ class Transactions:
         self.steps.append(Step(("wire.frame", "wire.body", rule), body, transient(112, "WriteConflict")))
         self.failed[session] = self.pending.pop(session)
 
-    def end(self, session, commit):
+    def end(self, session, commit, *, comment=None):
+        if comment is not None:
+            require(type(comment) is dict and session not in self.failed, "structured completion comment")
         if session in self.failed:
             require(commit is True, "only commit after a failed transaction in this domain")
             tx = self.failed.pop(session)
@@ -163,6 +165,9 @@ class Transactions:
             command, rule = "abortTransaction", "txn.abort"
         request = {command: 1, **tx.fields(session), "writeConcern": {"w": "majority"}, "$db": "admin"}
         rules = ("wire.frame", "wire.body", rule, "txn.write_level")
+        if comment is not None:
+            request["comment"] = deepcopy(comment)
+            rules += ("txn.comment",)
         if commit and tx.disjoint:
             rules += ("txn.disjoint",)
         self.steps.append(Step(rules, request, ok()))
