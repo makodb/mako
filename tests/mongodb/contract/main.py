@@ -71,6 +71,7 @@ def main():
                                           "shutdown",
                                           "audit",
                                           "time-series",
+                                          "ttl-removal",
                                           "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

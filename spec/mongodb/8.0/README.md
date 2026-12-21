@@ -261,6 +261,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cer
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shutdown --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite time-series --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
@@ -360,7 +361,7 @@ The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
 three-voter deployments including active index builds,
 the read-limits suite, the timed query sampling suite,
-the wait for background pre-image deletion,
+the waits for background pre-image deletion and TTL removal,
 the automatic resharding clock and the two successful key removals.
 It still checks cleanup metrics and the `reshard-control` cases.
 `reshard-clock` budgets ten minutes to observe automatic completion.
@@ -516,6 +517,13 @@ control fails the history and leaves the timeout untested. Check the
 recorded step before diagnosing the deadline. The TLS cases run both
 an ordinary reader and a user with default timeout bypass. No client
 clock or socket timeout can satisfy a server timeout rule.
+
+The [ttl-removal suite](mongo80/retention.py) observes actual
+background removal of a measurement bucket and an ordinary record
+with two dates, including an expired one. Each poll accepts only
+the original complete batch or the final set of survivors. A
+120-second timeout is an observation failure. Server time must
+satisfy the fixed [date bounds](interface.md#background-ttl-removal).
 
 The [image-expiry suite](mongo80/expiry.py) sets a four-second image
 lifetime on an isolated voter. It observes an actual purge through

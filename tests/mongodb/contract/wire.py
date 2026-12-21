@@ -5,6 +5,7 @@ import struct
 import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
+from mongo80 import retention
 from mongo80.terms import Violation, check, resolve
 
 MAX_FRAME = 48_000_000
@@ -97,7 +98,7 @@ def observe(connection, number, step, env):
 
 
 def exchange(connection, number, step, env, *, workload=None):
-    expiry = bool({"expiry.await", "sampler.purge"}.intersection(step.rules))
+    expiry = bool({"expiry.await", "sampler.purge", *retention.WAITS}.intersection(step.rules))
     if workload is not None:
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
@@ -120,6 +121,8 @@ def exchange(connection, number, step, env, *, workload=None):
             except Violation:
                 raise error from None
             if time.monotonic() >= deadline:
+                if retention.WAITS.intersection(step.rules):
+                    raise TimeoutError("no completed TTL removal within the observation window")
                 if "sampler.purge" in step.rules:
                     raise TimeoutError("no completed sample purge within the test window")
                 if workload is not None or "sampler.ready" in step.rules:

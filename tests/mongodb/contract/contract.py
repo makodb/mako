@@ -32,7 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
-from mongo80 import audit, certificates, lifecycle, measurements, rotation, series_changes
+from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -421,11 +421,14 @@ def validate(plans, rules, layer="wire"):
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
                                                   "reshape.local"}.intersection(step.rules)
-                        and (step.pending or {"stream.await", "expiry.await", "session.sync",
+                        and (step.pending or {"stream.await", "expiry.await", "session.sync", *retention.WAITS,
                                               *observed_queries.WAITS}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if plan.profile == replica.VOTERS:
+                    if retention.WAITS.intersection(step.rules):
+                        if not step.pending or plan != retention.schedule():
+                            raise ValueError(f"invalid TTL removal wait in {plan.name}")
+                    elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
                                             "quorum.observe"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
@@ -741,6 +744,8 @@ def _suites():
     plans.extend(audits)
     series = [*measurements.histories(), *series_changes.histories()]
     plans.extend(series)
+    removal = retention.schedule()
+    plans.append(removal)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -935,7 +940,7 @@ def _suites():
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
-    deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe())}
+    deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe(), removal)}
     deferred.update(h.name for h in sample_data)
     timed = redistribution.automatic()
     changes = redistribution_wire + redistribution_clients
@@ -960,6 +965,7 @@ def _suites():
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied],
             "time-series": [*series, *series_clients, series_restart],
+            "ttl-removal": [removal],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

@@ -84,7 +84,7 @@ For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. The last command defers restart histories,
 three-voter deployments,
 read-limit workloads, active query sampling, automatic resharding, successful key removal
-and the background purge wait. Exercise those directly when touching
+and the background purge waits for pre-images and TTL data. Exercise those directly when touching
 the relevant rules. Keep the default full runs on each applicable
 target for checkpoints. Use the frozen Git index for long runs.
 Automatic resharding, both full key removals and the zone and

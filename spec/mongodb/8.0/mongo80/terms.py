@@ -199,6 +199,16 @@ class CollectionOf:
 
 
 @dataclass(frozen=True)
+class DateInterval:
+    """Strict BSON millisecond bounds for a clock-dependent profile."""
+    low: int
+    high: int
+
+    def __post_init__(self):
+        require(type(self.low) is int and type(self.high) is int and self.low < self.high, "open date interval")
+
+
+@dataclass(frozen=True)
 class WallDelay:
     """Minimum elapsed time between two dates on the same member."""
     initial: Ref
@@ -547,6 +557,10 @@ def _match(pattern, value, env, path):
         if type(value) is not dict or not value or next(reversed(value)) != pattern.last:
             raise Violation(f"{path} must end with {pattern.last}")
         return _match(pattern.fields, value, env, path)
+    if type(pattern) is DateInterval:
+        if Kind.WALL_TIME.accepts(value) and pattern.low < value.value < pattern.high:
+            return
+        raise Violation(f"{path} outside the required date interval")
     if type(pattern) is WallDelay:
         initial = resolve(pattern.initial, env)
         if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:

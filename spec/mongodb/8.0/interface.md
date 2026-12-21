@@ -2175,8 +2175,33 @@ counts. Delete one by time and many by metadata. The typed C client
 also checks surviving rows in timestamp order.
 
 The observations cover the public API. Physical bucket layout,
-compression, removal timing, shard placement, extra index types
+compression, precise removal timing, shard placement, extra index types
 and concurrent writes require separate obligations.
+
+## Background TTL removal
+
+The [removal model](mongo80/retention.py) uses two fixed BSON dates,
+86,400,000 and 1,600,000,000,000 milliseconds after the Unix epoch.
+The lifetime is 1,600,000,000 seconds. Before and after observation,
+require the server's UTC date to exceed the older date plus the
+maximum one-hour bucket span and lifetime. It must precede the
+newer date plus the lifetime. This precondition keeps the two inputs
+on opposite sides of expiry.
+
+The [TTL index](https://www.mongodb.com/docs/v8.0/core/index-ttl/)
+must remove an array containing both dates, using the earlier one.
+The other documents have only the later date, a string or no indexed
+field. All three must remain. In a time series collection the older
+[bucket](https://www.mongodb.com/docs/v8.0/core/timeseries/timeseries-automatic-removal/)
+must disappear while the unexpired measurement with the same
+identifier stays. Disabling automatic removal on another collection
+must preserve both measurements.
+
+The only permitted pending result is the complete earlier batch for
+that namespace. Completion requires exactly the specified surviving
+rows. The observation window is a harness budget. The manual allows
+deletion to lag beyond one background pass. Primary handoff and
+measurements of mixed eligibility in a single bucket remain open.
 
 ## Capped collections
 
@@ -2275,9 +2300,8 @@ An existing non-TTL index can be converted with [`collMod`](https://www.mongodb.
 Require the new value and, for a change, the previous value. Check the
 catalog after rejected changes and after recovery. All rows here lack
 dates or contain only dates in 2100 and later. These histories test
-retention before eligibility. Background deletion, time series buckets
-and primary handoff require a separate [expiration](https://www.mongodb.com/docs/v8.0/core/index-ttl/)
-profile.
+retention before eligibility. The [background removal](#background-ttl-removal)
+history uses separate data to exercise expiration.
 
 For scalar unique keys, compute the new key before publishing a write.
 Exclude the same document from the collision test. A sparse index skips

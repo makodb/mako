@@ -22,7 +22,7 @@ from mongo80 import conversion_cases
 from mongo80 import pattern_cases
 from mongo80 import text_transform_cases
 from mongo80 import text_cases
-from mongo80 import expiry, redistribution
+from mongo80 import expiry, redistribution, retention
 from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, object_cases, window_cases
 
 
@@ -44,6 +44,7 @@ class SuiteTests(unittest.TestCase):
     def test_fast_keeps_every_other_history_in_full_run_order(self):
         omitted = {h.name for h in contract.compile_plans("storage") + contract.compile_plans("read-limits")}
         omitted.add(expiry.observe().name)
+        omitted.add(retention.schedule().name)
         omitted.update(h.name for h in contract.compile_plans("query-samples"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
