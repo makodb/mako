@@ -4409,6 +4409,21 @@ and 78/78 steps. Durable Mako passed 7/7 and 78/78. MongoDB 8.0.38 passed
 and the crate Clippy check passed. Shared pin state on a single router
 gives no evidence of failover or multi-participant commit.
 
+### Two router addresses
+
+The [paired profile](interface.md#two-router-addresses) is frozen at
+`4b36afde5` on contract `11a1efc244ea4aad`. Its MongoDB 8.0.38 check
+passed 3/3 histories and 46/46 steps with two private router processes.
+Mako change `9108319bb` adds two loopback listeners sharing one engine,
+connection budget and shutdown. The memory run passed 3/3 and 46/46.
+The durable run passed 3/3 and 46/46. Each run passed 1,194 offline
+tests. Six targeted Rust tests and the crate lint check passed.
+
+The C client can choose either address. The observed server ID must
+remain stable through completion and the session accessor must agree.
+These checks leave independent router loss, multiple transaction
+participants and cross-process state transfer open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
