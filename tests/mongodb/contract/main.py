@@ -82,7 +82,7 @@ def command_line():
                                           "wildcards",
                                           "owners",
                                           "collection-move", "move-recovery", "partitions", "partition-loss",
-                                          "partition-batches",
+                                          "partition-batches", "intervals",
                                           "owner-changes",
                                           "exhaust",
                                           "boundaries",

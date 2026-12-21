@@ -255,6 +255,27 @@ union. Check a descending interval, a projected sort with global
 skip and limit, and a cursor with three batches in ascending order.
 Tie breaks use the unique identifier. Repeat after writes.
 
+### Moving a range inside an existing chunk
+
+The [interval histories](mongo80/interval_moves.py) instantiate
+the small [moveRange examples](https://www.mongodb.com/docs/v8.0/reference/command/moveRange/)
+on an ascending integer identifier. Start with a finite chunk
+covering [0, 100) and less than 128 MiB of data. A supplied minimum
+selects its containing chunk. A maximum supplied alone selects the
+chunk containing values immediately below it. Fill a missing endpoint
+from that chunk. Reject model inputs that cross its bounds or give
+an empty interval. The eight examples cover both endpoints,
+the lower endpoint alone and the upper endpoint alone.
+
+Introduce a cut for each interior endpoint, preserve existing cuts
+and give just the selected interval to the recipient. Require the
+original UUID and all resulting intervals. Check the recipient
+directly and the complete sorted union through the router.
+Increment the rank of the document at each endpoint and repeat
+both checks. The identifier stays fixed. This profile makes
+no assertion about physical donor cleanup. The C history submits
+the interior [10, 30) move and reads through two cursor continuations.
+
 ### Writes spanning both owners
 
 The [mixed batch histories](mongo80/partition_batches.py) start with

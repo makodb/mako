@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, outage, owners, partition_batches, partitions
+from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partitions
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners
@@ -325,6 +325,17 @@ def recovery_boundary(plan, index):
     raise ValueError(f"missing recovery boundary in {plan.name}")
 
 
+@cache
+def paired_schedules(layer):
+    """Regenerate the permitted schedules once independently of the submitted plans."""
+    if layer == "wire":
+        return (*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
+                outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
+                collection_move.move(restart=True), *interval_moves.histories())
+    return tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
+                                         *partition_batches.clients(), interval_moves.client()]))
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -433,12 +444,7 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
-            permitted = ((*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
-                          outage.loss(), outage.loss(restore=True), collection_move.move(),
-                          collection_move.move(cancel=True), collection_move.move(restart=True)) if layer == "wire"
-                         else tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
-                                                            *partition_batches.clients()])))
-            if plan not in permitted:
+            if plan not in paired_schedules(layer):
                 raise ValueError("invalid two-shard schedule")
         elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
                 or any(k.startswith("owners.") or k == "client.owners" for k in s.rules)
@@ -940,6 +946,8 @@ def _suites():
     plans.extend(split_owners)
     mixed = partition_batches.histories()
     plans.extend(mixed)
+    intervals = interval_moves.histories()
+    plans.extend(intervals)
     loss = outage.loss()
     plans.append(loss)
     exhaust_wire = exhaust.histories()
@@ -1077,6 +1085,8 @@ def _suites():
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
     clients.extend(mixed_clients)
+    interval_client, = stable_client.ordinary([interval_moves.client()])
+    clients.append(interval_client)
     exhaust_clients = list(exhaust.clients())
     clients.extend(exhaust_clients)
     descriptions_clients = list(descriptions.clients())
@@ -1278,6 +1288,7 @@ def _suites():
             "partitions": list(split_owners),
             "partition-loss": [loss, rejoin],
             "partition-batches": mixed + mixed_clients,
+            "intervals": intervals + [interval_client],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
