@@ -133,7 +133,9 @@ def field_tables(page):
                 if cell.startswith(indent + "* - "):
                     break
                 if cell.startswith(indent + "  - "):
-                    return cell.strip()[2:].strip().strip("\x60").lower()
+                    value = cell.strip()[2:].strip().lower()
+                    # A union can mark each individual type as an RST literal.
+                    return re.sub(r"\x60\x60([a-z][a-z0-9 -]*)\x60\x60", r"\1", value).strip("\x60")
             return ""
 
         has_types = next_column(i) in ("type", "field type")

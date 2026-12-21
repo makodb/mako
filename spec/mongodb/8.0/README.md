@@ -247,6 +247,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite que
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-stats
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-operators
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite maintenance
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-quorum
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped

@@ -123,6 +123,10 @@ distance ordering through C driver cursors and recovery. The
 adds stored session identity, query analyzer permissions, sampled
 requests and expiry, sharded catalog metadata, hosted search
 restrictions and local rank fusion. The
+[operator and scripting checkpoint](../../spec/mongodb/8.0/progress.md#operator-and-scripting-checkpoint)
+adds server-side scripting, hashed-key examples, large change stream
+events, query statistics privileges and a syntax audit of required
+driver events. The
 [operator notice table](../../spec/mongodb/8.0/coverage.md#operator-notices-and-uncited-pages)
 lists uncited pages and explicit scope limits. Recorded source conflicts remain release
 blockers. A row with a successful case still needs

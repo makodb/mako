@@ -2343,6 +2343,45 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Node maintenance
+
+The [maintenance model](mongo80/maintenance.py) leaves document and
+index contents invariant across `compact`, `autoCompact` and successful
+`reIndex`. Preserve uniqueness, hidden index metadata and ordered
+reads. Use separate counters for an estimate and a completed foreground
+pass. Both are nonnegative integers. Neither entails a reduction in
+file size. A replica primary needs explicit force for compaction.
+Rebuilding is a standalone operation. A router rejects all three.
+
+The [background controller](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/)
+starts disabled. Starting continuous operation sets the active state.
+Reject a second enable while active. Stop or restart clears the state.
+The identical-settings case remains under mandatory review. A one-pass
+request has no fixed completion time. Its history ends without another
+configuration request. Use a private process for every background case.
+Check the distinction between the cluster action for background work
+and the per-collection actions for foreground compaction and rebuilding.
+Concurrent foreground calls, interruption, secondary operation and
+physical space recovery remain open.
+
+## Index build quorum
+
+For [one builder](mongo80/index_quorum.py), record the complete name set,
+quorum, voting population and whether it is in progress. For `N` voters
+that all store data, `votingMembers` requires `N` prepared nodes and
+`majority` requires `floor(N/2) + 1`, including the primary. Explicit
+positive thresholds in this model do not exceed `N`. An initial zero
+disables voting. Only a live voting build can accept a change addressed
+to its entire name set. A rejected change leaves the threshold intact.
+The [command reference](https://www.mongodb.com/docs/v8.0/reference/command/setIndexCommitQuorum/)
+specifies names as strings in its field description and example.
+
+The positive transition is currently exercised offline. A completed
+build or no build at all gives a negative wire case. Verify the catalog
+and constraint after the rejection. Do not infer that a listed index
+is ready, since the catalog also reports ongoing builds. A successful
+live change, tag sets and nodes that skip index builds remain open.
+
 ## Plan cache and index filters
 
 The [plan cache profile](mongo80/plan_cache.py) models a collection

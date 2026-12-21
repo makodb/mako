@@ -27,6 +27,7 @@ from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
 from mongo80 import maintenance
+from mongo80 import index_quorum
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -476,7 +477,7 @@ def _suites():
     regions_restart = geo_cases.sphere(True)
     catalog.extend(regions_wire)
     index_cases = [*catalog_options.pages(), catalog_options.hidden(), catalog_options.visibility()]
-    index_quorum = catalog_options.quorum()
+    create_quorum = catalog_options.quorum()
     index_reopen = catalog_options.hidden(reopen=True)
     catalog.extend(index_cases)
     filtered = list(index_conditions.histories())
@@ -534,6 +535,8 @@ def _suites():
     events.extend(split_wire)
     events.extend(expiration)
     rs = [replica.bootstrap(), *session_wire, *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
+    quorum_wire = list(index_quorum.histories())
+    rs.extend(quorum_wire)
     output_levels = list(merge_cases.concern_histories())
     rs.extend(output_levels)
     search_wire = list(search_indexes.histories())
@@ -545,7 +548,7 @@ def _suites():
     analyzer_wire = list(query_analyzer.histories())
     rs.extend(h for h in analyzer_wire if h.profile == "replica")
     rs.extend(store_limits)
-    rs.append(index_quorum)
+    rs.append(create_quorum)
     global_defaults = list(defaults.histories())
     rs.extend(global_defaults)
     members = list(topology.histories())
@@ -747,6 +750,8 @@ def _suites():
     clients.append(stats_access)
     maintenance_clients = [*stable_client.ordinary(maintenance.clients()), maintenance.permissions()]
     clients.extend(maintenance_clients)
+    quorum_clients = list(stable_client.ordinary([index_quorum.client()]))
+    clients.extend(quorum_clients)
     disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
     clients.extend(disabled_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
@@ -816,6 +821,7 @@ def _suites():
             "query-stats": [*stats_wire, stats_access],
             "driver-operators": operator_driver,
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
+            "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
@@ -871,7 +877,7 @@ def _suites():
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,
             "date-updates": dated + [empty_changes] + date_clients,
-            "index-options": index_cases + [index_quorum, index_reopen] + catalog_clients,
+            "index-options": index_cases + [create_quorum, index_reopen] + catalog_clients,
             "index-conditions": filtered + index_restarts + filtered_clients,
             "views": views + [view_reopen] + view_clients,
             "facet": facets + facet_clients,
