@@ -880,6 +880,7 @@ def inventory(offline, write):
         import published_grid_retries
         import published_concern_errors
         import published_retry_writes
+        import published_retry_bulk
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -925,6 +926,7 @@ def inventory(offline, write):
         concern_errors = list(vectors(published_concern_errors))
         retry_writes = list(vectors(published_retry_writes))
         retry_batches = list(vectors(published_retry_writes, extractor="extract_batches"))
+        retry_client_bulk = list(vectors(published_retry_bulk))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -983,6 +985,7 @@ def inventory(offline, write):
                    "concern_errors": concern_errors,
                    "retry_writes": retry_writes,
                    "retry_batches": retry_batches,
+                   "retry_client_bulk": retry_client_bulk,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

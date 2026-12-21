@@ -178,6 +178,9 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
             const char *domain = error.domain == MONGOC_ERROR_SERVER ? "server" :
                                  error.domain == MONGOC_ERROR_COMMAND ? "command" : "other";
             BSON_APPEND_UTF8(&exc, "domain", domain);
+            if (error.domain == MONGOC_ERROR_STREAM) {
+                BSON_APPEND_BOOL(&exc, "streamSocket", error.code == MONGOC_ERROR_STREAM_SOCKET);
+            }
             BSON_APPEND_INT32(&exc, "code", (int32_t) error.code);
             BSON_APPEND_UTF8(&exc, "message", error.message);
             BSON_APPEND_BOOL(&exc, "invalidArgument", error.domain == MONGOC_ERROR_COMMAND &&

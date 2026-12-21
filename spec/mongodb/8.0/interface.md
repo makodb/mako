@@ -1604,6 +1604,25 @@ delivered before dispatch. Check both labels, code 64, stable generated
 identifier and an empty namespace. These equal errors do not distinguish
 which response took precedence. Only the input vector may select a fault.
 
+### Client bulk command
+
+For one ordered [client bulk](mongo80/retry_client_bulk.py), compile all
+models into a single command against admin. A multi-document operation
+anywhere excludes the entire command from retry. Disabling retries on the
+owning client also omits the transaction number. Neither path repeats
+a labeled failure. An eligible retry reuses its original session, number,
+operation sequence and namespace table.
+
+Check [the exception channels](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L820-L847)
+separately. A lost request or command error without a successful attempt
+leaves the collection unchanged and returns a top-level exception with
+no result. Check the stream category for a client disconnect, the server
+code for a rejected command, and the required label in the C exception
+reply. A labeled write concern error after success preserves the effect.
+When ineligible, expose the affected counts alongside a write concern
+exception. When eligible, retry once and check verbose per-index maps,
+the original result cursor and the final collection.
+
 ## Retryable reads
 
 For [retryable reads](https://www.mongodb.com/docs/v8.0/core/retryable-reads/)

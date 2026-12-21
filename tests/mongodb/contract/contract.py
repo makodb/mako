@@ -31,7 +31,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
-from mongo80 import retry_batches, retry_writes
+from mongo80 import retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -425,6 +425,7 @@ def transaction_write_cases():
 def published_retry_cases():
     programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
     programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
+    programs.extend(retry_client_bulk.compile_program(item) for item in sources.rows("retry_client_bulk"))
     return list(stable_client.ordinary(programs))
 
 
@@ -453,7 +454,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "client" and (plan.name.startswith("driver-published_retry_")
-                                  or any((retry_writes.RULES | retry_batches.RULES).intersection(s.rules)
+                                  or any((retry_writes.RULES | retry_batches.RULES | retry_client_bulk.RULES)
+                                         .intersection(s.rules)
                                          or "writeFaults" in s.request
                                          or {"writeFaultsApplied", "lostWriteReplies"}.intersection(s.expect.fields)
                                          for s in plan.steps)):
