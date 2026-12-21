@@ -371,6 +371,11 @@ Keep this rule mandatory and under review. Mako memory failed this
 rule before implementation. Checks on null inputs, missing operands
 and nonempty arrays passed.
 
+After `b0c4bb5a8`, memory and durable each passed all 14 histories
+and 81 steps, with status 3 for the open source review. The focused
+Rust test also checks the difference between empty end selection and
+an out-of-bounds indexed read. Formatting and Clippy passed.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
