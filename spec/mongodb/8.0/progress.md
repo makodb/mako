@@ -2988,6 +2988,26 @@ rejection checks remain unresolved with 32 of 52 steps passed.
 The manual and C visitor support the selected interpretation. They do
 not establish the point at which a particular server rejects a write.
 
+### C insert batches without a server
+
+The [driver-only model](interface.md#c-driver-batch-splitting)
+`491ef91765ba20d3` has six rules and twelve precompiled cases.
+All 889 offline checks and re-extraction passed. Harness
+`7d99c54145d961de` ran the pinned C library in 8.166 seconds including
+startup. Nine cases passed. They cover the 100,000 count, the byte
+budget, exact multiples, a single item per request, error offsets,
+an ordered error in the last batch and command-level denials.
+
+The three failures are `ordered_first`, `ordered_middle` and
+`ordered_at_100000`. Each sent a subsequent insert after an ordered
+item error. The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1148-L1153)
+requires termination. The C implementation
+[marks the item failure](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L511-L514)
+and the [batch loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L756-L775)
+uses a separate stop flag on command failure. Keep `client.split_stop`
+mandatory. The peer rejects the extra request without executing it.
+This finding is confined to the pinned client.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
