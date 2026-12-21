@@ -1401,6 +1401,37 @@ frame, unit and bound combinations and a batched C cursor. More
 window functions, calendar units, compound partitions, collation,
 resource limits and snapshot isolation remain open.
 
+### Paired observations and ordered series
+
+The [series model](mongo80/series.py) uses exact ratios on small
+integer inputs. For `n` complete numeric pairs, compute
+`n * sum(xy) - sum(x) * sum(y)`. Divide by `n²` for the population
+and by `n(n-1)` for a sample. An empty window or insufficient
+sample yields null. The [population page](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/covariancePop/)
+includes a shared note saying null for one observation and shows zero
+in its example. The [sample page](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/covarianceSamp/)
+also attributes zero to the population operator. Isolate that case,
+require one of those two results and track the null interpretation
+separately.
+
+For the derivative require an explicit frame. Divide the change in
+height by the change in coordinate between its endpoints. For the
+integral, sum interval widths times the mean of the two endpoint
+heights, with the whole partition as the default frame. An output
+time unit requires date coordinates. For exponential smoothing seed
+with a numeric first value, ignore nonnumbers and compute
+`a * current + (1 - a) * previous` with a supplied alpha or
+`a = 2 / (N + 1)`. Require exactly one parameter.
+
+On an evenly spaced axis interpolate between known surrounding
+values. Leave leading and trailing nulls in place. Carry-forward
+uses only preceding values and resets at each partition. Both can
+populate new fields from the same unmodified input. The
+[histories](mongo80/series_cases.py) use a single ascending key,
+exactly representable values, complete derivative endpoints and
+short sequences. Decimal inputs, nonfinite observations, irregular
+interpolation, tie handling and inexact calculations remain open.
+
 ### Selecting values from arrays, groups and windows
 
 The [selection model](mongo80/selections.py) chooses the operator role

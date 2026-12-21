@@ -1,6 +1,6 @@
 """One input snapshot per partition. Window order does not order the result."""
 
-from . import selections
+from . import selections, series
 from .accumulators import fold
 from .expressions import MISSING, value
 from .predicate import NUMBERS
@@ -28,9 +28,11 @@ def validate(output, sort):
         names = spec.keys() - {"window"}
         require(len(names) == 1, "one window function")
         op, = names
-        require(op in IMPLICIT | FOLDS, f"unknown window function {op}")
+        require(op in IMPLICIT | FOLDS | series.COV | series.CURVES | series.SEQUENTIAL,
+                f"unknown window function {op}")
         window = spec.get("window", {})
         fields(window, [], ["documents", "range", "unit"])
+        series.validate(op, spec[op], sort, window)
         if "window" in spec and op in IMPLICIT:
             raise InvalidWindow("window.implicit")
         if "range" in window and "documents" in window:
@@ -101,6 +103,8 @@ def frame(rows, pos, window, sort, rules):
 def compute(rows, pos, keys, spec, sort, rules, scope):
     op, arg, window = spec
     rules.add("window." + op[1:].lower())
+    if op in series.SEQUENTIAL:
+        return series.sequence(op, arg, rows, pos, [k[0] for k in keys], rules, scope)
     if op == "$documentNumber":
         return pos + 1
     if op == "$rank":
@@ -123,6 +127,8 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         if op in ("$push", "$addToSet"):
             return []
         return None
+    if op in series.COV | series.CURVES:
+        return series.measure(op, arg, members, next(iter(sort), None), rules, scope)
     if op == "$stdDevPop" and window.get("documents", ["unbounded"])[0] != "unbounded":
         values = [value(arg, member, rules, scope) for member in members]
         if sum(type(x) in NUMBERS for x in values) == 1:

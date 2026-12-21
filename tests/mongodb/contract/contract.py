@@ -28,6 +28,7 @@ from mongo80 import calendar_cases
 from mongo80 import date_form_cases
 from mongo80 import date_math_cases
 from mongo80 import reduction_cases
+from mongo80 import series_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -434,6 +435,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    series_cases_wire = list(series_cases.histories())
+    aggregate.extend(series_cases_wire)
     reduction_cases_wire = list(reduction_cases.histories())
     aggregate.extend(reduction_cases_wire)
     date_math_cases_wire = list(date_math_cases.histories())
@@ -651,6 +654,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    series_cases_clients = list(stable_client.ordinary(series_cases.clients()))
+    clients.extend(series_cases_clients)
     reduction_cases_clients = list(stable_client.ordinary(reduction_cases.clients()))
     clients.extend(reduction_cases_clients)
     date_math_cases_clients = list(stable_client.ordinary(date_math_cases.clients()))
@@ -754,6 +759,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "series": series_cases_wire + series_cases_clients,
             "reductions": reduction_cases_wire + reduction_cases_clients,
             "date-math": date_math_cases_wire + date_math_cases_clients,
             "date-forms": date_form_cases_wire + date_form_cases_clients,
