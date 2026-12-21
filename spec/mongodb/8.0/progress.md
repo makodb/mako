@@ -2511,6 +2511,36 @@ variables, two sorted single writes and filtered array changes.
 The other eight examples in the selected files have version
 guards excluding 8.0.
 
+### Estimated counts and database aggregates
+
+The pinned programs add ten source audits. The model supplies
+the estimate for an existing collection, an absent namespace and
+a view, a local refusal of an explicit session and a projection of
+one opaque cached session. The count peer checks an error reply
+and a dropped connection with retries disabled.
+
+Contract `8f849686ef679db9` left the local observation exposed to
+the first cache refresh. A durable run failed at step 5 of
+`driver-local_source_1` with no projected row. A clean rerun passed
+31 steps. This does not establish which refresh ran. The manual
+defines a periodic transition to the shared store. Contract
+`60240393230ba177` uses a separate probe UUID and observes that
+transition before each measured history in an isolated deployment.
+The projection must still return exactly one row. No retry is
+permitted for the projection. This change required no Mako edit.
+
+- Both compiler seeds yielded 1,726 identical history digests.
+  The three changed entries were the store setup and the two
+  database aggregation histories. All 1,008 offline tests passed.
+  Extraction verified 1,271 documents and libmongoc 2.6.1.
+- The memory profile passed 12 histories and 47 steps.
+- The durable profile passed 12 histories and 47 steps.
+- The MongoDB 8.0.38 profile passed 12 histories and 47 steps.
+- Each count peer received its one permitted request. Both passed.
+
+The estimate rules concern quiescent data. Orphans, abnormal
+shutdown estimates and additional deployment profiles remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
