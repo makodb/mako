@@ -25,6 +25,7 @@ class ImplicitReadTests(unittest.TestCase):
             plan, ((first, error), (again, reply), (last, _)) = case.compile()
             self.assertTrue(plan.retry_reads)
             self.assertFalse(plan.retry_writes)
+            self.assertEqual(plan.steps[0].request.get("collectionReadConcern"), case.level)
             self.assertEqual(error["code"], case.code)
             self.assertIsInstance(error["operationTime"], Timestamp)
             self.assertEqual(reply["cursor"]["id"], Long(0))

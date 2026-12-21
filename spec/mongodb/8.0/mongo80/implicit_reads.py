@@ -58,7 +58,7 @@ class Case:
         body = {"find": self.collection, "filter": selector}
         absent = ("txnNumber", "autocommit", "startTransaction")
         if self.level:
-            request["collectionReadConcern"] = {"level": self.level}
+            request["collectionReadConcern"] = self.level
             body["readConcern"] = {"level": self.level}
         else:
             absent += ("readConcern",)
