@@ -14,7 +14,7 @@ COMMANDS = {"create", "listCollections", "drop", "renameCollection", "collMod",
             "listDatabases", "dropDatabase"}
 ADMIN = {"renameCollection", "listDatabases"}
 COMMENT = {"listCollections", "listDatabases", "listIndexes", "createIndexes", "dropIndexes",
-           "drop", "dropDatabase", "killCursors"}
+           "drop", "dropDatabase", "killCursors", "collMod"}
 
 
 def primary():
@@ -80,9 +80,14 @@ class Catalog:
             for name, spec in self.indexes.items():
                 if "expireAfterSeconds" in spec:
                     index_conditions.retained(row, next(iter(spec["key"])))
-                if name == "_id_" or not spec.get("unique"):
+                if name == "_id_" or not (spec.get("unique") or spec.get("prepareUnique")):
                     continue
                 key, = spec["key"]
+                if spec.get("prepareUnique"):
+                    rules.add("convert_index.new")
+                    before = data.get(row["_id"])
+                    if before and before.get(key) == row.get(key):
+                        continue
                 included = index_conditions.membership(spec)
                 if "partialFilterExpression" in spec:
                     rules.add("partial.unique")
@@ -96,7 +101,8 @@ class Catalog:
                         continue
                     mode = spec.get("collation", self.default_collation)
                     if collation.equivalent(current.get(key), row.get(key), mode):
-                        rules.add("catalog.unique")
+                        if spec.get("unique"):
+                            rules.add("catalog.unique")
                         if mode:
                             rules.add("collation.unique")
                         return Rejection(11000, {"keyPattern": spec["key"],
@@ -295,6 +301,8 @@ class Catalog:
             rules.add("catalog.drop_index")
             return ok()
         if name == "collMod":
+            if type(cmd.get("index")) is dict and {"prepareUnique", "unique"}.intersection(cmd["index"]):
+                return index_conditions.convert(self.indexes, data, cmd, rules)
             if "changeStreamPreAndPostImages" in cmd:
                 self.capture(cmd, rules)
                 return ok()

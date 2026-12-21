@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import index_conversion
 from mongo80 import restricted_admin
 from mongo80 import shard_analysis
 from mongo80 import address_rules
@@ -811,6 +812,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    index_conversion_wire = index_conversion.histories()
+    plans.extend(index_conversion_wire)
     restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
     plans.extend(restricted_admin_wire)
     shard_analysis_wire = list(shard_analysis.histories())
@@ -916,6 +919,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    index_conversion_clients = list(stable_client.ordinary([index_conversion.client()]))
+    clients.extend(index_conversion_clients)
     restricted_admin_clients = [restricted_admin.reader()]
     clients.extend(restricted_admin_clients)
     address_rules_clients = [address_rules.permitted()]
@@ -1093,6 +1098,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "index-conversion": [*index_conversion_wire, *index_conversion_clients],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             "shard-analysis": [*shard_analysis_wire],
             "address-rules": [*address_rules_wire, *address_rules_clients],

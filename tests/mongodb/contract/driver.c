@@ -231,14 +231,42 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         configure_api(client, req, output);
         return;
     }
-    if (!strcmp(api, "mongoc_client_set_write_concern")) {
+    if (!strcmp(api, "mongoc_client_set_write_concern") ||
+        !strcmp(api, "mongoc_write_concern_append") ||
+        !strcmp(api, "mongoc_client_write_command_with_opts")) {
         bson_iter_t it;
         if (!bson_iter_init_find(&it, req, "w") || !BSON_ITER_HOLDS_INT32(&it)) {
             exit(2);
         }
         mongoc_write_concern_t *wc = mongoc_write_concern_new();
         mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
-        mongoc_client_set_write_concern(client, wc);
+        if (!strcmp(api, "mongoc_client_set_write_concern")) {
+            mongoc_client_set_write_concern(client, wc);
+        } else {
+            bson_t options = BSON_INITIALIZER;
+            bool appended = mongoc_write_concern_append(wc, &options);
+            if (!strcmp(api, "mongoc_write_concern_append")) {
+                BSON_APPEND_BOOL(output, "success", appended);
+                BSON_APPEND_DOCUMENT(output, "options", &options);
+            } else {
+                if (!appended) {
+                    exit(2);
+                }
+                bson_t command, reply;
+                bson_error_t error = {0};
+                subdoc(req, "command", &command);
+                bool ok = mongoc_client_write_command_with_opts(client, text(req, "database"),
+                                                                 &command, &options, &reply, &error);
+                BSON_APPEND_BOOL(output, "success", ok);
+                BSON_APPEND_DOCUMENT(output, "reply", &reply);
+                if (!ok) {
+                    BSON_APPEND_UTF8(output, "error", error.message);
+                }
+                bson_destroy(&reply);
+                bson_destroy(&command);
+            }
+            bson_destroy(&options);
+        }
         mongoc_write_concern_destroy(wc);
         return;
     }

@@ -271,7 +271,10 @@ def syntax_row(name, page):
                     r"\.\. collflag:: " + symbol, cell):
                 raise ValueError(f"syntax location changed for {name}.{path} on line {number}")
             seen.add(path)
-            inputs.append({"line": number, "path": path, "form": form})
+            item = {"line": number, "path": path, "form": form}
+            if (name, number, path) == ("collMod", 481, "writeConcern.w"):
+                item.update(sourceCell="w", typeRule="convert_index.concern")
+            inputs.append(item)
     return {"command": name, "status": "reviewed template", "invocation": match[1], "inputs": inputs}
 
 

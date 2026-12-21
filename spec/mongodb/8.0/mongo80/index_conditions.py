@@ -2,7 +2,7 @@
 
 from .predicate import predicate
 from .query import fields
-from .terms import Contains, Millis, Number, fail, require
+from .terms import Contains, Millis, Number, fail, ok, require
 
 
 def partial_filter(expr):
@@ -94,3 +94,52 @@ def change(indexes, data, arg, rules):
         return Contains(result)
     rules.add("ttl.convert")
     return Contains(result, ("expireAfterSeconds_old",))
+
+
+def convert(indexes, data, cmd, rules):
+    """One non-sparse index on a required integer field in a simple collation."""
+    fields(cmd, ["collMod", "index"], ["dryRun"])
+    arg = cmd["index"]
+    locator = "name" if "name" in arg else "keyPattern"
+    fields(arg, [locator], ["prepareUnique", "unique", "hidden"])
+    target = "name" if locator == "name" else "key"
+    matches = [s for s in indexes.values() if s[target] == arg[locator]]
+    require(len(matches) == 1 and matches[0]["name"] != "_id_", "one ordinary secondary index")
+    spec, = matches
+    require(set(spec) <= {"name", "key", "prepareUnique"} and len(spec["key"]) == 1,
+            "simple nonunique index")
+    key, = spec["key"]
+    require(spec["key"][key] == 1 and all(type(d.get(key)) is int and type(d["_id"]) is int
+                                          for d in data.values()), "ascending integer key and integer identifiers")
+    require(all(type(arg[k]) is bool for k in arg if k != locator), "boolean conversion flags")
+    if "prepareUnique" in arg:
+        require("dryRun" not in cmd, "trial conversion requires unique")
+        rules.add("convert_index.prepare")
+        if len(arg) != 2:
+            return fail()
+        if arg["prepareUnique"]:
+            spec["prepareUnique"] = True
+        else:
+            spec.pop("prepareUnique", None)
+        return ok()
+    require("hidden" not in arg and type(cmd.get("dryRun", False)) is bool, "one conversion")
+    if not arg["unique"]:
+        rules.add("convert_index.commit")
+        return fail()
+    if not spec.get("prepareUnique"):
+        rules.add("convert_index.prepare")
+        return fail()
+    groups = {}
+    for row in data.values():
+        groups.setdefault(row[key], []).append(row["_id"])
+    collisions = tuple(tuple(ids) for ids in groups.values() if len(ids) > 1)
+    if collisions:
+        require(len(data) <= 100, "small conflict diagnostic")
+        rules.add("convert_index.scan")
+        return Contains(fail(359).fields, conflict_groups=collisions)
+    rules.add("convert_index.commit")
+    if cmd.get("dryRun"):
+        return ok()
+    spec.pop("prepareUnique")
+    spec["unique"] = True
+    return ok(unique_new=True)

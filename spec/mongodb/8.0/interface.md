@@ -2615,6 +2615,36 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Conversion of a secondary index to unique
+
+Use a single ascending integer key in a simple collation. The
+[preparation procedure](https://www.mongodb.com/docs/v8.0/core/index-unique/convert-to-unique/)
+and [modification command](https://www.mongodb.com/docs/v8.0/reference/command/collMod/)
+define three states. An ordinary index admits duplicates. Preparation
+preserves all entries and forbids inserting a new duplicate key. An
+update retaining an existing key adds no such entry. Cancelling
+preparation restores ordinary writes. Combine no other index change
+with preparation. Reject an unprepared conversion and `unique: false`.
+
+Partition the documents by key and retain identifier groups of size
+greater than one. With conflicts, both trial and real conversion must
+return error 359 with exactly these small groups. The shell example
+names each `ids` member. Check one enclosing array without assuming
+its name. Neither group order nor identifier order matters. A clean
+trial leaves the index prepared. A clean conversion returns
+`unique_new: true`, makes uniqueness visible through the catalog and
+enforces the constraint on later inserts. Oversized diagnostics,
+concurrent index changes, compound and sharded conversion remain open.
+
+The command page labels its write-concern flag `w`. The
+[driver specification](https://specifications.readthedocs.io/en/latest/read-write-concern/read-write-concern/)
+includes this command among writes. The
+[C append implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-concern.c#L419-L430)
+places that field inside `writeConcern`. Check local append results
+for explicit integer values one and two, then exercise a client write
+command with one, a structured comment and a command-started event.
+Require the reply and success flag to reflect the command outcome.
+
 ### Cluster catalog on 8.0.10 and later
 
 The manual explicitly calls this stage unsupported and warns that

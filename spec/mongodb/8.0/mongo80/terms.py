@@ -301,6 +301,7 @@ class Contains:
     fields: dict
     absent: tuple = ()
     payload_beyond: tuple = ()
+    conflict_groups: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -665,6 +666,15 @@ def _match(pattern, value, env, path):
             if pattern.payload_beyond and not any(
                     key not in pattern.payload_beyond and val not in (None, "", {}, []) for key, val in value.items()):
                 raise Violation(f"{path} missing diagnostic information")
+            if pattern.conflict_groups:
+                # The conversion tutorial shows grouped ids in a shell
+                # diagnostic. It does not label the enclosing BSON field.
+                arrays = [v for v in value.values() if type(v) is list and
+                          any(type(item) is dict and "ids" in item for item in v)]
+                if len(arrays) != 1:
+                    raise Violation(f"{path} expected one array of duplicate groups")
+                groups = [Contains({"ids": Bag(list(ids))}) for ids in pattern.conflict_groups]
+                _match(Bag(groups), arrays[0], env, path + ".conflicts")
             fields = pattern.fields
         else:
             fields = pattern

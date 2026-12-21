@@ -73,6 +73,11 @@ class Model:
         if command in catalog.COMMANDS:
             require(not state.live and self.database.startswith("catalog_"),
                     "catalog transitions require an isolated database")
+            if command == "collMod" and "writeConcern" in source:
+                wc = source.pop("writeConcern")
+                require(type(wc) is dict and wc == {"w": 1} and type(wc["w"]) is int,
+                        "standalone acknowledged modification")
+                rules.add("convert_index.concern")
             if command == "createIndexes" and "commitQuorum" in source:
                 quorum = source.pop("commitQuorum")
                 require(self.profile == "replica" and (quorum in ("votingMembers", "majority")

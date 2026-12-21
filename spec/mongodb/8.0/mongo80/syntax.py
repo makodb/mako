@@ -86,7 +86,7 @@ SUPPLEMENT = {
         414: {"cappedMax": "number"},
         436: {"changeStreamPreAndPostImages": "document", "changeStreamPreAndPostImages.enabled": "boolean"},
         464: {"comment": "any"},
-        481: {"w": None},  # Write concern document. The flag spelling needs separate evidence.
+        481: {"writeConcern.w": "integer"},  # The C append function resolves the enclosing document.
     },
 }
 
