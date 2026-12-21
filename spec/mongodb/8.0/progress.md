@@ -3068,6 +3068,17 @@ All 899 offline tests and source verification passed. The C adapter
 isolates the two deprecated hedge accessor calls when compiling with
 warnings as errors. This result covers local metadata only.
 
+### Settings inheritance and combined commands
+
+The [owner model](interface.md#scope-and-concern-precedence)
+`f6761bf6829f84f0` passed all 902 offline tests, source re-extraction
+and ten histories with 574 steps per independent target. It covers
+30 monitored commands on three kinds of handles, including output
+collection reads. Six histories with 385 local C calls passed without
+any connection. There are now explicit histories for 193 of 769 public
+C declarations. The credential-free URI copy stays on the assigned
+loopback endpoint.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
