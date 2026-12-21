@@ -93,6 +93,25 @@ def histories():
     return [convert(), conflicts(), cancel(), dry()]
 
 
+def recovery():
+    m = populated("restart", [1, 2, 1])
+    modify(m, prepareUnique=True)
+    for prepared in (True, False):
+        m.issue({"fsync": 1, "lock": False})
+        m.issue({"find": m.collection, "sort": {"_id": 1}}, reopen_before=True)
+        if prepared:
+            insert(m, 4, 2)
+            modify(m, PATTERN, unique=True, trial=True)
+            m.issue({"delete": m.collection, "deletes": [{"q": {"_id": 3}, "limit": 1}]})
+            modify(m, PATTERN, unique=True)
+        else:
+            m.issue({"listIndexes": m.collection})
+            insert(m, 4, 2)
+            insert(m, 5, 3)
+            read(m)
+    return m.finish()
+
+
 def client():
     m = populated("driver", [3, 4])
     modify(m, unique=True)

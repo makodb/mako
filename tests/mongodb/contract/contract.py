@@ -870,6 +870,8 @@ def _suites():
     storage.append(clustered_restart)
     wildcard_restart = wildcards.products(product_example, True, reopen=True)
     storage.append(wildcard_restart)
+    converted_restart = index_conversion.recovery()
+    storage.append(converted_restart)
     renames_restart = renames.same("restart", occupied=True, restart=True)
     storage.append(renames_restart)
     engine_options_restart = engine_options.lifecycle(engine_case, True)
@@ -1098,7 +1100,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
-            "index-conversion": [*index_conversion_wire, *index_conversion_clients],
+            "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             "shard-analysis": [*shard_analysis_wire],
             "address-rules": [*address_rules_wire, *address_rules_clients],

@@ -79,6 +79,18 @@ class IndexConversion(unittest.TestCase):
         self.assertEqual((row["sourceCell"], row["status"]), ("w", "witnessed"))
         self.assertIn(row["typeRule"], contract.rulebook())
 
+    def test_preparation_and_final_conversion_have_separate_recovery_boundaries(self):
+        plan = conversion.recovery()
+        positions = [i for i, step in enumerate(plan.steps) if step.reopen_before]
+        self.assertEqual(len(positions), 2)
+        for i in positions:
+            self.assertEqual(plan.steps[i - 1].command, "fsync")
+            self.assertEqual(plan.steps[i].command, "find")
+        first, last = positions
+        self.assertEqual(plan.steps[first + 2].expect.conflict_groups, ((1, 3),))
+        self.assertEqual(plan.steps[last + 1].command, "listIndexes")
+        self.assertEqual(plan.steps[last + 2].expect.fields["n"], Number(0, True))
+
     def test_unsupported_flags_and_concerns(self):
         m = conversion.populated("flags", [10, 20])
         for options in ({"writeConcern": {"w": True}}, {"writeConcern": {"w": 0}}, {"dryRun": True}):

@@ -2633,7 +2633,10 @@ names each `ids` member. Check one enclosing array without assuming
 its name. Neither group order nor identifier order matters. A clean
 trial leaves the index prepared. A clean conversion returns
 `unique_new: true`, makes uniqueness visible through the catalog and
-enforces the constraint on later inserts. Oversized diagnostics,
+enforces the constraint on later inserts. Flush and restart once in
+the prepared state, preserving an existing conflict, and again after
+successful conversion. Check the constraint on each side of recovery.
+Oversized diagnostics,
 concurrent index changes, compound and sharded conversion remain open.
 
 The command page labels its write-concern flag `w`. The
