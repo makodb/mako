@@ -4077,6 +4077,25 @@ examples.
 These cases do not establish a universal error code for every invalid
 combination of command and read concern.
 
+### Implicit sessions on retried reads
+
+[Five private peer cases](interface.md#implicit-retry-sessions)
+cover the remaining three ordinary session examples and two
+retryable find examples. At `c29973409` three cases passed and
+two exposed an adapter input type error before sending the query.
+The C adapter takes a level string for the collection setting.
+At `1f932b265` only the two affected history digests changed.
+Both retained the exact command predicates.
+
+Source verification and 1,109 offline tests passed, and the two
+exports reproduced 2,104 hashes for `111cfd1030800545`.
+All five peer histories passed with two find attempts and one
+endSessions command each. The three shutdown scripts used two
+connections each. Codes 134 and 262 used one connection each.
+Each failpoint setup remains partial. All 28 ordinary session
+cases have a link, including the three private scripts. Three
+older-version exclusions remain visible.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
