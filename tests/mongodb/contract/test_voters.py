@@ -1,0 +1,115 @@
+from dataclasses import replace
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import contract
+import driver
+import run
+import targets
+import voter_target
+from mongo80 import replica, voters
+from mongo80.terms import Long, Unsupported, Violation, check, resolve
+
+ADDRESSES = ("localhost:10001", "localhost:10002", "localhost:10003")
+
+
+def hello(i, elected):
+    return {"ok": 1, "setName": replica.SET_NAME, "hosts": list(reversed(ADDRESSES)),
+            "isWritablePrimary": i == elected, "secondary": i != elected,
+            "me": ADDRESSES[i], "primary": ADDRESSES[elected]}
+
+
+class VoterTests(unittest.TestCase):
+    def test_all_election_winners_have_exact_membership(self):
+        for winner in range(3):
+            responses = [hello(i, winner) for i in range(3)]
+            roles = voters.assignment(responses)
+            self.assertEqual(roles["primary"], winner)
+            bindings = voters.bindings(ADDRESSES, roles)
+            for role, index in roles.items():
+                pattern = voters.hello(role).expect
+                check(pattern, responses[index], bindings)
+                for field in ({"me": ADDRESSES[(index + 1) % 3]}, {"primary": ADDRESSES[(winner + 1) % 3]},
+                              {"hosts": [ADDRESSES[0]] * 3}, {"secondary": index == winner}):
+                    with self.assertRaises(Violation):
+                        check(pattern, {**responses[index], **field}, bindings)
+        with self.assertRaises(Unsupported):
+            voters.bindings(ADDRESSES, dict.fromkeys(voters.ROLES, 0))
+
+    def test_transient_discovery_is_narrow(self):
+        self.assertIsNone(voters.assignment([{"ok": 1, "isWritablePrimary": False}] * 3))
+        trial = [hello(i, 1) for i in range(3)]
+        trial[0].pop("primary")
+        self.assertIsNone(voters.assignment(trial))
+        for bad in ({"ok": 0}, {"ok": 1}, {"isWritablePrimary": 0, "ok": 1},
+                    {**hello(0, 0), "secondary": True}, hello(0, 0), {**hello(0, 1), "setName": "other"}):
+            with self.assertRaises(Violation):
+                voters.assignment([bad, *trial[1:]])
+
+    def test_exact_local_status_and_peer_heartbeat_independence(self):
+        env = voters.bindings(ADDRESSES, {"primary": 2, "left": 0, "right": 1})
+        pattern = voters.status("left").expect
+        members = [{"name": ADDRESSES[0], "self": True, "state": 2, "stateStr": "SECONDARY"},
+                   {"name": ADDRESSES[1]}, {"name": ADDRESSES[2]}]
+        reply = {"ok": 1, "members": members, "set": replica.SET_NAME, "myState": 2}
+        check(pattern, reply, env)
+        with self.assertRaises(Violation):
+            check(pattern, {**reply, "myState": 1}, env)
+        members[-1]["self"] = False
+        with self.assertRaises(Violation):
+            check(pattern, reply, env)
+
+    def test_write_and_follower_visibility(self):
+        first, primary, follower, denied, *_ = voters.replicated().steps
+        self.assertEqual(first.request["writeConcern"]["w"], 3)
+        with self.assertRaises(Violation):
+            check(first.expect, {"ok": 1, "n": 1, "writeConcernError": {"code": 64}}, {})
+        self.assertEqual(follower.request["$readPreference"], {"mode": "secondary"})
+        self.assertNotIn("$readPreference", primary.request)
+        with self.assertRaises(Violation):
+            check(denied.expect, {"ok": 1, "n": 1}, {})
+        rows = first.request["documents"]
+        for pattern, data in ((follower.pending, []), (follower.expect, rows)):
+            cursor = {"id": Long(0), "ns": "voting.events", "firstBatch": data}
+            check(pattern, {"ok": 1, "cursor": cursor}, {})
+            with self.assertRaises(Violation):
+                check(pattern, {"ok": 1, "cursor": {**cursor, "firstBatch": [{"_id": 2}]}}, {})
+
+    def test_three_member_bootstrap_and_driver_target_selection(self):
+        setup = voters.bootstrap()
+        request = resolve(setup.steps[0].request, voters.bindings(ADDRESSES))
+        self.assertEqual(request["replSetInitiate"]["members"],
+                         [{"_id": i, "host": name} for i, name in enumerate(ADDRESSES)])
+        client = voters.client()
+        uri = urlsplit(driver.connection_string((10003, 10001, 10002), client, None))
+        self.assertEqual(set(uri.netloc.split(",")), set(ADDRESSES))
+        self.assertEqual(parse_qs(uri.query)["directConnection"], ["false"])
+        self.assertEqual(parse_qs(uri.query)["replicaSet"], [replica.SET_NAME])
+        for invalid in (27017, (27017,) * 3, (1, 2, -1)):
+            with self.assertRaises(ValueError):
+                driver.connection_string(invalid, client, None)
+        targeted = run.selected("voters", client.name)
+        self.assertEqual([p.name for p in targeted], [setup.name, client.name])
+        with self.assertRaises(ValueError):
+            list(run.deployments(targeted[::-1]))
+        with self.assertRaises(ValueError):
+            contract.validate([replace(setup, profile="standalone")], contract.rulebook())
+
+    def test_failed_startup_cleans_up_all_owned_members(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("voter_target.subprocess.Popen") as launch:
+            procs = [Mock() for _ in range(3)]
+            for proc in procs:
+                proc.poll.return_value = None
+            launch.side_effect = procs
+            group = voter_target.Group("mongodb", "private", Path(tmp))
+            with patch.object(group, "ready", side_effect=RuntimeError("unavailable")):
+                with self.assertRaises(targets.StartupError):
+                    group.__enter__()
+            self.assertEqual(group.nodes, {})
+            for proc in procs:
+                proc.terminate.assert_called_once()
+                proc.wait.assert_called_once()
+                proc.stdout.close.assert_called_once()

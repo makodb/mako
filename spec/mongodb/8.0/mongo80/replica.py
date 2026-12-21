@@ -16,8 +16,10 @@ STORE = "session-store"
 STORE_INIT = STORE + "-init"
 SAMPLING = "sampling"
 SAMPLING_INIT = SAMPLING + "-init"
+VOTERS = "voters"
+VOTER_INIT = VOTERS + "-init"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, STORE: STORE_INIT,
-          SAMPLING: SAMPLING_INIT}
+          SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT}
 REOPEN = {"replica", STORE}
 TLS = {"secure", SECURE}
 MEMBER = Ref("member")

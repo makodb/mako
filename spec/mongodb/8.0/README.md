@@ -248,6 +248,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite que
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-operators
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite maintenance
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-quorum
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite voters --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
@@ -407,6 +408,15 @@ the conflict is open. See [capped collections](progress.md#capped-collections),
 and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.
+
+The [voters suite](mongo80/voters.py) uses three loopback members with
+separate data directories on a private deployment named `specRS`.
+It requires a persistent target. A deployment adapter selects a single
+listener for initiation. On Mako that listener must belong to the
+initial Raft leader. The launcher requests a local readiness message.
+Only the public MongoDB interface can establish a member's subsequent
+role and conformance. The client gets three seeds and an explicit set
+name. Do not expose this test deployment to untrusted clients.
 
 Each history changing cluster-wide concerns or membership settings or
 requesting a role or sync-source change runs on a private replica set.

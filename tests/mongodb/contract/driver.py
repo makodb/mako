@@ -66,18 +66,37 @@ def inputs(plan):
         yield bsoncodec.encode(request)
 
 
-def invoke(binary, port, plan, *, trust=None):
-    steps = plan.steps
+def command_timeout(plan):
+    return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection" for s in plan.steps) else 10
+
+
+def connection_string(port, plan, trust):
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
-    direct = "false" if plan.profile == replica.ROUTER else "true"
-    wait = 600 if any("client.unshard" in s.rules and s.command == "unshardCollection" for s in steps) else 10
-    uri = (f"mongodb://127.0.0.1:{port}/?directConnection={direct}&retryWrites={retry}"
+    direct = "false" if plan.profile in (replica.ROUTER, replica.VOTERS) else "true"
+    wait = command_timeout(plan)
+    if plan.profile == replica.VOTERS:
+        if (type(port) is not tuple or len(port) != 3 or len(set(port)) != 3
+                or any(type(p) is not int or not 0 < p < 65536 for p in port)):
+            raise ValueError("three distinct private voter ports required")
+        seeds = ",".join(f"localhost:{p}" for p in port)
+    else:
+        seeds = f"127.0.0.1:{port}"
+    uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
+    if plan.profile == replica.VOTERS:
+        uri += f"&replicaSet={replica.SET_NAME}"
     if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")
     if trust is not None:
         uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")
+    return uri
+
+
+def invoke(binary, port, plan, *, trust=None):
+    uri = connection_string(port, plan, trust)
+    steps = plan.steps
+    wait = command_timeout(plan)
     batch = b"".join(inputs(plan))
     try:
         result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,

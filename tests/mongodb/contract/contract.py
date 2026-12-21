@@ -28,6 +28,7 @@ from mongo80 import query_stats
 from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
+from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
@@ -260,6 +261,13 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid query sampling schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
+        if plan.profile == replica.VOTERS:
+            allowed = (voters.bootstrap(), voters.replicated()) if layer == "wire" else tuple(
+                stable_client.ordinary([voters.client()]))
+            if plan not in allowed:
+                raise ValueError("invalid three-voter schedule")
+        elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
+            raise ValueError("member addressing outside three-voter profile")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated()):
                 raise ValueError("invalid private cluster maintenance schedule")
@@ -278,6 +286,8 @@ def validate(plans, rules, layer="wire"):
         accounts = set()
         logins = {}
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
+        if plan.profile == replica.VOTERS:
+            bound = {ref.name: Kind.STRING for ref in (*voters.HOSTS, *voters.MEMBERS.values())}
         if plan.profile == replica.ROUTER:
             bound["configConnection"] = Kind.STRING
         identities = set()
@@ -347,7 +357,10 @@ def validate(plans, rules, layer="wire"):
                                               *observed_queries.WAITS}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if observed_queries.WAITS.intersection(step.rules):
+                    if plan.profile == replica.VOTERS:
+                        if not wait or "voter.visible" not in step.rules:
+                            raise ValueError(f"invalid follower wait in {plan.name}")
+                    elif observed_queries.WAITS.intersection(step.rules):
                         if not wait or plan.profile != replica.SAMPLING or not step.pending:
                             raise ValueError(f"invalid sampler wait in {plan.name}")
                     elif "session.sync" in step.rules:
@@ -611,6 +624,8 @@ def _suites():
     access_setup = [replica.secure_bootstrap()]
     plans.extend(access_setup)
     plans.extend(store_wire)
+    voter_wire = [voters.bootstrap(), voters.replicated()]
+    plans.extend(voter_wire)
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)
     barriers = list(locks.histories())
@@ -752,6 +767,8 @@ def _suites():
     clients.extend(maintenance_clients)
     quorum_clients = list(stable_client.ordinary([index_quorum.client()]))
     clients.extend(quorum_clients)
+    voter_clients = list(stable_client.ordinary([voters.client()]))
+    clients.extend(voter_clients)
     disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
     clients.extend(disabled_clients)
     proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
@@ -811,7 +828,7 @@ def _suites():
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
     controls = [h for h in changes if not long_replacement(h)]
-    fast = [h for h in plans + clients if h.name not in deferred]
+    fast = [h for h in plans + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
@@ -822,6 +839,7 @@ def _suites():
             "driver-operators": operator_driver,
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
+            "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],

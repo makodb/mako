@@ -63,6 +63,7 @@ def main():
                                           "driver-operators",
                                           "maintenance",
                                           "index-quorum",
+                                          "voters",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

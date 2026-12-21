@@ -16,6 +16,7 @@ from mongo80 import replica
 from mongo80.terms import Violation, check
 from sources import CACHE
 import targets
+import voter_target
 import transport
 import wire
 
@@ -48,7 +49,9 @@ def execute(target, plans, deployment, report, adapter):
     for position, plan in enumerate(plans):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
-        env = {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {}
+        multi = plan.profile == replica.VOTERS
+        env = (deployment.bindings() if multi else
+               {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {})
         routed = plan.profile == replica.ROUTER
         if routed:
             env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
@@ -57,7 +60,7 @@ def execute(target, plans, deployment, report, adapter):
         index = 0
         try:
             if "api" in step.request:
-                port = deployment.router_port if routed else deployment.port
+                port = deployment.ports if multi else deployment.router_port if routed else deployment.port
                 observations = (driver.invoke(adapter, port, plan, trust=deployment.trust) if secure
                                 else driver.observe(adapter, port, plan))
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
@@ -78,7 +81,10 @@ def execute(target, plans, deployment, report, adapter):
                             if plan.profile in replica.REOPEN:
                                 env["member"] = f"localhost:{deployment.port}"
                             connections.clear()
-                        port = deployment.router_port if routed and not step.on_member else deployment.port
+                        if multi:
+                            port = deployment.select(step, env)
+                        else:
+                            port = deployment.router_port if routed and not step.on_member else deployment.port
                         if port not in connections:
                             stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
                             connections[port] = sockets.enter_context(stream)
@@ -129,6 +135,11 @@ def deployments(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile == replica.VOTERS:
+            if group[0].name != replica.VOTER_INIT:
+                raise ValueError("missing or out-of-order voting group setup")
+            yield profile, group
+            continue
         if profile == "secure":
             for plan in group:
                 yield profile, [plan]
@@ -199,7 +210,10 @@ def deployments(plans):
 def run_group(target, binary, profile, group, report, adapter):
     with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, ExitStack() as processes:
         try:
-            deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
+            if profile == replica.VOTERS:
+                deployment = processes.enter_context(voter_target.Group(target, binary, Path(tmp)))
+            else:
+                deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
         except targets.StartupError as error:
             # Keep local diagnostics on the console, never in a verdict.
             print(f"{target} {profile} startup failed: {error.__cause__}", flush=True)
@@ -282,10 +296,11 @@ def run(args):
     plans = selected(args.suite, args.case)
     excluded = []
     if args.target == "memory":
-        excluded = [p.name for p in plans if any(getattr(s, "reopen_before", False) for s in p.steps)]
+        excluded = [p.name for p in plans if p.profile == replica.VOTERS
+                    or any(getattr(s, "reopen_before", False) for s in p.steps)]
         plans = [p for p in plans if p.name not in excluded]
         if not plans or excluded and all(p.name in replica.SETUPS.values() for p in plans):
-            raise ValueError("recovery histories require a persistent target")
+            raise ValueError("recovery and three-voter histories require a persistent target")
     groups = list(deployments(plans))
     scheduled = [plan for _, group in groups for plan in group]
     mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
