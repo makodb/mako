@@ -2869,6 +2869,44 @@ Clippy passed. Mako records work in its row-based planner. It has no
 slot-based planner. The replica section exposes selected membership
 fields. Other server status fields remain open.
 
+### Full checkpoint after additional status coverage
+
+Frozen commit `6e9864650`, tree `356a687afa41`, used contract
+`95fc52f72b04b3b6` and harness `e4d8374f8be5570`. Its 1,524 distinct
+histories used 10,921 steps and 1,675 mandatory rules. They covered
+parts of 79 C entry points. The extra per-target histories below
+include repeated deployment setup.
+
+| Target | Passing histories | Passing steps | Deployments | Seconds including startup | Verdict |
+|---|---:|---:|---:|---:|---|
+| In-memory adapter | 1,603 / 1,603 | 11,003 / 11,003 | 226 | 301.252 | Source review |
+| Durable Mako | 1,653 / 1,653 | 11,571 / 11,571 | 243 | 312.766 | Source review |
+| MongoDB 8.0.38 | 1,546 / 1,653 | 11,270 / 11,571 | 243 | 488.953 | Failed |
+
+Memory excluded 42 histories and repeated 121 setups. Persistent
+runs repeated 129 setups. No deployments were blocked. The 8.0.38
+report identified 107 failing steps across 57 of the 59 mandatory
+rules under review and skipped 194 dependent steps. Every failure
+fell within a recorded review. There were 20 additional distinct
+source questions in the persistent profiles. Release remains blocked.
+
+### Follower maintenance and source selection
+
+The [maintenance model](interface.md#maintenance-on-a-secondary)
+`6026716565bb1622` passed 849 offline checks. Each persistent
+target passed two histories and 30 steps including group bootstrap,
+a release by a second client and replication while reads were unavailable.
+
+The [source selection model](interface.md#requesting-the-primary-as-a-sync-source)
+`0d5dafbb9a54175e` passed 851 offline checks. The initial durable run
+failed `voter.sync_primary` at step 8. Mako now verifies the current
+Raft leader and term with a reachable peer, and exposes the source
+in both status locations. One Rust test, formatting and Clippy passed.
+Each persistent target independently passed two histories and 21
+steps. Selecting a different upstream follower still requires a
+replication design change. The volatile adapter lacks Raft and is
+inapplicable to these two suites.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
