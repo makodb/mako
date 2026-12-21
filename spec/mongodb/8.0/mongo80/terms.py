@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from math import isnan
 from typing import Any
 
 from .log_records import valid_record
@@ -685,6 +686,8 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path} missing member {member!r}")
         if remaining:
             raise Violation(f"{path} extra members {remaining!r}")
+        return
+    elif type(pattern) is float and type(value) is float and isnan(pattern) and isnan(value):
         return
     elif type(pattern) is type(value) and pattern == value:
         return

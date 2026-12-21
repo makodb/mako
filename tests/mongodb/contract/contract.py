@@ -22,6 +22,7 @@ from mongo80 import routing_admin
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
+from mongo80 import angle_cases
 from mongo80 import sampling_cases
 from mongo80 import redaction_cases
 from mongo80.client import histories as client_histories
@@ -49,6 +50,7 @@ import matrix
 # Each family contributes to the raw aggregate suite, the monitored
 # client suite and a focused suite containing both sets of histories.
 AGGREGATE_FAMILIES = {
+    "angles": angle_cases,
     "sampling": sampling_cases,
     "redaction": redaction_cases,
     "object-expressions": object_cases,

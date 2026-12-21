@@ -5,7 +5,7 @@ from enum import Enum
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .predicate import NUMBERS, equals
-from . import quantiles
+from . import angles, quantiles
 from .query import fields, simple
 from .terms import Bag, Kind, Long, Regex, require
 
@@ -98,6 +98,11 @@ def value(expr, row, rules, scope=None):
         rules.add("expr.compare")
         return compare(name, *map(evaluate, arg))
     rules.add("expr." + name[1:].lower())
+    if name in angles.OPS:
+        return angles.calculate(name, arg, evaluate)
+    if (name == "$round" and type(arg) is list and len(arg) == 2 and type(arg[0]) is dict
+            and len(arg[0]) == 1 and next(iter(arg[0])) in angles.OPS):
+        return angles.rounded(arg, evaluate, rules)
     if name in text_units.OPS:
         return text_units.calculate(name, arg, evaluate, rules)
     if name in text_transform.OPS:

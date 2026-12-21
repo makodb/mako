@@ -1358,6 +1358,26 @@ Decimal128, general real powers, nonfinite inputs, zero divisors,
 cancellation after intermediate overflow and precision-sensitive
 transcendental values remain open.
 
+### Trigonometric and hyperbolic expressions
+
+The [model](mongo80/angles.py) expects BSON doubles for nondecimal
+inputs. At the origin check exact function values, using one for
+the inverse cosine and inverse hyperbolic cosine inputs. Check signed
+infinities at the endpoints of [`$atanh`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atanh/),
+invalid domains, specified infinite inputs, missing values and null.
+For [`$atan2`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan2/)
+the vertical component comes first and null takes precedence over
+NaN. Check NaN by its BSON double type and IEEE classification.
+No NaN payload or sign is prescribed.
+
+For other finite angles the [histories](mongo80/angle_cases.py)
+request explicit `$round` in the pipeline. Compute the mathematical
+function using the standard library on bounded inputs. Exclude
+singularities and any result within 0.001 of a half tie after
+decimal scaling. Check the resulting rounded double exactly.
+Unrounded accuracy on general inputs, signed zero, Decimal128,
+overflow and branch cuts remain open.
+
 ### Numeric reductions
 
 The [reduction rules](mongo80/reductions.py) use a single array's
