@@ -826,6 +826,19 @@ histories and 25 steps. The offline gate passed 663 tests. Re-extraction
 verified 1,137 documents and libmongoc 2.6.1. No Mako change was
 needed for these two slices.
 
+### Hosted query stages
+
+The self-managed `search-stages` suite in `5c3edf0d1` uses a replica
+without an Atlas Search index or hosted search service. Spec
+`a96a4590b87ea8ff` requires rejection of `$search`, `$searchMeta`
+and `$vectorSearch`, cursor errors on the three C calls and continued
+ordinary reads. Four nested examples cover excluded placements.
+These rejections do not isolate placement error priority. All three
+runs passed the bootstrap and ten histories, 34 steps per run.
+All 670 offline tests passed and extraction verified 1,140 documents
+and libmongoc 2.6.1. Scoring, metadata, vector results and hosted
+index behavior have no success evidence.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
