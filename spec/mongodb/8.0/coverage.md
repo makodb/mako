@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e7b97096ca902f1d`. Regenerate with `coverage --matrix`.
+Snapshot `491ef91765ba20d3`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -445,6 +445,8 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 4 |
 
 ## C driver entry points
+
+The separate `driver-model` check has 12 cases covering 6 rules for `mongoc_collection_insert_many` against a synthetic peer. They are excluded from deployment, command and call totals.
 
 The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.
 

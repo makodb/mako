@@ -316,6 +316,11 @@ def markdown(report):
                       for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
     yield "## C driver entry points"
     yield ""
+    model = report["driverModel"]
+    yield (f"The separate `driver-model` check has {len(model['cases'])} cases covering "
+           f"{len(model['rules'])} rules for `{model['entryPoint']}` against a synthetic peer. "
+           "They are excluded from deployment, command and call totals.")
+    yield ""
     yield (f"The pinned build installs {info['installedHeaders']} headers declaring "
            f"{info['installedDeclarations']} functions. The public include reaches "
            f"{info['publicFunctions']} declarations, including transitive headers and expanded "

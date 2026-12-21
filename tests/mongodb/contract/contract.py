@@ -38,7 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import boundaries
+from mongo80 import boundaries, client_batches
 from mongo80 import descriptions
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
@@ -222,6 +222,9 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         required = {"server": "manual", "client": "libmongoc", "wire": "manual"}
         if "mandatoryReview" in rule and (rule.get("sourceReview") or not rule["mandatoryReview"].strip()):
             raise ValueError(f"inconsistent mandatory review for {key}")
+        if "witness" in rule and (rule["witness"] != "driver-model" or rule["layer"] != "client"
+                                  or "sourceReview" in rule):
+            raise ValueError(f"invalid witness profile for {key}")
         if required[rule["layer"]] not in domains:
             raise ValueError(f"missing authority for {key}")
         for citation in rule["evidence"]:
@@ -567,6 +570,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"source review must be separate and ground in {plan.name}")
             for key in (*step.rules, *((review.rule,) if review else ())):
                 rule = rules[key]
+                if "witness" in rule:
+                    raise ValueError(f"driver-model obligation in a deployment plan {key}")
                 if bool(rule.get("sourceReview")) != bool(review and review.rule == key):
                     raise ValueError(f"unregistered source review in {plan.name} for {key}")
                 if rule["commands"] and step.command not in rule["commands"]:
@@ -599,10 +604,30 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid intervening command in {plan.name}")
         if silent:
             raise ValueError(f"{plan.name} no response after silent request")
-    expected = {key for key, r in rules.items() if (r["layer"] == "client") == (layer == "client")}
+    expected = {key for key, r in rules.items() if "witness" not in r
+                and (r["layer"] == "client") == (layer == "client")}
     if expected - used.keys():
         raise ValueError(f"rules without histories {sorted(expected - used.keys())}")
     return used
+
+
+def driver_cases(rules):
+    """Synthetic peer calls are never counted as deployed behavior."""
+    exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
+    if client_batches.API not in exports:
+        raise ValueError("missing driver-model entry point")
+    cases = {case.name: case.rules for case in client_batches.CASES}
+    if len(cases) != len(client_batches.CASES) or not all(cases.values()):
+        raise ValueError("missing or duplicate driver-model case")
+    active = {key for ids in cases.values() for key in ids}
+    if active != {key for key, rule in rules.items() if rule.get("witness") == "driver-model"}:
+        raise ValueError("driver-model case and registry disagree")
+    for key in active:
+        if rules[key]["commands"] != ["insert"] or rules[key]["layer"] != "client":
+            raise ValueError(f"wrong driver model rule {key}")
+    return {"cases": cases, "rules": sorted(active), "entryPoint": client_batches.API,
+            "mandatoryReviews": {k: rules[k]["mandatoryReview"] for k in sorted(active)
+                                 if "mandatoryReview" in rules[k]}}
 
 
 def isolated():
@@ -646,6 +671,7 @@ def _suites():
     sources.verify_inventory()
     isolated()
     rules = rulebook()
+    driver_cases(rules)
     for (name, line, _, _), (_, key) in ledger.fields.REFINEMENTS.items():
         if name not in rules[key]["commands"] or not any(
                 citation.startswith(f"manual/reference/command/{name}.txt#L{line}-")
@@ -1281,6 +1307,7 @@ def coverage(details=False, command=None):
     registry = rulebook()
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
+              "driverModel": driver_cases(registry),
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),

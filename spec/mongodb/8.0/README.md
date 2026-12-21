@@ -152,6 +152,25 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
 ```
 
+### Driver tests without a database
+
+After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
+against a private synthetic endpoint. The focused command exercises
+one passing count boundary. The full command also exercises the
+open ordered-write issue and currently exits 1.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --case count_100001
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline
+```
+
+The peer has no upstream server. The driver, adapter and script run
+locally. The report under `mongodb-spec/reports/driver-model` records
+the cases, digests and failures. Rules marked `"witness":"driver-model"`
+require a case in this profile. The checker rejects them in deployment
+plans. `coverage` lists them under `driverModel`, outside all database
+totals. A client issue cannot grant or revoke a server witness.
+
 For Rust formatting, Clippy and the production server build use `native`.
 The [tools](../../../tests/mongodb/contract/) keep the source extractor,
 model checks and target adapters separate.

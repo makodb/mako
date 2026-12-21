@@ -35,6 +35,9 @@ def main():
                        help="refresh extracted metadata from locked sources only")
     driver = actions.add_parser("driver", help="build the official C driver only")
     driver.add_argument("--offline", action="store_true")
+    model = actions.add_parser("driver-model", help="exercise libmongoc against a local specification peer")
+    model.add_argument("--offline", action="store_true")
+    model.add_argument("--case", help="one driver-model case")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
@@ -127,6 +130,9 @@ def main():
         import build_driver
         build_driver.build(args.offline)
         print(json.dumps(build_driver.audit(), indent=2))
+    elif args.action == "driver-model":
+        import driver_model
+        driver_model.run(args)
     elif args.action == "run":
         before = contract.contract_id(), contract.harness_id()
         check()

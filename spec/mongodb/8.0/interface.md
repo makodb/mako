@@ -1146,6 +1146,40 @@ on a standalone. It checks stored state separately after an error.
   establish successful execution of 100,000 distinct writes or the
   client's splitting behavior.
 
+### C driver batch splitting
+
+The [client-only model](mongo80/client_batches.py) fixes the input
+array, endpoint limits, handshake, command sequence, per-batch
+acknowledgments, monitoring events and final C result before a
+connection opens. A new process calls `mongoc_collection_insert_many`
+against one private TCP peer. The peer can bind response identifiers
+to request identifiers. It has no upstream connection, storage,
+sessions, retries, authentication or compression.
+
+For a call with `N` unique int32 identifiers numbered from zero,
+let `D` be the sorted set of positions whose identifiers already
+exist. Let `L` denote the advertised write count. In the count-only
+cases take successive slices of width `L`. In the padded cases each
+document uses 1,524 bytes. Allow 4,096 bytes per message. Two fit
+with up to 1,024 bytes of framing and metadata. Three exceed the
+budget even without framing. Use width `min(2, L)` and check the
+entire actual frame length. An exact multiple has no empty tail.
+Check each message's database, order flag, body, single documents
+sequence and encoded bytes. Require a command-started event with
+that batch as an array.
+
+For a slice starting at `s` return duplicate-key item errors at
+`d - s` for conflicts `d` in the slice. In ordered mode return
+only the first error and stop. In unordered mode send all slices.
+Independently require the C caller to see the original positions
+in `D`, truncated to one error for ordered writes. For ordered
+failure the inserted count is `min(D)`. In all other item-level
+cases it is `N - |D|`. On a separate command-level denial at `s`,
+require a false return, the server error, `s` prior successes and
+the raw command error in `errorReplies`. No subsequent command is
+allowed. The strict ordered item-error rule comes from
+[InsertManyOptions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1139-L1153).
+
 ### The 8.0 handshake exception
 
 The [server-only handshake histories](mongo80/legacy_hello.py) use

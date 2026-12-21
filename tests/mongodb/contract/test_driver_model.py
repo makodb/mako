@@ -1,0 +1,129 @@
+import struct
+import unittest
+from dataclasses import replace
+
+import bsoncodec
+import contract
+import driver_model
+from mongo80 import client_batches as model
+from mongo80.terms import Unsupported, Violation, check
+import wire
+
+
+def example(name):
+    return next(case for case in model.CASES if case.name == name)
+
+
+def observed(plan, *, count, indices=()):
+    item = plan.steps[0]
+    result = {"success": not indices, "reply": {"insertedCount": count}, "events": []}
+    for event in item.expect.fields["events"]:
+        result["events"].append({**event, "command": dict(event["command"].fields)})
+    if indices:
+        result["reply"]["writeErrors"] = [{"index": i, "code": 11000, "errmsg": "duplicate"} for i in indices]
+        result["error"] = {"domain": "server", "code": 11000, "message": "duplicate"}
+    return result
+
+
+class DriverModelTests(unittest.TestCase):
+    def test_synthetic_witnesses_are_separate_and_mandatory(self):
+        rules = contract.rulebook()
+        data = contract.driver_cases(rules)
+        self.assertTrue(set(data["rules"]).isdisjoint(
+            key for p in contract.compile_plans("all") for step in p.steps for key in step.rules))
+        self.assertIn("client.split_stop", data["mandatoryReviews"])
+        rules["extra.case"] = {**rules["client.split_count"], "id": "extra.case"}
+        with self.assertRaisesRegex(ValueError, "registry disagree"):
+            contract.driver_cases(rules)
+
+    def test_compile_inputs_before_contact_and_bound_all_synthetic_profiles(self):
+        for case in model.CASES:
+            plan, replies = case.compile()
+            item, = plan.steps
+            self.assertEqual((item.request["api"], item.command, item.rules), (model.API, "insert", case.rules))
+            self.assertEqual(len(replies), len(item.expect.fields["events"]))
+            self.assertEqual(len(item.request["documents"]), case.count)
+            self.assertFalse(plan.retry_writes or plan.retry_reads)
+            self.assertTrue(all(0 < len(e["command"].fields["documents"]) <= case.limit
+                                for e in item.expect.fields["events"]))
+        for change in ({"conflicts": (2, 2)}, {"limit": 0}, {"limit": True}, {"deny_at": 1},
+                       {"count": 100_002}, {"count": 100_000}, {"ordered": 1}):
+            with self.assertRaises(Unsupported):
+                replace(example("exact_multiple"), **change)
+
+    def test_count_and_byte_budget_cut_at_independent_boundaries(self):
+        for name, lengths in (("count_100001", [100_000, 1]), ("exact_multiple", [3, 3]),
+                              ("one_at_a_time", [1, 1, 1]), ("message_bytes", [2, 2, 1])):
+            case = example(name)
+            plan, results = case.compile()
+            self.assertEqual([r["n"] for r in results], lengths)
+            self.assertEqual(plan.steps[0].expect.fields["reply"].fields["insertedCount"].value, sum(lengths))
+        doc = plan.steps[0].request["documents"][0]
+        self.assertEqual(len(bsoncodec.encode(doc)), 1524)
+        self.assertLessEqual(2 * 1524 + 1024, case.hello()["maxMessageSizeBytes"])
+        self.assertGreater(3 * 1524, case.hello()["maxMessageSizeBytes"])
+
+    def test_ordered_error_stops_mid_batch_and_preserves_global_index(self):
+        plan, replies = example("ordered_middle").compile()
+        self.assertEqual([r["n"] for r in replies], [3, 1])
+        self.assertEqual(replies[1]["writeErrors"][0]["index"], 1)
+        expected = plan.steps[0].expect
+        response = observed(plan, count=4, indices=(4,))
+        check(expected, response, {})
+        for bad in (observed(plan, count=4, indices=(1,)), observed(plan, count=3, indices=(4,)),
+                    {**response, "events": response["events"] * 2}, {**response, "success": True}):
+            with self.assertRaises(Violation):
+                check(expected, bad, {})
+
+    def test_unordered_indices_cover_multiple_errors_in_one_and_later_batches(self):
+        plan, replies = example("unordered_offsets").compile()
+        self.assertEqual([[e["index"] for e in r["writeErrors"]] for r in replies], [[1], [0, 2], [1]])
+        self.assertEqual([r["n"] for r in replies], [2, 1, 1])
+        expected = plan.steps[0].expect
+        check(expected, observed(plan, count=4, indices=(1, 3, 5, 7)), {})
+        for indices in ((1,), (1, 0, 2, 1), (1, 3, 5, 6)):
+            with self.assertRaises(Violation):
+                check(expected, observed(plan, count=4, indices=indices), {})
+
+    def test_command_level_failure_is_distinct_from_item_failure(self):
+        plan, replies = example("denied_middle").compile()
+        self.assertEqual([r["ok"] for r in replies], [1, 0])
+        item = plan.steps[0]
+        result = observed(plan, count=3)
+        result.update(success=False, error={"domain": "server", "code": 13, "message": "denied"})
+        with self.assertRaises(Violation):
+            check(item.expect, result, {})
+        result["reply"]["errorReplies"] = [replies[-1]]
+        check(item.expect, result, {})
+
+    def test_transport_checks_section_type_order_count_and_payload(self):
+        case = example("exact_multiple")
+        plan, _ = case.compile()
+        start, finish = plan.steps[0].expect.fields["events"]
+        cmd = {**start["command"].fields, "$db": start["database"]}
+        limits = case.hello()
+        good = wire.frame(125, cmd, "documents")
+        driver_model.verify_batch(good, start, limits)
+        split = 21 + struct.unpack_from("<i", good, 21)[0]
+        driver_model.verify_batch(good[:20] + good[split:] + good[20:split], start, limits)
+        for message in (wire.frame(125, cmd), wire.frame(125, cmd, "documents", flags=2),
+                        wire.frame(125, {**cmd, "documents": cmd["documents"][:-1]}, "documents"),
+                        wire.frame(125, {**cmd, "documents": cmd["documents"][::-1]}, "documents"),
+                        wire.frame(125, {**cmd, "ordered": False}, "documents"), good[:-1]):
+            with self.assertRaises(Violation):
+                driver_model.verify_batch(message, start, limits)
+        with self.assertRaises(Violation):
+            driver_model.verify_batch(good, finish, limits)
+        for key in ("maxMessageSizeBytes", "maxWriteBatchSize", "maxBsonObjectSize"):
+            with self.assertRaises(Violation):
+                driver_model.verify_batch(good, start, {**limits, key: 1})
+
+    def test_only_response_correlation_depends_on_request_header(self):
+        hello = example("message_bytes").hello()
+        for request_id in (13, -2):
+            request = wire.frame(request_id, {"hello": 1, "$db": "admin"})
+            encoded = driver_model.reply(request, 9, hello, greeting=True)
+            self.assertEqual(struct.unpack_from("<iiiiiqii", encoded), (len(encoded), 9, request_id, 1, 0, 0, 0, 1))
+            self.assertEqual(bsoncodec.decode(encoded[36:]), hello)
+            ack = driver_model.reply(request, 10, {"ok": 1.0, "n": 3})
+            self.assertEqual(wire.reply(ack, request_id), {"ok": 1.0, "n": 3})
