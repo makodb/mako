@@ -2114,8 +2114,21 @@ by unsigned byte. For each signed selector s the wire byte is s modulo
 MinKey has selector -1 and byte 255. MaxKey has selector and byte 127.
 Both have empty payloads. Check native tags, nested values, the two code
 forms and widths during insertion, cursor iteration and journaled recovery.
-The [type model](mongo80/bson_types.py) currently covers 18 of the 21 rows.
-The table marks the three deprecated types without witnesses.
+The [type model](mongo80/bson_types.py) covers all 21 rows for this
+storage and type-selection profile. The inventory also marks deprecated
+types. Undefined has no payload. A DBPointer carries a length-prefixed
+namespace and an ObjectId. Symbol preserves a UTF-8 value under its own
+tag. The contract uses native BSON fields supplied to libbson so a text
+parser cannot substitute null or an ordinary string.
+
+For [MongoDB 8.0 null equality](https://www.mongodb.com/docs/v8.0/reference/bson-types/migrate-undefined/),
+direct equality, explicit `$eq` and `$in` containing only null select a
+missing field, null or an array containing null. A scalar Undefined or
+an array whose only null-like element is Undefined fails these tests.
+Its BSON type is still queryable using selector 6. In an equality
+`$lookup` with a null or missing local key, include foreign null and
+missing fields and exclude scalar Undefined. Other joins involving
+deprecated values remain outside this domain.
 
 The [query operator](https://www.mongodb.com/docs/v8.0/reference/operator/query/type/)
 accepts numeric and string selectors. Evaluate it on a present field and

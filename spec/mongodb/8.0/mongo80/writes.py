@@ -9,8 +9,8 @@ from .bson_types import comparison_key
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
 from .reshape import transform
-from .terms import (Binary, BsonLimit, Code, Contains, Decimal128, Kind, Long, Millis, Number, ObjectId,
-                    Regex, RepeatedText, Timestamp, fail, ok, require)
+from .terms import (Binary, BsonLimit, Code, Contains, DBPointer, Decimal128, Kind, Long, Millis, Number,
+                    ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, fail, ok, require)
 
 
 def stored_key(name, root):
@@ -50,7 +50,8 @@ def validate(value, *, stored=False, root=True):
         require(-(2**63) <= value.value < 2**63, "datetime range")
     elif type(value) is Timestamp:
         require(value.value != 0, "nonzero timestamp to avoid automatic initialization")
-    elif value is not None and type(value) not in (Long, Decimal128, BsonLimit, Regex, RepeatedText):
+    elif value is not None and type(value) not in (Long, Decimal128, BsonLimit, Regex, RepeatedText,
+                                                 Undefined, DBPointer, Symbol):
         literal(value)
 
 

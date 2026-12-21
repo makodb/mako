@@ -86,24 +86,25 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through GridFS retries](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-gridfs-retries)
+Use the [full checkpoint through retryable writes](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-retryable-writes)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-At `16cb2d3b5`, 456 of 910 ordinary 8.0 candidates and four conditional
+At `cc8e415d5`, 510 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
-sessions, retryable reads and read/write concerns have an initial mapping.
-Of 8,705 individual assertion sites, 1,789 have a complete source mapping,
-125 have a partial check, 2,945 are open, 3,844 are gated and two explicitly
+sessions, retryable reads and writes and read/write concerns have an initial mapping.
+Of 8,705 individual assertion sites, 1,962 have a complete source mapping,
+172 have a partial check, 2,725 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
-1. **Protect stored effects.** Extend the [transaction programs](../../spec/mongodb/8.0/interface.md#bulk-and-retryable-writes-on-the-same-session)
-   and [acknowledgement checks](../../spec/mongodb/8.0/interface.md#write-concern-failures-at-the-client-boundary)
-   to retryable writes. Require exact attempt counts, statement identity,
-   error labels and independent readback after retry or failure. Cover BSON
-   type boundaries in selectors, output, ordering and persistent indexes.
+1. **Protect stored effects.** The [retryable write cases](../../spec/mongodb/8.0/interface.md#published-writes-with-implicit-sessions)
+   now require attempt counts, statement identity, error labels and
+   independent readback after retry or failure. Extend transaction errors
+   and commit recovery. Check the [native BSON types](../../spec/mongodb/8.0/interface.md#native-bson-types-and-scalar-comparison)
+   in selectors, output, ordering and persistent indexes. Cover migration
+   from deprecated values and the 8.0 change to null equality.
 2. **Track state across calls.** Extend change stream resumption, cursor
    ownership, router selection, backpressure and transaction pinning.
    Separate pre-dispatch failure, reply loss after execution and an error
@@ -116,8 +117,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
-   pinned text or code. Preserve the disputed check, including an immediate
-   restart after stopping compaction. A later successful run does not resolve
+   pinned text or code. Preserve both directions of immediate compaction
+   changes. A later successful run does not resolve
    ambiguous timing. Publish new full checks with outstanding issues by
    profile before making a release decision.
 

@@ -5,7 +5,7 @@ from copy import deepcopy
 from .expressions import bindings, value
 from .predicate import equals
 from .query import fields, simple
-from .terms import Bag, require
+from .terms import Bag, Undefined, require
 
 
 def parse(name, arg):
@@ -75,8 +75,11 @@ def match(local, foreign, spec, rules):
         require(values, "nonempty local arrays")
     else:
         values = [values]
+    if any(type(row.get(other)) is Undefined for row in foreign):
+        require(values == [None], "undefined foreign value and a null or missing local field")
+        rules.add("lookup.undefined")
     require(all(type(v) in scalar for v in values)
-            and all(type(row.get(other)) in scalar for row in foreign), "simple equality inputs")
+            and all(type(row.get(other)) in (*scalar, Undefined) for row in foreign), "simple equality inputs")
     return [row for row in foreign if any(equals(v, row.get(other)) for v in values)]
 
 

@@ -2,7 +2,7 @@
 
 from . import bitwise, bson_types, patterns
 from .bson_types import NUMBERS
-from .terms import BsonLimit, Decimal128, Long, Regex, require
+from .terms import BsonLimit, DBPointer, Decimal128, Long, Regex, Symbol, Undefined, require
 LOGIC = ("$and", "$or", "$nor")
 
 
@@ -42,7 +42,7 @@ def members(values):
 
 def validate(value):
     require((type(value) in bson_types.TYPES or type(value) is BsonLimit)
-            and type(value) not in (Decimal128, Regex), "unsupported comparison type")
+            and type(value) not in (Decimal128, Regex, Undefined, Symbol, DBPointer), "unsupported comparison type")
     if type(value) is int:
         require(-(2**31) <= value < 2**31, "out-of-range int32")
     if type(value) is list:
@@ -88,10 +88,12 @@ def operator(name, arg, rules, options):
             rules.add("query.regex_in")
             tests = [patterns.query(v, "", rules) for v in arg]
             return lambda vs: any(test(v) for v in members(vs) for test in tests)
-        require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
+        require(type(arg) is list and all(v is None or type(v) in (str, int, bool) for v in arg),
                 "membership requires scalar candidates")
         validate(arg)
         rules.add("query.membership")
+        if None in arg:
+            rules.add("query.null")
         return lambda vs: any(equal_candidate(vs, x) for x in arg) == (name == "$in")
     if name == "$exists":
         require(type(arg) is bool, "boolean existence predicate")

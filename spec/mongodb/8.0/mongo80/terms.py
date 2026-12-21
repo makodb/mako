@@ -37,6 +37,29 @@ class ObjectId:
 
 
 @dataclass(frozen=True)
+class Undefined:
+    """Deprecated payload-free type 6. Distinct from null and a missing field."""
+
+
+@dataclass(frozen=True)
+class DBPointer:
+    namespace: str
+    identifier: ObjectId
+
+    def __post_init__(self):
+        require(type(self.namespace) is str and "\0" not in self.namespace, "DBPointer namespace")
+        require(type(self.identifier) is ObjectId and len(self.identifier.data) == 12, "DBPointer ObjectId")
+
+
+@dataclass(frozen=True)
+class Symbol:
+    text: str
+
+    def __post_init__(self):
+        require(type(self.text) is str, "BSON symbol string")
+
+
+@dataclass(frozen=True)
 class Binary:
     data: bytes
     subtype: int = 0

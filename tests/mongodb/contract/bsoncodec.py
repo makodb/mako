@@ -7,8 +7,8 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import (Binary, BsonLimit, Code, Decimal128, FreshPassword, Long, Millis, ObjectId,
-                           Regex, RepeatedText, Timestamp, Unsupported, Violation)
+from mongo80.terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, FreshPassword, Long, Millis,
+                           ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, Unsupported, Violation)
 
 
 def i32(n):
@@ -45,12 +45,18 @@ def element(value):
         return 4, encode({str(i): entry for i, entry in enumerate(value)})
     if type(value) is Binary:
         return 5, i32(len(value.data)) + bytes([value.subtype]) + value.data
+    if type(value) is Undefined:
+        return 6, b""
     if type(value) is ObjectId and len(value.data) == 12:
         return 7, value.data
     if type(value) is Millis:
         return 9, struct.pack("<q", value.value)
     if type(value) is Regex:
         return 11, cstring(value.pattern) + cstring(value.options)
+    if type(value) is DBPointer:
+        return 12, element(value.namespace)[1] + value.identifier.data
+    if type(value) is Symbol:
+        return 14, element(value.text)[1]
     if type(value) is Code:
         payload = element(value.text)[1]
         if value.scope is None:
@@ -128,6 +134,8 @@ class Reader:
             if subtype == 2 and self.number("i") != size - 4:
                 raise Violation("invalid old binary length")
             return Binary(self.take(size - 4 if subtype == 2 else size), subtype)
+        if tag == 6:
+            return Undefined()
         if tag == 7:
             return ObjectId(self.take(12))
         if tag == 8:
@@ -144,6 +152,13 @@ class Reader:
                 return Regex(self.cstring("regex pattern"), self.cstring("regex options"))
             except Unsupported as error:
                 raise Violation(str(error)) from error
+        if tag == 12:
+            namespace = self.value(2, depth)
+            if "\0" in namespace:
+                raise Violation("embedded NUL in DBPointer namespace")
+            return DBPointer(namespace, self.value(7, depth))
+        if tag == 14:
+            return Symbol(self.value(2, depth))
         if tag in (13, 15):
             start = self.pos
             length = self.number("i") if tag == 15 else None

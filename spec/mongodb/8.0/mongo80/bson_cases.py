@@ -2,12 +2,13 @@
 
 from dataclasses import replace
 
-from . import bson_types
-from .client import Client
+from . import bson_types, join_cases
+from .client import Client, ClientHistory
 from .decimal128 import parse
 from .model import Model
 from .schema_cases import field
-from .terms import Binary, BsonLimit, Code, Long, Millis, ObjectId, Regex, Timestamp
+from .terms import (Binary, BsonLimit, Code, DBPointer, Long, Millis, ObjectId, Regex,
+                    Symbol, Timestamp, Undefined)
 
 
 LOW, HIGH = BsonLimit.MIN_KEY, BsonLimit.MAX_KEY
@@ -17,7 +18,9 @@ def typed():
     data = [LOW, 0.25, "x", {"x": 1}, [LOW, HIGH, 1], Binary(b"binary"), ObjectId(bytes(range(12))),
             True, Millis(-123), None, Regex("^x", "i"), Code("1"), Code("x", {"x": 1}), 7,
             Timestamp(3 << 32 | 1), Long(7), parse("7.00"), HIGH]
-    return [{"_id": i, "v": x} for i, x in enumerate(data, 1)] + [{"_id": 19}]
+    return [{"_id": i, "v": x} for i, x in enumerate(data, 1)] + [
+        {"_id": 19}, {"_id": 20, "v": Undefined()}, {"_id": 21, "v": Symbol("α")},
+        {"_id": 22, "v": DBPointer("old.source", ObjectId(bytes(range(12))))}]
 
 
 def scalars():
@@ -60,7 +63,8 @@ def type_cases(reopen=False):
     for key in (LOW, HIGH):
         m.issue({"find": c, "filter": {"v": {"$eq": key}}, "sort": {"_id": 1}})
     m.issue({"aggregate": c, "pipeline": aliases(), "cursor": {}})
-    return tag(m.finish(), "wire.bson_native", ("insert", "find"))
+    plan = tag(m.finish(), "wire.bson_native", ("insert", "find"))
+    return tag(plan, "wire.legacy_tags", ("insert", "find"))
 
 
 def ordered(index):
@@ -111,12 +115,47 @@ def validation():
     return tag(m.finish(), "schema.limits", ("create", "insert", "find"))
 
 
+def legacy():
+    return [{"_id": 1, "name": None}, {"_id": 2, "name": Undefined()},
+            {"_id": 3, "name": ["a", Undefined()]}, {"_id": 4, "names": ["a", "b"]},
+            {"_id": 5, "name": [None]}, {"_id": 6, "name": [Undefined(), None]}]
+
+
+def null_filters():
+    return [{"name": arg} for arg in (None, {"$eq": None}, {"$in": [None]},
+                                     {"$type": "undefined"}, {"$type": 6}, {"$type": "null"})]
+
+
+def migration():
+    m = Model("bson_null_equality", "bson_undefined")
+    m.issue({"insert": m.collection, "documents": legacy()}, sequence="documents")
+    for selector in null_filters():
+        m.issue({"find": m.collection, "filter": selector, "sort": {"_id": 1}})
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    plan = tag(m.finish(), "query.undefined", ("find",))
+    return tag(plan, "wire.legacy_tags", ("insert", "find"))
+
+
+def join_data():
+    return ([{"_id": 1, "item": None}, {"_id": 2}],
+            [{"_id": 10, "sku": None}, {"_id": 11, "sku": Undefined()}, {"_id": 12}])
+
+
+def null_lookup(name):
+    join = {**join_cases.equality(name), "pipeline": [{"$sort": {"_id": 1}}]}
+    return join_cases.sorted_rows({"$lookup": join})
+
+
 def histories():
     yield type_cases()
     yield ordered(False)
     yield ordered(True)
     yield mutations()
     yield validation()
+    yield migration()
+    pair = join_cases.Pair("bson_undefined", *join_data())
+    pair.run(null_lookup("stock"))
+    yield pair.finish()
 
 
 def clients():
@@ -138,3 +177,17 @@ def clients():
         c.update({"_id": 1}, change)
     c.find({"_id": 1})
     yield tag(c.finish(), "client.native_types", ("insert", "find", "aggregate", "update"))
+
+    c = Client("bson_undefined")
+    c.insert(legacy(), many=True)
+    for selector in null_filters():
+        c.find(selector, sort={"_id": 1})
+    left, right = Client("legacy_l"), Client("legacy_r")
+    local, foreign = join_data()
+    left.insert(local, many=True)
+    right.insert(foreign, many=True)
+    left.aggregate(null_lookup(right.collection), sources={right.collection: list(right.data.values())})
+    right.find({}, sort={"_id": 1})
+    calls = [*c.calls, left.calls[0], right.calls[0], left.calls[1], right.calls[1]]
+    yield tag(ClientHistory("driver-bson_migration", tuple(calls)), "client.undefined",
+              ("insert", "find", "aggregate"))
