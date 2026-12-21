@@ -3381,6 +3381,23 @@ both batches and six inputs. Reports now carry verified per-history
 digests. The manifest represents bounded histories. It cannot
 establish that a generator covers every documented value.
 
+### Session and transaction setting checks
+
+Contract `27fd83896ccbbe64` at `5eeade037` includes 1,633
+deployment histories, 13,099 steps and 1,807 mandatory rules.
+The C inventory records modeled calls for 237 of 769 declarations.
+All 963 offline checks passed. Nine local histories passed 590
+calls with no server. The 98 new calls cover original, cloned
+and nested options, wide limits, optional flags and timestamps.
+
+The `session-options` suite passed five histories and 169 steps
+independently on each of memory, durable storage and MongoDB 8.0.38.
+Four replica setup steps are included. The checks cover configured
+snapshot time, invalid starts, the local session identifier, inherited
+and overridden transaction concerns, two commits and one abort.
+They leave network faults and pinning under routing for separate
+histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
