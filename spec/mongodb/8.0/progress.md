@@ -3930,6 +3930,35 @@ for the difference between compiled and applicable counts.
 Each result is scoped to this revision. The later versioned programs
 have their own focused checkpoint. Outstanding reviews block release.
 
+### Full checkpoint through GridFS identifiers
+
+At `ac84d51f5`, tree `2c61916403c6`, contract `f52f1d63fe9eae54`,
+the manifest held 1,963 deployment histories and 93 private peers.
+Source verification and 1,080 offline tests passed. All deployment
+reports used harness `a5e85ee2e74cee4`. Additional replica setup is
+counted in each applicable report.
+
+- Memory passed 2,075 histories and 16,503 steps in 320.145 s. It
+  excluded 48 persistence histories and included 160 additional
+  bootstraps. Its verdict requires source review of 63 mandatory
+  rules and 19 other questions.
+- Durable passed 2,138 histories and 17,402 steps in 336.146 s,
+  including 175 additional bootstraps. Its verdict requires source
+  review of 64 mandatory rules and 20 other questions.
+- MongoDB 8.0.38 passed 2,019 of 2,138 histories and 17,074 of
+  17,402 steps in 671.933 s. Each of 119 failures involves a
+  registered mandatory review. Together they touch 60 such rules.
+  Another 209 steps were skipped after failures. No deployment was
+  blocked.
+- The real C driver passed 714 local calls across 16 programs and
+  86 of 93 private peer cases. Ordered inserts have three failures,
+  exhaust has one, and metadata has three. All five underlying
+  obligations remain mandatory.
+
+This checkpoint precedes the 18 published causal programs. Keep
+its independent reports tied to their original history digests.
+Source questions and missing coverage still block release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
