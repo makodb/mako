@@ -180,6 +180,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite top
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -247,6 +248,11 @@ clients verify the server certificate. The C adapter receives account
 inputs on its private pipe. Reports contain the failing step and rule
 identifiers and omit the account payloads. There is no external
 connection string or account input.
+
+Every backup lock history runs on its own private standalone process.
+The `locks` suite checks administrative lock counts, bounded writes,
+visibility and the legacy `currentOp` command, including an open source
+question about filter precedence.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

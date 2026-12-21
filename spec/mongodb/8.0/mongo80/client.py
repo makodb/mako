@@ -24,6 +24,23 @@ class ClientHistory:
     retry_reads: bool = False
 
 
+def simple_commands(name, rule, steps):
+    """Successful standalone calls without sessions or sensitive commands."""
+    calls = []
+    for step in steps:
+        cmd = dict(step.request)
+        db = cmd.pop("$db")
+        require(not step.sequence and not step.flags and not step.review and not step.pending
+                and not step.reopen_before and step.command not in ("createUser", "updateUser"),
+                "ordinary standalone command")
+        request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
+        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
+        started = {"name": step.command, "database": db, "command": Contains(cmd, absent)}
+        result = Contains({"events": [started], "success": True, "reply": step.expect}, ("error",))
+        calls.append(Call(("client.monitor", rule), step.command, request, result))
+    return ClientHistory("driver-" + name, tuple(calls))
+
+
 def event(command, absent=()):
     return {"name": next(iter(command)), "database": "contract", "command": Contains(command, absent)}
 

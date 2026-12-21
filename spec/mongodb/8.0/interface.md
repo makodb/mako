@@ -1237,6 +1237,34 @@ read before requiring the documented exception for a filtered read.
 The [source conflict](progress.md#capped-collections) leaves that requirement
 mandatory. Clustered and complex plans remain open.
 
+## Backup locks and visibility
+
+In a private [backup history](mongo80/locks.py) the lock depth starts
+at zero. [`fsync` with lock enabled](https://www.mongodb.com/docs/v8.0/reference/command/fsync/)
+increments it. [`fsyncUnlock`](https://www.mongodb.com/docs/v8.0/reference/command/fsyncUnlock/)
+requires positive depth in this domain and decrements it once. Each
+reply reports the post-transition count. The C simple command path
+checks both nested acquisitions and both releases. The timed case
+uses `fsyncLockAcquisitionTimeoutMillis` from the field table.
+The shorter spelling in the syntax block remains outside the model.
+
+Reads see the unchanged data while depth is positive. A single insert
+with a time limit and no possible release during its execution expires
+at the command or item level, with code 50. A second timed insert
+after one release still expires. An ordinary write after the final
+release must succeed. Read back the exact collection contents.
+The checks do not infer correctness from elapsed time.
+
+The legacy [`currentOp` command](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)
+requires admin. Check the lock flag and unlock information at every
+depth. A predicate for a namespace with no operations selects no rows.
+Under `$all: true`, the manual gives the flag precedence over output
+filters. The request must still have a nonempty inventory, just as the
+unfiltered control does. The source question remains mandatory.
+The access policy for operation ownership still applies. No coverage
+of backup snapshots, lock persistence, write fairness or sharded
+backup coordination follows.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Size limits are required to be positive

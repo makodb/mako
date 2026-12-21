@@ -1,6 +1,6 @@
 """Read-only diagnostics for an ordinary unauthenticated standalone connection."""
 
-from .client import Call, ClientHistory
+from .client import simple_commands
 from .terms import Bind, CommandList, Contains, Elements, History, IfPresent, Kind, Number, Ref, Step
 from .terms import OneOf, SourceReview, VersionString, fail, ok, require
 
@@ -71,13 +71,4 @@ def invalid():
 
 def clients():
     for history in histories():
-        calls = []
-        for step in history.steps:
-            cmd = dict(step.request)
-            db = cmd.pop("$db")
-            request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
-            doc = Contains(cmd, ("readConcern", "writeConcern", "$readPreference"))
-            event = {"name": step.command, "database": db, "command": doc}
-            result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
-            calls.append(Call(("client.monitor", "client.simple"), step.command, request, result))
-        yield ClientHistory("driver-" + history.name, tuple(calls))
+        yield simple_commands(history.name, "client.simple", history.steps)

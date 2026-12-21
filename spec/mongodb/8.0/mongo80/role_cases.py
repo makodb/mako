@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from .client import Call, ClientHistory
+from .client import simple_commands
 from .roles import Roles
-from .terms import Contains, ok
+from .terms import ok
 
 
 def permissions(reopen=False):
@@ -102,13 +102,4 @@ def histories():
 
 
 def clients():
-    calls = []
-    for step in graph(Roles("driver")).steps:
-        cmd = dict(step.request)
-        db = cmd.pop("$db")
-        request = {"api": "mongoc_client_command_simple", "database": db, "command": cmd}
-        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
-        event = {"name": step.command, "database": db, "command": Contains(cmd, absent)}
-        expected = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
-        calls.append(Call(("client.monitor", "client.roles"), step.command, request, expected))
-    yield ClientHistory("driver-role-graph", tuple(calls))
+    yield simple_commands("role-graph", "client.roles", graph(Roles("driver")).steps)

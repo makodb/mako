@@ -539,6 +539,19 @@ after role grants and revocation. The raw case exercises a verified
 TLS connection. The contract has 620 mandatory rules and 63 partially
 covered public C functions.
 
+### Backup locks and operation filters
+
+Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate
+verified 731 documents and libmongoc, and all 296 offline tests passed.
+The independent 8.0.38 run passed six histories and 35 of 36 steps.
+The `locks_all` control passed. The second step failed `backup.all`
+for a request with both `$all: true` and a namespace filter. The
+[8.0 manual](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/#behavior)
+and its [pinned source](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L83-L93)
+explicitly give the flag precedence. Preserve this mandatory rule
+pending additional authoritative evidence. Memory failed this rule
+before implementation work. All other lock checks passed on memory.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
