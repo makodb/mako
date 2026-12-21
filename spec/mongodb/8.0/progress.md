@@ -603,6 +603,15 @@ optional. The omitted-reason checks remain mandatory under review.
 Before implementation the memory check passed the twelve setups and
 140 steps. All twelve write-block histories failed.
 
+Commit `8dc27c059` implements one voter's durable write block, checks
+the caller's bypass privilege and rechecks journaled writes at commit.
+Memory passed all 198 steps in 24 scheduled histories. Durable passed
+the cases in the full checkpoint below. Both have status 3. A local
+storage test checks pending batch rollback, reason recovery and
+unblocking through two restarts. These are Mako safeguards. The model
+still needs transaction and persistence obligations for this command.
+Crate formatting and Clippy passed.
+
 ### Session selectors
 
 Spec `7093cadf9ed5537b` adds local session inventory and the two
@@ -1106,6 +1115,31 @@ steps skipped. Of these failures, three involve object access, five
 involve numeric precision, two involve empty arrays and seven involve
 the prior capped scan, explain, current operation and session rules.
 The eight additional documentary questions remain open.
+
+### Authenticated replica and administration checkpoint
+
+Spec `9fee23a05f1baf09` has 602 unique histories, 5,266 steps and 853
+mandatory rules. All 387 offline tests passed. Re-extraction verified
+897 documents and libmongoc 2.6.1. The [matrix](coverage.md) includes
+the private TLS replica with multiple authenticated clients. Of 161
+command pages, 88 have a required success, three have rejection cases
+only, 67 have no raw history and three were removed. The suite exercises
+305 of 437 candidate options and 64 C functions. The rules cite 176
+of 320 operator pages.
+
+| Target | Histories passed | Mandatory steps passed | Time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 636/636 | 5,241/5,241 | 38.3 s | source review |
+| Mako durable | 656/656 | 5,450/5,450 | 34.5 s | source review |
+| MongoDB 8.0.38 source check | 626/656 | 5,347/5,450 | 194.2 s | failed 14 mandatory rules |
+
+Memory omitted 17 recovery histories and added 51 replica setups.
+Persistent targets added 54 setups. Times exclude compilation and the
+offline gate. The independent source check failed 30 assertions and
+skipped 73 subsequent steps. Four of the failures concern unrelated
+cursors, six concern profiler replies and three concern unblocking.
+The previous 17 failures remain. Eleven additional source questions
+cover 26 separate checks on persistent targets.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
