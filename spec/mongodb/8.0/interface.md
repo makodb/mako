@@ -2808,6 +2808,34 @@ Count changed documents once regardless of how many elements change.
 With a second upsert for the same identity, retain the original
 `$setOnInsert` value and apply the increment again.
 
+## Command callbacks
+
+The [command monitoring model](mongo80/apm.py) installs started,
+succeeded and failed hooks on a single-threaded C client. Destroy
+the original table before the first application call. The client
+[copies its registrations](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_apm_callbacks.rst#L16-L30).
+Clear the table after the last observed call and repeat a ping.
+The ping succeeds with no command notifications.
+
+For a monitored command, require exactly two ordered events. Check
+the [pairing rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L54-L87)
+before accepting the call. The [adapter](../../../tests/mongodb/contract/driver_apm.c)
+copies values from public getters inside each callback. It records
+whether the host and context match the configured endpoint and
+registration. No pointer is retained from an event. On this direct
+connection the service identifier is absent. The request and
+operation identifiers correlate each pair. The server and connection
+identifiers remain stable. Check the latter against the
+[explicit hello](https://www.mongodb.com/docs/v8.0/reference/command/hello/#mongodb-data-hello.connectionId)
+reply across integral BSON widths. Accept nonnegative microsecond
+durations without a timing threshold.
+
+The successful insert command containing a duplicate-key write
+error must emit a succeeded event. The public insert fails and the
+original row remains. A strict rejection of `distinct` requires a
+failed event, the server error and the failed reply. These schedules
+exclude connection replacement, pooling and load balancing.
+
 ## Stable API selection
 
 [API version 1](mongo80/stable.py) is independent of server version 8.0.

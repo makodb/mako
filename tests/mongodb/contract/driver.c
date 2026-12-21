@@ -593,6 +593,7 @@ int main(int argc, char **argv) {
     actor_t actors[3] = {0};
     actors[0].client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
+    command_probe_t probe = {0};
     if (!monitor_client(actors[0].client, &monitor)) {
         return 2;
     }
@@ -617,6 +618,15 @@ int main(int argc, char **argv) {
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
+        if (bson_has_field(req, "observeApm")) {
+            if (monitor.metadata || actor != actors || !actor->client) {
+                return 2;
+            }
+            probe.started = &events;
+            probe.events = &metadata;
+            probe.starts = probe.count = 0;
+            probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
+        }
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->stream || actor->cursors.original || actor->cursors.copy ||
                 actor->grid.bucket || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
@@ -638,7 +648,8 @@ int main(int argc, char **argv) {
             return 2;
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
-        } else if (!uri_operation(actor, req, &result, &monitor) &&
+        } else if (!invoke_apm(actor->client, &probe, req, &result) &&
+                   !uri_operation(actor, req, &result, &monitor) &&
                    !invoke_owner(actor->client, &actor->copy, actor->settings, req, &result) &&
                    !invoke_settings(actor->client, actor->settings, req, &result) &&
                    !invoke_description(actor->client, &actor->descriptions, req, &result) &&
@@ -650,6 +661,11 @@ int main(int argc, char **argv) {
             invoke(actor->client, &actor->session, actor->settings, req, &result);
         }
         monitor.events = NULL;
+        if (probe.events) {
+            BSON_APPEND_ARRAY(&result, "callbacks", probe.events);
+            probe.started = probe.events = NULL;
+            probe.host = NULL;
+        }
         if (monitor.metadata) {
             const char *key = monitor.cursor ? "batches" : monitor.write_result ? "succeeded" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);
@@ -664,6 +680,10 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    if (probe.table) {
+        mongoc_apm_callbacks_destroy(probe.table);
+        return 2;
+    }
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
         mongoc_uri_destroy(actor->copy);

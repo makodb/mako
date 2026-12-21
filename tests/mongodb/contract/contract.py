@@ -46,6 +46,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
+from mongo80 import apm
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -399,6 +400,14 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and any(
+                s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
+                or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
+                for s in plan.steps):
+            if plan not in apm.histories():
+                raise ValueError(f"invalid callback lifetime in {plan.name}")
+            if any(key not in exports for s in plan.steps for key in apm.getters(s)):
+                raise ValueError(f"unknown callback getter in {plan.name}")
         versioned_program = layer == "client" and any(
             {"client.api_program", "client.api_transaction"}.intersection(s.rules) for s in plan.steps)
         if versioned_program:
@@ -1184,6 +1193,8 @@ def _suites():
     clients.extend(api_published)
     api_pings = list(api_peer.histories())
     clients.extend(api_pings)
+    command_callbacks = apm.histories()
+    clients.extend(command_callbacks)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1554,6 +1565,7 @@ def _suites():
             "crud-programs": promoted,
             "api-programs": api_published,
             "api-ping": api_pings,
+            "apm": command_callbacks,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
@@ -1594,7 +1606,8 @@ def coverage(details=False, command=None):
     steps = [step for plan in plans for step in plan.steps]
     usage = Counter(step.command for step in steps if "api" not in step.request
                     and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting))
-    apis = sorted({step.request["api"] for step in steps if "api" in step.request})
+    getters = {name for step in steps if "api" in step.request for name in apm.getters(step)}
+    apis = sorted({step.request["api"] for step in steps if "api" in step.request} | getters)
     ids = Counter(key for step in steps for key in step.rules)
     reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
     registry = rulebook()
@@ -1611,6 +1624,7 @@ def coverage(details=False, command=None):
                             "legacyHandshakes": sum(type(s) is legacy_hello.Greeting for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
+                            "callbackGetters": sorted(getters),
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
         result["matrix"] = matrix.collect(plans, entries)

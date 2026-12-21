@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import legacy_hello, shard_analysis
+from mongo80 import apm, legacy_hello, shard_analysis
 
 from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf, ProcessExit
 import sources
@@ -73,7 +73,7 @@ def collect(plans, fields):
             entry = declarations[name]
             if (entry["header"], entry["line"]) != (header["header"], line):
                 raise ValueError(f"mismatched declaration source for {name}")
-            functions[name] = {**entry, "via": header["via"], "calls": Counter()}
+            functions[name] = {**entry, "via": header["via"], "calls": Counter(), "callbackCalls": Counter()}
     by_profile = defaultdict(Counter)
     rules = defaultdict(Counter)
     for plan in plans:
@@ -89,6 +89,9 @@ def collect(plans, fields):
             if "api" in step.request:
                 counts["clientCalls"] += 1
                 functions[step.request["api"]]["calls"][profile] += 1
+                for getter in apm.getters(step):
+                    functions[getter]["callbackCalls"][profile] += 1
+                    counts["callbackCalls"] += 1
                 for event in step.expect.fields["events"]:
                     optional = isinstance(event, IfPresent)
                     name = (event.pattern if optional else event)["name"]
@@ -180,9 +183,10 @@ def markdown(report):
            "See responseStreams in a target report for actual stream request and reply counts.")
     yield ""
     yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "OP_QUERY handshakes", "Shell calls", "C calls",
-                      "Required C events", "Optional C events"],
+                      "Callback getters", "Required C events", "Optional C events"],
                      ([key, c["histories"], c["recoveryHistories"], c["wireSteps"],
-                       c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["events"], c["optionalEvents"]]
+                       c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["callbackCalls"],
+                       c["events"], c["optionalEvents"]]
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"
     yield ""
@@ -353,11 +357,12 @@ def markdown(report):
            "Declarations alone do not establish link availability in a particular build.")
     yield ""
     yield ("Each explicitly modeled call counts once, even if the driver rejects it locally or sends "
-           "multiple commands. Internal calls by the adapter do not count. Use `coverage --details` "
+           "multiple commands. Callback getters have separate counts for results checked inside a "
+           "callback. Incidental adapter calls receive no credit. Use `coverage --details` "
            "for each declaration, its source location and counts by profile.")
     yield ""
     headers = defaultdict(Counter)
     for item in data["publicFunctions"].values():
-        headers[item["header"]]["selected" if item["calls"] else "open"] += 1
+        headers[item["header"]]["selected" if item["calls"] or item["callbackCalls"] else "open"] += 1
     yield from table(["Header", "With a call", "Without a call"],
                      ([f"`{name}`", c["selected"], c["open"]] for name, c in sorted(headers.items())))

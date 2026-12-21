@@ -239,6 +239,13 @@ This release declares [two deprecated cursor hints](https://github.com/mongodb/m
 that the tested build does not export. Keep them visible. Calls by
 the adapter for bookkeeping receive no coverage credit.
 
+The [command callback suite](interface.md#command-callbacks)
+counts a getter only when the plan requires its returned value
+inside a specific callback. In `coverage --details`, `calls` counts
+top-level API requests and `callbackCalls` counts those nested
+observations separately. The declaration total uses their union.
+Each enclosing operation still contributes one step.
+
 ## Reproduction
 
 From the repository root, use the existing build image. The default check

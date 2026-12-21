@@ -31,6 +31,10 @@ class MatrixTests(unittest.TestCase):
             for kind in ("events", "optionalEvents"):
                 self.assertEqual(sum(c[kind][name] for c in commands), counts[kind])
             self.assertEqual(sum(api["calls"][name] for api in apis), counts["clientCalls"])
+            self.assertEqual(sum(api["callbackCalls"][name] for api in apis), counts["callbackCalls"])
+        self.assertEqual({a["name"] for a in apis if a["callbackCalls"]}, set(total["callbackGetters"]))
+        self.assertEqual({a["name"] for a in apis if a["calls"] or a["callbackCalls"]},
+                         set(total["partialClientCalls"]))
         per_rule = {k: sum(p.values()) for k, p in self.data["ruleWitnesses"].items()}
         self.assertEqual(per_rule, self.report["witnessesByRule"])
         self.assertTrue(set(self.report["sourceReviews"]).isdisjoint(per_rule))

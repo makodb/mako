@@ -4,6 +4,17 @@
 #include <mongoc/mongoc.h>
 
 typedef struct {
+    mongoc_apm_callbacks_t *table;
+    const mongoc_host_list_t *host;
+    bson_t *started;
+    bson_t *events;
+    uint32_t count;
+    uint32_t starts;
+} command_probe_t;
+
+bool invoke_apm(mongoc_client_t *client, command_probe_t *probe, const bson_t *req, bson_t *output);
+
+typedef struct {
     mongoc_optional_t flag;
     bool initialized;
     mongoc_server_api_t *server_api;

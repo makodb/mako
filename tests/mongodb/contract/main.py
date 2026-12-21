@@ -55,6 +55,7 @@ def command_line():
                                           "crud-programs",
                                           "api-programs",
                                           "api-ping",
+                                          "apm",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

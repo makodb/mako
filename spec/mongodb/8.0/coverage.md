@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `abb23fea251c9d2a`. Regenerate with `coverage --matrix`.
+Snapshot `00239f29fc7b98d5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -13,25 +13,25 @@ The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as depreca
 
 Standalone uses defaults. Configured uses explicit startup settings. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Two-shards uses a separate replica set and process for a second shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals. Shell calls exercise a published collection method. They receive no raw command, option or C event credit. The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations. OP_MSG steps and C events count logical refreshes even when a server pushes a batch. See responseStreams in a target report for actual stream request and reply counts.
 
-| Profile | Histories | With recovery | OP_MSG steps | OP_QUERY handshakes | Shell calls | C calls | Required C events | Optional C events |
-|---|---|---|---|---|---|---|---|---|
-| certificate-users | 6 | 0 | 21 | 0 | 0 | 14 | 11 | 0 |
-| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 | 0 |
-| historical-series | 1 | 0 | 0 | 0 | 0 | 6 | 6 | 0 |
-| log-rename | 3 | 0 | 6 | 0 | 0 | 1 | 1 | 0 |
-| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
-| no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
-| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
-| replica | 301 | 4 | 1566 | 0 | 9 | 1180 | 511 | 2 |
-| router | 110 | 0 | 877 | 0 | 0 | 320 | 168 | 0 |
-| sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
-| secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
-| secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
-| session-store | 9 | 1 | 28 | 0 | 0 | 36 | 16 | 0 |
-| standalone | 1399 | 27 | 5243 | 6 | 1 | 4284 | 2179 | 0 |
-| tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
-| two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
-| voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
+| Profile | Histories | With recovery | OP_MSG steps | OP_QUERY handshakes | Shell calls | C calls | Callback getters | Required C events | Optional C events |
+|---|---|---|---|---|---|---|---|---|---|
+| certificate-users | 6 | 0 | 21 | 0 | 0 | 14 | 0 | 11 | 0 |
+| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 | 0 | 0 |
+| historical-series | 1 | 0 | 0 | 0 | 0 | 6 | 0 | 6 | 0 |
+| log-rename | 3 | 0 | 6 | 0 | 0 | 1 | 0 | 1 | 0 |
+| log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
+| private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
+| replica | 301 | 4 | 1566 | 0 | 9 | 1180 | 0 | 511 | 2 |
+| router | 110 | 0 | 877 | 0 | 0 | 320 | 0 | 168 | 0 |
+| sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
+| secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
+| secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
+| session-store | 9 | 1 | 28 | 0 | 0 | 36 | 0 | 16 | 0 |
+| standalone | 1401 | 27 | 5243 | 6 | 1 | 4308 | 148 | 2186 | 0 |
+| tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
+| two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 0 | 120 | 0 |
+| voters | 10 | 1 | 116 | 0 | 0 | 3 | 0 | 3 | 0 |
 
 ### Source questions
 
@@ -212,7 +212,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 131 | 80 | 11 | 0 | 0 | 10 | 873 | 0 | 31 | 0 | 756 | 376 | 385 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 20 | 0 | 42 | 1 | 14 | 8/8 |
-| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 15 | 0 | 52 | 4 | 8 | 7/7 |
+| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 15 | 0 | 52 | 4 | 9 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 11 | 10 | 6 | 15/15 |
 
 ### Atlas Search
@@ -253,7 +253,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 1 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 35 | 3 | 6 | — |
+| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 35 | 3 | 7 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 41 | 2 | 15 | 3/3 |
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 30 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -284,9 +284,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 68 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 97 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 847 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 848 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 72 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 719 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 721 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 177 | 16/16 |
 
 ### Replication Commands
@@ -295,7 +295,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 20 | 4 | 17 | 1 | 2 | 41 | 16 | 17 | 11 | 150 | 6 | 3 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 20 | 4 | 17 | 1 | 2 | 41 | 16 | 17 | 11 | 150 | 6 | 5 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 2 | 1 | 19 | 0 | 2 | 2/2 |
@@ -496,18 +496,18 @@ The separate `driver-model` check has 75 cases covering 20 rules against a synth
 
 The pinned build installs 52 headers declaring 770 functions. The public include reaches 769 declarations, including transitive headers and expanded GridFS accessors. The separate OpenSSL implementation header is outside this count. Declarations alone do not establish link availability in a particular build.
 
-Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Internal calls by the adapter do not count. Use `coverage --details` for each declaration, its source location and counts by profile.
+Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Callback getters have separate counts for results checked inside a callback. Incidental adapter calls receive no credit. Use `coverage --details` for each declaration, its source location and counts by profile.
 
 | Header | With a call | Without a call |
 |---|---|---|
-| `mongoc-apm.h` | 0 | 79 |
+| `mongoc-apm.h` | 38 | 41 |
 | `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 41 | 0 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 25 | 20 |
+| `mongoc-client.h` | 26 | 19 |
 | `mongoc-collection.h` | 33 | 10 |
 | `mongoc-cursor.h` | 18 | 2 |
 | `mongoc-database.h` | 20 | 6 |

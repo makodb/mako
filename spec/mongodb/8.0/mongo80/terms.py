@@ -274,6 +274,12 @@ class Number:
 
 
 @dataclass(frozen=True)
+class SameInteger:
+    """Equal to a previously bound integer across BSON int32/int64 widths."""
+    reference: Ref
+
+
+@dataclass(frozen=True)
 class Distance:
     """A finite nonnegative measurement in the declared unit interval."""
     low: float
@@ -586,6 +592,11 @@ def _match(pattern, value, env, path):
         raise Violation(f"{path} did not reach the minimum retention interval")
     if type(pattern) is ConfigVersion:
         pattern = Number(resolve(pattern, env), True)
+    if type(pattern) is SameInteger:
+        bound = resolve(pattern.reference, env)
+        if not Kind.INTEGER.accepts(bound):
+            raise Violation(f"{path} expected a previously bound integer")
+        pattern = Number(bound, True)
     if type(pattern) in (Ref, CollectionOf):
         pattern = resolve(pattern, env)
     if type(pattern) is TimeFloor:
