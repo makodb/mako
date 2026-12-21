@@ -120,7 +120,7 @@ impl Peer {
     ) -> Result<Document> {
         let local = node.config_address()?.0;
         let (_registration, source, uuid) = {
-            let _gate = self.changes.try_write().map_err(|_| conflict())?;
+            let _gate = acquire(|| self.changes.try_write())?;
             let registration = self.transfer.register(ns)?;
             let (source, uuid) = store.read_transaction(worker, |tx| {
                 let (db, coll) = placement::ddl_target(tx, ns)?;
@@ -268,6 +268,33 @@ mod tests {
     use super::*;
     use crate::document::{Context, Engine};
     use std::net::TcpListener;
+
+    #[test]
+    fn short_shared_reads_and_move_admission_wait_for_each_other() {
+        let peer = Peer::parse("data/localhost:27019", false).unwrap();
+        let mut observer = Some(peer.changes.read().unwrap());
+        let mut exclusive = Some(
+            acquire(|| {
+                let result = peer.changes.try_write();
+                if observer.is_some() {
+                    assert!(matches!(result, Err(std::sync::TryLockError::WouldBlock)));
+                    drop(observer.take());
+                }
+                result
+            })
+            .unwrap(),
+        );
+        let _next = acquire(|| {
+            let result = peer.changes.try_read();
+            if exclusive.is_some() {
+                assert!(matches!(result, Err(std::sync::TryLockError::WouldBlock)));
+                drop(exclusive.take());
+            }
+            result
+        })
+        .unwrap();
+        assert!(observer.is_none() && exclusive.is_none());
+    }
 
     #[test]
     fn cancellation_and_publication_have_one_winner() {

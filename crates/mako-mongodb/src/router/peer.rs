@@ -26,6 +26,23 @@ pub(crate) enum Admission<'a> {
     Change { _guard: RwLockWriteGuard<'a, ()> },
 }
 
+/// Admission may overlap a short read, including an operation observer.
+/// Wait for that read to finish without blocking behind a long-running
+/// command indefinitely. No storage transaction is open at this point.
+fn acquire<T>(mut attempt: impl FnMut() -> std::sync::TryLockResult<T>) -> Result<T> {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match attempt() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                operation::check_wait()?;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return Err(conflict()),
+        }
+    }
+}
+
 /// Do not let a routed write start between the emptiness probe and
 /// the local catalog commit. No storage lock is held across the network.
 pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'a>>> {
@@ -46,11 +63,11 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
         "movePrimary" | "changePrimary" | "addShard" | "removeShard" | "moveChunk"
     ) {
         Admission::Change {
-            _guard: peer.changes.try_write().map_err(|_| conflict())?,
+            _guard: acquire(|| peer.changes.try_write())?,
         }
     } else {
         Admission::Command {
-            _guard: peer.changes.try_read().map_err(|_| conflict())?,
+            _guard: acquire(|| peer.changes.try_read())?,
         }
     };
     if matches!(
