@@ -10,6 +10,7 @@ use bson::Bson;
 enum Operator {
     BytesLength,
     CodePointLength,
+    LegacySubstring,
     BytesSubstring,
     CodePointSubstring,
     BytesIndex,
@@ -29,6 +30,7 @@ impl Function {
         match self.operator {
             Operator::BytesLength => "$strLenBytes",
             Operator::CodePointLength => "$strLenCP",
+            Operator::LegacySubstring => "$substr",
             Operator::BytesSubstring => "$substrBytes",
             Operator::CodePointSubstring => "$substrCP",
             Operator::BytesIndex => "$indexOfBytes",
@@ -40,7 +42,8 @@ impl Function {
         let operator = match name {
             "$strLenBytes" => Operator::BytesLength,
             "$strLenCP" => Operator::CodePointLength,
-            "$substr" | "$substrBytes" => Operator::BytesSubstring,
+            "$substr" => Operator::LegacySubstring,
+            "$substrBytes" => Operator::BytesSubstring,
             "$substrCP" => Operator::CodePointSubstring,
             "$indexOfBytes" => Operator::BytesIndex,
             "$indexOfCP" => Operator::CodePointIndex,
@@ -55,7 +58,9 @@ impl Function {
         .collect::<Result<Vec<_>>>()?;
         let arity = match operator {
             Operator::BytesLength | Operator::CodePointLength => 1..=1,
-            Operator::BytesSubstring | Operator::CodePointSubstring => 3..=3,
+            Operator::LegacySubstring | Operator::BytesSubstring | Operator::CodePointSubstring => {
+                3..=3
+            }
             _ => 2..=4,
         };
         if !arity.contains(&operands.len()) {
@@ -72,7 +77,10 @@ impl Function {
     pub fn requires_classic(&self) -> bool {
         matches!(
             self.operator,
-            Operator::CodePointLength | Operator::BytesSubstring | Operator::CodePointSubstring
+            Operator::CodePointLength
+                | Operator::LegacySubstring
+                | Operator::BytesSubstring
+                | Operator::CodePointSubstring
         )
     }
 
@@ -135,7 +143,9 @@ impl Function {
                     i32::try_from(length).map_err(|_| error(code))?,
                 ))
             }
-            Operator::BytesSubstring | Operator::CodePointSubstring => self.substring(root),
+            Operator::LegacySubstring | Operator::BytesSubstring | Operator::CodePointSubstring => {
+                self.substring(root)
+            }
             _ => self.index(root),
         }
     }
@@ -144,11 +154,26 @@ impl Function {
         let input = self.operands[0].eval(root, None)?;
         let start = self.operands[1].eval(root, None)?;
         let length = self.operands[2].eval(root, None)?;
-        let text = string_format::coerce_bytes(input.as_ref(), true)?;
-        let (start, end) = if self.operator == Operator::BytesSubstring {
+        let text = match input.as_ref().filter(|v| !v.is_nullish()) {
+            None => &[][..],
+            Some(v) => v.scalar().and_then(Bson::as_string_bytes).ok_or_else(|| {
+                Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!("{} requires a string input", self.name()),
+                )
+            })?,
+        };
+        let (start, end) = if self.operator != Operator::CodePointSubstring {
             let start = numeric(start.as_ref(), 16034)?;
             let length = numeric(length.as_ref(), 16035)?;
-            let start = usize::try_from(coerce_long(start)?).map_err(|_| error(50752))?;
+            let start = coerce_long(start)?;
+            // Only the deprecated ASCII spelling defines this negative
+            // start case. Retain its identity across serialization.
+            if self.operator == Operator::LegacySubstring && start < 0 && text.is_ascii() {
+                return Value::from_bson(Bson::String(String::new()));
+            }
+            let start = usize::try_from(start).map_err(|_| error(50752))?;
             let length = coerce_long(length)?;
             let length = if length < 0 {
                 text.len()
@@ -460,6 +485,55 @@ fn error(code: i32) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substring_positions_keep_legacy_ascii_and_typed_utf8_distinct() -> Result<()> {
+        use bson::doc;
+
+        let evaluate =
+            |name: &str, input: Bson, start: i32, len: i32, constant: bool| -> Result<Bson> {
+                let operand = if constant {
+                    input.clone()
+                } else {
+                    Bson::from("$v")
+                };
+                let expr = Bson::Document(doc! { (name): [operand, start, len] });
+                let parsed = Expression::parse(&expr, &Context::default())?.optimize()?;
+                let doc = Value::from_document(doc! {"v":input})?;
+                Ok(parsed
+                    .evaluate(&doc, None)?
+                    .unwrap()
+                    .scalar()
+                    .unwrap()
+                    .clone())
+            };
+        for constant in [false, true] {
+            let cut = |op: &str, text: &str, start, len| {
+                evaluate(op, Bson::from(text), start, len, constant)
+            };
+            assert_eq!(cut("$substr", "parts", -1, 2)?, Bson::from(""));
+            assert_eq!(cut("$substr", "parts", 2, -1)?, Bson::from("rts"));
+            assert!(cut("$substrBytes", "parts", -1, 2).is_err());
+            assert_eq!(cut("$substrBytes", "a🚀z", 1, 4)?, Bson::from("🚀"));
+            assert_eq!(cut("$substrCP", "a🚀z", 1, 1)?, Bson::from("🚀"));
+            for i in 2..=4 {
+                assert!(cut("$substrBytes", "a🚀z", i, 0).is_err());
+                assert!(cut("$substrBytes", "a🚀z", 0, i).is_err());
+            }
+            for op in ["$substrCP", "$substrBytes"] {
+                assert_eq!(evaluate(op, Bson::Null, 0, 1, constant)?, Bson::from(""));
+                for bad in [
+                    Bson::Int32(12),
+                    Bson::Boolean(true),
+                    Bson::Document(doc! {}),
+                    Bson::Array(vec![]),
+                ] {
+                    assert_eq!(evaluate(op, bad, 0, 1, constant).unwrap_err().code, 14);
+                }
+            }
+        }
+        Ok(())
+    }
 
     fn decode(hex: &str) -> bson::Document {
         let bytes: Vec<_> = hex
