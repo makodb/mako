@@ -399,6 +399,26 @@ returned 0. No production change was necessary. The cases include
 bit 200, signed and binary extension, type preservation, C filters and
 write effects. Empty masks and array traversal remain outside this slice.
 
+### UTF-8 and BSON lengths
+
+Spec `e012410e06aa5995` covers nine operators with wire and C cases.
+All 497 offline tests passed. Re-extraction verified 1,001 documents
+and libmongoc. Checks distinguish byte offsets, code point offsets,
+invalid byte boundaries, ASCII legacy substrings and nested BSON sizes.
+Mako `f26e8bbea` preserves the legacy operator, returns an empty
+substring for a negative legacy start and requires typed string inputs.
+Both folded and document-dependent cases passed the focused Rust test,
+formatting and Clippy. Error code 14 is a local choice.
+
+Memory passed 20 histories and 77 steps in 0.271 s. Durable passed
+20 histories and 77 steps in 0.240 s. Both returned 3. The independent
+8.0.38 check passed 17 histories and 71 steps in 1.124 s and returned
+1. Three assertions failed and three later steps were skipped. The
+legacy negative start and numeric inputs to the two typed substring
+operators remain under mandatory review. Separately, the negative index
+example for `$indexOfBytes` conflicts with its documented error rule.
+All three questions remain open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
@@ -491,6 +511,55 @@ the independent 8.0.38 check 10.697 s. No production change was needed.
 With the stronger index cursor checks, the placement suite passed
 all 210 mandatory steps on memory and durable and retained the three
 registered size-type failures in the independent check.
+
+### Key replacement and removal
+
+Spec `42dba2128bc84073` introduced automatic resharding, concurrent
+writes, early commit, abort and same-key redistribution. The first
+focused memory run timed out waiting for the active operation.
+An exploratory run of the old binary was interrupted and has no
+evidentiary weight. Commit `b5142ba8f` exposes live single-owner
+coordinator state to authorized router observers. It requires explicit
+simple collation when the collection has a non-simple default. The
+error code is a local choice. The unit check covers publication,
+restoration, cancellation and completion. Both Mako targets passed
+all 20 redistribution histories and 221 steps after the change.
+The three long cases ran in separate deployments. Memory took
+300.281 s and durable storage 300.209 s.
+
+Spec `b05af77d61662464` also tests the key removal clock and
+[cancellation](https://www.mongodb.com/docs/v8.0/tutorial/stop-unsharding-collection/)
+using the private router's active command. An aborted removal must
+preserve the original key and concurrent write. The
+[reshard collation rule](https://www.mongodb.com/docs/v8.0/reference/command/reshardCollection/)
+failed independent 8.0.38 validation. The
+[zone prerequisite](https://www.mongodb.com/docs/v8.0/reference/command/unshardCollection/)
+and the passage on automatic zone removal require review even though
+the rejection case passed. Both remain mandatory. See the full
+checkpoint below. Real multi-owner movement and failover remain open.
+
+### Routing administration
+
+The first `refresh.clean` check failed on both Mako storage targets.
+The command reached a handler that assumed there was no sharding
+metadata. Spec `823b25b6ce4e0989` adds non-sharded collections and
+database scope. Commit `31648b7e7` checks shard activation, the
+current election term, complete coverage and pending range deletions
+for the current UUID. It leaves deletions to the owner and releases
+the snapshot between probes. The storage test checks old and current
+identities, activation and remote ownership. The authorization policy
+requires the cleanup action. Authenticated sharded deployments and
+real orphan removal are still open.
+
+All 489 offline tests passed. Re-extraction verified 999 documents
+and libmongoc. On `routing-admin` the three targets each passed all
+18 histories and 187 steps with status 0. Memory took 1.216 s,
+durable storage 0.946 s and the independent 8.0.38 check 25.427 s.
+The field audit now records deliberate type errors separately.
+The inventory recognizes the independent administrative label for
+[`moveChunk`](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/).
+This brings the total to five internal commands, including one
+removed command.
 
 ### Stable API and sessions
 
@@ -1372,6 +1441,33 @@ review. Three failures concern cluster parameter changes. The other 30
 remain in the previous checkpoint's categories. Thirteen additional
 source questions account for 37 checks on persistent targets. Neither
 kind of open question permits a clean verdict.
+
+### Routing and redistribution checkpoint
+
+Spec `b05af77d61662464` contains 740 unique histories, 6,537 steps
+and 1,033 mandatory rules. All 479 offline tests passed. Re-extraction
+verified 997 documents and libmongoc 2.6.1. At this checkpoint 116
+command pages have a required success, seven have rejection examples
+only, 35 lack raw histories and three are removed. Cases supply 344 of
+437 candidate options and exercise 64 C entry points. Rules cite 191
+of 320 operator pages. Each report records the harness digest separately.
+All three runs used harness `c3b90b68b97a4e0` on the frozen Git tree
+from `e804b810b`.
+
+| Target | Histories passed | Mandatory steps passed | Time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 826/826 | 6,820/6,820 | 300.249 s | source review |
+| Mako durable | 848/848 | 7,039/7,039 | 300.198 s | source review |
+| MongoDB 8.0.38 source check | 808/848 | 6,892/7,039 | 966.493 s | failed 22 mandatory rules |
+
+Memory excluded 18 restart histories and added 104 setups. Persistent
+targets added 108 setups. The independent source check failed 40
+assertions and skipped 107 subsequent steps. All failures have registered
+reviews. Seven concern the router, chunk size, hashed selectors or
+resharding collation. The previous 33 remain. Twenty-three mandatory
+rules are under review, including the zone prerequisite. Fourteen
+additional questions cover 40 checks on persistent targets.
+Durations exclude builds and the offline gate.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

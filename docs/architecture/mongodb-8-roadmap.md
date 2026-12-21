@@ -104,10 +104,11 @@ The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)
 identifies each tested contract by digest. The source inventory is
 reproducible. The selected standalone core has passed in its applicable
 profiles. Document semantics and deployment work continue in parallel
-with the release audit. The [clock and projection checkpoint](../../spec/mongodb/8.0/progress.md#clocks-and-projections-checkpoint)
+with the release audit. The [routing and redistribution checkpoint](../../spec/mongodb/8.0/progress.md#routing-and-redistribution-checkpoint)
 includes process recovery, authenticated clients on a private single-member
-replica, user write blocking, read time budgets, pre-image expiration,
-array projections and generated write times. A row with a successful case still needs
+replica, a router with one config shard, chunk and zone administration,
+key changes and concurrent writes. Remote migrations and multiple voting
+members remain open. A row with a successful case still needs
 option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
 

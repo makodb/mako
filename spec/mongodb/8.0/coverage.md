@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `823b25b6ce4e0989`. Regenerate with `coverage --matrix`.
+Snapshot `e012410e06aa5995`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
@@ -20,7 +20,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | router | 78 | 0 | 705 | 123 | 125 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
 | secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
-| standalone | 476 | 13 | 2729 | 663 | 525 | 0 |
+| standalone | 496 | 13 | 2799 | 670 | 537 | 0 |
 
 ### Source questions
 
@@ -36,6 +36,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `profile.level` has 1 check under review. The manual lists only levels 0, 1 and 2 but does not define the result of requesting level 3. Check the original rejection separately pending clarification. The state must remain unchanged.
 - `read_limit.default` has 4 checks under review. Access control is disabled by default. The manual describes unrestricted access without specifying how an unnamed caller receives bypassDefaultMaxTimeMS. Keep the configured limit prediction, which failed independent 8.0.38 validation, separate from authenticated reader and bypass checks.
 - `read_limit.wait` has 7 checks under review. The snapshot reference describes a lagging member. It does not establish that a solitary primary must accept an unissued logical time. The original expiration prediction failed independent 8.0.38 validation. Check rejection without data and retain the prediction separately from actual budget enforcement.
+- `text.negative_error` has 1 check under review. The negative-start example returns -1 while the behavior section prescribes an error. Check the prose separately and limit the alternative to that exact input.
 - `view.natural` has 1 check under review. The prohibition in the views extract is not included in the published list of view restrictions. Its rejection claim did not validate independently. Retain that predicate pending confirmation of its applicability.
 - `view.single_accept` has 1 check under review. The view note guarantees no open cursor. It does not explicitly state the admission conditions for this combination without a limit. The independent acceptance check failed. The driver findOne shape has an explicit limit.
 - `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
@@ -61,18 +62,20 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `route.map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
 - `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
+- `text.legacy_start` remains mandatory during review. The deprecated alias explicitly specifies a negative start while the byte operator requires a nonnegative index. Independent 8.0.38 validation failed the combined legacy projection. Keep the ASCII requirement and evaluate it separately.
+- `text.substring_type` remains mandatory during review. The included text for both operators explicitly prescribes errors. The numeric-input rejection did not validate independently on 8.0.38. Retain rejection while reviewing the scope of scalar conversions.
 
 ### Wire rules
 
 | Rule | configured | replica | router | secure | secure-replica | standalone |
 |---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 2729 |
-| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1202 |
+| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 2799 |
+| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1238 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 2729 |
+| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 2799 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
-| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 109 |
+| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 127 |
 | `wire.silence` | 0 | 0 | 0 | 0 | 0 | 8 |
 | `wire.tls` | 0 | 0 | 0 | 1 | 1 | 0 |
 
@@ -130,7 +133,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 297 | 327 | 122 | 108 | 12/12 |
+| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 331 | 335 | 147 | 112 | 12/12 |
 | `count` | partial | 0 | 4 | 0 | 0 | 0 | 17 | 19 | 1 | 6 | 8/8 |
 | `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
 | `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
@@ -187,7 +190,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 45 | 162 | 22 | 157 | 4/4 |
+| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 45 | 162 | 22 | 162 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -204,9 +207,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 22 | 5 | 0 | 0 | 69 | 93 | 0 | 39 | 10/10 |
-| `find` | partial | 3 | 189 | 69 | 0 | 0 | 808 | 1021 | 45 | 250 | 21/22 |
+| `find` | partial | 3 | 189 | 69 | 0 | 0 | 826 | 1039 | 45 | 251 | 21/22 |
 | `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 34 | 32 | 12 | 11 | 15/15 |
-| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 437 | 655 | 4 | 192 | 6/6 |
+| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 455 | 673 | 4 | 194 | 6/6 |
 | `update` | partial | 0 | 45 | 2 | 0 | 0 | 160 | 203 | 1 | 62 | 16/16 |
 
 ### Replication Commands
@@ -325,7 +328,7 @@ The manual has 317 role-specific declarations. The MQL indexes and shared tables
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 112 | 96 |
+| aggregation | 121 | 87 |
 | expression | 9 | 8 |
 | projection | 3 | 0 |
 | query | 24 | 14 |
