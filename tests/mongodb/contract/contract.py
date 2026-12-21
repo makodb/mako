@@ -44,7 +44,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
-from mongo80 import silent_hints, write_responses
+from mongo80 import preferred_output, silent_hints, write_responses
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -361,6 +361,10 @@ def silent_hint_cases():
     return list(stable_client.ordinary(silent_hints.published(v) for v in sources.rows("silent_hints")))
 
 
+def preferred_outputs():
+    return list(stable_client.ordinary(preferred_output.histories(sources.rows("preferred_outputs"))))
+
+
 def collection_choice(step, index, agreements):
     """Validate a ground branch on a C result without making it a request handle."""
     key = {"update": "reply", "find": "rows"}.get(step.command)
@@ -502,7 +506,11 @@ def validate(plans, rules, layer="wire"):
         if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
                 plan.profile != scripting_cases.DISABLED):
             raise ValueError("disabled execution requires --noscripting")
-        if plan.profile == replica.STORE or any("client.session_source" in s.rules for s in plan.steps):
+        if isinstance(plan, preferred_output.Preferred) or any(
+                "client.preferred_output" in s.rules or "ownerPreference" in s.request for s in plan.steps):
+            if layer != "client" or plan not in preferred_outputs():
+                raise ValueError("invalid aggregate preference program")
+        elif plan.profile == replica.STORE or any("client.session_source" in s.rules for s in plan.steps):
             allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True))
                        if layer == "wire" else stable_client.ordinary(
                            estimated.session_case(v) for v in sources.rows("published_reads")
@@ -1294,6 +1302,8 @@ def _suites():
     clients.append(collision_client)
     hinted_silent = silent_hint_cases()
     clients.extend(hinted_silent)
+    preferred = preferred_outputs()
+    clients.extend(preferred)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1508,6 +1518,7 @@ def _suites():
             "bulk-errors": failed_bulks + failed_clients,
             "merge-collision": [collision_wire, collision_client],
             "silent-hints": hinted_silent,
+            "preferred-outputs": preferred,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

@@ -866,6 +866,7 @@ def inventory(offline, write):
         import published_reads
         import published_keys
         import published_hints
+        import published_output
         import published_updates
         import published_responses
         import unified
@@ -890,6 +891,7 @@ def inventory(offline, write):
         read_inputs = list(vectors(published_reads))
         key_inputs = list(vectors(published_keys))
         hint_inputs = list(vectors(published_hints))
+        output_inputs = list(vectors(published_output))
         update_inputs = list(vectors(published_updates))
         merge_inputs = list(vectors(published_responses))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
@@ -907,6 +909,7 @@ def inventory(offline, write):
                    "published_reads": read_inputs,
                    "stored_keys": key_inputs,
                    "silent_hints": hint_inputs,
+                   "preferred_outputs": output_inputs,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

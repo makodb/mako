@@ -336,6 +336,14 @@
 {"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 2, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteMany_name", "assertions": ["startedFields", "unacknowledged"]}
 {"suite": "bulkWrite-deleteMany-hint-unacknowledged", "testIndex": 3, "status": "checked", "history": "driver-silent_hint_bulkWrite-deleteMany_key", "assertions": ["startedFields", "unacknowledged"]}
+{"suite": "aggregate-write-readPreference", "testIndex": 0, "status": "checked", "history": "driver-collection_preferred_0", "assertions": ["startedFields", "concernAndPreference"]}
+{"suite": "aggregate-write-readPreference", "testIndex": 1, "status": "other-version"}
+{"suite": "aggregate-write-readPreference", "testIndex": 2, "status": "checked", "history": "driver-collection_preferred_2", "assertions": ["startedFields", "concernAndPreference"]}
+{"suite": "aggregate-write-readPreference", "testIndex": 3, "status": "other-version"}
+{"suite": "db-aggregate-write-readPreference", "testIndex": 0, "status": "checked", "history": "driver-database_preferred_0", "assertions": ["startedFields", "concernAndPreference"]}
+{"suite": "db-aggregate-write-readPreference", "testIndex": 1, "status": "other-version"}
+{"suite": "db-aggregate-write-readPreference", "testIndex": 2, "status": "checked", "history": "driver-database_preferred_2", "assertions": ["startedFields", "concernAndPreference"]}
+{"suite": "db-aggregate-write-readPreference", "testIndex": 3, "status": "other-version"}
 {"suite": "updateWithPipelines", "testIndex": 0, "status": "checked", "history": "driver-pipeline_0", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "updateWithPipelines", "testIndex": 1, "status": "checked", "history": "driver-pipeline_1", "assertions": ["startedFields", "resultCounts", "finalDocuments"]}
 {"suite": "updateWithPipelines", "testIndex": 2, "status": "checked", "history": "driver-pipeline_2", "assertions": ["startedFields", "finalDocuments"]}

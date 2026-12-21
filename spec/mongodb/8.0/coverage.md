@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `4eaacbd3321fdadd`. Regenerate with `coverage --matrix`.
+Snapshot `895d8c4294e640f3`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,12 +22,12 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
-| replica | 290 | 4 | 1566 | 0 | 9 | 1122 | 467 | 2 |
+| replica | 292 | 4 | 1566 | 0 | 9 | 1128 | 473 | 2 |
 | router | 110 | 0 | 877 | 0 | 0 | 320 | 168 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
-| session-store | 5 | 1 | 28 | 0 | 0 | 10 | 4 | 0 |
+| session-store | 7 | 1 | 28 | 0 | 0 | 22 | 10 | 0 |
 | standalone | 1258 | 27 | 5243 | 6 | 1 | 3788 | 1743 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
@@ -210,7 +210,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 131 | 80 | 11 | 0 | 0 | 10 | 873 | 0 | 31 | 0 | 756 | 376 | 355 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 131 | 80 | 11 | 0 | 0 | 10 | 873 | 0 | 31 | 0 | 756 | 376 | 359 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 20 | 0 | 42 | 1 | 12 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 15 | 0 | 52 | 4 | 6 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 11 | 10 | 6 | 15/15 |
@@ -284,9 +284,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 34 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 79 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 678 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1485 | 0 | 534 | 45 | 2326 | 90 | 682 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 49 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 563 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 944 | 0 | 71 | 18 | 1332 | 9 | 567 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 148 | 16/16 |
 
 ### Replication Commands
@@ -463,7 +463,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 234 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
@@ -477,7 +477,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 279 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 283 |
 
 ## C driver entry points
 

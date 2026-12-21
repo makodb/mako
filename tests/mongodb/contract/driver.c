@@ -157,6 +157,23 @@ static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
+void aggregate_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req) {
+    if (!bson_has_field(req, "ownerPreference")) return;
+    bson_t option;
+    bson_iter_t it;
+    subdoc(req, "ownerPreference", &option);
+    if (!!coll == !!db || bson_count_keys(&option) != 2 ||
+        strcmp(text(&option, "mode"), "secondaryPreferred") ||
+        !bson_iter_init_find(&it, &option, "maxStalenessSeconds") || !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+    mongoc_read_prefs_t *rp = mongoc_read_prefs_new(MONGOC_READ_SECONDARY_PREFERRED);
+    mongoc_read_prefs_set_max_staleness_seconds(rp, bson_iter_int32(&it));
+    if (!mongoc_read_prefs_is_valid(rp)) exit(2);
+    if (coll) mongoc_collection_set_read_prefs(coll, rp);
+    else mongoc_database_set_read_prefs(db, rp);
+    mongoc_read_prefs_destroy(rp);
+    bson_destroy(&option);
+}
+
 void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out) {
     if (!bson_has_field(req, "collectionWriteConcern")) return;
     bson_t option;
@@ -350,6 +367,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     } else if (!strcmp(api, "mongoc_collection_find_with_opts")) {
         ok = drain(mongoc_collection_find_with_opts(coll, &filter, &opts, NULL), output, &error);
     } else if (!strcmp(api, "mongoc_collection_aggregate")) {
+        aggregate_preference(coll, NULL, req);
         bson_t pipeline;
         subdoc(req, "pipeline", &pipeline);
         ok = drain(mongoc_collection_aggregate(coll, MONGOC_QUERY_NONE, &pipeline, &opts, NULL),

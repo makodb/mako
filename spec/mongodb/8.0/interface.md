@@ -2899,6 +2899,25 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Preferred reads in writing aggregations
+
+The four [output programs](mongo80/preferred_output.py) use
+`readConcernLevel=local` and `w=1` on a one-member replica set.
+At the requested collection or database set `secondaryPreferred`
+with a 600-second staleness limit. Pass no per-command override.
+Require the command event to preserve both concerns and the preference,
+including the int64 staleness limit. An eligible 8.0 aggregation
+can [read from a secondary](https://specifications.readthedocs.io/en/latest/server-selection/server-selection/).
+The one-member profile checks the primary fallback and makes no
+claim about selection between several eligible members.
+
+For collection sources, filter and sort the seeded rows. For database
+sources, start after an observed cache refresh and create a local session
+with an acknowledged write. Limit the source to one record, replace its
+identifier with 1, then project just that field. Each pipeline ends in
+`$out` or `$merge` into a fresh collection. Expect an empty cursor and
+the exact projected documents in a separate sorted read.
+
 ### Unacknowledged index hints
 
 The [programs](mongo80/silent_hints.py) cover an index name and a
