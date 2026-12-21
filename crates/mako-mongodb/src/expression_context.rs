@@ -28,6 +28,7 @@ pub(crate) struct Context {
     api_strict: bool,
     proximity: bool,
     text_score: bool,
+    fusion: Option<bool>,
     database: Option<String>,
     local_reads: Vec<Arc<LocalReads>>,
 }
@@ -60,6 +61,7 @@ impl Default for Context {
             api_strict: false,
             proximity: false,
             text_score: false,
+            fusion: None,
             database: None,
             local_reads: Vec::new(),
         }
@@ -190,6 +192,15 @@ impl Context {
 
     pub(crate) fn text_score(&self) -> bool {
         self.text_score
+    }
+
+    pub(crate) fn with_fusion(mut self, details: bool) -> Self {
+        self.fusion = Some(details);
+        self
+    }
+
+    pub(crate) fn fusion(&self) -> Option<bool> {
+        self.fusion
     }
 
     pub(crate) fn with_proximity(mut self, available: bool) -> Self {

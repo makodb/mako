@@ -60,7 +60,9 @@ impl Action {
                     | Expression::RecordId
                     | Expression::IndexKey
                     | Expression::SortKey
-                    | Expression::TextScore,
+                    | Expression::TextScore
+                    | Expression::FusionScore
+                    | Expression::FusionDetails,
             )
         )
     }

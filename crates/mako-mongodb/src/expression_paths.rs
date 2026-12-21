@@ -230,6 +230,8 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::FusionScore
+            | Self::FusionDetails
             | Self::RecordId
             | Self::IndexKey
             | Self::SortKey

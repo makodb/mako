@@ -33,6 +33,8 @@ mod external;
 mod facet;
 #[path = "aggregate_fill.rs"]
 mod fill;
+#[path = "aggregate_fusion.rs"]
+mod fusion;
 #[path = "aggregate_graph_lookup.rs"]
 mod graph_lookup;
 #[path = "aggregate_group.rs"]
@@ -138,13 +140,14 @@ enum Stage {
     GraphLookup(Box<graph_lookup::GraphLookup>),
     Union(Box<union_with::Union>),
     Facet(Box<facet::Facet>),
+    RankFusion(Box<fusion::Fusion>),
     LookupCache,
 }
 
 impl Stage {
     fn allowed_inside_facet(&self) -> bool {
         match self {
-            Self::Facet(_) | Self::GeoNear(_) => false,
+            Self::Facet(_) | Self::RankFusion(_) | Self::GeoNear(_) => false,
             Self::Lookup(lookup) => lookup.allowed_inside_facet(),
             Self::Union(union) => union.allowed_inside_facet(),
             _ => true,
@@ -576,6 +579,7 @@ impl Pipeline {
             ));
         }
         let geo_context = std::cell::OnceCell::new();
+        let fusion_context = std::cell::OnceCell::new();
         let text_context = std::cell::OnceCell::new();
         let mut stages = Vec::new();
         let mut context = context;
@@ -660,6 +664,18 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$rankFusion") => {
+                    if !collection_source || index != 0 {
+                        return Err(Error::bad_value(
+                            "$rankFusion requires a collection and must come first",
+                        ));
+                    }
+                    let stage = fusion::Fusion::parse(operand, context, allow_disk)?;
+                    context =
+                        fusion_context.get_or_init(|| context.clone().with_fusion(stage.details));
+                    parsed_classic = true;
+                    Stage::RankFusion(Box::new(stage))
+                }
                 Some("$geoNear") => {
                     let source = crate::geo::stage::Source::parse(operand, context, allow_disk)?;
                     if !collection_source {
@@ -1099,6 +1115,9 @@ impl Pipeline {
                 Stage::BucketAuto(bucket) => bucket.optimize().map_err(optimization_error)?,
                 Stage::Window(window) => window.optimize().map_err(optimization_error)?,
                 Stage::Facet(facet) => facet.optimize().map_err(optimization_error)?,
+                Stage::RankFusion(fusion) => {
+                    fusion.branches.optimize().map_err(optimization_error)?
+                }
                 Stage::Union(union) => union.optimize().map_err(optimization_error)?,
                 Stage::Redact(redact) => redact.optimize().map_err(optimization_error)?,
                 Stage::Match(query) => {
@@ -1193,6 +1212,7 @@ impl Pipeline {
         let sample = stages.iter().any(|stage| match stage {
             Stage::Sample(_) => true,
             Stage::Facet(facet) => facet.contains_sample(),
+            Stage::RankFusion(fusion) => fusion.branches.contains_sample(),
             _ => false,
         });
         let mut classic = !collection_source || elided_query_classic || sample;
@@ -1244,6 +1264,7 @@ impl Pipeline {
                 | Stage::GraphLookup(_)
                 | Stage::LookupCache
                 | Stage::Facet(_)
+                | Stage::RankFusion(_)
                 | Stage::Union(_)
                 | Stage::Sample(_)
                 | Stage::BucketAuto(_)
@@ -1556,6 +1577,7 @@ impl Pipeline {
                         Stage::Lookup(lookup) => lookup.clear(),
                         Stage::GraphLookup(graph) => graph.clear(),
                         Stage::Facet(facet) => facet.clear(),
+                        Stage::RankFusion(fusion) => fusion.clear(),
                         Stage::Union(union) => union.clear(),
                         _ => (),
                     }
@@ -1586,6 +1608,7 @@ impl Pipeline {
                 Stage::Densify(densify) => densify.next()?,
                 Stage::Window(window) => window.next()?,
                 Stage::Facet(facet) => facet.next(),
+                Stage::RankFusion(fusion) => fusion.next(),
                 Stage::Sample(sort) => sort.next_sample()?,
                 Stage::Union(union) => {
                     union.next(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
@@ -1653,6 +1676,10 @@ impl Pipeline {
                         Some(output) => value = output,
                         None => return Ok(None),
                     }
+                }
+                Stage::RankFusion(fusion) => {
+                    fusion.push(value)?;
+                    return Ok(None);
                 }
                 Stage::Facet(facet) => {
                     match facet.push(value, storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))? {
@@ -2144,6 +2171,7 @@ impl Pipeline {
                 Stage::BucketAuto(bucket) => bucket.finish()?,
                 Stage::Densify(densify) => densify.finish()?,
                 Stage::Window(window) => window.finish()?,
+                Stage::RankFusion(fusion) => fusion.finish()?,
                 Stage::Union(union) => {
                     union.start(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }

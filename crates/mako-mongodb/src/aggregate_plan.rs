@@ -173,7 +173,11 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
         }
         if matches!(
             stage,
-            Stage::Count { .. } | Stage::Group(_) | Stage::BucketAuto(_) | Stage::Facet(_)
+            Stage::Count { .. }
+                | Stage::Group(_)
+                | Stage::BucketAuto(_)
+                | Stage::Facet(_)
+                | Stage::RankFusion(_)
         ) {
             break;
         }
@@ -208,6 +212,11 @@ fn stage_dependencies(stage: &mut Stage, dependencies: &mut Dependencies) -> boo
         }
         Stage::Facet(facet) => {
             facet.dependencies(dependencies);
+            true
+        }
+        Stage::RankFusion(fusion) => {
+            fusion.branches.dependencies(dependencies);
+            dependencies.whole = true;
             true
         }
         Stage::Group(group) => {

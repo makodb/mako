@@ -323,6 +323,7 @@ impl Pipeline {
                 Document::new()
             }
             Stage::GraphLookup(graph)=>graph.describe()?,
+            Stage::RankFusion(fusion)=>fusion.describe(),
             Stage::Lookup(join)=>join.describe(request.verbosity!=Verbosity::QueryPlanner)?,
             Stage::Union(union)=>{
                 union.prepare_explain(unions.next())?;

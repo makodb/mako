@@ -124,6 +124,8 @@ impl Expression {
             Self::RandVal => object([("$meta", string("randVal")?)]),
             Self::GeoDistance => object([("$meta", string("geoNearDistance")?)]),
             Self::TextScore => object([("$meta", string("textScore")?)]),
+            Self::FusionScore => object([("$meta", string("score")?)]),
+            Self::FusionDetails => object([("$meta", string("scoreDetails")?)]),
             Self::RecordId => object([("$meta", string("recordId")?)]),
             Self::IndexKey => object([("$meta", string("indexKey")?)]),
             Self::SortKey => object([("$meta", string("sortKey")?)]),

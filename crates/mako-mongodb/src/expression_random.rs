@@ -37,6 +37,7 @@ pub(super) fn metadata(
     strict: bool,
     proximity: bool,
     text_score: bool,
+    fusion: Option<bool>,
 ) -> Result<Expression> {
     let name = value.as_string_bytes().ok_or_else(|| {
         Error::new(
@@ -78,6 +79,8 @@ pub(super) fn metadata(
         b"recordId" => Ok(Expression::RecordId),
         b"indexKey" => Ok(Expression::IndexKey),
         b"sortKey" => Ok(Expression::SortKey),
+        b"score" if fusion.is_some() => Ok(Expression::FusionScore),
+        b"scoreDetails" if fusion == Some(true) => Ok(Expression::FusionDetails),
         b"searchScore"
         | b"searchHighlights"
         | b"searchScoreDetails"

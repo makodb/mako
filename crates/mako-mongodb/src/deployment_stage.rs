@@ -63,13 +63,13 @@ pub(crate) fn distribution<'a>(
 
 pub(crate) fn preliminary(name: &str, operand: &Bson) -> Result<()> {
     match name {
-        CHANGE if operand.as_document().is_none()=>{
-            let mut message=b"$changeStream must take a nested object but found: $changeStream: ".to_vec();
-            bson_diagnostic::value(&mut message,operand)?;
-            Err(Error::from_bytes(6188500,"Location6188500",message))
+        CHANGE if operand.as_document().is_none() => {
+            let mut message =
+                b"$changeStream must take a nested object but found: $changeStream: ".to_vec();
+            bson_diagnostic::value(&mut message, operand)?;
+            Err(Error::from_bytes(6188500, "Location6188500", message))
         }
-        "$rankFusion"=>Err(Error::new(224,"QueryFeatureNotAllowed","$rankFusion is not allowed with the current configuration. You may need to enable the corresponding feature flag")),
-        _=>Ok(())
+        _ => Ok(()),
     }
 }
 

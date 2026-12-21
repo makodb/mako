@@ -156,6 +156,8 @@ pub(crate) enum Expression {
     RandVal,
     GeoDistance,
     TextScore,
+    FusionScore,
+    FusionDetails,
     RecordId,
     IndexKey,
     SortKey,
@@ -279,6 +281,8 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::FusionScore
+            | Self::FusionDetails
             | Self::RecordId
             | Self::IndexKey
             | Self::SortKey
@@ -535,6 +539,8 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::FusionScore
+            | Self::FusionDetails
             | Self::RecordId
             | Self::IndexKey
             | Self::SortKey
@@ -723,6 +729,7 @@ impl Expression {
                             context.api_strict(),
                             context.proximity(),
                             context.text_score(),
+                            context.fusion(),
                         ),
                         "$toHashedIndexKey" => {
                             Ok(Self::HashedIndex(Box::new(Self::parse(value, context)?)))
@@ -847,6 +854,12 @@ impl Expression {
                 .text_score()
                 .map(|s| Value::from_bson(Bson::Double(s)))
                 .transpose()?,
+            Self::FusionScore => root
+                .root
+                .fusion()
+                .map(|(s, _)| Value::from_bson(Bson::Double(*s)))
+                .transpose()?,
+            Self::FusionDetails => root.root.fusion().and_then(|(_, details)| details.clone()),
             Self::GeoDistance => root
                 .root
                 .proximity()

@@ -71,6 +71,7 @@ pub(crate) struct RowMetadata {
     record_id: Option<Bson>,
     random: Option<f64>,
     text_score: Option<f64>,
+    fusion: Option<(f64, Option<Value>)>,
     near: Option<(f64, Value)>,
 }
 
@@ -410,6 +411,18 @@ impl Value {
         self.metadata()?.text_score
     }
 
+    pub(crate) fn fusion(&self) -> Option<&(f64, Option<Value>)> {
+        self.metadata()?.fusion.as_ref()
+    }
+
+    pub(crate) fn with_fusion(mut self, score: f64, details: Option<Value>) -> Self {
+        if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+            Arc::make_mut(metadata.get_or_insert_with(Default::default)).fusion =
+                Some((score, details));
+        }
+        self
+    }
+
     pub(crate) fn with_text_score(mut self, value: Option<f64>) -> Self {
         if self.text_score() != value {
             if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
@@ -460,6 +473,11 @@ impl Value {
         self.0
             .memory
             .saturating_add(self.proximity().map_or(0, |(_, value)| value.0.memory))
+            .saturating_add(
+                self.fusion()
+                    .and_then(|(_, details)| details.as_ref())
+                    .map_or(0, |d| d.0.memory),
+            )
     }
     pub fn cursor_bytes(&self) -> usize {
         self.0

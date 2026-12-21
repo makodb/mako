@@ -115,6 +115,12 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     if let Some(score) = value.text_score() {
         record.insert("text_score", score);
     }
+    if let Some((score, details)) = value.fusion() {
+        record.insert("fusion_score", *score);
+        if let Some(details) = details {
+            record.insert("fusion_details", encode(details, nodes, bytes)?);
+        }
+    }
     if let Some(random) = value.rand_val() {
         record.insert("rand_val", random);
     }
@@ -196,6 +202,10 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
         }
         if let Ok(score) = record.get_f64("text_score") {
             value = value.with_text_score(Some(score));
+        }
+        if let Ok(score) = record.get_f64("fusion_score") {
+            let details = record.get("fusion_details").map(child).transpose()?;
+            value = value.with_fusion(score, details);
         }
         if let Ok(random) = record.get_f64("rand_val") {
             value = value.with_rand_val(Some(random));
