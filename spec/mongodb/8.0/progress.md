@@ -2336,6 +2336,29 @@ index, integer identifiers and bounded reads of up to 256 rows and
 shard keys, active migrations on restart, automatic redistribution,
 distributed snapshots and further transfers are open.
 
+### Controlled loss of the range owner
+
+Specification `d4aa43f593a588e0` from `e1fee370e` adds loss of
+only the data shard. The original memory run rejected an authorized
+partial read. Mako change `87a8cceb0` restricts this exception to
+broadcasts with explicit permission and an unreachable registered
+member. Nineteen focused Rust tests passed, including rejection of
+invalid peer replies. All 941 offline checks passed. The source
+inventory reproduced 1,266 documents and the pinned C driver.
+
+| Independent run | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory, loss only | 2 / 2 | 46 / 46 | 0.359 |
+| Mako durable | 4 / 4 | 100 / 100 | 0.396 |
+| MongoDB 8.0.38 | 4 / 4 | 100 / 100 | 50.741 |
+
+All three passed the [applicable schedules](mongo80/outage.py)
+without source questions. The interruption covers the full duration
+of an initial broadcast and targets a single-member replica set.
+Partial recovery from loss during a cursor read remains open.
+Recovery after an explicit flush covers committed placement and
+the available owner's new write. No active handoff is interrupted.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
