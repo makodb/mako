@@ -2042,6 +2042,36 @@ The independent 8.0 check passed 10/10 router histories and
 including recovery. No server change followed the review. The
 subsequent checkpoint adds typed C cursor calls on each deployment.
 
+### Clustered index metadata and recovery
+
+The [clustered model](interface.md#clustered-collections) at
+`ce0787de6` includes three C driver cases and the published order
+query. It also exercises seven rejected declarations, collisions,
+catalog changes and interruption after journaled insertion. Contract
+`8092394082632162` flagged the initial secondary build count on
+memory. Independent 8.0.38 validation passed 12/14 histories and
+54/66 steps with two initial count failures.
+
+Commit `192d78a75` retains the original prediction under
+`clustered.count`. The count definition, the catalog representation
+and the statistics definition support including the clustered
+identifier. The distinction between index size and logical count
+is important here. A separate schedule checks adding and dropping
+a secondary index, with catalog and statistics checks independent
+of the disputed build counters. All 774 offline checks passed.
+Re-extraction covered 1,216 documents plus libmongoc 2.6.1.
+
+Contract `7e5be7b477ced887` and harness `2fc9d7964e782b9` passed
+13/16 histories and 72/97 steps on independent 8.0.38 validation.
+The three failures reached the same count rule and skipped 22 steps.
+The rule remains open pending a documented decision on build
+accounting. Commit `5d50fc112` applies the logical definition to
+Mako's immediate and published build replies. The focused Rust test,
+formatting and Clippy passed. Memory passed 15/15 histories and
+77/77 steps. Durable passed 16/16 histories and 97/97 steps. Both
+returned status 3 for the open review. The separate memory router
+run passed 11/11 histories and 58/58 steps.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
