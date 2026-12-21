@@ -653,6 +653,21 @@ All 408 offline tests and the source gate passed. Independent MongoDB
 8.0.38 validation passed 41 steps in four scheduled histories. The
 observed duration does not define a cleanup interval.
 
+Before implementation, memory passed 32 of 41 steps and lacked the
+cleanup metrics. Commit `7eb32da6f` publishes per-member counters after
+storage commit. A focused Rust test advanced the cleanup clock across
+80 images from two collections and checked batch boundaries, byte
+totals and `serverStatus` switches. It passed in 0.14 s. Formatting
+and Clippy passed. The two memory histories and two private setups
+passed all 41 steps in 60.5 s, and durable passed all 41 steps in
+60.3 s. Physical allocation, background scheduling guarantees and
+multiple members remain open.
+
+The first `fast` memory run on this contract passed 5,330 mandatory
+steps in 652 scheduled histories in 39.8 s and returned status 3.
+All 409 offline tests passed. This development selection omits the
+background wait, the read-limit suite and storage histories.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories
