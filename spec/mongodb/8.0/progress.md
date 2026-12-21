@@ -2636,6 +2636,23 @@ Re-extraction verified 1,271 documents and libmongoc 2.6.1.
 The follow-up read targets an excluded identifier. Completion of a
 write with w zero makes no durability or successful mutation claim.
 
+### Inherited preferences on output pipelines
+
+Contract `895d8c4294e640f3` adds four C histories. Both compiler
+seeds produced 1,859 identical digests. All 1,034 offline tests
+passed. Re-extraction verified 1,271 documents and libmongoc
+2.6.1. There are 1,794 deployment histories and 15,301 steps.
+
+- Memory passed seven histories and 38 steps with the required setups.
+- Durable passed seven histories and 38 steps with the required setups.
+- MongoDB 8.0.38 passed seven histories and 38 steps with those setups.
+
+These primary fallback tests do not demonstrate secondary execution.
+The pinned CRUD group has 364 cases in 123 files. All 238 applicable
+cases have selected assertions checked from source. The remaining
+126 target other versions. At this snapshot 109 of the 238 case
+audits still lack a named executable history.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
