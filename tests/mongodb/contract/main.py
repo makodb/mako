@@ -81,6 +81,7 @@ def main():
                                           "clustered",
                                           "wildcards",
                                           "owners",
+                                          "owner-changes",
                                           "exhaust",
                                           "boundaries",
                                           "descriptions",

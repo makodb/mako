@@ -428,6 +428,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rep
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owners
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite owners --case owners_restart
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement

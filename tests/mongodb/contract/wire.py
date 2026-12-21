@@ -228,6 +228,8 @@ def exchange(connection, number, step, env, *, workload=None):
                     raise TimeoutError("the requested sync source did not converge within 30 seconds")
                 if "quorum.observe" in step.rules:
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
+                if "owners.complete" in step.rules:
+                    raise TimeoutError("empty shard did not finish draining within 30 seconds")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
                 if "reshape.local" in step.rules:

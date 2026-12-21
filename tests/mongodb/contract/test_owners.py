@@ -74,6 +74,46 @@ class OwnerTests(unittest.TestCase):
         self.assertTrue(all(e["database"] == db for e in events))
         self.assertEqual([row["_id"] for row in ops[-1].expect.fields["rows"]], [7, 5, 4, 3, 2, 1])
 
+    def test_primary_changes_are_serial_and_empty_shard_removal_stays_isolated(self):
+        groups = list(run.deployments(run.selected("owner-changes", None)))
+        self.assertEqual(len(groups), 4)
+        for profile, (setup, plan) in groups:
+            self.assertEqual((profile, setup), (replica.SHARDS, owners.bootstrap()))
+            if "movePrimary" in [s.command for s in plan.steps]:
+                change, = (i for i, s in enumerate(plan.steps) if s.command == "movePrimary")
+                self.assertTrue(all(s.command != "insert" for s in plan.steps[:change]))
+                self.assertTrue(any(s.command == "insert" for s in plan.steps[change+1:]))
+        for paused in (False, True):
+            plan = owners.drain(paused=paused)
+            remove = [s for s in plan.steps if s.command == "removeShard"]
+            self.assertEqual([s.expect.fields["state"] for s in remove], ["started", "ongoing", "completed"])
+            self.assertIsNone(remove[0].pending)
+            self.assertIsNone(remove[1].pending)
+            self.assertEqual(remove[2].pending, owners.ongoing())
+            bad = replace(plan, steps=(*plan.steps[:2], *plan.steps[3:]))
+            with self.assertRaisesRegex(ValueError, "two-shard"):
+                contract.validate([bad], contract.rulebook())
+
+    def test_no_premature_completion_or_unknown_remaining_work(self):
+        db = "route_only_primary"
+        counts = {"chunks": 0, "dbs": 1, "jumboChunks": 0, "collectionsToMove": 0}
+        pending = {"ok": 1, "state": "ongoing", "remaining": counts, "dbsToMove": [db]}
+        done = {"ok": 1, "state": "completed", "shard": owners.SHARD}
+        check(owners.ongoing(db), pending, {})
+        for bad in (done, {**pending, "dbsToMove": []}, {**pending, "remaining": {**counts, "dbs": 0}},
+                    {**pending, "remaining": {**counts, "chunks": 1}}, {**pending, "collectionsToMove": ["d.c"]}):
+            with self.assertRaises(Violation):
+                check(owners.ongoing(db), bad, {})
+        finish, = (s for s in owners.drain().steps if s.pending)
+        with patch.object(wire, "observe", return_value=pending) as observe:
+            with self.assertRaises(Violation):
+                wire.exchange(None, 9, finish, {})
+            observe.assert_called_once()
+        empty = {**pending, "dbsToMove": [], "remaining": {**counts, "dbs": 0}}
+        with patch.object(wire, "observe", side_effect=[empty, done]) as observe, patch("wire.time.sleep"):
+            wire.exchange(None, 9, finish, {})
+            self.assertEqual(observe.call_count, 2)
+
     def test_registration_requires_two_bound_primaries_and_a_clean_negative_transition(self):
         steps = owners.bootstrap().steps
         self.assertEqual(steps[:8], routing.bootstrap().steps)

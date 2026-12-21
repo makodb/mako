@@ -454,7 +454,7 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("member addressing outside three-voter profile")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
-                                               owners.bootstrap()):
+                                               owners.bootstrap(), owners.drain(), owners.drain(paused=True)):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
@@ -557,10 +557,11 @@ def validate(plans, rules, layer="wire"):
                                               *observed_queries.WAITS}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if plan.profile == replica.SHARDS and plan == owners.recovery():
-                        if not wait or step != next(s for s in owners.recovery().steps if type(s) is owners.DataStep
-                                                   and s.command == "hello"):
-                            raise ValueError("invalid data member recovery wait")
+                    if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
+                        if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
+                                            or "owners.restart" in step.rules and type(step) is owners.DataStep
+                                            and step.command == "hello"):
+                            raise ValueError("invalid two-shard wait")
                     elif retention.WAITS.intersection(step.rules):
                         if not step.pending or plan != retention.schedule():
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
@@ -1245,6 +1246,7 @@ def _suites():
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
+            "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],

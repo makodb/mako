@@ -145,6 +145,38 @@ row. Check its routing and the absence of a second copy. This is a
 case with two independent flushes. It excludes unacknowledged
 mutations, host power failure and multi-member rollback.
 
+### Empty database moves and draining
+
+The [ownership changes](mongo80/owners.py) use one independent
+deployment per history. On an empty database issue
+[movePrimary](https://www.mongodb.com/docs/v8.0/reference/command/movePrimary/)
+through the router. No read, write or DDL can overlap the command.
+Require the new primary before the first collection is created.
+Check subsequent writes and reads in both directions with a raw
+client, plus a separate C call sequence from config to east. This
+profile moves no live collections and requires no migration time.
+
+For [removeShard](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/)
+on east let B be the set of databases still assigned to it. There
+are no collections or chunks to move. The first call starts draining.
+Both shards remain listed and only east reports draining. Check two
+distinct barriers to completion.
+
+* With one database assigned to east, require that name in dbsToMove
+  and an ongoing response with one database remaining. Move the
+  primary to config and verify the new assignment.
+* With no assigned database, stop the balancer before the first
+  removal call. Require an ongoing response and continued membership
+  before restarting the balancer.
+
+In both cases require the ongoing remaining counts to be integral,
+with dbs = |B| and zero chunks, jumboChunks and collectionsToMove.
+If B is empty allow an omitted or empty work list. With balancing
+enabled and no remaining obligations, require completion for east
+and exactly the config shard still listed. Only an ongoing response
+with zero counts permits another poll within the 30 second test
+window. Do not reuse the removed data directory for readmission.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

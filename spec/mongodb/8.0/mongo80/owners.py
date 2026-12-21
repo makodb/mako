@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from . import replica, routing
 from .client import Client, simple_commands
 from .model import Model
-from .terms import Bag, Contains, History, Kind, Long, Number, Ref, Step, fail, ok, require
+from .terms import Bag, Contains, History, IfPresent, Kind, Long, Number, Ref, Step, fail, ok, require
 
 
 SET = "dataRS"
@@ -72,11 +72,11 @@ def client():
 
 
 def histories():
-    return [bootstrap(), metadata(), placement()]
+    return [bootstrap(), metadata(), placement(), transfer(), drain(), drain(paused=True)]
 
 
 def clients():
-    return [client(), placed_client()]
+    return [client(), placed_client(), placed_client(move=True)]
 
 
 def assignment(db, destination, current=None):
@@ -156,11 +156,11 @@ def placement():
     return History("owners_placement", tuple(steps), replica.SHARDS)
 
 
-def placed_client():
-    db = "route_owned_client"
-    _, select = assignment(db, SHARD)
+def placed_client(*, move=False):
+    db = "route_moved_client" if move else "route_owned_client"
+    _, select = assignment(db, routing.SHARD if move else SHARD)
     admin = simple_commands("owners_assign", "client.owners_assign", [select])
-    c = Client("owners_routing")
+    c = Client("owners_transfer" if move else "owners_routing")
     c.insert(items("client"), many=True)
     c.find({}, sort={"_id": 1}, batchSize=3)
     c.update({"_id": 3}, {"$inc": {"v": 7}})
@@ -168,6 +168,8 @@ def placed_client():
     c.count({"v": {"$gte": 37}})
     c.find({}, sort={"_id": -1})
     calls = list(admin.steps)
+    if move:
+        calls.extend(simple_commands("owners_primary", "client.owners_primary", [change(db, SHARD)]).steps)
     for call in c.calls:
         fields = call.expect.fields
         events = [{**e, "database": db} for e in fields["events"]]
@@ -209,3 +211,62 @@ def recovery():
     route(m, {"find": m.collection, "sort": {"_id": 1}})
     steps.extend(mark(s, "owners.resume") for s in (*m.finish().steps, *resident(m, SHARD)))
     return History("owners_restart", tuple(steps), replica.SHARDS)
+
+
+def change(db, to):
+    require(db.startswith("route_") and to in (SHARD, routing.SHARD), "empty application database")
+    return routing.admin("owners.move_primary", {"movePrimary": db, "to": to}, ok())
+
+
+def transfer():
+    db = "route_empty_transfer"
+    _, select = assignment(db, routing.SHARD)
+    m = Model("owners_transfer", "items", db)
+    m.steps.extend((select, primary_row(db, routing.SHARD), change(db, SHARD), primary_row(db, SHARD)))
+    route(m, {"insert": m.collection, "documents": items("new-owner")})
+    route(m, {"find": m.collection, "sort": {"_id": 1}})
+    m.steps.extend(resident(m, SHARD))
+    return replace(m.finish(), profile=replica.SHARDS)
+
+
+def draining():
+    rows = registered().members
+    states = [replace(row, fields={**row.fields, "draining": True if i else IfPresent(False)})
+              for i, row in enumerate(rows)]
+    return routing.admin("owners.draining", {"listShards": 1}, ok(shards=Bag(states)))
+
+
+def ongoing(db=None):
+    remaining = Contains({k: Number(int(db is not None and k == "dbs"), True)
+                          for k in ("chunks", "dbs", "jumboChunks", "collectionsToMove")})
+    return ok(state="ongoing", remaining=remaining, dbsToMove=[db] if db else IfPresent([]),
+              collectionsToMove=IfPresent([]))
+
+
+def drain(*, paused=False):
+    request = {"removeShard": SHARD}
+    steps = []
+    db = "route_only_primary"
+    if paused:
+        steps.extend((routing.admin("balance.toggle", {"balancerStop": 1}, ok()),
+                      routing.admin("balance.status", {"balancerStatus": 1}, ok(mode="off"))))
+    else:
+        _, select = assignment(db, SHARD)
+        steps.extend((select, primary_row(db, SHARD)))
+    started = ok(state="started", shard=SHARD, dbsToMove=IfPresent([]) if paused else [db],
+                 collectionsToMove=IfPresent([]))
+    steps.extend((routing.admin("owners.drain", request, started), draining()))
+    if paused:
+        steps.extend((routing.admin("owners.wait_balancer", request, ongoing()), draining(),
+                      routing.admin("balance.toggle", {"balancerStart": 1}, ok())))
+    else:
+        steps.extend((routing.admin("owners.wait_primary", request, ongoing(db)), primary_row(db, SHARD),
+                      change(db, routing.SHARD), primary_row(db, routing.SHARD)))
+    finish = routing.admin("owners.complete", request, ok(state="completed", shard=SHARD))
+    steps.extend((replace(finish, pending=ongoing()), routing.listing()))
+    if not paused:
+        m = Model("after_drain", "records", db)
+        route(m, {"insert": m.collection, "documents": items("after-drain")})
+        route(m, {"find": m.collection, "sort": {"_id": 1}})
+        steps.extend(m.finish().steps)
+    return History("owners_drain_paused" if paused else "owners_drain", tuple(steps), replica.SHARDS)
