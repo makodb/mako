@@ -1,5 +1,5 @@
 //! Bounded per-listener log buffers. Only locally generated messages and
-//! explicitly supplied certificate log messages are recorded here. Never
+//! explicitly supplied rotation messages are recorded here. Never
 //! include a command document, authentication payload or client metadata.
 use super::*;
 use std::{collections::VecDeque, io::Write, sync::Mutex};
@@ -10,15 +10,24 @@ const CAPACITY: usize = 1024;
 struct Buffer {
     count: i64,
     entries: VecDeque<String>,
+    file: Option<log_file::Active>,
 }
 
 impl Buffer {
     fn push(&mut self, entry: String) {
+        if self.record(entry).is_err() {
+            eprintln!("Could not append a server log entry");
+        }
+    }
+
+    fn record(&mut self, entry: String) -> std::io::Result<()> {
+        let result = self.file.as_mut().map_or(Ok(()), |file| file.write(&entry));
         self.count = self.count.saturating_add(1);
         if self.entries.len() == CAPACITY {
             self.entries.pop_front();
         }
         self.entries.push_back(entry);
+        result
     }
 
     fn document(&self) -> Document {
@@ -64,21 +73,28 @@ impl Logs {
             .push(entry);
     }
 
-    pub(crate) fn started(&self) {
-        let warning=line("W","CONTROL",22120,"initandlisten","Access control is disabled. Read and write access to data and configuration is unrestricted.");
-        self.startup
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(warning.clone());
+    pub(crate) fn started(
+        &self,
+        options: Option<&LogOptions>,
+        authenticated: bool,
+    ) -> std::io::Result<()> {
         let mut global = self.global.lock().unwrap_or_else(|e| e.into_inner());
-        global.push(warning);
-        global.push(line(
+        global.file = options.map(LogOptions::open).transpose()?;
+        if !authenticated {
+            let warning=line("W","CONTROL",22120,"initandlisten","Access control is disabled. Read and write access to data and configuration is unrestricted.");
+            self.startup
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(warning.clone());
+            global.record(warning)?;
+        }
+        global.record(line(
             "I",
             "NETWORK",
             23016,
             "listener",
             "Waiting for connections",
-        ));
+        ))
     }
 
     pub(crate) fn connection(&self, id: i64, opened: bool) {
@@ -94,22 +110,28 @@ impl Logs {
             .push(entry);
     }
 
-    pub(super) fn rotate(&self) -> Result<()> {
-        // The default listener delegates log file ownership to the parent
-        // process. Flush its stream before recording a rotation boundary.
-        std::io::stderr().flush().map_err(|_| {
+    pub(super) fn rotate(&self, comment: Option<&str>) -> Result<()> {
+        let failure = |_| {
             Error::new(
                 4,
                 "NoSuchKey",
                 "Log rotation failed due to one or more errors",
             )
-        })?;
-        let entry = line("I", "CONTROL", 23138, "listener", "Log rotation initiated");
-        self.global
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(entry);
-        Ok(())
+        };
+        let mut global = self.global.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(file) = &mut global.file {
+            file.rotate().map_err(failure)?;
+        } else {
+            std::io::stderr().flush().map_err(failure)?;
+        }
+        let text = comment
+            .unwrap_or("Log rotation initiated")
+            .chars()
+            .take(1024)
+            .collect::<String>();
+        global
+            .record(line("I", "CONTROL", 23138, "listener", &text))
+            .map_err(failure)
     }
 
     pub(super) fn certificates(&self, message: Option<&str>) {
@@ -147,9 +169,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn log_rotation_authenticated_listener_and_json_boundaries() {
+        let logs = Logs::default();
+        logs.started(None, true).unwrap();
+        assert_eq!(
+            logs.read("startupWarnings")
+                .unwrap()
+                .get_i32("totalLinesWritten"),
+            Ok(0)
+        );
+        logs.rotate(Some("one\ntwo")).unwrap();
+        let global = logs.read("global").unwrap();
+        let entry = global
+            .get_array("log")
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(entry.contains("one\\ntwo"));
+        assert_eq!(entry.lines().count(), 1);
+    }
+
+    #[test]
     fn log_retention_is_bounded_and_separate_from_startup_warnings() {
         let logs = Logs::default();
-        logs.started();
+        logs.started(None, false).unwrap();
         for i in 0..CAPACITY + 8 {
             logs.connection(i as i64, true);
         }

@@ -647,6 +647,7 @@ impl Engine {
             startup.allow_disk,
         );
         parameters.tls = startup.tls;
+        parameters.log = startup.log;
         parameters.limits = startup.limits;
         parameters.authentication = Arc::new(startup.authentication);
         parameters.scripting = startup.scripting;
@@ -658,6 +659,10 @@ impl Engine {
 
     pub(crate) fn authentication(&self) -> &Arc<crate::authorization::Settings> {
         self.parameters.endpoint_auth()
+    }
+
+    pub(crate) fn log_options(&self) -> Option<&crate::server_admin::LogOptions> {
+        self.parameters.log.as_ref()
     }
 
     pub(crate) fn tls(&self) -> &crate::tls::Listener {

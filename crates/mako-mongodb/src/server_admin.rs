@@ -11,9 +11,11 @@ use std::collections::HashSet;
 mod address;
 pub(crate) use address::{address as validate_host, parse as parse_host};
 mod host;
+mod log_file;
 mod logs;
 mod metrics;
 mod status;
+pub(crate) use log_file::LogOptions;
 pub(crate) use logs::Logs;
 pub(crate) use metrics::{reads, writes, Clients, Metrics, OplogEvent, WriteTimer};
 
@@ -202,7 +204,7 @@ impl Command {
                         "Log rotation failed due to one or more errors",
                     ));
                 }
-                registry.logs.rotate()?;
+                registry.logs.rotate(command.get_str("comment").ok())?;
             }
             "rotateCertificates" => {
                 let rotated = if let Some((engine, _)) = backend {

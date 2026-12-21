@@ -434,6 +434,7 @@ pub(crate) struct Parameters {
     pub ttl: crate::storage::ttl::Metrics,
     pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
+    pub log: Option<crate::server_admin::LogOptions>,
     pub sessions: Options,
     pub scripting: bool,
     pub startup: Option<Document>,
@@ -451,6 +452,7 @@ impl Parameters {
     pub fn new(sessions: Options, startup: Option<Document>, allow_disk: bool) -> Self {
         Self {
             tls: crate::tls::Listener::default(),
+            log: None,
             limits: Arc::default(),
             ttl: Default::default(),
             authentication: Default::default(),

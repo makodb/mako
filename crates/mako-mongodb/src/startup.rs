@@ -17,6 +17,7 @@ pub struct Startup {
     pub(crate) allow_disk: bool,
     pub(crate) scripting: bool,
     pub(crate) authentication: crate::authorization::Settings,
+    pub(crate) log: Option<crate::server_admin::LogOptions>,
     pub(crate) tls: crate::tls::Listener,
     pub(crate) response: Document,
 }
@@ -52,11 +53,30 @@ impl Startup {
         let mut authorization = None;
         let mut authentication = crate::authorization::Settings::default();
         let mut tls = crate::tls::Options::default();
+        let mut logpath = None;
+        let mut log_rotate = None;
+        let mut log_append = false;
         let mut parameters = std::collections::BTreeMap::new();
         let mut args = argv.iter().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 flag if tls.argument(flag, &mut args)? => (),
+                "--logpath" => {
+                    let path = args
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("--logpath requires a file name")?;
+                    if logpath.replace(path.as_str()).is_some() {
+                        return Err("duplicate --logpath".into());
+                    }
+                }
+                "--logRotate" => {
+                    let mode = args.next().ok_or("--logRotate requires rename or reopen")?;
+                    if log_rotate.replace(mode.as_str()).is_some() {
+                        return Err("duplicate --logRotate".into());
+                    }
+                }
+                "--logappend" => log_append = true,
                 "--noscripting" => scripting = false,
                 "--oplogSize" => {
                     let mb = args
@@ -178,6 +198,8 @@ impl Startup {
             None => None,
         };
         let mut parsed = Document::new();
+        let log =
+            crate::server_admin::LogOptions::parse(logpath, log_rotate, log_append, &mut parsed)?;
         if let Some(endpoint) = router {
             if replica_set.is_none() || peers.is_some() {
                 return Err("--makoRouter requires a single-member --replSet".into());
@@ -267,6 +289,7 @@ impl Startup {
             allow_disk,
             scripting,
             tls,
+            log,
             authentication,
             response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},
         }))

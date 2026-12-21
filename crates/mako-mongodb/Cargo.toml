@@ -32,7 +32,7 @@ rand = "=0.9.5"
 ring = "0.17.14"
 rquickjs = "=0.15.0"
 rust-stemmers = "=1.2.0"
-rustix = { version = "=1.1.5", features = ["event", "net", "process"] }
+rustix = { version = "=1.1.5", features = ["event", "fs", "net", "process"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 s2rst = "=0.5.2"
 sha2 = "0.10"

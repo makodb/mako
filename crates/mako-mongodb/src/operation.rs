@@ -76,9 +76,7 @@ impl Registry {
     }
 
     pub fn listening(host: String, shutdown: Arc<AtomicBool>, limit: usize) -> Arc<Self> {
-        let registry = Self::configured(host, Some(shutdown), limit);
-        registry.logs.started();
-        registry
+        Self::configured(host, Some(shutdown), limit)
     }
 
     fn configured(host: String, shutdown: Option<Arc<AtomicBool>>, limit: usize) -> Arc<Self> {

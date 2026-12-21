@@ -77,6 +77,11 @@ pub fn serve_with_router(
         Arc::clone(&shutdown),
         config.max_connections,
     );
+    let engine = config.engine.as_deref();
+    operations.logs.started(
+        engine.and_then(document::Engine::log_options),
+        engine.is_some_and(|e| e.authentication().enabled),
+    )?;
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
         type Maintenance = fn(&document::Engine, &AtomicBool) -> crate::error::Result<()>;
