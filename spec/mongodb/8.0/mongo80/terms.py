@@ -179,10 +179,12 @@ class Kind(Enum):
 @dataclass(frozen=True)
 class NamespaceIn:
     database: str
+    collections: tuple[str, ...] = ()
 
     def accepts(self, value):
         return (type(value) is str and "\x00" not in value and value.startswith(self.database + ".")
-                and len(value) > len(self.database) + 1)
+                and len(value) > len(self.database) + 1
+                and (not self.collections or value[len(self.database) + 1:] in self.collections))
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import measurements as ts
-from mongo80.terms import Long, Millis, Violation, check
+from mongo80.terms import Long, Millis, Violation, check, resolve
 import sources
 
 
@@ -12,6 +12,32 @@ def cursor(name, batch):
 
 
 class SeriesTests(unittest.TestCase):
+    def test_cursor_uses_only_the_public_or_paired_bucket_namespace(self):
+        plan = next(ts.histories())
+        _, insert, first, more = plan.steps
+        name = first.request["find"]
+        third, a, b = insert.request["documents"]
+        def opened(ns, handle=Long(7), rows=None):
+            return {"ok": 1, "cursor": {"id": handle, "ns": ns, "firstBatch": rows if rows is not None else [a, b]}}
+        for coll in (name, "system.buckets." + name):
+            ns = "sensors." + coll
+            env = {}
+            check(first.expect, opened(ns), env)
+            continuation = resolve(more.request, env)
+            self.assertEqual(continuation, {"getMore": Long(7), "collection": coll, "batchSize": 2, "$db": "sensors"})
+            final = {"id": Long(0), "ns": ns, "nextBatch": [third]}
+            check(more.expect, {"ok": 1, "cursor": final}, env)
+            other = "sensors." + ("system.buckets." + name if coll == name else name)
+            for bad in ({"ns": other}, {"id": Long(7)}, {"nextBatch": []}, {"nextBatch": [b]}):
+                with self.assertRaises(Violation):
+                    check(more.expect, {"ok": 1, "cursor": {**final, **bad}}, env)
+            for bad in (opened(ns, Long(0)), opened(ns, 7), opened(ns, rows=[a]),
+                        opened("other." + coll), opened(ns + ".other"), opened(ns + "\x00")):
+                with self.assertRaises(Violation):
+                    check(first.expect, bad, {})
+        with self.assertRaises(Violation):
+            resolve(more.request, {"measurement_ns": "sensors." + name, "measurement_cursor": Long(0)})
+
     def test_every_driver_input_and_expected_date_survives(self):
         cases = sources.rows("time_series")
         self.assertEqual([c["line"] for c in cases], [42, 104, 255])

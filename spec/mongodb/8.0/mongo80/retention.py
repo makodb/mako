@@ -57,7 +57,7 @@ def schedule():
     enabled.find()
     initial = enabled.steps[-1]
     enabled.lifetime(SECONDS)
-    monitor = watch(initial, rows, rows[1:], "sensors." + enabled.name, "retention.series")
+    monitor = watch(initial, rows, rows[1:], enabled.cursor_namespace(), "retention.series")
     setup, dates = ordinary()
     retained = replace(control.steps[-1], rules=(*control.steps[-1].rules, "retention.off"))
     # The scheduler can run before the first poll. A second final read

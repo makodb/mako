@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 from .catalog_client import CatalogClient
-from .terms import Bag, Contains, History, IfPresent, Kind, Long, Millis, Number
-from .terms import OneOf, OrderedDocument, Step, fail, ok, require
+from .terms import Bag, Bind, CollectionOf, Contains, History, IfPresent, Kind, Long, Millis
+from .terms import NamespaceIn, Number, OneOf, OrderedDocument, Ref, Step, fail, ok, require
 
 DRIVER = "historical-series"
 DEFAULT = {"timeField": "time"}
@@ -111,12 +111,31 @@ class Series:
                   if errors else ok(n=n))
         self.step("series.insert", command, result, other=extra)
 
-    def find(self, *, reopen=False):
+    def cursor_namespace(self, database="sensors"):
+        return NamespaceIn(database, (self.name, "system.buckets." + self.name))
+
+    def ordered(self):
         field = self.settings["timeseries"]["timeField"]
         require(len({row[field].value for row in self.rows}) == len(self.rows), "total timestamp order")
-        rows = sorted(self.rows, key=lambda row: row[field].value)
+        return field, sorted(self.rows, key=lambda row: row[field].value)
+
+    def find(self, *, reopen=False):
+        field, rows = self.ordered()
         self.step("series.find", {"find": self.name, "filter": {}, "sort": {field: 1}},
-                  batch("sensors." + self.name, rows), other=("storage.recover",) if reopen else (), reopen=reopen)
+                  batch(self.cursor_namespace(), rows), other=("storage.recover",) if reopen else (), reopen=reopen)
+
+    def batches(self):
+        field, rows = self.ordered()
+        require(len(rows) == 3, "two batches of small measurements")
+        first = {"id": Bind("measurement_cursor", Kind.LIVE_CURSOR),
+                 "ns": Bind("measurement_ns", self.cursor_namespace()), "firstBatch": rows[:2]}
+        self.step("series.cursor", {"find": self.name, "filter": {}, "sort": {field: 1}, "batchSize": 2},
+                  ok(cursor=Contains(first)), other=("cursor.reply", "cursor.open", "series.find"))
+        ns = Ref("measurement_ns")
+        self.step("series.cursor", {"getMore": Ref("measurement_cursor", Kind.LIVE_CURSOR),
+                  "collection": CollectionOf(ns, "sensors"), "batchSize": 2},
+                  ok(cursor=Contains({"id": Long(0), "ns": ns, "nextBatch": rows[2:]})),
+                  other=("cursor.reply", "cursor.more", "cursor.end"))
 
     def drop(self):
         require(self.settings is not None, "existing time series")
@@ -143,6 +162,11 @@ def recovery():
 
 
 def histories():
+    s = Series("batches")
+    s.create(META)
+    s.insert([{"_id": 1, "time": Millis(1552949630480 + n), "meta": n} for n in (3, 1, 2)])
+    s.batches()
+    yield s.finish()
     for name, fields, options in (
             ("basic", DEFAULT, {}),
             ("station", {**META, "granularity": "seconds"}, {}),

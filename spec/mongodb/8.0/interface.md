@@ -2196,6 +2196,28 @@ another key. Time as the final ranged key is deprecated in 8.0.
 These checks establish only the creation and routing surface on this
 deployment. The observations cannot prove distribution across shards.
 
+### Measurement cursor names
+
+The public name identifies a writable view. The
+[8.0 catalog example](https://www.mongodb.com/docs/v8.0/reference/method/db.getCollectionInfos/)
+pairs `weather` with `system.buckets.weather`. The
+[driver cursor specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/find_getmore_killcursors_commands/find_getmore_killcursors_commands.md#L241-L281)
+permits a returned namespace different from the request. For a
+measurement read of collection C in database D the allowed set is
+exactly {D.C, D.system.buckets.C}. This bounded domain applies to
+standalone and routed queries. It makes no prediction about the
+choice for a particular topology. Catalog and index results keep
+their separate namespace rules.
+
+Insert three measurements in time order 3, 1, 2 with one shared
+identifier. Request ascending time and a batch size of two. Bind
+the live handle and one allowed namespace with rows 1 and 2. As in
+[libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1460-L1486),
+strip only the database and first dot for the continuation collection.
+Use the same handle and require the original returned namespace, row
+3 and an exhausted id. These obligations exclude arbitrary aliases,
+cross-database substitution and a switch between the two names.
+
 ## Background TTL removal
 
 The [removal model](mongo80/retention.py) uses two fixed BSON dates,

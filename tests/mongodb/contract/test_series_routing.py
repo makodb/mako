@@ -15,7 +15,8 @@ class SeriesRoutingTests(unittest.TestCase):
             self.assertFalse(routed.eligible(fields, key))
 
     def test_populated_series_requires_support_and_reuses_configuration(self):
-        _, existing, absent, *others = routed.histories()
+        _, existing, absent, *others, batches = routed.histories()
+        self.assertEqual(batches.steps[-1].command, "getMore")
         shard = existing.steps[3]
         self.assertNotIn("timeseries", shard.request)
         self.assertEqual(existing.steps[2].request["indexes"][0]["key"], shard.request["key"])
@@ -43,7 +44,7 @@ class SeriesRoutingTests(unittest.TestCase):
         profile, plans = list(run.deployments(run.selected("series-routing", None)))[0]
         self.assertEqual(profile, replica.ROUTER)
         self.assertEqual(plans[0].name, replica.ROUTER_INIT)
-        self.assertEqual(len(plans), 9)
+        self.assertEqual(len(plans), 10)
         call = plans[-1].steps[0]
         self.assertEqual(call.request["database"], "admin")
         self.assertEqual(call.request["command"]["timeseries"], routed.declaration())

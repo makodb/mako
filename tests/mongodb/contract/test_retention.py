@@ -4,13 +4,16 @@ from unittest.mock import patch
 
 import contract
 from mongo80 import retention as ttl
-from mongo80.terms import Long, Millis, Violation, check, ok
+from mongo80.terms import Long, Millis, NamespaceIn, Violation, check, ok
 import wire
 
 
 def reply(pattern):
     cursor = pattern.fields["cursor"].fields
-    return {"ok": 1, "cursor": {"ns": cursor["ns"], "id": Long(0), "firstBatch": cursor["firstBatch"]}}
+    ns = cursor["ns"]
+    if type(ns) is NamespaceIn:
+        ns = ns.database + "." + ns.collections[0]
+    return {"ok": 1, "cursor": {"ns": ns, "id": Long(0), "firstBatch": cursor["firstBatch"]}}
 
 
 class RetentionTests(unittest.TestCase):

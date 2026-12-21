@@ -118,6 +118,11 @@ def histories():
         s.insert([reading(1)])
         s.find()
         yield s.finish()
+    s = Routed("batches")
+    s.shard({"metadata.sensorId": 1}, declaration())
+    s.insert([reading(i) for i in (3, 1, 2)])
+    s.batches()
+    yield s.finish()
 
 
 def client():
