@@ -1579,6 +1579,26 @@ The separate 8.0.38 specification run executed 274 histories and
 2,340 steps. Each returned status 3 for the two open source reviews
 above. No whole-interface pass is claimed.
 
+### Database and cluster catalogs
+
+Contract `a574c8870` checks collection identity, options, scope, view
+changes, removal and stage placement. On the embedded router it also
+checks sharding, requested owners and optional balancing attributes.
+The manual labels this stage unsupported and first documents it in
+8.0.10. The selected fields apply only to this patch profile. We leave
+the reason subfields, time-series buckets, multiple shards and the
+format on other patches open.
+
+Mako `739ac0f0c` joins the physical collection UUID to the routing
+metadata in a single transaction. The focused split, drop and recreate
+test, formatting and Clippy passed. At `57c4ea0970139f95`, 626 offline
+tests passed. Memory and durable each passed 9 histories and 58 steps
+including the C command sequence. Both returned status 3.
+The independent 8.0.38 check passed 8 of 9 histories and 53 of 58
+steps. Its integer check for the configured MiB size failed. The
+field table specifies an integer. `cluster_catalog.balance` remains
+mandatory and under source review in `3e4e621ee`.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
