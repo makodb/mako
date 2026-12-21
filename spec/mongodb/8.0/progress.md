@@ -650,6 +650,19 @@ and 29/33 steps. The zero and fractional size rejections failed and
 two later checks were skipped. Keep both published constraints under
 review.
 
+### Trigonometric and hyperbolic functions
+
+Spec `aa73243e0cf8f241` covers 15 operators at exact anchors and
+explicitly rounded values. It includes signed infinities, NaN, null
+precedence, invalid domains, arity assumptions and quadrant selection.
+The [inverse hyperbolic cosine page](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acosh/)
+has conflicting lower bounds in its syntax and behavior text. Use one
+as stated by the operand constraint and reject zero as illustrated by
+its example. The checker compares NaN by class and requires BSON doubles
+for all finite nondecimal angle results. All 585 offline checks passed.
+Memory, durable and independent 8.0.38 runs each passed 12/12 histories
+and 61/61 steps. General unrounded accuracy and decimals remain open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
