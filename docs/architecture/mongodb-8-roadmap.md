@@ -130,6 +130,13 @@ also covers controlled shutdown and audit restrictions. Later schedules
 check [clustered index recovery](../../spec/mongodb/8.0/progress.md#clustered-index-metadata-and-recovery),
 index options, namespace moves, validation modes and
 [partial read flags on healthy shards](../../spec/mongodb/8.0/progress.md#routed-batches-and-migration-options).
+The [collection options and routing checkpoint](../../spec/mongodb/8.0/progress.md#collection-options-and-routing-checkpoint)
+precedes [certificate login](../../spec/mongodb/8.0/progress.md#certificate-login),
+the [restricted metadata checks](../../spec/mongodb/8.0/progress.md#encrypted-metadata-boundaries)
+and the [included field audit](../../spec/mongodb/8.0/progress.md#included-field-tables-and-address-restrictions).
+Keep the option denominator tied to the extracted tables. A complete
+audit also needs syntax blocks, helper arguments, prose, conditional
+dependencies, defaults and failure effects.
 Remote migrations, partial results during shard loss, rollback and network
 partitions remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,

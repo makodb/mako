@@ -173,6 +173,12 @@ places `sort` inside each member of `updates`. The ledger records
 This includes required fields and counts repeated array members. The
 offline gate checks supported type labels on positive requests. A single
 occurrence cannot establish defaults, limits, invalid forms or effects.
+The per-row `typeChecked` flag requires at least one ordinary occurrence
+and a known type result for each occurrence. For example,
+[`dbStats.freeStorage`](https://www.mongodb.com/docs/v8.0/reference/command/dbStats/)
+uses the zero and one forms and range endpoints use shard-key documents.
+The checks track modeled inputs. They cannot establish that other forms
+are illegal. An `any` comment accepts every supported BSON type.
 
 Direct includes with recognized field tables retain the command page
 line, included file, header position and original cell. The ledger

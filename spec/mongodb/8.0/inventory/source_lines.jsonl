@@ -336,6 +336,7 @@
 {"source": "manual/includes/extracts-collation.yaml", "lines": 222}
 {"source": "manual/includes/extracts-command-field.yaml", "lines": 69}
 {"source": "manual/includes/extracts-date-format-specifiers.yaml", "lines": 199}
+{"source": "manual/includes/extracts-dbcommands.yaml", "lines": 16}
 {"source": "manual/includes/extracts-fact-agg-boolean.yaml", "lines": 42}
 {"source": "manual/includes/extracts-fact-agg-top-level-expressions.yaml", "lines": 56}
 {"source": "manual/includes/extracts-fact-query-bitwise.yaml", "lines": 220}

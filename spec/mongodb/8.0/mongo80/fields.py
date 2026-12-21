@@ -76,6 +76,38 @@ def included(key, line, symbol):
 # Unabridged descriptions can explicitly allow additional forms. Keep
 # the extracted label and line in the key so a change requires review.
 REFINEMENTS = {
+    ("cloneCollectionAsCapped", 66, "cloneCollectionAsCapped", None): ("string", "capped.clone"),
+    ("cloneCollectionAsCapped", 69, "toCollection", None): ("string", "capped.clone"),
+    ("cloneCollectionAsCapped", 76, "size", None): ("number", "capped.clone"),
+    ("cloneCollectionAsCapped", 79, "writeConcern", None): ("document", "capped.clone"),
+    ("cloneCollectionAsCapped", 85, "comment", None): ("any", "capped.clone"),
+    ("convertToCapped", 68, "convertToCapped", None): ("string", "capped.convert"),
+    ("convertToCapped", 71, "size", None): ("number", "capped.convert"),
+    ("convertToCapped", 74, "writeConcern", None): ("document", "capped.convert"),
+    ("convertToCapped", 80, "comment", None): ("any", "capped.convert"),
+    ("create", 318, "collation", None): ("document", "collation.collection"),
+    ("currentOp", 74, "$ownOps", None): ("boolean", "backup.filter"),
+    ("currentOp", 83, "$all", None): ("boolean", "backup.all"),
+    ("currentOp", 90, "<filter>", None): ("document", "backup.filter"),
+    ("currentOp", 95, "comment", None): ("any", "backup.filter"),
+    ("dbStats", 65, "dbStats", None): ("integer one", "stats.database"),
+    ("dbStats", 68, "scale", None): ("number", "stats.database_scale"),
+    ("dbStats", 83, "freeStorage", None): ("zero or one", "stats.free"),
+    ("drop", 66, "drop", None): ("string", "catalog.drop"),
+    ("drop", 69, "writeConcern", None): ("document", "catalog.drop"),
+    ("drop", 77, "comment", None): ("any", "catalog.drop"),
+    ("dropDatabase", 63, "writeConcern", None): ("document", "catalog.drop_database"),
+    ("dropDatabase", 85, "comment", None): ("any", "catalog.drop_database"),
+    ("moveRange", 80, "min", "key"): ("document", "migration.range"),
+    ("moveRange", 98, "max", "key"): ("document", "migration.range"),
+    ("reIndex", 74, "reIndex", None): ("string", "maint.rebuild"),
+    ("replSetReconfig", 66, "force", None): ("boolean", "topology.reconfigure"),
+    ("replSetReconfig", 78, "maxTimeMS", None): ("integer", "topology.reconfigure"),
+    ("shutdown", 61, "shutdown", None): ("integer one", "stop.clean"),
+    ("shutdown", 67, "force", None): ("boolean", "stop.options"),
+    ("shutdown", 80, "timeoutSecs", None): ("integer", "stop.options"),
+    ("shutdown", 92, "comment", None): ("any", "stop.options"),
+    ("usersInfo", 64, "usersInfo", "various"): ("user selector", "user.info"),
     ("aggregate", 86, "aggregate", "string"): ("string or integer one", "aggregate.source"),
     ("collStats", 91, "scale", "int"): ("number", "stats.collection_scale"),
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
@@ -202,6 +234,10 @@ def compatible(label, value):
         return type(value) is Code and value.scope is None
     if label == "integer one":
         return type(value) in (int, Long) and value == 1
+    if label == "zero or one":
+        return type(value) in (int, Long) and value in (0, 1)
+    if label == "user selector":
+        return user_form(value) is not None
     if label in ("document", "object"):
         return type(value) is dict
     if label == "unset":

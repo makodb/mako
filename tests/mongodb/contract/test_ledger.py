@@ -8,6 +8,27 @@ from mongo80.terms import fail, ok
 
 
 class LedgerTests(unittest.TestCase):
+    def test_accepted_types_come_from_syntax_when_the_column_is_absent(self):
+        stats, rows = ledger.options(contract.compile_plans("all"))
+        checks = [r for c in rows.values() for r in c["fields"] if r["role"] in ("option", "argument")]
+        self.assertEqual(sum(r["typeChecked"] for r in checks), stats["typeChecked"])
+        self.assertEqual([r["path"] for r in checks if r["occurrences"] and not r["typeChecked"]], [])
+        for name, path, allowed, rejected in (
+                ("dbStats", "freeStorage", [0, 1], [False, -1, 2, 0.0]),
+                ("usersInfo", "usersInfo", [1, "viewer", {"forAllDBs": True}], [True, 0, {}, [1]]),
+                ("currentOp", "$all", [False, True], [0, 1, "true"]),
+                ("moveRange", "min", [{"code": 2}], [2, [], False]),
+                ("shutdown", "shutdown", [1], [True, 0, 1.0]),
+                ("cloneCollectionAsCapped", "size", [1024], [True, {}]),
+                ("drop", "writeConcern", [{"w": 1}], ["majority"]),
+                ("replSetReconfig", "maxTimeMS", [4000], [True, 0.5])):
+            [row] = [f for f in rows[name]["fields"] if f["path"] == path and f["role"] in ("option", "argument")]
+            self.assertIn(row["typeRule"], contract.rulebook())
+            for value in allowed:
+                self.assertIs(compatible(row["effectiveType"], value), True)
+            for value in rejected:
+                self.assertIs(compatible(row["effectiveType"], value), False)
+
     def test_collection_scale_has_documented_fractional_input(self):
         fields = contract.coverage(command="collStats")["collStats"]["fields"]
         [scale] = [f for f in fields if f["path"] == "scale"]

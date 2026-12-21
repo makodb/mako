@@ -82,9 +82,10 @@ def options(plans, only=None):
                             checks.extend(found)
                     item["occurrences"] = len(checks)
                     item["status"] = "witnessed" if checks else "open"
+                    item["typeChecked"] = bool(checks) and None not in checks
                     if checks:
                         totals["witnessed" + role.title()] += 1
-                        if None not in checks:
+                        if item["typeChecked"]:
                             totals["typeChecked"] += 1
                 records.append(item)
         if not records:
