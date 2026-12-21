@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from .catalog_client import CatalogClient
+from .client import Call, event
 from .terms import Bag, Bind, CollectionOf, Contains, History, IfPresent, Kind, Long, Millis
 from .terms import NamespaceIn, Number, OneOf, OrderedDocument, Ref, Step, fail, ok, require
 
@@ -31,6 +32,10 @@ def valid(options):
 
 def batch(ns, rows):
     return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": rows}))
+
+
+def batch_input():
+    return [{"_id": 1, "time": Millis(1552949630480 + n), "meta": n} for n in (3, 1, 2)]
 
 
 class Series:
@@ -164,7 +169,7 @@ def recovery():
 def histories():
     s = Series("batches")
     s.create(META)
-    s.insert([{"_id": 1, "time": Millis(1552949630480 + n), "meta": n} for n in (3, 1, 2)])
+    s.insert(batch_input())
     s.batches()
     yield s.finish()
     for name, fields, options in (
@@ -213,6 +218,41 @@ def histories():
     s.create({**DEFAULT, **CUSTOM})
     s.find()
     yield s.finish()
+
+def drain(c, s, documents):
+    require(c.collection == s.name and len(documents) == 3 and not s.rows, "new series for driver batches")
+    s.insert(documents)
+    field, rows = s.ordered()
+    require(len(rows) == 3, "three accepted measurements")
+    c.call("insert_many", {"documents": documents}, ("client.batch",),
+           [{"insert": s.name, "documents": documents, "ordered": True}],
+           reply=Contains({"insertedCount": 3}))
+    # Bind only the two callback values needed to check the driver's next
+    # command. The drained rows still come from the measurement model.
+    ns = Ref("measurement_ns")
+    batches = [Contains({"id": Bind("measurement_cursor", Kind.LIVE_CURSOR),
+                         "ns": Bind(ns.name, s.cursor_namespace("contract")), "count": 2}),
+               Contains({"id": Long(0), "ns": ns, "count": 1})]
+    opts = {"sort": {field: 1}, "batchSize": 2}
+    req = {"api": "mongoc_collection_find_with_opts", "collection": s.name,
+           "filter": {}, "opts": opts, "observeCursor": True}
+    events = [event({"find": s.name, "filter": {}, **opts, "batchSize": Number(2, True)}),
+              event({"getMore": Ref("measurement_cursor", Kind.LIVE_CURSOR),
+                     "collection": CollectionOf(ns, "contract"), "batchSize": Long(2)})]
+    result = Contains({"batches": batches, "events": events, "success": True, "rows": rows}, ("error",))
+    c.calls.append(Call(("client.series_cursor", "client.more", "client.monitor"), "find", req, result))
+    return c.finish()
+
+
+def client_batches():
+    s = Series("cursor_call")
+    s.create(META)
+    c = CatalogClient(s.name)
+    c.collection = s.name
+    c.record("database_create_collection", "client.series_create", {"create": s.name, **s.settings},
+             args={"opts": s.settings}, name=s.name)
+    return drain(c, s, batch_input())
+
 
 def decoded(rows):
     return [{"_id": row["_id"], "time": Millis(int(row["time"]["$date"]["$numberLong"]))} for row in rows]

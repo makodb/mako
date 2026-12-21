@@ -121,6 +121,10 @@ adds a live change to an index build quorum, GridFS streams, process
 administration and log rotation. The
 [certificate schedules](../../spec/mongodb/8.0/progress.md#live-certificate-replacement)
 check existing and new TLS connections across reload and repair.
+The [time series model](../../spec/mongodb/8.0/interface.md#time-series-collections)
+adds measurement identity, catalog changes, routing and cursor
+continuation with the actual returned namespace. Background deletion
+has an independent control with expiration disabled.
 Remote migrations, rollback and network
 partitions remain open. The [text, BSON and calendar checkpoint](../../spec/mongodb/8.0/progress.md#text-bson-and-calendar-checkpoint)
 adds signed epoch and unsigned ObjectId boundaries, date operations,

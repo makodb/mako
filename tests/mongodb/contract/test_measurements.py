@@ -12,6 +12,32 @@ def cursor(name, batch):
 
 
 class SeriesTests(unittest.TestCase):
+    def test_c_driver_must_follow_its_own_handle_and_namespace(self):
+        plan = ts.client_batches()
+        _, insert, find = plan.steps
+        name = find.request["collection"]
+        third, a, b = insert.request["documents"]
+        for suffix in (name, "system.buckets." + name):
+            ns = "contract." + suffix
+            find_event = {"find": name, "filter": {}, "sort": {"time": 1}, "batchSize": 2}
+            more = {"getMore": Long(19), "collection": suffix, "batchSize": Long(2)}
+            def observed(continuation, count=1):
+                return {"success": True, "rows": [a, b, third],
+                        "batches": [{"id": Long(19), "ns": ns, "count": 2},
+                                    {"id": Long(0), "ns": ns, "count": count}],
+                        "events": [{"command": cmd, "name": next(iter(cmd)), "database": "contract"}
+                                   for cmd in (find_event, continuation)]}
+            check(find.expect, observed(more), {})
+            for bad in (observed({**more, "getMore": Long(13)}), observed({**more, "collection": "wrong"}),
+                        observed({**more, "collection": ns}), observed(more, 2)):
+                with self.assertRaises(Violation):
+                    check(find.expect, bad, {})
+        for req in ({k: v for k, v in find.request.items() if k != "observeCursor"},
+                    {**find.request, "observeTimes": True}):
+            changed = replace(plan, steps=(*plan.steps[:-1], replace(find, request=req)))
+            with self.assertRaisesRegex(ValueError, "incomplete (measurement cursor|logical clock) observations"):
+                contract.validate([changed], contract.rulebook(), "client")
+
     def test_cursor_uses_only_the_public_or_paired_bucket_namespace(self):
         plan = next(ts.histories())
         _, insert, first, more = plan.steps
@@ -58,7 +84,8 @@ class SeriesTests(unittest.TestCase):
 
     def test_only_duplicate_vector_needs_historical_setting(self):
         clients = [p for p in contract.compile_plans("time-series") if "api" in p.steps[0].request]
-        self.assertEqual([p.profile for p in clients], ["standalone", ts.DRIVER, "standalone", "standalone"])
+        self.assertEqual([p.profile for p in clients], ["standalone", ts.DRIVER, "standalone",
+                                                       "standalone", "standalone"])
         with self.assertRaisesRegex(ValueError, "historical measurement"):
             contract.validate([replace(clients[1], profile="standalone")], contract.rulebook(), "client")
 

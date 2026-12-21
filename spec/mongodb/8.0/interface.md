@@ -2218,6 +2218,14 @@ Use the same handle and require the original returned namespace, row
 3 and an exhausted id. These obligations exclude arbitrary aliases,
 cross-database substitution and a switch between the two names.
 
+The standalone and router schedules also use the typed C
+`mongoc_collection_find_with_opts` API. Within the
+[succeeded callback](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_apm_command_succeeded_get_reply.rst#L11-L25)
+read each cursor id, namespace and batch length before the borrowed
+reply expires. Match the next command-started event against the first
+handle and collection. Separately require the expected iteration order,
+batch lengths and exhaustion. No reply is retained for another run.
+
 ## Background TTL removal
 
 The [removal model](mongo80/retention.py) uses two fixed BSON dates,

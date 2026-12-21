@@ -222,7 +222,14 @@ def driver_events(plan, step, seen, drops):
     resume = "client.stream_resume" in step.rules
     stream = resume or bool({"client.stream_watch", "client.database_watch", "client.cluster_watch",
                              "client.stream_event", "client.stream_empty"}.intersection(step.rules))
-    if (stream != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
+    cursor = "client.series_cursor" in step.rules
+    if (cursor != ("observeCursor" in step.request) or cursor and (
+            stream or clock or step.request["observeCursor"] is not True
+            or step.request["api"] != "mongoc_collection_find_with_opts"
+            or len(step.expect.fields.get("batches", ())) != 2
+            or [e["name"] for e in events] != ["find", "getMore"])):
+        raise ValueError(f"{plan.name} incomplete measurement cursor observations")
+    if ((stream or cursor) != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
                            or plan.profile != "replica" or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
@@ -814,6 +821,7 @@ def _suites():
     clients.append(audit_denied)
     series_clients = list(stable_client.ordinary(measurements.clients(sources.rows("time_series"))))
     series_clients.extend(stable_client.ordinary([series_changes.client()]))
+    series_clients.extend(stable_client.ordinary([measurements.client_batches()]))
     clients.extend(series_clients)
     owner_clients = list(session_access.clients())
     owner_clients.append(session_access.inventory())
@@ -928,7 +936,7 @@ def _suites():
     clients.extend(route_clients)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
     clients.extend(placement_clients)
-    routed_series_clients = list(stable_client.ordinary([series_routing.client()]))
+    routed_series_clients = list(stable_client.ordinary([series_routing.client(), series_routing.client_batches()]))
     clients.extend(routed_series_clients)
     range_clients = list(stable_client.ordinary(range_cases.clients()))
     clients.extend(range_clients)

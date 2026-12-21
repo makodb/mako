@@ -3,8 +3,9 @@
 from dataclasses import replace
 
 from . import replica
+from .catalog_client import CatalogClient
 from .client import simple_commands
-from .measurements import Series, batch
+from .measurements import Series, batch, drain
 from .routing import admin
 from .terms import Bag, Contains, Kind, Millis, OrderedDocument, fail, ok, require
 
@@ -127,4 +128,15 @@ def histories():
 
 def client():
     plan = simple_commands("shard_measurements", "client.route_series", fresh("client").steps)
+    return replace(plan, profile=replica.ROUTER)
+
+
+def client_batches():
+    s = Routed("cursor_call")
+    s.namespace = "contract." + s.name
+    s.shard({"metadata.sensorId": 1}, declaration())
+    c = CatalogClient(s.name)
+    c.collection = s.name
+    c.calls.extend(simple_commands("route_cursor", "client.route_cursor", s.steps).steps)
+    plan = drain(c, s, [reading(i) for i in (3, 1, 2)])
     return replace(plan, profile=replica.ROUTER)

@@ -44,8 +44,9 @@ class SeriesRoutingTests(unittest.TestCase):
         profile, plans = list(run.deployments(run.selected("series-routing", None)))[0]
         self.assertEqual(profile, replica.ROUTER)
         self.assertEqual(plans[0].name, replica.ROUTER_INIT)
-        self.assertEqual(len(plans), 10)
-        call = plans[-1].steps[0]
+        self.assertEqual(len(plans), 11)
+        call = plans[-2].steps[0]
+        self.assertEqual(plans[-1].steps[-1].request["api"], "mongoc_collection_find_with_opts")
         self.assertEqual(call.request["database"], "admin")
         self.assertEqual(call.request["command"]["timeseries"], routed.declaration())
         started, = call.expect.fields["events"]

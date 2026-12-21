@@ -12,7 +12,7 @@ typedef struct {
     uint32_t count;
     bson_t *metadata;
     uint32_t metadata_count;
-    bool stream;
+    bool cursor;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -70,13 +70,13 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     if (!monitor->metadata) {
         return;
     }
-    if (monitor->stream && !strcmp(mongoc_apm_command_succeeded_get_command_name(event), "killCursors")) {
+    if (monitor->cursor && !strcmp(mongoc_apm_command_succeeded_get_command_name(event), "killCursors")) {
         return;
     }
     const bson_t *reply = mongoc_apm_command_succeeded_get_reply(event);
     bson_t fields = BSON_INITIALIZER;
     bson_iter_t it;
-    if (monitor->stream) {
+    if (monitor->cursor) {
         cursor_metadata(reply, &fields);
     } else {
         if (bson_iter_init_find(&it, reply, "operationTime")) {
@@ -426,8 +426,8 @@ int main(int argc, char **argv) {
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
-        monitor.stream = bson_has_field(req, "observeStream");
-        monitor.metadata = monitor.stream || bson_has_field(req, "observeTimes") ? &metadata : NULL;
+        monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor");
+        monitor.metadata = monitor.cursor || bson_has_field(req, "observeTimes") ? &metadata : NULL;
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
@@ -455,7 +455,7 @@ int main(int argc, char **argv) {
         }
         monitor.events = NULL;
         if (monitor.metadata) {
-            BSON_APPEND_ARRAY(&result, monitor.stream ? "batches" : "clocks", &metadata);
+            BSON_APPEND_ARRAY(&result, monitor.cursor ? "batches" : "clocks", &metadata);
             monitor.metadata = NULL;
         }
         bson_destroy(&metadata);
