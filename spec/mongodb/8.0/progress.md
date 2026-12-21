@@ -4360,6 +4360,13 @@ Durable Mako passed 79/79 and 238/238. MongoDB 8.0.38 passed 79/79 and
 238/238 independently. The three calls to the optional index-name helper
 use a listing and remain partial.
 
+`6faf78b39` freezes the three watch scopes and the observable part of
+connection check-in. Contract `85c26240aaa5e7ad` passed 1,183 offline
+checks. Memory passed 89/89 histories and 284/284 steps. Durable Mako
+passed 89/89 and 284/284. MongoDB 8.0.38 passed 89/89 and 284/284.
+The 88 mapped cases include 581 modeled, 94 partial and seven open
+assertion sites. All seven open sites require pool monitoring.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
