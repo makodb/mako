@@ -3350,6 +3350,22 @@ failing steps involving 60 existing mandatory review IDs, 208 steps
 skipped and no blocked histories. The pending reviews preclude a
 release verdict even where every scheduled history passed.
 
+### Reusable C findAndModify options
+
+Contract `4e5f8c399ea191d7` at `d396ee7a5`. Source verification
+reproduced 1,266 documents and the C driver. All 953 offline checks
+passed. The C call inventory has 209 of 769 declarations with at
+least one modeled invocation. Its 16 new entry points include the
+accessor for accumulated extra fields from the public header.
+
+The no-server suite passed seven histories and 492 calls, including
+107 new calls. Separate `modify-options` runs passed both histories
+and all 151 steps on each of Mako memory, Mako durable and MongoDB
+8.0.38. The 44-step command schedule covers one handle across five
+writes, a second handle for removal, monitoring, validation bypass,
+restoration of validation and the final documents. The extra no-server
+run grants no additional deployment witnesses.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
