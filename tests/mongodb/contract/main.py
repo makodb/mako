@@ -120,7 +120,7 @@ def command_line():
                                           "x509",
                                           "logout",
                                           "encrypted-metadata",
-                                          "router-options",
+                                          "router-options", "router-transactions",
                                           "inspection",
                                           "renames",
                                           "engine-options",

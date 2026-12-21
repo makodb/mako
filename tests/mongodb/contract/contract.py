@@ -19,7 +19,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
 from mongo80 import redistribution
-from mongo80 import routing_admin
+from mongo80 import routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -464,6 +464,13 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if plan.name.startswith(("driver-txn_router_", "transactions-route_")) or any(
+                routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
+                or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
+                for s in plan.steps):
+            allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
+            if plan not in allowed:
+                raise ValueError(f"invalid router transaction in {plan.name}")
         if layer == "client" and (plan.name.startswith(("driver-overload_", "driver-txn_overload_")) or any(
                 (overload.RULES | overload_txn.RULES).intersection(s.rules)
                 or {"overloadFaults", "observeAttempts", "observeAttemptCursor"}.intersection(s.request)
@@ -1196,6 +1203,8 @@ def _suites():
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
     placement = list(placement_cases.histories())
     plans.extend(routed)
+    router_transactions = list(routed_txn.histories())
+    plans.extend(router_transactions)
     maintenance_wire = list(maintenance.histories())
     plans.extend(maintenance_wire)
     plans.extend(placement)
@@ -1607,6 +1616,8 @@ def _suites():
     clients.extend(join_clients)
     route_clients = list(stable_client.ordinary(routing.clients()))
     clients.extend(route_clients)
+    router_transaction_clients = list(routed_txn.clients())
+    clients.extend(router_transaction_clients)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
     clients.extend(placement_clients)
     routed_series_clients = list(stable_client.ordinary([series_routing.client(), series_routing.client_batches()]))
@@ -1709,6 +1720,7 @@ def _suites():
             "query-analyzer": analyzer_wire + analyzer_clients,
             "query-samples": sample_data,
             "router": routed + route_clients,
+            "router-transactions": router_transactions + router_transaction_clients,
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],

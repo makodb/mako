@@ -1628,6 +1628,27 @@ When ineligible, expose the affected counts alongside a write concern
 exception. When eligible, retry once and check verbose per-index maps,
 the original result cursor and the final collection.
 
+## Routed transaction ownership
+
+On the private config shard use the [transaction pinning and recovery rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#mongos-pinning).
+Start with an unpinned session. Beginning a transaction is local. Bind a
+positive server ID at the first statement. Each request and completion
+must have that ID through the terminal command in this no-retry domain.
+The C session accessor must agree. Commit preserves the pin for a possible
+second commit. Abort releases it.
+
+For each successful statement bind an opaque `recoveryToken` document
+from its reply. Replace the binding after each statement, including a read.
+A read before any write still requires a document. Send the most recent
+one unchanged in the completion command. Validate the final committed or
+discarded state with a separate read. The wire program and public C calls
+use distinct namespaces. Each token is scoped to one history. Supplying
+a fixed document or a value from another history fails validation.
+
+These single-router cases cover token exchange and local pin state.
+They give no credit for choosing between multiple routers, moving a
+transaction, coordinating multiple shard participants or failover.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)
