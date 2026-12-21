@@ -46,6 +46,8 @@ mod views;
 
 const CURSOR_TTL: Duration = Duration::from_secs(600);
 
+#[path = "document_batches.rs"]
+mod batches;
 #[path = "bulk_write.rs"]
 mod bulk_write;
 #[path = "write_request.rs"]
@@ -1588,8 +1590,7 @@ impl Context {
             "findAndModify" | "findandmodify" => self.find_modify(command),
             "create" => self.create_namespace(command),
             "collMod" => self.modify_namespace(command),
-            "insert" => self.insert(command),
-            "update" => self.update(command),
+            "insert" | "update" | "delete" => self.ordinary_write(command, name),
             "find" => self.find(command, raw, None),
             "count" => self.count(command, raw),
             "distinct" => self.distinct(command, raw),
@@ -1599,7 +1600,6 @@ impl Context {
             "aggregate" => self.aggregate(command, raw, None),
             "getMore" => self.get_more(command, raw),
             "killCursors" => self.kill_cursors(command),
-            "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
             "listDatabases" => {
                 let request = crate::database_listing::Request::parse(

@@ -76,26 +76,34 @@ pub(super) fn route(
         "delete" => "deletes",
         _ => return Err(unsupported()),
     };
-    let mut destination = None;
-    for value in cmd.get_array(field).map_err(|_| unsupported())? {
-        let item = value.as_document().ok_or_else(unsupported)?;
-        let id = if name == "insert" {
-            item.get("_id")
-        } else {
-            item.get_document("q").ok().and_then(point)
-        }
-        .ok_or_else(unsupported)?;
-        let remote = map.remote(id)?;
-        if destination
-            .replace(remote)
-            .is_some_and(|prior| prior != remote)
-        {
+    let items = cmd.get_array(field).map_err(|_| unsupported())?;
+    let targets = destinations(map, name, items)?;
+    let remote = *targets.first().ok_or_else(unsupported)?;
+    if targets.iter().any(|&item| item != remote) {
+        // The ordinary command dispatcher parses the full batch before
+        // executing the two-owner plan under the same admission guard.
+        if cmd.contains_key("txnNumber") {
             return Err(unsupported());
         }
+        return Ok(None);
     }
-    Ok(destination
-        .ok_or_else(unsupported)?
-        .then(|| (map.address.clone(), true)))
+    Ok(remote.then(|| (map.address.clone(), true)))
+}
+
+pub(super) fn destinations(map: &Distributed, name: &str, items: &[Bson]) -> Result<Vec<bool>> {
+    items
+        .iter()
+        .map(|value| {
+            let item = value.as_document().ok_or_else(unsupported)?;
+            let id = if name == "insert" {
+                item.get("_id")
+            } else {
+                item.get_document("q").ok().and_then(point)
+            }
+            .ok_or_else(unsupported)?;
+            map.remote(id)
+        })
+        .collect()
 }
 
 impl Session {

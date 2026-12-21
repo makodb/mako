@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
+mod batches;
+pub(crate) use batches::Batch;
 mod ranges;
 mod transfer;
 pub(crate) use ranges::gather;
