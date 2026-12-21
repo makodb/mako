@@ -2077,7 +2077,11 @@ clears the model's guarantee until another such boundary. A recovery
 transition requires a boundary and no live cursors. The controller
 interrupts only its owned child process and reopens the same private
 store. Document state persists and connection-local bindings expire.
-The next read must return the pre-interruption rows. This checks process
+The next read must return the pre-interruption rows. The validator
+also checks hand-written histories for a successful boundary immediately
+before interruption. The two process-setting reset schedules and the
+unflushed oplog capacity question make no claim of durable data and
+have separate rules. This checks process
 recovery. Host power loss and replica rollback have separate requirements.
 
 ## GridFS
@@ -2098,7 +2102,8 @@ and the driver's published legacy checksum for this interpretation of
 the result. The command page describes the value without listing every
 reply field. Use two buckets with reused file identities and different
 bytes, insert the chunks in reverse order and verify the ascending
-read. Repeat across a storage reopen. The ordinary upload API must
+read. Request journal acknowledgment for each inserted batch in the
+recovery schedule. Repeat the reads after reopening. The ordinary upload API must
 never issue this command.
 
 ## Capped collections

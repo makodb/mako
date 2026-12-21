@@ -1,6 +1,7 @@
 from dataclasses import replace
 import unittest
 
+import contract
 import sources
 from mongo80 import gridfs
 from mongo80.terms import Binary, Long, Unsupported, Violation, check
@@ -52,3 +53,16 @@ class GridTests(unittest.TestCase):
         batch = {"id": Long(0), "ns": "grid_legacy.fs.chunks", "firstBatch": reversed_parts}
         with self.assertRaises(Violation):
             check(step.expect, {"ok": 1, "cursor": batch}, {})
+
+    def test_unacknowledged_or_unjournaled_reopen_cannot_claim_recovery(self):
+        plan = gridfs.explicit(self.rows, reopen=True)
+        index, = [i for i, s in enumerate(plan.steps) if s.reopen_before]
+        contract.recovery_boundary(plan, index)
+        latest = plan.steps[index - 1]
+        for wc in ({}, {"w": 1}, {"w": 0, "j": True}, {"w": 1, "j": False}, {"w": True, "j": True}):
+            step = replace(latest, request={**latest.request, "writeConcern": wc})
+            with self.assertRaisesRegex(ValueError, "recovery boundary"):
+                contract.validate([replace(plan, steps=(*plan.steps[:index - 1], step, *plan.steps[index:]))],
+                                  contract.rulebook())
+        with self.assertRaisesRegex(ValueError, "recovery boundary"):
+            contract.recovery_boundary(plan, 0)

@@ -48,7 +48,11 @@ def explicit(rows, database="grid_legacy", *, reopen=False):
     files = examples(rows)
 
     def step(rule, cmd, expected, **options):
-        steps.append(Step((*WIRE, "grid." + rule), {**cmd, "$db": database}, expected, **options))
+        rules = (*WIRE, "grid." + rule)
+        if reopen and rule == "insert":
+            cmd = {**cmd, "writeConcern": {"w": 1, "j": True}}
+            rules += ("write.ack", "storage.journal")
+        steps.append(Step(rules, {**cmd, "$db": database}, expected, **options))
 
     # The two buckets deliberately reuse all parent identities with
     # different contents. Physical insertion order is opposite to n.

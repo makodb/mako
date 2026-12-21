@@ -63,7 +63,7 @@ from mongo80 import stream_expanded, stream_image_client, stream_images, stream_
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
-from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
+from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
 import ledger
 import matrix
 import operator_usage
@@ -250,6 +250,26 @@ def driver_events(plan, step, seen, drops):
     return drops
 
 
+def recovery_boundary(plan, index):
+    # The two process-settings schedules test reset. The unflushed
+    # oplog experiment explicitly allows either capacity after restart.
+    if plan in (*settings.recovery(), configured.startup(True), oplog.recovery()):
+        return
+    if index:
+        previous = plan.steps[index - 1]
+        cmd = previous.request
+        concern = cmd.get("writeConcern", {})
+        flushed = ("storage.flush" in previous.rules and previous.command == "fsync"
+                   and cmd.get("$db") == "admin" and cmd.get("lock", False) is False)
+        journaled = ("storage.journal" in previous.rules and previous.command in ("insert", "update", "delete")
+                     and type(concern.get("w")) is int and concern["w"] == 1 and concern.get("j") is True)
+        if ((flushed or journaled) and type(previous.expect) is Contains
+                and previous.expect.fields.get("ok") == Number(1)
+                and "writeConcernError" in previous.expect.absent):
+            return
+    raise ValueError(f"missing recovery boundary in {plan.name}")
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -354,6 +374,7 @@ def validate(plans, rules, layer="wire"):
                                       or not set(step.preserve) <= identities):
                     raise ValueError(f"invalid persistent identity in {plan.name}")
                 if step.reopen_before:
+                    recovery_boundary(plan, index)
                     bound = {name: bound[name] for name in step.preserve}
                     if replica_restart:
                         bound["member"] = Kind.STRING
