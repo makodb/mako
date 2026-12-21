@@ -1722,6 +1722,90 @@ explicit positive one. Drain it and check for a cursor error before
 reading the destination separately. The [published let example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/aggregate-let.json#L207-L293)
 constrains the started command and the output collection's contents.
 
+## Hashed index keys
+
+The [index-key histories](mongo80/hashed_cases.py) specify two
+observables. The published string produces its published BSON int64
+key, both inline and with an explicit operation collation. For the four
+documented inputs 2.3, 2.2, 2.9 and int64 2, bind the first key as an
+int64 and require the same value and tag on the remaining three rows.
+The [extracted examples](inventory/hashed_keys.jsonl) supply the
+inputs. Other keys remain outside the evaluator.
+
+## Server-side JavaScript
+
+The [value model](mongo80/terms.py) distinguishes String, Code and
+Code With Scope. Code stores a string. A present scope, including an
+empty document, selects BSON tag 15. An absent scope selects tag 13.
+For the libbson domain, exclude embedded NUL. Include both length words,
+the terminated string and the entire scope in the outer length of
+tag 15. A read must preserve these tags and any nested integer widths.
+
+The [script model](mongo80/scripting.py) recognizes a fixed set of
+functions. It computes the following results directly, without a script
+engine. All inputs are small exact integers, and each floating result
+is exactly representable. Require numeric equality independent of width.
+Other functions are outside the evaluator.
+
+1. With scripting enabled, a top-level `$where` expression or function
+   tests each document through `this` or `obj`. Intersect the result
+   with the ordinary predicate. Reject scoped Code and nesting under
+   `$elemMatch`. The [histories](mongo80/scripting_cases.py) test the
+   boundary at one and verify cursor continuation.
+2. Apply a `$function` to the evaluated arguments in order. The
+   examples implement an integer product and a zero-argument constant.
+   Require a String or Code body, an array result for the argument
+   expression and the language `js`. Reject use in a collection
+   validator. Check the collection name is still available.
+3. For `$accumulator`, initialize a partial state per nonempty group
+   or bucket. The mean example starts at `(0,0)`, adds `(1,x)` for
+   input x, merges by componentwise addition and optionally divides
+   total by count. Without finalization, require both state fields.
+   With a named key, initialize a weight of two on a preferred key
+   and one elsewhere. Sum the products. Reject document-dependent
+   initialization in `$bucketAuto`. The scripts are associative under
+   merge and independent of row order. No invocation count is assumed.
+   For a scalar key, retain the original field-resolution prediction
+   as `script.scalar_init`. Both orders must choose the same branch of
+   the equality test. See the [published means](inventory/script_averages.jsonl)
+   for the precision limits of the external example.
+4. Start a private standalone with `--noscripting`. Each execution
+   request above and each `mapReduce` request must fail. Check both
+   collections on a rejected replacement, permit storage and retrieval
+   of code values as data and require continued ordinary client reads.
+   A C command call reports the server error and returns false.
+
+The manual deprecates these three operators in 8.0 and map-reduce in
+5.0. General script execution, warning logs and the choice of engine
+are outside these examples.
+
+### Map-reduce
+
+For the [map-reduce histories](mongo80/map_reduce.py), let S and D
+be distinct source and destination mappings keyed by `_id`. Apply the
+query, indexed sort and limit to S in that order. The fixed mapper
+reads the current document and emits zero, one or two pairs. For
+each emitted key k, sum its values, including any fixed multiplier
+from scope, then apply the optional offset once. Call the resulting
+mapping R. Reordering partial reductions preserves each sum.
+
+| Output | Required reply on success | Destination after success |
+|---|---|---|
+| Inline | `results` with one document per key in R, in any order | D |
+| New name or replace | `result` names the collection | R |
+| Merge | `result` names the collection | D with R overwriting collisions |
+| Reduce | `result` names the collection | Union of keys, adding old and new values on collisions |
+
+An explicit destination database requires both database and collection
+in the result document. Every case preserves S. With one invalid merge
+row, reject the command and preserve D. Explicit validation bypass
+permits that row. For recovery, flush, reopen and read back D and S.
+Check unscoped Code and String, both `jsMode` settings, ignored verbose
+timing, and the prohibition on `afterClusterTime`. The C calls observe
+the command arguments, reply and stored rows. A failpoint-induced
+write concern error, secondary execution and partial multi-row failure
+remain open.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a

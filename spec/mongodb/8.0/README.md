@@ -74,6 +74,8 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
 | `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
 | `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
+| `hashed_keys` | A published signed 64-bit key and an equivalence class of numeric inputs | Finite index examples only |
+| `script_averages` | Four groups from the script and built-in average examples | Keep both decimal strings. The sample movie data are outside the contract. |
 | `schema` | JSON Schema keyword names, input types, argument forms, line numbers and named omissions | The integer type omission applies to a type name, separate from the six omitted keywords |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
