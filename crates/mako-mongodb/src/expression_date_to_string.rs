@@ -184,9 +184,7 @@ impl Function {
         match value.scalar() {
             Some(Bson::DateTime(value)) => Ok(value.timestamp_millis()),
             Some(Bson::Timestamp(value)) => Ok(i64::from(value.time) * 1000),
-            Some(Bson::ObjectId(value)) => {
-                Ok(i64::from(i32::from_be_bytes(value.bytes()[..4].try_into().unwrap())) * 1000)
-            }
+            Some(Bson::ObjectId(value)) => Ok(value.timestamp().timestamp_millis()),
             _ if self.classic => Err(error(
                 16006,
                 format!(

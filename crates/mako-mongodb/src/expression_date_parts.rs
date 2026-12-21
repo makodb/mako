@@ -494,27 +494,33 @@ mod tests {
 
     #[test]
     fn objectid_calendar_time_uses_unsigned_big_endian_seconds() -> Result<()> {
-        for (seconds, year) in [
-            (0u32, 1970),
-            (0x7fff_ffff, 2038),
-            (0x8000_0000, 2038),
-            (0xffff_ffff, 2106),
+        for (seconds, year, text) in [
+            (0u32, 1970, "1970-01-01T00:00:00.000Z"),
+            (0x7fff_ffff, 2038, "2038-01-19T03:14:07.000Z"),
+            (0x8000_0000, 2038, "2038-01-19T03:14:08.000Z"),
+            (0xffff_ffff, 2106, "2106-02-07T06:28:15.000Z"),
         ] {
             let mut bytes = [0xff; 12];
             bytes[..4].copy_from_slice(&seconds.to_be_bytes());
             let oid = ObjectId::from_bytes(bytes);
             let row = Value::from_document(doc! {"id": oid})?;
             for source in [Bson::from("$id"), Bson::ObjectId(oid)] {
-                let evaluate = |name: &str| -> Result<Bson> {
-                    let expr = Bson::Document(doc! { (name): source.clone() });
+                let evaluate = |expr: bson::Document| -> Result<Bson> {
+                    let expr = Bson::Document(expr);
                     let parsed = Expression::parse(&expr, &Context::default())?.optimize()?;
                     parsed.evaluate(&row, None)?.unwrap().materialize(128)
                 };
                 assert_eq!(
-                    evaluate("$toDate")?,
+                    evaluate(doc! { "$toDate": &source })?,
                     Bson::DateTime(bson::DateTime::from_millis(i64::from(seconds) * 1000))
                 );
-                assert_eq!(evaluate("$year")?, Bson::Int32(year));
+                assert_eq!(evaluate(doc! { "$year": &source })?, Bson::Int32(year));
+                assert_eq!(
+                    evaluate(doc! { "$dateToString": {"date": &source} })?,
+                    Bson::from(text)
+                );
+                let parts = evaluate(doc! { "$dateToParts": {"date": &source} })?;
+                assert_eq!(parts.as_document().unwrap().get_i32("year"), Ok(year));
             }
         }
         Ok(())
