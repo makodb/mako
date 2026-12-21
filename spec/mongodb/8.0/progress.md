@@ -436,6 +436,25 @@ documented two-string requirement under mandatory review. The separate
 multibyte probe did not validate the character interpretation of the
 trim length limit. That unit question remains unresolved.
 
+### Bounded regex patterns
+
+Spec `c9ab5e5b22374750` adds BSON regular expressions, predicates,
+ordered captures, dynamic flags, option conflicts and whole-word
+replacement. It passed 512 offline tests and re-extraction of 1,008
+documents plus the driver. Mako `95e55a1b0` reuses the expression
+regex compiler for the first replacement. Constant patterns compile
+during optimization. Conditional patterns evaluate per row. The
+focused Rust test, formatting and Clippy passed.
+
+Memory passed 16 histories and 63 steps in 0.253 s. Durable passed
+them in 0.282 s. Both returned 3. The independent 8.0.38 check passed
+14 histories and 59 steps in 1.099 s and returned 1. The two
+whole-word replacement assertions failed and two later steps were
+skipped. The manual explicitly allows a pattern in `$replaceOne`.
+Keep that requirement under review. The fast memory gate from this
+commit passed 863 histories and 6,862 steps in 48.566 s, returning 3.
+That gate excludes recovery and selected timed cases.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
