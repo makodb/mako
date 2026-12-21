@@ -189,6 +189,7 @@ def mongos(binary, data, member):
     """Route only to the owned config server on the loopback interface."""
     port = available_port()
     args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member}",
+            "--setParameter", "mongosShutdownTimeoutMillisForSignaledShutdown=250",
             "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket",
             "--logpath", data / "mongos.log", "--logappend"]
     with (data / "router-startup.log").open("wb") as output, subprocess.Popen(

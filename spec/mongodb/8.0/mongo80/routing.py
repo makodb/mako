@@ -113,8 +113,12 @@ def standalone():
 
 def clients():
     plan = simple_commands("router", "client.router",
-                           [identity(), listing(), address_map(), enable("route_client")])
+                           [identity(), listing(), enable("route_client")])
     yield replace(plan, profile=replica.ROUTER)
+    separate = simple_commands("router-map", "client.router", [address_map()])
+    call, = separate.steps
+    yield replace(separate, profile=replica.ROUTER,
+                  steps=(replace(call, rules=(*call.rules, "client.router_map")),))
     c = Client("routed_crud")
     c.insert([{"_id": i, "v": 10 + i} for i in (4, 2, 1, 3, 5)], many=True)
     c.find({"_id": {"$gt": 0}}, sort={"_id": 1}, batchSize=2, projection={"v": 1})

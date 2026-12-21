@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, call, patch
 
+import bsoncodec
 import contract
 import driver
 from mongo80 import replica, routing
@@ -107,3 +108,30 @@ class RouterTests(unittest.TestCase):
             if explicit:
                 self.assertEqual(reads[0], reads[1])
             self.assertEqual(reads[-1], [{"_id": 1, "v": 1}, {"_id": 2, "v": 7}])
+
+    def test_shutdown_does_not_discard_a_completed_verdict(self):
+        plans = [routing.bootstrap()]
+        report = {"passedSteps": 8, "failures": [], "blocked": []}
+        with patch.object(targets, "server") as mock, patch("builtins.print"), patch.object(run, "execute"):
+            mock.return_value.__exit__.side_effect = RuntimeError("private teardown logs")
+            run.run_group("durable", None, replica.ROUTER, plans, report, None)
+        self.assertEqual(report["passedSteps"], 8)
+        self.assertEqual(report["failures"][0]["type"], "shutdown")
+        self.assertNotIn("private teardown logs", str(report))
+
+    def test_decoder_failure_is_attributed_to_the_correct_call(self):
+        plan = next(routing.clients())
+        payload = bsoncodec.encode({"config": "member"})[4:-1]
+        duplicate = bsoncodec.i32(5 + 2 * len(payload)) + 2 * payload + b"\x00"
+        with self.assertRaisesRegex(Violation, "duplicate BSON key"):
+            bsoncodec.decode(duplicate)
+        result = Mock(returncode=0, stdout=bsoncodec.encode({}) + duplicate)
+        report = {"failures": [], "passedSteps": 0, "passedHistories": 0}
+        deployment = Mock(profile=replica.ROUTER, port=20173, router_port=21233)
+        with patch.object(driver.subprocess, "run", return_value=result), patch("builtins.print"):
+            run.execute("durable", [plan], deployment, report, "adapter")
+        failure, = report["failures"]
+        self.assertEqual((failure["step"], failure["command"]), (2, "listShards"))
+        self.assertEqual(report["passedSteps"], 0)
+        reviewed = contract.mandatory_reviews(contract.compile_plans("router"), contract.rulebook())
+        self.assertEqual(set(reviewed), {"route.map", "client.router_map"})

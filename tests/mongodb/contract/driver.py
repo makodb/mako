@@ -13,6 +13,14 @@ from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
 
+class MalformedReply(ValueError):
+    """The adapter stream failed while decoding a specific C call."""
+
+    def __init__(self, index, reason):
+        self.index = index
+        super().__init__(f"malformed C adapter output for call {index}: {reason}")
+
+
 def compile_adapter(directory, offline):
     build_driver.build(offline)
     env = build_driver.env()
@@ -81,10 +89,12 @@ def invoke(binary, port, plan, *, trust=None):
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
     stream = bsoncodec.Reader(result.stdout)
-    try:
-        observations = [stream.document() for _ in steps]
-    except Violation as error:
-        raise ValueError(f"malformed C adapter output: {error}") from error
+    observations = []
+    for index in range(1, len(steps) + 1):
+        try:
+            observations.append(stream.document())
+        except (Violation, ValueError) as error:
+            raise MalformedReply(index, error) from error
     if stream.pos != stream.end:
         raise ValueError("unexpected extra libmongoc output")
     return observations

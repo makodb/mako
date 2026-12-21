@@ -401,6 +401,30 @@ write effects. Empty masks and array traversal remain outside this slice.
 
 ## 4. Sessions and deployments
 
+### Single config shard
+
+Spec `12faeae7999a8de2` introduced independent router and member
+listeners. The durable server passed the 60 steps. Commit `f89cac2b6`
+exposes the test-only config store and the production router listener
+to memory, which also passed all 60 steps. Formatting and Clippy passed.
+The first 8.0.38 run ended without a report. Its router exceeded the
+15 s shutdown limit, the same duration as the
+[default quiesce period](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.mongosShutdownTimeoutMillisForSignaledShutdown).
+Use 250 ms on that private router and retain the verdict on teardown
+errors. A C stream decoding failure now identifies the affected call.
+
+Spec `64e7be7bc334ed7b` isolates the C map request in its own history.
+All 439 offline tests passed. The source gate verified 929 documents
+and libmongoc. Memory and durable each passed all 12 histories and 60
+steps, in 0.351 s and 0.239 s respectively. Both returned 3. MongoDB
+8.0.38 validation passed 10 histories and 58 steps in 3.634 s. No step
+was skipped. The strict decoder rejected duplicate `config` keys in
+the raw and C map checks. The [document rules](https://www.mongodb.com/docs/v8.0/core/document/#field-names)
+require unique field names. The [getShardMap example](https://www.mongodb.com/docs/v8.0/reference/command/getShardMap/)
+has separate servers. Whether the dual role warrants an exception is
+unresolved. Keep `route.map` and `client.router_map` mandatory. No
+duplicate is discarded or used as expected output.
+
 The Stable API inventory includes 26 command rows, one method, 135
 operator or stage rows and six explicit stage exclusions. Standalone
 checks cover version selection, missing parameters, strict exclusions,

@@ -104,6 +104,9 @@ def execute(target, plans, deployment, report, adapter):
                         pending.clear()
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
+            if isinstance(error, driver.MalformedReply):
+                index = error.index
+                step = plan.steps[index - 1]
             # Account setup can fail in an adapter, an event or the server.
             # Never print or persist those payloads, including malformed ones.
             sensitive = secure or any(s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
@@ -182,6 +185,15 @@ def run_group(target, binary, profile, group, report, adapter):
             report["blocked"].extend(h.name for h in group)
             return
         execute(target, group, deployment, report, adapter)
+        try:
+            processes.close()
+        except (RuntimeError, OSError) as error:
+            # The phase failed after the last checked step. Keep earlier
+            # failures, counts and review evidence, without saving logs.
+            print(f"{target} {profile} shutdown failed: {type(error).__name__}", flush=True)
+            report["failures"].append({"type": "shutdown", "profile": profile,
+                                       "reason": "private deployment failed to stop cleanly",
+                                       "history": group[-1].name, "step": 0, "obligations": [], "command": None})
 
 
 def run(args):
