@@ -3079,6 +3079,24 @@ any connection. There are now explicit histories for 193 of 769 public
 C declarations. The credential-free URI copy stays on the assigned
 loopback endpoint.
 
+### Exhaust cursors and awaitable discovery
+
+The [response stream model](interface.md#op_msg-response-streams)
+at `81cfb717ceff836b` passed 17 histories and 99 steps per independent
+target. This includes ordinary and checksummed getMore, cancellation
+of a bounded hello stream and driver iteration on a standalone,
+a primary and a router. A live run need not exercise all legal handoffs.
+
+The [synthetic C peer](interface.md#c-driver-stream-peer) at
+`d0ac5c79f8ffcd90` checks all eight possible handoffs independently.
+Each passed. The ninth check, `client.exhaust_flag`, failed because
+libmongoc 2.6.1 supplied bit 16 on find. That requirement stays open.
+The write suite passed nine of twelve cases, with the same three
+`client.split_stop` issues. The local suite passed all 385 calls.
+All 913 offline tests passed and verification reproduced the
+inventory from 1,261 documents and the pinned driver. Driver-only
+results have no effect on a deployment verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
