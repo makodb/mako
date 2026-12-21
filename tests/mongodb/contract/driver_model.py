@@ -207,12 +207,13 @@ def local_plans():
                 "settingsSlot" in step.request and step.command is None
                 and step.expect.fields["events"] == [] for step in plan.steps)):
             plans.append(plan)
+    plans.extend(contract.compile_plans("cursor-replies"))
     return plans
 
 
 def exercise_local(binary, plan):
     if plan not in local_plans():
-        raise ValueError("expected a registered local settings plan")
+        raise ValueError("expected a registered local driver plan")
     # No accept or reply. An attempted connection stays visible to select
     # even if the driver closes its socket before returning.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:

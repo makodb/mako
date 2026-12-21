@@ -1,8 +1,11 @@
+from dataclasses import replace
 import unittest
 
 import contract
-from mongo80.cursor_client import Window
-from mongo80.terms import Long, Ref, Unsupported
+import driver_model
+from mongo80 import descriptions
+from mongo80.cursor_client import Window, replies
+from mongo80.terms import Long, Ref, Unsupported, Violation, check
 
 
 class WindowTests(unittest.TestCase):
@@ -67,3 +70,48 @@ class WindowTests(unittest.TestCase):
         c.close()
         with self.assertRaises(Unsupported):
             c.close()
+
+    def test_clone_reissues_find_and_preserves_original_batch(self):
+        for profile in descriptions.PROFILES:
+            steps = self.plans["driver-window_owner_" + profile]
+            events = [e["command"].fields for s in steps for e in s.expect.fields["events"]]
+            self.assertEqual([next(iter(e)) for e in events], ["insert", "find", "find", "getMore"])
+            self.assertEqual(events[1]["filter"], events[2]["filter"])
+            self.assertEqual([e["batchSize"] for e in events[1:]], [3, 7, 3])
+            self.assertEqual(events[3]["getMore"], Ref("cursor"))
+            calls = [s for s in steps if s.request["api"] == "mongoc_cursor_next" and s.expect.fields["advanced"]]
+            observed = [(s.request.get("cursorCopy", False), s.expect.fields["row"]["_id"]) for s in calls]
+            self.assertEqual(observed, [(False, 2), (False, 3), (True, 2), (True, 3), (True, 4),
+                                        (True, 5), (False, 4), (False, 5)])
+            with self.assertRaises(Violation):
+                check(calls[2].expect.fields["row"], calls[1].expect.fields["row"], {})
+
+    def test_server_assignment_survives_invalid_setters_and_eof(self):
+        steps = self.plans["driver-window_owner_standalone"]
+        accepted = [s.expect.fields["accepted"] for s in steps if s.request["api"] == "mongoc_cursor_set_server_id"]
+        self.assertEqual(accepted, [False, True, False, False])
+        env = {descriptions.IDENTITY.name: Long(4), descriptions.ADDRESS.name: "127.0.0.1:9"}
+        for key, wrong in (("server", Long(6)), ("host", "127.0.0.1:8")):
+            last = [s for s in steps if key in s.expect.fields][-1]
+            with self.assertRaises(Violation):
+                check(last.expect.fields[key], wrong, env)
+
+    def test_only_completed_batches_deliver_rows_locally(self):
+        p = replies()
+        self.assertIn(p, driver_model.local_plans())
+        self.assertEqual([s.expect.fields["row"]["_id"] for s in p.steps if s.expect.fields.get("advanced")],
+                         [7, 2])
+        failed = [s for s in p.steps if s.expect.fields.get("failed")]
+        self.assertEqual(len(failed), 10)
+        with self.assertRaises(Violation):
+            check(failed[0].expect, {"events": [], "failed": True, "message": "cursor", "invalidCursor": False}, {})
+
+    def test_reject_missing_clone_and_unreviewed_reply(self):
+        p = next(p for p in contract.compile_plans("cursors") if p.name == "driver-window_owner_replica")
+        calls = tuple(s for s in p.steps if s.request["api"] != "mongoc_cursor_clone")
+        with self.assertRaisesRegex(ValueError, "cursor ownership"):
+            contract.validate([replace(p, steps=calls)], contract.rulebook(), "client")
+        p = replies()
+        step = replace(p.steps[0], request={**p.steps[0].request, "opts": {"serverId": 1}})
+        with self.assertRaisesRegex(ValueError, "cursor reply"):
+            contract.validate([replace(p, steps=(step,) + p.steps[1:])], contract.rulebook(), "client")

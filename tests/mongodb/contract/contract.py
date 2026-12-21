@@ -371,9 +371,19 @@ def validate(plans, rules, layer="wire"):
             if plan not in (client_settings.histories() + client_owners.histories() +
                             client_modify.histories() + client_txn_opts.histories()):
                 raise ValueError(f"invalid settings lifetime in {plan.name}")
+        if layer == "client" and any("cursorCopy" in s.request or
+                                     s.request["api"] in ("mongoc_cursor_clone", "mongoc_cursor_get_host",
+                                                          "mongoc_cursor_set_server_id", "mongoc_cursor_get_server_id")
+                                     for s in plan.steps):
+            if plan not in stable_client.ordinary(cursor_client.affinity()):
+                raise ValueError(f"invalid cursor ownership in {plan.name}")
+        if layer == "client" and any(s.request["api"] == "mongoc_cursor_new_from_command_reply_with_opts"
+                                     for s in plan.steps):
+            if plan != cursor_client.replies():
+                raise ValueError(f"invalid cursor reply in {plan.name}")
         if layer == "client" and (type(plan) is descriptions.View
                                   or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
-            if plan not in descriptions.clients():
+            if plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
         if layer == "client" and any(s.request["api"] == callback_client.API for s in plan.steps):
             if plan not in callback_client.histories():
@@ -1189,7 +1199,9 @@ def _suites():
     clients.extend(profile_clients)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
-    cursor_calls = list(stable_client.ordinary(cursor_client.histories()))
+    cursor_reply = cursor_client.replies()
+    cursor_calls = [*stable_client.ordinary(cursor_client.histories()),
+                    *stable_client.ordinary(cursor_client.affinity()), cursor_reply]
     find_clients = [*stable_client.ordinary(find_cases.clients()), *cursor_calls]
     projection_clients = list(stable_client.ordinary(projection_cases.clients()))
     find_clients.extend(projection_clients)
@@ -1398,6 +1410,7 @@ def _suites():
             "reads": find_wire + find_clients,
             "projection": projections + projection_clients,
             "cursors": cursor_calls + tail_clients,
+            "cursor-replies": [cursor_reply],
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,
             "output": outputs + output_levels + output_clients + [output_reopen],

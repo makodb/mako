@@ -2910,12 +2910,32 @@ updates the stored size even after iteration starts. Buffer hits require
 no command. At the next refresh cap the new positive size by the
 remaining positive limit. Require the previously bound handle.
 
-The final batch clears the server ID on arrival. While in the batch,
+The final batch clears the server cursor ID on arrival. While in the batch,
 `more` can still be true. Advancing beyond the last row returns false
 and clears the current row without error. A further attempt produces a
 local cursor error in [libmongoc 2.6.1](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1102-L1112).
 Destroying the exhausted cursor sends no kill. All these observations
 use public calls and started events, without access to driver internals.
+
+The selected server has a separate opaque identifier. Bind it from
+the client's server description on a single endpoint. The
+[setter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1341-L1367)
+rejects zero and any second assignment. After execution check the
+identity and host against the configured endpoint, including at EOF.
+For an open ordinary find, [clone the query](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_cursor_clone.rst#L19-L27)
+and retain two owned handles. The copy begins unselected, retains the
+filter, order and batch size and can change its size independently.
+Its first advance sends a new find. The original continues within
+its own batch and uses its original cursor ID on refresh.
+
+The [reply constructor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor-cmd.c#L125-L164)
+consumes a heap-owned BSON reply. A completed batch is local, even
+when empty. A missing cursor, a completed cursor without a batch,
+an open cursor with a malformed namespace or an open cursor without
+a server ID produces a failed handle. Check the error before and
+after the attempted advance, require zero cursor ID and destroy
+the handle without network traffic. This excludes successful
+continuation from a supplied open reply and exhaust cursor clones.
 
 ### Collation
 

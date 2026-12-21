@@ -451,7 +451,7 @@ typedef struct {
     settings_slot_t settings[2];
     mongoc_client_session_t *session;
     mongoc_change_stream_t *stream;
-    mongoc_cursor_t *cursor;
+    cursor_pair_t cursors;
     grid_state_t grid;
 } actor_t;
 
@@ -489,7 +489,8 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
             success = true;
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
-        if (actor->copy && !actor->session && !actor->stream && !actor->cursor && !actor->grid.bucket &&
+        if (actor->copy && !actor->session && !actor->stream && !actor->cursors.original &&
+            !actor->cursors.copy && !actor->grid.bucket &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
             if (next && monitor_client(next, monitor)) {
@@ -541,7 +542,8 @@ int main(int argc, char **argv) {
         monitor.events = &events;
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
-            if (actor->session || actor->stream || actor->cursor || actor->grid.bucket ||
+            if (actor->session || actor->stream || actor->cursors.original || actor->cursors.copy ||
+                actor->grid.bucket ||
                 owns_namespaces(actor->settings)) {
                 return 2;
             }
@@ -564,7 +566,7 @@ int main(int argc, char **argv) {
                    !invoke_description(actor->client, &actor->descriptions, req, &result) &&
                    !invoke_grid(actor->client, &actor->grid, req, &result) &&
                    !invoke_stream(actor->client, &actor->stream, req, &result) &&
-                   !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
+                   !invoke_cursor(actor->client, &actor->cursors, actor->descriptions.id, req, &result)) {
             invoke(actor->client, &actor->session, actor->settings, req, &result);
         }
         monitor.events = NULL;
@@ -588,7 +590,8 @@ int main(int argc, char **argv) {
         destroy_settings(actor->settings);
         if (actor->client) {
             destroy_grid(&actor->grid);
-            mongoc_cursor_destroy(actor->cursor);
+            mongoc_cursor_destroy(actor->cursors.original);
+            mongoc_cursor_destroy(actor->cursors.copy);
             mongoc_change_stream_destroy(actor->stream);
             mongoc_client_session_destroy(actor->session);
             mongoc_client_destroy(actor->client);

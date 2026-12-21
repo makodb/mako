@@ -223,7 +223,9 @@ The check does not require a particular number of pushed messages.
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
-that only inspect caller-owned objects. An unused loopback listener
+that only inspect caller-owned objects and the
+[cursor reply cases](interface.md#buffered-client-cursors).
+An unused loopback listener
 detects attempted connections, even when there is no application
 command event. Exclude discovery and session setup. There is no
 database startup. This focused run grants no additional coverage.
@@ -458,6 +460,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tai
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reads
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite projection
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cursors
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cursor-replies
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collation
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-options

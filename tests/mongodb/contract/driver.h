@@ -68,7 +68,12 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
                     settings_slot_t slots[2], const bson_t *req, bson_t *output);
 bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
                    const bson_t *req, bson_t *output);
-bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
+typedef struct {
+    mongoc_cursor_t *original;
+    mongoc_cursor_t *copy;
+} cursor_pair_t;
+
+bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t selected,
                    const bson_t *req, bson_t *output);
 
 #endif

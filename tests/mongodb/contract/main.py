@@ -47,7 +47,8 @@ def command_line():
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
-                                          "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
+                                          "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
+                                          "cursor-replies", "collation",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

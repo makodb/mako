@@ -1,12 +1,13 @@
-/* Keep one cursor per client alive across calls. Local getters do not
+/* Keep an original and a clone per client across calls. Local getters do not
  * trigger iteration. The command monitor records any network activity. */
 #include "driver.h"
 #include <stdlib.h>
 #include <string.h>
 
-bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
+bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t selected,
                    const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
+    mongoc_cursor_t **cursor = bson_has_field(req, "cursorCopy") ? &pair->copy : &pair->original;
     if (!strcmp(api, "mongoc_collection_find_with_opts") && bson_has_field(req, "keepCursor")) {
         if (*cursor) {
             exit(2);
@@ -21,8 +22,39 @@ bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
         mongoc_collection_destroy(coll);
         bson_destroy(&filter);
         bson_destroy(&opts);
+    } else if (!strcmp(api, "mongoc_cursor_new_from_command_reply_with_opts")) {
+        if (*cursor || !bson_has_field(req, "reply")) {
+            exit(2);
+        }
+        bson_t reply, opts;
+        subdoc(req, "reply", &reply);
+        subdoc(req, "opts", &opts);
+        /* The driver consumes the heap copy. The views belong to this request. */
+        *cursor = mongoc_cursor_new_from_command_reply_with_opts(
+            client, bson_copy(&reply), bson_has_field(req, "opts") ? &opts : NULL);
+        BSON_APPEND_BOOL(out, "success", *cursor != NULL);
+        bson_destroy(&opts);
+        bson_destroy(&reply);
     } else if (!*cursor) {
         return false;
+    } else if (!strcmp(api, "mongoc_cursor_clone")) {
+        if (pair->copy) {
+            exit(2);
+        }
+        pair->copy = mongoc_cursor_clone(*cursor);
+        BSON_APPEND_BOOL(out, "success", pair->copy != NULL);
+    } else if (!strcmp(api, "mongoc_cursor_set_server_id")) {
+        const char *key = text(req, "server");
+        if (strcmp(key, "zero") && (strcmp(key, "selected") || !selected)) {
+            exit(2);
+        }
+        BSON_APPEND_BOOL(out, "accepted", mongoc_cursor_set_server_id(*cursor, !strcmp(key, "zero") ? 0 : selected));
+    } else if (!strcmp(api, "mongoc_cursor_get_server_id")) {
+        BSON_APPEND_INT64(out, "server", (int64_t) mongoc_cursor_get_server_id(*cursor));
+    } else if (!strcmp(api, "mongoc_cursor_get_host")) {
+        mongoc_host_list_t host = {0};
+        mongoc_cursor_get_host(*cursor, &host);
+        BSON_APPEND_UTF8(out, "host", host.host_and_port);
     } else if (!strcmp(api, "mongoc_cursor_next")) {
         const bson_t *row = NULL;
         bool advanced = mongoc_cursor_next(*cursor, &row);
@@ -46,6 +78,8 @@ bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
         bool failed = mongoc_cursor_error(*cursor, &error);
         BSON_APPEND_BOOL(out, "failed", failed);
         if (failed) {
+            BSON_APPEND_BOOL(out, "invalidCursor", error.domain == MONGOC_ERROR_CURSOR &&
+                             error.code == MONGOC_ERROR_CURSOR_INVALID_CURSOR);
             BSON_APPEND_UTF8(out, "message", error.message);
         }
     } else if (!strcmp(api, "mongoc_cursor_error_document")) {
