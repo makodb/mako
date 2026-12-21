@@ -714,6 +714,22 @@ leaves boundaries, large and nonconvex shapes, stored lines and areas,
 compound indexes and mixed coordinate representations inside one object
 open.
 
+### Proximity and units
+
+Contract `d7b407b65` selects distinct-distance points with flat or
+spherical geometry. It checks the two find predicates, the first-stage
+requirement for `$geoNear`, index selection, distance units and bounds,
+location output, query filters, sorting, pagination and command errors.
+Both the raw protocol and libmongoc exercise multiple batches. See
+[the interval definition](interface.md#proximity-and-measured-distances)
+for the explicit rounding assumptions.
+
+All 609 offline tests passed for `8ac0341e0533860e`. Memory completed
+18/18 histories and 86/86 steps. Durable completed 19/19 and 102/102
+with restart. Independent 8.0.38 completed 19/19 and 102/102. No new
+source review was needed for these cases. Flat legacy distance bounds,
+ties, time series and nonpoint distance calculations remain open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
