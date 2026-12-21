@@ -62,6 +62,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
 | `examples` | Version gate and assertions audited against the client model in selected CRUD and change stream suites | Checks only listed assertions, including multi-namespace bulk writes and image delivery |
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
+| `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior
@@ -211,6 +212,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite conversions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite binary
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite calendar
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

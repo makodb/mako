@@ -1111,6 +1111,31 @@ probe, and review null propagation separately. Missing fields, legacy
 UUID layouts, arbitrary binary subtypes, malformed UTF-8 and URL-safe
 padding conventions remain open.
 
+### Calendar fields and logical time
+
+The [calendar model](mongo80/calendar.py) uses signed integer milliseconds.
+Floor division splits a moment into a day and a nonnegative remainder,
+including before the epoch. The number of days before year `Y` is
+`365n + floor(n/4) - floor(n/100) + floor(n/400)` with `n = Y - 1`.
+Use four-digit years 1 to 9999. Apply an optional fixed offset in minutes
+before extracting fields. Sunday begins week 1 on the first Sunday of
+the calendar year. The preceding days belong to week 0. ISO week 1
+begins on Monday and contains January 4. The ISO week
+year can therefore differ from the calendar year.
+
+For a BSON timestamp, extract unsigned seconds and ordinal separately
+as 64-bit integers. Only seconds affect the date. The
+[ObjectId specification](https://specifications.readthedocs.io/en/latest/bson-objectid/objectid/)
+defines an unsigned big-endian four-byte timestamp. Use it in both
+date conversion and component extraction, up to 2106. Source extraction
+checks all four time cases in libbson against this rule.
+
+The [date conversion](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDate/)
+accepts signed long milliseconds, truncated fractional milliseconds,
+and a subset of ISO dates with explicit time offsets or UTC. Calendar
+parts reject bare strings. The UTC string representation has three
+fractional digits. Leap seconds and broader input grammars remain open.
+
 ### UTF-8 strings and BSON lengths
 
 The [text model](mongo80/text_units.py) treats a valid string as a

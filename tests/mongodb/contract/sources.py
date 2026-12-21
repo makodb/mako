@@ -312,6 +312,26 @@ def case_rows(root):
                "tests": len(data["tests"]), "operations": operations}
 
 
+def oid_examples(root):
+    from mongo80 import calendar
+    from mongo80.terms import ObjectId
+
+    path = "src/libbson/tests/test-oid.c"
+    text = (root / path).read_text()
+    pattern = (r'bson_oid_init_from_string\(&oid, "([0-9A-Fa-f]{24})"\);\s+'
+               r'str = get_time_as_string\(&oid\);\s+ASSERT_CMPSTR\(str, "([^"]+)"\);')
+    found = list(re.finditer(pattern, text))
+    if len(found) != 4:
+        raise ValueError("unexpected set of libbson ObjectId time examples")
+    for item in found:
+        oid = ObjectId(bytes.fromhex(item[1]))
+        epoch = calendar.instant(oid, set())
+        if calendar.civil(epoch).utc_text() != item[2].removesuffix("Z") + ".000Z":
+            raise ValueError(f"ObjectId timestamp mismatch for {item[1]}")
+        yield {"path": path, "line": text.count("\n", 0, item.start()) + 1,
+               "objectId": item[1], "utc": item[2], "milliseconds": epoch}
+
+
 def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -333,7 +353,8 @@ def inventory(offline, write):
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
-                   "examples": examples.extract(root), "decimal": decimal_corpus.extract(root)}
+                   "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
+                   "oid_times": oid_examples(root)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():
@@ -400,5 +421,6 @@ def summary():
         "upstreamCases": sum(s["tests"] for s in suites),
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
+        "objectIdTimeExamples": len(rows("oid_times")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
     }

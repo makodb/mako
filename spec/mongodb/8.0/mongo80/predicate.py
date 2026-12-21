@@ -1,11 +1,11 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
 from . import bitwise, patterns
-from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, require
+from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
 
 TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
          type(None): "null", list: "array", dict: "object", ObjectId: "objectId",
-         Binary: "binData", Millis: "date", Decimal128: "decimal"}
+         Binary: "binData", Millis: "date", Decimal128: "decimal", Timestamp: "timestamp"}
 NUMBERS = (int, Long, float)
 LOGIC = ("$and", "$or", "$nor")
 

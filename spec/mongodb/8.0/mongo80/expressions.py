@@ -3,7 +3,7 @@
 from enum import Enum
 
 from . import bitwise, numeric, object_expressions as objects, selections, set_expressions as sets
-from . import conversions, patterns, text_transform, text_units
+from . import calendar, conversions, patterns, text_transform, text_units
 from .predicate import NUMBERS, equals
 from .query import fields, simple
 from .terms import Bag, Kind, Long, Regex, require
@@ -105,6 +105,8 @@ def value(expr, row, rules, scope=None):
         return patterns.calculate(name, arg, evaluate, rules)
     if name in conversions.OPS:
         return conversions.calculate(name, arg, evaluate, rules)
+    if name in calendar.OPS:
+        return calendar.calculate(name, arg, evaluate, rules)
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:

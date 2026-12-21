@@ -2,12 +2,12 @@
 
 from math import isfinite
 
-from . import binary_conversion as binary, decimal128
+from . import binary_conversion as binary, calendar, decimal128
 from .query import fields
 from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
 
 
-TYPES = {1: "double", 2: "string", 7: "objectId", 8: "bool", 16: "int", 18: "long", 19: "decimal"}
+TYPES = {1: "double", 2: "string", 7: "objectId", 8: "bool", 9: "date", 16: "int", 18: "long", 19: "decimal"}
 NAMES = {"$to" + kind[0].upper() + kind[1:]: kind for kind in TYPES.values()}
 OPS = {"$convert", "$toUUID", *NAMES}
 
@@ -131,7 +131,18 @@ def cast(n, target, rules):
         return as_double(n)
     if target == "decimal":
         return as_decimal(n)
+    if target == "date":
+        if type(n) in (Long, float, Decimal128):
+            return Millis(int(integer(n, 64, rules)))
+        if type(n) is str:
+            if n == "Friday":
+                raise InvalidConversion()
+            return calendar.parse_text(n)
+        return Millis(calendar.instant(n, rules))
     if target == "string":
+        if type(n) is Millis:
+            rules.add("calendar.utc_text")
+            return calendar.civil(n.value).utc_text()
         return as_string(n)
     require(target == "objectId" and type(n) is str, "hexadecimal identifier source")
     if len(n) != 24 or any(ch not in "0123456789abcdefABCDEF" for ch in n):

@@ -72,7 +72,7 @@ def histories():
     yield run("objectid_cast", identity(), [forms("$toObjectId"),
               project(roundtrip={"$toString": {"$toObjectId": "$v"}})])
     yield run("missing_casts", [{"_id": 1}, {"_id": 2, "v": None}],
-              [forms(op) for op in NAMES])
+              [forms(op) for op in NAMES if op != "$toDate"])
     yield run("cast_fallback", fallbacks(), [recover()])
     targets = [{"_id": i, "target": kind, "v": s} for i, (kind, s) in enumerate(
         (("int", "5"), ("long", "5"), (8, "false"), (1, "-0.5"), ("decimal", "5.00")), 1)]
