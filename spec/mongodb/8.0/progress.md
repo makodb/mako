@@ -2382,6 +2382,28 @@ path requires acknowledged, nontransactional requests of at most
 concurrent handoff, failures during dispatch and the cross-namespace
 bulkWrite command across owners remain open.
 
+### Finite range selection during initial ingestion
+
+Contract `2a77331ea1915b4b` from `f49d943a9` has the eight small
+[moveRange examples](mongo80/interval_moves.py) and one C history.
+The first Mako run rejected the remote destination. Implementation
+`c34ecb19d` infers an omitted endpoint, adds only needed interior
+cuts and transfers that interval in the same publication transaction.
+The rollback test checks the original three chunks and all donor rows.
+All 949 offline checks and 23 focused Rust tests passed.
+
+| Independent run | Histories | Steps | Seconds |
+| --- | --- | --- | --- |
+| Mako memory | 18 / 18 | 328 / 328 | 0.805 |
+| Mako durable | 18 / 18 | 328 / 328 | 0.630 |
+| MongoDB 8.0.38 | 18 / 18 | 328 / 328 | 8.457 |
+
+No source questions were active in these cases. The same Mako
+size and topology limits as the populated transfer apply. The
+contract requires a single finite source range below the default
+size threshold. A large or jumbo range, multiple source chunks,
+custom range sizes and donor cleanup timing are open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
