@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `128acfd20e92eb3f`. Regenerate with `coverage --matrix`.
+Snapshot `0839323ab321f3d0`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,13 +22,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 |
-| replica | 288 | 4 | 1566 | 0 | 9 | 1066 | 463 | 2 |
+| replica | 289 | 4 | 1566 | 0 | 9 | 1118 | 467 | 2 |
 | router | 110 | 0 | 877 | 0 | 0 | 320 | 168 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1134 | 27 | 5234 | 6 | 1 | 2750 | 1414 | 0 |
+| standalone | 1140 | 27 | 5234 | 6 | 1 | 2852 | 1427 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -282,11 +282,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 0 | 19 | 2 | 30 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 63 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 567 | 22/22 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 65 | 10/10 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 570 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 35 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 436 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 94 | 16/16 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 444 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 98 | 16/16 |
 
 ### Replication Commands
 
@@ -448,6 +448,36 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 3 |
 | `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 4 |
 
+## Published C driver tests
+
+The 435 unified files contain 1629 cases and 3890 operation nodes, including callbacks and thread bodies. Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 deployment. Conditional cases require a different topology or additional settings. A source audit checks selected assertions against the model offline. See [the case index](README.md#published-driver-cases) for scope and source links.
+
+| Suite group | Cases | Candidate | Conditional | Other version | No common topology | Author skip | Source audit |
+|---|---|---|---|---|---|---|---|
+| auth | 6 | 0 | 6 | 0 | 0 | 0 | 0 |
+| backpressure | 103 | 103 | 0 | 0 | 0 | 0 | 0 |
+| causal_consistency | 18 | 18 | 0 | 0 | 0 | 0 | 0 |
+| change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 10 |
+| client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 |
+| collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
+| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
+| command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 109 |
+| gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
+| index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
+| load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
+| mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 0 |
+| retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 0 |
+| retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 |
+| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 0 |
+| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 |
+| sessions | 31 | 28 | 0 | 3 | 0 | 0 | 0 |
+| transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
+| unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
+| versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 154 |
+
 ## C driver entry points
 
 The separate `driver-model` check has 30 cases covering 12 rules against a synthetic peer. They are excluded from deployment, command and call totals.
@@ -465,14 +495,14 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | Header | With a call | Without a call |
 |---|---|---|
 | `mongoc-apm.h` | 0 | 79 |
-| `mongoc-bulk-operation.h` | 0 | 31 |
+| `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |
 | `mongoc-client-pool.h` | 0 | 16 |
 | `mongoc-client-session.h` | 41 | 0 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
 | `mongoc-client.h` | 25 | 20 |
-| `mongoc-collection.h` | 31 | 12 |
+| `mongoc-collection.h` | 32 | 11 |
 | `mongoc-cursor.h` | 18 | 2 |
 | `mongoc-database.h` | 19 | 7 |
 | `mongoc-error.h` | 0 | 1 |

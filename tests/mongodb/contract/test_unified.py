@@ -1,0 +1,78 @@
+import json
+import unittest
+
+import sources
+import unified
+
+
+def gate(*clauses):
+    return {"runOnRequirements": list(clauses)}
+
+
+class UnifiedInventoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.suites = sources.rows("suites")
+        cls.rows = sources.rows("unified")
+
+    def test_case_index_reconciles_nested_operations_and_audited_assertions(self):
+        summary = unified.summarize(self.suites, self.rows)["total"]
+        self.assertEqual(summary["total"], 1629)
+        self.assertEqual(summary["operations"], 3890)
+        self.assertEqual(sum(summary[k] for k in ("candidate", "conditional", "skip", "other-version")), 1629)
+        checked = {(r["suite"], r["testIndex"]): r["checked"] for r in self.rows if "checked" in r}
+        self.assertEqual(checked, {(unified.example_path(r["suite"]), r["testIndex"]): r["assertions"]
+                                   for r in sources.rows("examples") if r["status"] == "checked"})
+        self.assertEqual(len(checked), summary["checked"])
+        self.assertTrue(all(r["gate"] == "candidate" for r in self.rows if "checked" in r))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            unified.summarize(self.suites, self.rows[1:])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            unified.summarize(self.suites, self.rows + self.rows[-1:])
+
+    def test_numeric_version_ranges_and_explicit_skips(self):
+        self.assertGreater(unified.version("4.0.10"), unified.version("4.0.9"))
+        self.assertEqual(unified.version("8"), unified.version("8.0.0"))
+        old = gate({"maxServerVersion": "7.99.99"})
+        self.assertEqual(unified.eligible(old, {})["gate"], "other-version")
+        self.assertEqual(unified.eligible(old, {"skipReason": "disabled"})["gate"], "skip")
+        self.assertEqual(unified.eligible({}, gate({"minServerVersion": "8.1"}))["gate"], "other-version")
+        self.assertEqual(unified.eligible({}, gate({"minServerVersion": "8.0"}))["gate"], "candidate")
+        for req in ({"maxServerVersion": "8.0"}, {"minServerVersion": "8.0.7"}):
+            with self.assertRaisesRegex(ValueError, "patch-specific"):
+                unified.eligible({}, gate(req))
+
+    def test_requirements_remain_correlated_across_file_and_test(self):
+        file = gate({"topologies": ["single"], "maxServerVersion": "7"},
+                    {"topologies": ["replicaset"], "auth": True},
+                    {"topologies": ["sharded-replicaset"]})
+        test = gate({"topologies": ["single", "replicaset"]})
+        self.assertEqual(unified.eligible(file, test), {"gate": "conditional", "ordinary": [],
+                                                       "topologies": ["replicaset"]})
+        self.assertEqual(unified.eligible(file, gate({"topologies": ["sharded"]}))["ordinary"], ["sharded"])
+        self.assertEqual(unified.eligible(file, gate({"topologies": ["single"]}))["gate"], "no-common-topology")
+        self.assertEqual(unified.eligible(file, gate({"csfle": True}))["gate"], "conditional")
+        self.assertEqual(unified.eligible(gate({"topologies": ["load-balanced"]}), {})["ordinary"], [])
+        with self.assertRaises(ValueError):
+            unified.eligible({}, gate({"newRequirement": True}))
+
+    def test_lookup_links_the_selected_test_in_the_pinned_release(self):
+        suite = "crud/unified/bulkWrite-comment.json"
+        [row] = unified.lookup(suite + "#0", self.rows, sources.C_DRIVER)
+        self.assertIn(sources.C_DRIVER["revision"], row["source"])
+        self.assertTrue(row["source"].endswith(suite + "#L53-L227"))
+        self.assertEqual(row["expectations"]["events"], 3)
+        self.assertEqual(len(unified.lookup(suite, self.rows, sources.C_DRIVER)), 3)
+        for invalid in ("../" + suite, suite + "#3", suite + "#-1", suite + "#x", suite + "#01"):
+            with self.assertRaises(ValueError):
+                unified.lookup(invalid, self.rows, sources.C_DRIVER)
+
+    def test_source_lines_survive_escaped_brackets_and_changed_indentation(self):
+        docs = [{"prefix": "[]"}, {"nested": [{"x": 1}, {"y": "}]"}]}]
+        for indent in (None, 2, 4):
+            text = json.dumps({"tests": docs}, indent=indent)
+            positions = list(unified.locations(text, docs))
+            self.assertEqual(len(positions), len(docs))
+            for doc, (first, last) in zip(docs, positions, strict=True):
+                region = "\n".join(text.splitlines()[first - 1:last])
+                self.assertIn(json.dumps(next(iter(doc))), region)

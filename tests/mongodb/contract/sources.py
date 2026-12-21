@@ -861,6 +861,7 @@ def inventory(offline, write):
         from contract import rulebook
         import decimal_corpus
         import examples
+        import unified
         rules = rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
@@ -870,6 +871,7 @@ def inventory(offline, write):
         operators = list(operator_rows(docs))
         commands = list(command_rows(docs))
         headers, functions = c_headers.inventory(root)
+        audited = list(examples.extract(root))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
@@ -879,7 +881,8 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": headers, "functions": functions,
                    "options": option_rows(root), "suites": case_rows(root),
-                   "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
+                   "examples": audited, "unified": unified.extract(root, docs, audited),
+                   "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
                    "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"
                                                     / "timeseries-collection.json").read_text()),
@@ -922,6 +925,8 @@ def rows(kind):
 
 
 def summary():
+    import unified
+
     verify_inventory()
     files = manifest()
     commands = rows("commands")
@@ -960,6 +965,7 @@ def summary():
         "publicFunctions": sum(len(h["exports"]) for h in rows("client") if h["via"] is not None),
         "parserKeys": sum(len(p["recognizedKeys"]) for p in rows("options")),
         "unifiedSuites": len(suites),
+        "unifiedCases": unified.summarize(suites, rows("unified")),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
         "timeSeriesExamples": len(rows("time_series")),

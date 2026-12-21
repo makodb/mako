@@ -317,6 +317,23 @@ def markdown(report):
     yield from table(["Page", "Notice", "Citing rules"],
                      ([f"`{name}`", ", ".join(notice_links(notices.get(name, {}))) or "—", len(ids)]
                       for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
+    yield "## Published C driver tests"
+    yield ""
+    corpus = info["unifiedCases"]
+    counts = corpus["total"]
+    yield (f"The {info['unifiedSuites']} unified files contain {counts['total']} cases and "
+           f"{counts['operations']} operation nodes, including callbacks and thread bodies. "
+           "Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 "
+           "deployment. Conditional cases require a different topology or additional settings. "
+           "A source audit checks selected assertions against the model offline. "
+           "See [the case index](README.md#published-driver-cases) for scope and source links.")
+    yield ""
+    rows = [*corpus["groups"].items(), ("Total", counts)]
+    yield from table(["Suite group", "Cases", "Candidate", "Conditional", "Other version",
+                      "No common topology", "Author skip", "Source audit"],
+                     ([name, *(c.get(k, 0) for k in ("total", "candidate", "conditional", "other-version",
+                                                     "no-common-topology", "skip", "checked"))]
+                      for name, c in rows))
     yield "## C driver entry points"
     yield ""
     model = report["driverModel"]

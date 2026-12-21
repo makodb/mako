@@ -33,6 +33,7 @@ def command_line():
     views.add_argument("--matrix", action="store_true", help="emit a Markdown snapshot by deployment")
     views.add_argument("--command", help="show field locations and witnesses for this command")
     views.add_argument("--function", help="show the public C prototype, include path and witnesses")
+    views.add_argument("--upstream", help="show a pinned unified suite or one case as path.json#0")
     views.add_argument("--operator", help="show syntax examples for a quoted symbol or role and symbol")
     fetch = actions.add_parser("sources", help="re-extract and verify the source inventory")
     fetch.add_argument("--offline", action="store_true", help="use verified cache entries only")
@@ -133,6 +134,12 @@ def main():
         else:
             sys.stdout.buffer.write(contract_export.line(contract_export.selected(args.case)))
     elif args.action == "coverage":
+        if args.upstream is not None:
+            import unified
+            sources.verify_inventory()
+            rows = unified.lookup(args.upstream, sources.rows("unified"), sources.C_DRIVER)
+            print(json.dumps(rows, indent=2))
+            return
         report = contract.coverage(args.details or args.matrix or args.operator is not None
                                    or args.function is not None, args.command)
         if args.function is not None:

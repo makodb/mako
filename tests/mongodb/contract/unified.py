@@ -1,0 +1,227 @@
+"""An offline index of the pinned driver's Unified Test Format programs.
+
+Project the format onto version, topology, dependencies, nested operations
+and assertion kinds. This does not run an upstream test or certify a profile.
+"""
+
+from collections import Counter, defaultdict
+from itertools import product
+import json
+import re
+
+
+FORMAT = "drivers/unified-test-format/"
+TOPOLOGIES = ("single", "replicaset", "sharded", "load-balanced")
+BASE = (8, 0, 0)
+AFTER = (8, 1, 0)
+PROFILE = "single", "replicaset", "sharded"
+GUARDS = {"minServerVersion", "maxServerVersion", "serverless", "topologies",
+          "auth", "authMechanism", "csfle", "serverParameters", "dsc"}
+
+
+def version(text):
+    if type(text) is not str or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", text):
+        raise ValueError("invalid unified version string")
+    parts = tuple(map(int, text.split(".")))
+    return parts + (0,) * (3 - len(parts))
+
+
+def project_requirement(req):
+    if type(req) is not dict or set(req) - GUARDS:
+        raise ValueError("unknown unified requirement")
+    lower = version(req.get("minServerVersion", "0"))
+    upper = version(req["maxServerVersion"]) if "maxServerVersion" in req else None
+    if upper is not None and lower > upper:
+        raise ValueError("reversed unified server range")
+    if BASE < lower < AFTER or upper is not None and BASE <= upper < AFTER:
+        raise ValueError("8.0 patch-specific requirement needs a split profile")
+    applicable = lower <= BASE and (upper is None or BASE <= upper)
+    allowed = req.get("topologies", list(TOPOLOGIES))
+    if (type(allowed) is not list or not allowed or any(type(name) is not str for name in allowed)
+            or set(allowed) - {*TOPOLOGIES, "sharded-replicaset"}):
+        raise ValueError("unknown unified topology")
+    if ("auth" in req and type(req["auth"]) is not bool or
+            "authMechanism" in req and type(req["authMechanism"]) is not str or
+            "csfle" in req and type(req["csfle"]) not in (bool, dict) or
+            "serverParameters" in req and type(req["serverParameters"]) is not dict):
+        raise ValueError("malformed unified dependency")
+    # MongoDB 8.0 shards all use replica sets.
+    topologies = {"sharded" if k == "sharded-replicaset" else k for k in allowed}
+    for name in ("serverless", "dsc"):
+        if req.get(name, "allow") not in ("allow", "forbid", "require"):
+            raise ValueError("unknown unified deployment flag")
+    conditional = (req.get("serverless") == "require" or req.get("dsc") == "require" or
+                   bool(req.get("auth")) or "authMechanism" in req or "serverParameters" in req or
+                   ("csfle" in req and req["csfle"] is not False))
+    return applicable, topologies, conditional
+
+
+def eligible(file, test):
+    """OR within each scope, AND across scopes. Retain conditional branches."""
+    groups = []
+    for item in file, test:
+        options = item.get("runOnRequirements", [{}])
+        if type(options) is not list or not options or ("runOnRequirements" in item and not all(options)):
+            raise ValueError("malformed unified requirements")
+        groups.append([project_requirement(o) for o in options])
+    supported, ordinary = set(), set()
+    version_ok = False
+    for (file_ok, outer, a), (case_ok, inner, b) in product(*groups):
+        if file_ok and case_ok:
+            version_ok = True
+            supported.update(outer & inner)
+            if not a and not b:
+                ordinary.update(outer.intersection(inner, PROFILE))
+    if "skipReason" in test:
+        status = "skip"
+    elif not version_ok:
+        status = "other-version"
+    elif not supported:
+        status = "no-common-topology"
+    elif ordinary:
+        status = "candidate"
+    else:
+        status = "conditional"
+    return {"gate": status, "topologies": sorted(supported), "ordinary": sorted(ordinary)}
+
+
+def shape(item, schema, name):
+    if type(item) is not dict or set(schema.get("required", [])) - item.keys():
+        raise ValueError(f"incomplete unified {name}")
+    if schema.get("additionalProperties") is not False or item.keys() - schema["properties"].keys():
+        raise ValueError(f"unreviewed unified {name} field")
+
+
+def operations(items, schema):
+    for op in items:
+        shape(op, schema, "operation")
+        yield op
+        args = op.get("arguments", {})
+        if op["name"] == "runOnThread":
+            yield from operations([args["operation"]], schema)
+        elif op["name"] == "withTransaction":
+            yield from operations(args["callback"], schema)
+        elif {"operations", "operation", "callback"}.intersection(args):
+            raise ValueError("unreviewed nested operation")
+
+
+def locations(text, tests):
+    """Find exact source lines even for minified or re-indented JSON."""
+    match, = re.finditer(r'"tests"\s*:\s*\[', text)
+    start = match.end()
+    decoder = json.JSONDecoder()
+    line = text.count("\n", 0, start) + 1
+    for test in tests:
+        index = re.compile(r"[\s,]*").match(text, start).end()
+        parsed, end = decoder.raw_decode(text, index)
+        if parsed != test:
+            raise ValueError("unified test source position changed")
+        line += text.count("\n", start, index)
+        first = line
+        line += text.count("\n", index, end)
+        yield [first, line]
+        start = end
+
+
+def assertions(test, ops):
+    counts = Counter()
+    for op in ops:
+        if op.get("ignoreResultAndError"):
+            counts["ignored"] += 1
+        elif "expectError" in op:
+            counts["error"] += 1
+        elif "expectResult" in op:
+            counts["result"] += 1
+        else:
+            counts["success"] += 1
+    if "expectEvents" in test:
+        counts["eventGroups"] = len(test["expectEvents"])
+        counts["events"] = sum(len(group["events"]) for group in test["expectEvents"])
+    for key in ("expectLogMessages", "expectTracingMessages", "outcome"):
+        if key in test:
+            counts[key] = len(test[key])
+    return dict(counts)
+
+
+def example_path(name):
+    return (name if "/" in name else "crud/unified/" + name) + ".json"
+
+
+def extract(root, docs, examples):
+    schema = json.loads(docs[FORMAT + "schema-1.30.json"])
+    if not all(k in docs[FORMAT + "unified-test-format.md"] for k in
+               ("#### runOnRequirement", "### Version String", "test.skipReason")):
+        raise ValueError("unified test format sections changed")
+    fields = schema["definitions"]
+    if set(fields["runOnRequirement"]["properties"]) != GUARDS:
+        raise ValueError("changed unified requirements")
+    audits = {}
+    for row in examples:
+        key = example_path(row["suite"]), row["testIndex"]
+        if key in audits:
+            raise ValueError("duplicate driver example audit")
+        audits[key] = row
+    tests = root / "src/libmongoc/tests/json"
+    for path in sorted(tests.rglob("*.json")):
+        text = path.read_text()
+        data = json.loads(text)
+        if type(data) is not dict or not {"schemaVersion", "tests"}.issubset(data):
+            continue
+        shape(data, schema, "file")
+        if not (1, 0, 0) <= version(data["schemaVersion"]) < (1, 31, 0):
+            raise ValueError("unknown unified schema version")
+        suite = path.relative_to(tests).as_posix()
+        indexes = locations(text, data["tests"])
+        for i, (test, lines) in enumerate(zip(data["tests"], indexes, strict=True)):
+            shape(test, fields["test"], "test")
+            ops = list(operations(test["operations"], fields["operation"]))
+            row = {"suite": suite, "testIndex": i, "lines": lines, **eligible(data, test)}
+            for key, doc in (("fileRequirements", data), ("testRequirements", test)):
+                if "runOnRequirements" in doc:
+                    row[key] = doc["runOnRequirements"]
+            row["operations"] = [op["name"] for op in ops]
+            row["expectations"] = assertions(test, ops)
+            audit = audits.pop((suite, i), None)
+            if audit is not None:
+                if audit["status"] == "other-version":
+                    if row["gate"] != "other-version":
+                        raise ValueError("driver audit version mismatch")
+                elif audit["status"] != "checked" or row["gate"] not in ("conditional", "candidate"):
+                    raise ValueError("driver audit profile mismatch")
+                else:
+                    row["checked"] = audit["assertions"]
+            yield row
+    if audits:
+        raise ValueError("driver examples missing from unified inventory")
+
+def summarize(suites, rows):
+    expected = {(s["suite"], n) for s in suites for n in range(s["tests"])}
+    groups = defaultdict(Counter)
+    for row in rows:
+        key = row["suite"], row["testIndex"]
+        if key not in expected:
+            raise ValueError("unexpected or duplicate unified case")
+        expected.remove(key)
+        group = groups[row["suite"].split("/")[0]]
+        group[row["gate"]] += 1
+        group["total"] += 1
+        group["operations"] += len(row["operations"])
+        if row.get("checked"):
+            group["checked"] += 1
+    if expected:
+        raise ValueError("missing unified cases")
+    total = Counter()
+    for group in groups.values():
+        total.update(group)
+    return {"total": dict(total), "groups": {k: dict(v) for k, v in sorted(groups.items())}}
+
+
+def lookup(selector, rows, source):
+    suite, sep, raw = selector.partition("#")
+    if sep and not re.fullmatch("0|[1-9][0-9]*", raw):
+        raise ValueError("expected a zero-based test index")
+    matches = [r for r in rows if r["suite"] == suite and (not sep or str(r["testIndex"]) == raw)]
+    if not matches:
+        raise ValueError("unknown unified suite or index")
+    base = "https://github.com/{repository}/blob/{revision}/src/libmongoc/tests/json/".format(**source)
+    return [{**r, "source": f"{base}{suite}#L{r['lines'][0]}-L{r['lines'][1]}"} for r in matches]

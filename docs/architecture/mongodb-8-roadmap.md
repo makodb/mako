@@ -48,6 +48,9 @@ describe the implementation we inherited. They carry no conformance credit.
    For the C driver, verify the installed header set, follow indirect
    includes, expand generated accessors and compile every public signature.
    Record missing symbols separately from declarations that still need calls.
+   For each [published driver case](../../spec/mongodb/8.0/README.md#published-driver-cases),
+   identify the source lines, applicable profiles, nested operations
+   and assertion kinds. Reconcile all case indexes with their suite files.
 2. **Executable core.** Specify BSON and OP_MSG, handshake, acknowledged
    writes, queries, cursor lifetime and errors on a standalone server.
    Check legal and illegal transitions offline, including counterexamples
@@ -71,6 +74,8 @@ describe the implementation we inherited. They carry no conformance credit.
    and unresolved exceptions. Require zero unresolved in-scope obligations,
    source reproducibility and independent passing reports before claiming
    compatibility. Record Atlas-only, removed and internal surfaces separately.
+   Track which published assertions the model checks. A source audit may
+   cover one assertion in a case while other assertions remain open.
 
 ## Working cadence
 

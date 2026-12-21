@@ -130,6 +130,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `functions` | C prototypes, expansion sites, annotations, conditions, function deprecations and individual documentation paths where present | A declaration does not ensure a linkable symbol or a modeled call |
 | `options` | Recognized keys grouped by generated C option parser | Parsers can forward additional options |
 | `suites` | Schema version, test count and operation names of unified JSON suites shipped with libmongoc | Discovery alone executes no tests |
+| `unified` | Source lines, requirements, operation sequence, expectation counts and the audited assertions of each published case | A candidate still needs a model and independent execution |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `clustered` and `clustered_dates` | Three C collection-management cases and the manual's dated orders | Cross-check declarations, command events, result types and the strict date predicate |
 | `wildcard_products` | The 8.0 manual's product documents, projections and selectors | Add explicit identifiers, check hinted and ordinary reads, repeat after restart |
@@ -169,6 +170,36 @@ update, aggregate command and expected image or server failure.
 An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
+
+### Published driver cases
+
+Inspect a unified JSON file from the pinned C driver. Append a
+zero-based index to select one case. The output includes a permanent
+source link, the file and case requirements, and the operations
+inside callbacks and thread bodies.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh coverage --upstream 'crud/unified/bulkWrite-comment.json#0'
+```
+
+The [extractor](../../../tests/mongodb/contract/unified.py)
+checks the file, case and operation keys against the
+[1.30 schema](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/schema-1.30.json).
+It projects these keys and required fields without performing complete
+JSON Schema validation. Apply the [published requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L300-L386)
+as alternatives within a scope. Require both scopes to admit the same
+version and topology. Skip instructions take precedence. Compare
+version components numerically and require separate review for
+patch-specific 8.0 ranges.
+
+A candidate admits at least one ordinary single, replica or sharded
+8.0 profile under the declared requirements. A conditional case
+needs additional settings, a load balancer, authentication, encryption
+support or another dependency. Both groups can have further setup
+requirements in the operations themselves. Only `checked` identifies
+assertions audited against model predictions. Inspect the
+[group totals](coverage.md#published-c-driver-tests) separately
+from deployment and public API counts.
 
 ### Public C declarations
 
