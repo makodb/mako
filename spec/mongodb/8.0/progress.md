@@ -4373,6 +4373,16 @@ On `40e393b0f27ee163` the offline suite passed 1,184 checks. The
 memory, 95/95 and 347/347 on durable Mako and 95/95 and 347/347 on
 MongoDB 8.0.38. All include replica setup.
 
+`6001b3b62` finishes the first mapping of all 103 ordinary backpressure
+cases. On contract `0f2a4ebba7cc5d9b`, the 1,185 offline tests passed.
+Including replica setup, memory passed 104/104 histories and 385/385
+steps. Durable Mako passed 104/104 and 385/385. MongoDB 8.0.38 passed
+104/104 and 385/385. All 799 assertion sites in these four files are
+classified. The 680 modeled sites cover the verified results, events and
+setup calls. The 112
+partial checks cover 103 supplied faults and nine optional helper sites.
+The group and six individual CMAP events remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
