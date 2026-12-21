@@ -2907,6 +2907,25 @@ steps. Selecting a different upstream follower still requires a
 replication design change. The volatile adapter lacks Raft and is
 inapplicable to these two suites.
 
+### Wire compression and client preferences
+
+The [OP_COMPRESSED model](interface.md#negotiated-message-compression)
+`967aaec2a6368d40` passed 859 offline checks. The ten wire histories
+include all preference permutations for Snappy, zlib and Zstandard,
+each alone and an empty offer. Each target passed all 70 wire steps.
+
+Contract `0f19b7226cbcdf8f` added six C histories, 93 C calls and five
+additional public entry points. The [C checks](interface.md#libmongoc-compressor-configuration-and-transport)
+require independently owned URI settings, correct offers on actual
+connections, a warning for an unknown name, and the applicable codec
+on the insert, find and getMore requests. They distinguish the pinned
+legacy handshake from the Stable API declaration. Each target passed
+the combined 16 histories and 163 steps. All 863 offline checks passed.
+Re-extraction verified 1,260 documents and libmongoc 2.6.1.
+The release now has partial witnesses for 84 of 677 public C calls.
+The driver build uses a dedicated compression-enabled cache. No target
+response contributes to the expected offer, opcode or query result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
