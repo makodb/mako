@@ -4304,6 +4304,15 @@ The repeated enable in `indexes_maintenance_same_options` did not
 satisfy the required rejection. Both immediate transitions succeeded
 in the focused run. All three questions remain under mandatory review.
 
+- `b9d3ba806` specifies all 21 BSON tag names and numeric codes for storage
+  and type selection, including the deprecated types. On contract
+  `9f9fb6d4f0d80ce1` the 1,172 offline checks passed. The focused
+  `bson-values` run passed 10/10 histories and 127/127 steps in memory.
+  Durable Mako passed 11/11 and 178/178 including restart. MongoDB 8.0.38
+  passed 11/11 and 178/178 independently. This is bounded value and type
+  coverage. Full BSON ordering, every binary subtype and arbitrary nested
+  representation remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
