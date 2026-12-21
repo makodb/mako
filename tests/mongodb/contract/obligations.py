@@ -47,11 +47,13 @@ def disposition(row, site):
             return evidence("continuedRows")
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)
+        if kind == "success" and subject == "createIndex" and "indexSetup" in audited:
+            return evidence("indexSetup")
         if kind in ("success", "error"):
             if subject == "createChangeStream":
                 evidence("streamStatus")
             return evidence("operationSuccess" if kind == "success" else "serverError",
-                            partial=subject in ("findOne", "listIndexNames"))
+                            partial=subject in ("findOne", "listIndexNames", "dropIndexes"))
     if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):
         if event:
             return evidence("commandEvents")

@@ -91,11 +91,12 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-At `cbc67d053`, 567 of 910 ordinary 8.0 candidates and four conditional
+On contract `0f2a4ebba7cc5d9b`, 613 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
-sessions, retryable reads and writes and read/write concerns have an initial mapping.
-Of 8,705 individual assertion sites, 2,345 have a complete source mapping,
-232 have a partial check, 2,282 are open, 3,844 are gated and two explicitly
+sessions, retryable reads and writes, backpressure and read/write concerns
+have an initial mapping.
+Of 8,705 individual assertion sites, 2,642 have a complete source mapping,
+284 have a partial check, 1,933 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 

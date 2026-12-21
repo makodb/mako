@@ -1672,6 +1672,14 @@ session fixed on every continuation. A sorted success returns all three
 documents once and closes with ID zero. Failure leaves an unordered prefix
 of two distinct documents and requires a matching `killCursors` pair.
 
+Index writes preserve the explicit [C test key and name](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/backpressure/backpressure-retry-loop.json#L4013-L4230).
+That specimen uses `{x: 11}`. The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/)
+documents direction values `1` and `-1`. The fixture requires a successful
+build and the presence of `x_11` when admitted. Ordering and other
+non-unit values remain unspecified. A rejected named drop retains its
+prepared index. A wildcard drop uses the named helper with `"*"` and
+keeps the optional helper site partial. List all names after each attempt.
+
 For a single insert in a collection bulk, require the selected server ID
 on success. A final rejection returns zero, leaves each count zero and
 carries both error labels. The client bulk uses the 8.0 `bulkWrite`

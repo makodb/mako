@@ -37,7 +37,19 @@ def inputs(data, suite, index):
     gate = eligible(data, test)
     if gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]:
         raise ValueError("unexpected overload profile")
-    fault, op = test["operations"]
+    *before, fault, op = test["operations"]
+    setup_index = {}
+    if before:
+        build, = before
+        if (op["name"] != "dropIndex" or suite != model.LOOP
+                or build != {"name": "createIndex", "object": "retryable-writes-tests",
+                             "arguments": build["arguments"]}
+                or {"database": {"id": "internal_db", "client": "internal_client",
+                                 "databaseName": "retryable-writes-tests"}} not in data["createEntities"]
+                or {"collection": {"id": "retryable-writes-tests", "database": "internal_db",
+                                   "collectionName": "coll"}} not in data["createEntities"]):
+            raise ValueError("unexpected index setup")
+        setup_index["setup"] = build["arguments"]
     if suite == model.POOL:
         if ("initialData" in data or data["createEntities"] != [
                 {"client": {"id": "client", "useMultipleMongoses": False,
@@ -83,7 +95,7 @@ def inputs(data, suite, index):
         raise ValueError("unknown overload data")
     return {"suite": suite, "testIndex": index, "scope": scope, "client": client["id"],
             "operation": op["name"], "arguments": op.get("arguments", {}), "documents": initial["documents"],
-            "options": client.get("uriOptions", {}), "fault": command}
+            "options": client.get("uriOptions", {}), "fault": command, **setup_index}
 
 
 def audit(row, plan, test):
@@ -93,6 +105,13 @@ def audit(row, plan, test):
             or row["fault"] != test["operations"][-2]["arguments"]["failPoint"]):
         raise ValueError("unverified overload interruption")
     assertions = ["faultPlacement"]
+    if "setup" in row:
+        prior = plan.steps[plan.steps.index(call) - 1]
+        if prior.command != "createIndexes" or prior.request["models"] != [
+                {"keys": row["setup"]["keys"], "options": {"name": row["setup"]["name"]}}]:
+            raise ValueError("unverified preparatory index build")
+        require_success(prior)
+        assertions.append("indexSetup")
     op = test["operations"][-1]
     status = result
     if model.WATCH in call.rules:
@@ -151,7 +170,8 @@ def extract(root):
         for index, test in enumerate(data["tests"]):
             op = test["operations"][-1]
             if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
-                    or op["name"] in (*model.catalog.CASES, *model.bulk.NAMES, "runCommand", "createChangeStream")
+                    or op["name"] in (*model.catalog.CASES, *model.catalog.INDEX_WRITES, *model.bulk.NAMES,
+                                      "runCommand", "createChangeStream")
                     or suite == model.MORE):
                 continue
             row = inputs(data, suite, index)

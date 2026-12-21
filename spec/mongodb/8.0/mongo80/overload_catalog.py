@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .client import Call, event
-from .terms import Contains, Elements, Kind, require
+from .terms import Bag, Contains, Elements, Kind, ok, require
 
 
 LIST = "client.overload_catalog"
@@ -61,3 +61,42 @@ def private_collections(plan):
         outcome = replace(step.expect, fields={**result, "events": events})
         steps.append(replace(step, request=request, expect=outcome))
     return replace(plan, steps=tuple(steps))
+
+
+INDEX_WRITES = ("createIndex", "dropIndex", "dropIndexes")
+BUILD = "client.overload_build"
+REMOVE = "client.overload_remove"
+VERIFY = "client.overload_indexes"
+
+
+def build(c, args):
+    # The published test explicitly requests 11, outside the two
+    # directions shown in the manual. Do not rewrite its command.
+    require(args == {"keys": {"x": 11}, "name": "x_11"} and type(args["keys"]["x"]) is int,
+            "one published index specimen")
+    model = {"keys": args["keys"], "options": {"name": args["name"]}}
+    spec = {"key": args["keys"], "name": args["name"]}
+    cmd = {"createIndexes": c.collection, "indexes": [spec]}
+    c.call("create_indexes_with_opts", {"models": [model]}, (BUILD,), [cmd], reply=ok())
+
+
+def write(c, row):
+    name, args = row["operation"], row["arguments"]
+    require(row["scope"] == "collection", "index writes require a collection")
+    if name == "createIndex":
+        build(c, args)
+    else:
+        require((name == "dropIndex" and args == {"name": "x_11"})
+                or (name == "dropIndexes" and not args), "drop named secondary or wildcard")
+        target = args.get("name", "*")
+        cmd = {"dropIndexes": c.collection, "index": target}
+        c.call("drop_index_with_opts", {"index": target}, (REMOVE,), [cmd])
+
+
+def verify(c, row, success):
+    secondary = ("setup" in row and not success) or (row["operation"] == "createIndex" and success)
+    rows = [Contains({"name": "_id_", "key": {"_id": 1}})]
+    if secondary:
+        rows.append(Contains({"name": "x_11"}))
+    cmd = {"listIndexes": c.collection, "cursor": {}}
+    c.call("find_indexes_with_opts", {}, (VERIFY,), [cmd], rows=Bag(rows))

@@ -39,6 +39,21 @@ class Overload(unittest.TestCase):
             self.assertFalse(plan.retry_reads and plan.retry_writes)
             self.assertTrue(plan.retry_reads or plan.retry_writes)
 
+    def test_published_index_key_and_postconditions(self):
+        for i, secondary in ((59, True), (60, False), (61, False), (62, True), (63, False), (64, False)):
+            plan = self.plans[model.LOOP, i]
+            indexes = plan.steps[-2]
+            self.assertEqual(indexes.command, "listIndexes")
+            names = [e.fields["name"] for e in indexes.expect.fields["rows"].members]
+            self.assertEqual(names, ["_id_", "x_11"] if secondary else ["_id_"])
+            if i < 63:
+                build, = (s for s in plan.steps if model.catalog.BUILD in s.rules)
+                self.assertEqual(build.request["models"][0]["keys"], {"x": 11})
+        sample = deepcopy(self.inputs[model.LOOP, 59])
+        sample["arguments"]["keys"]["x"] = 1
+        with self.assertRaises(Unsupported):
+            model.compile_program(sample)
+
     def test_client_and_collection_bulk_different_failure_channels(self):
         for i, expected in ((6, {"_id": 8, "x": 88}), (57, {"_id": 2, "x": 22})):
             valid = self.plans[model.LOOP, i]

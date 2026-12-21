@@ -27,7 +27,8 @@ CONTINUE = "client.overload_more"
 WATCH = "client.overload_watch"
 CHECKOUT = "client.overload_checkout"
 RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, WATCH, CHECKOUT,
-                   catalog.LIST, catalog.SESSION, bulk.CLIENT, bulk.COLLECTION))
+                   catalog.LIST, catalog.SESSION, catalog.BUILD, catalog.REMOVE, catalog.VERIFY,
+                   bulk.CLIENT, bulk.COLLECTION))
 
 
 def schedule(fault, name, enabled):
@@ -95,13 +96,17 @@ def transform(step, row, rule):
             result["rows"] = []
         outcome = Contains({"success": False, **result, "error": error})
         base = ("client.monitor",)
-        base += tuple(key for key in step.rules if key in (ONE, catalog.LIST, catalog.SESSION))
+        base += tuple(key for key in step.rules
+                      if key in (ONE, catalog.LIST, catalog.SESSION, catalog.BUILD, catalog.REMOVE))
     return replace(step, request={**step.request, **options}, expect=outcome,
                    rules=(*base, RETRY, EVENTS, rule))
 
 
 def operation(c, row):
     name, args = row["operation"], row["arguments"]
+    if name in catalog.INDEX_WRITES:
+        catalog.write(c, row)
+        return WRITE
     if name in catalog.CASES and catalog.CASES[name][0] == row["scope"]:
         catalog.read(c, row)
         return READ
@@ -260,6 +265,9 @@ def compile_program(row):
         cmd = {"create": c.collection}
         c.call("write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
     initial = deepcopy(c.data)
+    if "setup" in row:
+        require(row["operation"] == "dropIndex" and suite == LOOP, "one preparatory index")
+        catalog.build(c, row["setup"])
     if row["operation"] in (*bulk.NAMES, "createChangeStream"):
         if row["operation"] in bulk.NAMES:
             bulk.compile_batch(c, row, schedule, notifications, (RETRY, EVENTS, WRITE))
@@ -277,6 +285,8 @@ def compile_program(row):
     c.calls[-1] = call
     if not call.expect.fields["success"]:
         c.data = initial
+    if row["operation"] in catalog.INDEX_WRITES:
+        catalog.verify(c, row, call.expect.fields["success"])
     c.find({}, sort={"_id": 1})
     plan = replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
                    retry_writes=opts.get("retryWrites", True))
