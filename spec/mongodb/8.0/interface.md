@@ -3413,7 +3413,11 @@ on admin. Require the array of resources with both granted and
 pending arrays, and validate every lock record. During the backup
 lock interval require at least one grant on some resource. After
 release, unrelated grants may still exist. On a router require
-rejection followed by a successful router identity check.
+rejection followed by a successful router identity check. The output
+example uses `convertMode: "NONE"` for a grant without a pending
+conversion. Require this field for the modeled grant. Both the
+presence requirement and the router restriction remain under
+mandatory source review.
 
 The [command index](https://www.mongodb.com/docs/v8.0/reference/command/)
 defines `whatsmyuri` as an internal client diagnostic. Use the
