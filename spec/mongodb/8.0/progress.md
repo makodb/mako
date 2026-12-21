@@ -2816,6 +2816,34 @@ skipped 194 dependent steps. No failure fell outside those reviews.
 There were also 20 distinct source questions across persistent profiles.
 Both types of unresolved review prevent release.
 
+### Shard key measurements and restricted administration
+
+The shard-analysis contract `214190ea425795f2` uses a pinned shell
+as the client of the [documented method](interface.md#candidate-shard-key-measurements).
+Re-extraction verified 1,255 documents and libmongoc 2.6.1. Ten calls
+cover full-population size and rate, frequency ties, a short result,
+unsupported indexes, standalone rejection and invalid sampling options.
+All 827 offline checks passed. Each independent run passed 11 histories
+and 44 steps including replica setup.
+
+Mako computes the metrics in one read snapshot with a bounded list of
+top values. This implementation supports one simple ascending field,
+a full population and distribution disabled. Oversize key reporting,
+partial samples, adjustable thresholds and router analysis remain open.
+The insertion-order correlation calculation is a local implementation
+choice. Only its category domain receives shell credit. Three Rust
+tests cover frequency, correlation and both access grants on the same
+namespace. Formatting and Clippy passed. The stricter access check from
+8.0.40 is a deliberate restriction for earlier patches.
+
+The [restricted administration](interface.md#restricted-administration)
+contract `238ea349e657e01e` passed all 829 offline checks. Each target
+independently passed four histories and 37 steps. Only rejection and
+postconditions are covered. No internal operation with entries was
+issued. This leaves one non-removed command page without a raw witness.
+The published collection method alone cannot establish the
+`analyzeShardKey` command's raw syntax.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
