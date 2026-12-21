@@ -96,8 +96,12 @@ def observe(connection, number, step, env):
     return None if step.expect is None else completion(connection, number, step)
 
 
-def exchange(connection, number, step, env):
-    expiry = "expiry.await" in step.rules
+def exchange(connection, number, step, env, *, workload=None):
+    expiry = bool({"expiry.await", "sampler.purge"}.intersection(step.rules))
+    if workload is not None:
+        expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
+        if workload.command != expected or workload.pending or not workload.expect or not step.pending:
+            raise ValueError("expected the checked sampler workload immediately before the wait")
     deadline = time.monotonic() + (120 if expiry else 30) if step.pending else None
     while True:
         value = observe(connection, number, step, env)
@@ -116,6 +120,10 @@ def exchange(connection, number, step, env):
             except Violation:
                 raise error from None
             if time.monotonic() >= deadline:
+                if "sampler.purge" in step.rules:
+                    raise TimeoutError("no completed sample purge within the test window")
+                if workload is not None or "sampler.ready" in step.rules:
+                    raise TimeoutError("no active analyzer or stored sample within the 30 second workload window")
                 if expiry:
                     raise TimeoutError("no completed pre-image purge within the test window")
                 if "session.sync" in step.rules:
@@ -129,7 +137,9 @@ def exchange(connection, number, step, env):
                 if step.command == "currentOp":
                     raise TimeoutError("no active insert in the private namespace within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
-            time.sleep(0.5 if expiry else 0.05)
+            time.sleep(0.5 if expiry else 0.2 if workload is not None else 0.05)
+            if workload is not None:
+                check(workload.expect, observe(connection, number - 1, workload, env), env, "sampler workload")
     if step.review:
         try:
             check(step.review.expect, value, {})

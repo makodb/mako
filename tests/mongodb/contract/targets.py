@@ -254,6 +254,10 @@ def server(target, binary, data, profile, replica_port=None):
         elif profile == replica.STORE:
             from mongo80.session_store import REFRESH_MS
             args.extend(["--setParameter", f"logicalSessionRefreshMillis={REFRESH_MS}"])
+        elif profile == replica.SAMPLING:
+            from mongo80.observed_queries import SETTINGS
+            for key, value in SETTINGS.items():
+                args.extend(["--setParameter", f"{key}={value}"])
     elif profile == "configured":
         args.extend(configured.arguments())
     elif profile == "secure":

@@ -54,6 +54,7 @@ def main():
                                           "cluster-catalog",
                                           "session-store",
                                           "query-analyzer",
+                                          "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

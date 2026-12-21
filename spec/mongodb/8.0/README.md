@@ -209,6 +209,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reg
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite search-indexes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-analyzer
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tail
@@ -303,7 +304,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
-the read-limits suite, the wait for background pre-image deletion,
+the read-limits suite, the timed query sampling suite, the wait for background pre-image deletion,
 the automatic resharding clock and the two successful key removals.
 It still checks cleanup metrics and the `reshard-control` cases.
 `reshard-clock` budgets ten minutes to observe automatic completion.

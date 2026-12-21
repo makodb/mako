@@ -43,11 +43,17 @@ class SuiteTests(unittest.TestCase):
     def test_fast_keeps_every_other_history_in_full_run_order(self):
         omitted = {h.name for h in contract.compile_plans("storage") + contract.compile_plans("read-limits")}
         omitted.add(expiry.observe().name)
+        omitted.update(h.name for h in contract.compile_plans("query-samples"))
         omitted.add(redistribution.automatic().name)
         omitted.add(redistribution.unshard("explicit", True).name)
         omitted.update(h.name for h in redistribution.clients())
         expected = [h for h in contract.compile_plans("all") if h.name not in omitted]
-        self.assertEqual(contract.compile_plans("fast"), expected)
+        # Compare names first so a missing history cannot trigger a diff
+        # of thousands of nested requests and expected replies.
+        fast = contract.compile_plans("fast")
+        self.assertEqual([h.name for h in fast], [h.name for h in expected])
+        for actual, wanted in zip(fast, expected, strict=True):
+            self.assertEqual(actual, wanted, wanted.name)
         self.assertIn(expiry.metrics(), expected)
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):

@@ -14,7 +14,10 @@ ROUTER = "router"
 ROUTER_INIT = "router-init"
 STORE = "session-store"
 STORE_INIT = STORE + "-init"
-SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, STORE: STORE_INIT}
+SAMPLING = "sampling"
+SAMPLING_INIT = SAMPLING + "-init"
+SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, STORE: STORE_INIT,
+          SAMPLING: SAMPLING_INIT}
 REOPEN = {"replica", STORE}
 TLS = {"secure", SECURE}
 MEMBER = Ref("member")

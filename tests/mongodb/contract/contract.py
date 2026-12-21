@@ -26,6 +26,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog
 from mongo80 import query_analyzer
+from mongo80 import observed_queries
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
@@ -241,6 +242,9 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.STORE and (layer != "wire" or plan not in (
                 session_store.bootstrap(), session_store.synced(), session_store.synced(True))):
             raise ValueError("invalid session store schedule")
+        if plan.profile == replica.SAMPLING and (layer != "wire" or plan not in (
+                observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True))):
+            raise ValueError("invalid query sampling schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
@@ -326,10 +330,14 @@ def validate(plans, rules, layer="wire"):
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
                                                   "reshape.local"}.intersection(step.rules)
-                        and (step.pending or {"stream.await", "expiry.await", "session.sync"}.intersection(step.rules))):
+                        and (step.pending or {"stream.await", "expiry.await", "session.sync",
+                                              *observed_queries.WAITS}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
-                    if "session.sync" in step.rules:
+                    if observed_queries.WAITS.intersection(step.rules):
+                        if not wait or plan.profile != replica.SAMPLING or not step.pending:
+                            raise ValueError(f"invalid sampler wait in {plan.name}")
+                    elif "session.sync" in step.rules:
                         if not wait or plan.profile != replica.STORE or step.pending != session_store.batch([]):
                             raise ValueError(f"invalid session synchronization wait in {plan.name}")
                     elif "expiry.await" in step.rules:
@@ -575,6 +583,8 @@ def _suites():
     access_setup = [replica.secure_bootstrap()]
     plans.extend(access_setup)
     plans.extend(store_wire)
+    sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
+    plans.extend(sample_data)
     barriers = list(locks.histories())
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
@@ -743,6 +753,7 @@ def _suites():
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
     deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe())}
+    deferred.update(h.name for h in sample_data)
     timed = redistribution.automatic()
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
@@ -757,6 +768,7 @@ def _suites():
             "search-indexes": search_wire + search_clients,
             "cluster-catalog": cluster_replica + cluster_routed + cluster_clients,
             "query-analyzer": analyzer_wire + analyzer_clients,
+            "query-samples": sample_data,
             "router": routed + route_clients,
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],

@@ -2267,6 +2267,48 @@ an integer or a single decimal digit. Track numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
 
+## Query sampling
+
+[Configuration](mongo80/query_analyzer.py) models the sampler of each
+ordinary collection on a one-voter replica or a router with a config
+shard. Let `A(ns)` be disabled or full at a positive rate at most 50.
+The zero boundary is open. On success, report the new setting and any
+previous active setting. A malformed rate or mode preserves the previous
+setting. A drop, recreation or rename leaves sampling disabled until
+another explicit configuration. Neither the standalone command nor
+the standalone listing can succeed.
+
+The [command](https://www.mongodb.com/docs/v8.0/reference/command/configureQueryAnalyzer/)
+says to ignore the rate when switching off. This remains a mandatory
+source review. Its example also uses `ns` for a listing. The
+[stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSampledQueries/)
+specifies `namespace`. Require that selector and keep `ns` as a separate
+example under review. A scoped listing must exclude another collection's
+sample even when the pipeline explicitly matches its UUID.
+
+The [timed workload](mongo80/observed_queries.py) fixes the writer and
+rate refresh intervals at one second on a private replica. Wait for
+`$currentOp` to identify the sampler by namespace and catalog UUID.
+The workload uses a single known row. Until a read sample is visible,
+the harness may repeat a checked equality find. For a write it may
+repeat only an update matching that row and modifying nothing. Every
+attempt must meet its ordinary CRUD postconditions. Each loop is one
+logical observation in the report. A successful empty listing permits
+another attempt. No rule specifies which request gets sampled or
+requires a particular number of samples. Lack of a witness within
+30 seconds is a workload timeout.
+
+Require distinct sample UUIDs, the same catalog UUID, the original
+namespace, command kind, read predicate and a BSON expiry date. Require
+nonzero read and write counters and byte counts after both samples
+appear. Disabling further sampling leaves the selected sample visible.
+For the expiry case, keep its UUID, owner collection and date fixed
+while waiting for removal. After removal the member clock must have
+reached that date and advanced at least the configured lifetime since
+the pre-query reading. The 120-second observation window is a harness
+bound. The contract leaves exact rate allocation, multi-member service,
+other command bodies and sample survival after a crash open.
+
 ## Persistent query settings
 
 [Query settings](https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/)

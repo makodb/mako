@@ -91,6 +91,8 @@ def execute(target, plans, deployment, report, adapter):
                         if step.start_before:
                             check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
+                        elif {"sampler.read", "sampler.write"}.intersection(step.rules):
+                            matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         else:
                             matched = wire.exchange(connection, index, step, env)
                         if step.expect is None:
@@ -160,6 +162,11 @@ def deployments(plans):
                 yield profile, [setup, *shared]
             for plan in private:
                 yield profile, [setup, plan]
+            continue
+        if profile == replica.SAMPLING:
+            if group[0].name != replica.SAMPLING_INIT:
+                raise ValueError("query sampling bootstrap missing or out of order")
+            yield profile, group
             continue
         if profile in replica.REOPEN:
             if group[0].name != replica.SETUPS[profile]:
