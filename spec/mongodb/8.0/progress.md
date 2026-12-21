@@ -4234,6 +4234,16 @@ The 15 new programs cover grouped collection operations, response labels
 and ordered prefix results. Internal statement timing and discrimination
 between identical errors remain open.
 
+**Client bulk retry coverage.** The remaining seven ordinary retryable
+write inputs cover command and client exceptions, disabled retries,
+multi-document groups and acknowledgment errors. All 54 ordinary
+retryable-write inputs now have programs. Of their assertion sites, 173
+are modeled and 47 have partial fault checks. The 20 conditional inputs
+and three for other versions remain separate. Tree `4455c452d25d` froze
+`bb8558b96bd1c6c7` with 1,160 passing offline tests. MongoDB 8.0.38 passed
+55 histories and 381 steps. Mako memory passed 55 histories and 381 steps.
+Mako durable passed 55 histories and 381 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
