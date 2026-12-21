@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `af3825709e46fb92`. Regenerate with `coverage --matrix`.
+Snapshot `4bef665e86401c84`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 5 | 1 | 28 | 0 | 0 | 10 | 4 | 0 |
-| standalone | 1221 | 27 | 5234 | 6 | 1 | 3656 | 1644 | 0 |
+| standalone | 1230 | 27 | 5240 | 6 | 1 | 3677 | 1662 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 120 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
@@ -125,13 +125,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1566 | 877 | 33 | 30 | 2 | 28 | 5234 | 22 | 1034 | 116 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 434 | 162 | 4 | 0 | 0 | 0 | 2226 | 0 | 177 | 0 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1566 | 877 | 33 | 30 | 2 | 28 | 5240 | 22 | 1034 | 116 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 434 | 162 | 4 | 0 | 0 | 0 | 2228 | 0 | 177 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1566 | 877 | 33 | 30 | 2 | 28 | 5234 | 22 | 1034 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1566 | 877 | 33 | 30 | 2 | 28 | 5240 | 22 | 1034 | 116 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
@@ -282,11 +282,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 0 | 19 | 2 | 30 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 34 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 71 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1482 | 0 | 534 | 45 | 2323 | 90 | 644 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 246 | 86 | 2 | 0 | 0 | 3 | 1484 | 0 | 534 | 45 | 2325 | 90 | 651 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 43 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 529 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 220 | 93 | 2 | 0 | 0 | 0 | 943 | 0 | 71 | 18 | 1331 | 9 | 536 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 202 | 0 | 35 | 0 | 277 | 1 | 136 | 16/16 |
 
 ### Replication Commands
@@ -463,7 +463,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 0 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 |
-| crud | 364 | 238 | 0 | 126 | 0 | 0 | 193 |
+| crud | 364 | 238 | 0 | 126 | 0 | 0 | 203 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 |
@@ -477,14 +477,15 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 35 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 238 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 248 |
 
 ## C driver entry points
 
-The separate `driver-model` check has 32 cases covering 13 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 35 cases covering 16 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
+| bulk-errors | `mongoc_bulkwrite_execute` | 3 |
 | commit | `mongoc_client_session_with_transaction` | 9 |
 | count | `mongoc_collection_estimated_document_count` | 2 |
 | exhaust | `mongoc_collection_find_with_opts` | 9 |

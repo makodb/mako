@@ -2578,6 +2578,27 @@ bulk APIs separately. Successful array encoding and the preservation
 of existing identity after promotion do not establish upsert
 semantics or support for arbitrary changes of identity.
 
+### Partial results and client bulk exceptions
+
+Contract `4bef665e86401c84` adds seven published deployment
+programs, two independent wire cases and three scripted driver
+conversations. The compiler produced 1,797 identical digests on
+two seeds. Re-extraction verified 1,271 documents and libmongoc
+2.6.1. The offline suite passed 1,023 tests.
+
+- The memory profile passed all nine histories and 27 steps.
+- The durable profile passed all nine histories and 27 steps.
+- MongoDB 8.0.38 passed all nine histories and 27 steps.
+- The C peer passed three histories. It received one bulkWrite per
+  connection with two separate document sequences. The generated
+  identifier matched the corresponding monitored event. Command
+  rejection and acknowledged insertion with a concern error had
+  separate result and exception requirements.
+
+Only the published unbound variable and independent point deletes
+are added to the unordered model. The peer scripts exercise reply
+processing without claiming deployment failpoint behavior.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
