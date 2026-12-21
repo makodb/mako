@@ -57,8 +57,13 @@ def histories():
     yield run("decimal_casts", decimal_sources(), [forms("$toDecimal")])
     yield run("double_precision", docs(2.5), [forms("$toDecimal")])
     yield run("int_edges", docs(-(2**31), 2**31 - 1, Long(-(2**31)), Long(2**31 - 1),
-                              str(-(2**31)), str(2**31 - 1), parse("2147483647.99"), -2147483648.5),
+                              str(-(2**31)), str(2**31 - 1)),
               [forms("$toInt")])
+    for name, item in (("positive_double", 2147483647.5), ("negative_double", -2147483648.5),
+                       ("positive_decimal", parse("2147483647.99")), ("negative_decimal", parse("-2147483648.99"))):
+        yield run("int_" + name, docs(item), [forms("$toInt")])
+    yield run("int_guarded", docs(-2147483648.5, 2147483647.5, -2147483649.0, 2147483648.0),
+              [project(value=conversion("int", onError="outside"))])
     yield run("long_edges", docs(str(-(2**63)), str(2**63 - 1), parse("-9223372036854775808.5"),
                                 parse("9223372036854775807.5"), Long(-(2**63)), Long(2**63 - 1)),
               [forms("$toLong")])

@@ -33,7 +33,8 @@ def plain_string(text):
     return len(valid) == 1
 
 
-def integer(n, width):
+def integer(n, width, rules):
+    source = n
     if type(n) is Decimal128:
         top, bottom = decimal_ratio(n)
         n = (-1 if top < 0 else 1) * (abs(top) // bottom)
@@ -52,6 +53,11 @@ def integer(n, width):
     bound = 1 << (width - 1)
     if not -bound <= n < bound:
         raise InvalidConversion()
+    if width == 32 and n in (-bound, bound - 1):
+        if type(source) is float and source != n:
+            rules.add("convert.double_edge")
+        if type(source) is Decimal128 and top != n * bottom:
+            rules.add("convert.decimal_edge")
     return Long(n) if width == 64 else int(n)
 
 
@@ -109,7 +115,7 @@ def as_string(n):
     return str(n)
 
 
-def cast(n, target):
+def cast(n, target, rules):
     if type(n) is float:
         require(isfinite(n), "finite double")
     if target == "bool":
@@ -120,7 +126,7 @@ def cast(n, target):
         require(type(n) in (str, list, dict, Millis, Binary, ObjectId, Regex, Timestamp), "boolean source")
         return True
     if target in ("int", "long"):
-        return integer(n, 32 if target == "int" else 64)
+        return integer(n, 32 if target == "int" else 64, rules)
     if target == "double":
         return as_double(n)
     if target == "decimal":
@@ -156,7 +162,7 @@ def calculate(op, arg, evaluate, rules):
         rules.add("convert.null")
         return evaluate(arg.get("onNull"))
     try:
-        return cast(n, target)
+        return cast(n, target, rules)
     except InvalidConversion as error:
         if "onError" in arg:
             rules.add("convert.fallback")

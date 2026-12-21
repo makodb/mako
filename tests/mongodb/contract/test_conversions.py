@@ -12,6 +12,18 @@ def cast(x, target, **opts):
 
 
 class ConversionTests(unittest.TestCase):
+    def test_int32_range_is_checked_after_discarding_the_fraction(self):
+        for n in (-2**31, 2**31 - 1):
+            for source, rule in ((n + (0.5 if n > 0 else -0.5), "convert.double_edge"),
+                                 (parse(str(n) + ".99"), "convert.decimal_edge")):
+                rules = set()
+                converted = value(cases.conversion("int", onError=None), {"v": source}, rules)
+                check(n, converted, {})
+                self.assertIn(rule, rules)
+                self.assertNotIn("convert.fallback", rules)
+        for n in (-2147483649.0, 2147483648.0):
+            self.assertIsNone(cast(n, 16, onError=None))
+
     def test_both_integer_widths_enforce_range_after_truncation(self):
         for kind, width, code, cls in (("int", 32, 16, int), ("long", 64, 18, Long)):
             limit = 1 << (width - 1)
