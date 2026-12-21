@@ -432,6 +432,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite ow
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-move --case move_cancel
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite collection-move
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite move-recovery
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite placement
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ranges
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite refinement

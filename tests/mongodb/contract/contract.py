@@ -434,8 +434,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
             permitted = ((*owners.histories(), owners.recovery(), collection_move.move(),
-                          collection_move.move(cancel=True)) if layer == "wire"
-                         else tuple(stable_client.ordinary(owners.clients())))
+                          collection_move.move(cancel=True), collection_move.move(restart=True)) if layer == "wire"
+                         else tuple(stable_client.ordinary([*owners.clients(), collection_move.client()])))
             if plan not in permitted:
                 raise ValueError("invalid two-shard schedule")
         elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, owners.DataStep)
@@ -471,7 +471,8 @@ def validate(plans, rules, layer="wire"):
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
-                                              collection_move.move(), collection_move.move(cancel=True)):
+                                              collection_move.move(), collection_move.move(cancel=True),
+                                              collection_move.move(restart=True)):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
@@ -532,7 +533,8 @@ def validate(plans, rules, layer="wire"):
                 replica_restart = step.reopen_before and plan.profile in replica.REOPEN
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
-                                                     session_store.synced(True), owners.recovery()):
+                                                     session_store.synced(True), owners.recovery(),
+                                                     collection_move.move(restart=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
@@ -710,7 +712,8 @@ def unshards(plan):
 
 
 def long_replacement(plan):
-    return unshards(plan) or any({"reshape.clock", "transfer.clock"}.intersection(s.rules) for s in plan.steps)
+    return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer"}.intersection(s.rules)
+                                 for s in plan.steps)
 
 
 @cache
@@ -976,6 +979,8 @@ def _suites():
     storage.append(index_reopen)
     owner_restart = owners.recovery()
     storage.append(owner_restart)
+    move_restart = collection_move.move(restart=True)
+    storage.append(move_restart)
     storage.append(schema_restart)
     storage.append(text_restart)
     maintenance_restart = maintenance.background(reopen=True)
@@ -1057,6 +1062,8 @@ def _suites():
     clients.extend(wildcard_clients)
     owners_clients = list(stable_client.ordinary(owners.clients()))
     clients.extend(owners_clients)
+    move_client, = stable_client.ordinary([collection_move.client()])
+    clients.append(move_client)
     exhaust_clients = list(exhaust.clients())
     clients.extend(exhaust_clients)
     descriptions_clients = list(descriptions.clients())
@@ -1226,6 +1233,7 @@ def _suites():
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
     deferred.update(h.name for h in moves if long_replacement(h))
+    deferred.add(move_client.name)
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
@@ -1253,6 +1261,7 @@ def _suites():
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
             "collection-move": moves,
+            "move-recovery": [move_restart, move_client],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],

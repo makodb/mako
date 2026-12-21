@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import contract
+import driver
 from mongo80 import collection_move as move, owners, replica
 from mongo80.terms import Long, Millis, Violation, check
 import run
@@ -82,3 +83,49 @@ class CollectionMoveTests(unittest.TestCase):
         for profile, (bootstrap, plan) in groups:
             self.assertEqual((profile, bootstrap), (replica.SHARDS, owners.bootstrap()))
             self.assertIn(plan, (move.move(), move.move(cancel=True)))
+
+    def test_only_reopen_after_both_flushes_and_never_repeat_admission(self):
+        with self.assertRaises(ValueError):
+            move.move(cancel=True, restart=True)
+        plan = move.move(restart=True)
+        boundary, = [i for i, s in enumerate(plan.steps) if s.reopen_before]
+        data, config = plan.steps[boundary-2:boundary]
+        self.assertIsInstance(data, owners.DataStep)
+        self.assertTrue(config.on_member)
+        for step in (data, config):
+            self.assertEqual(step.request, {"fsync": 1, "$db": "admin"})
+        bad = replace(plan, steps=plan.steps[:boundary-2] + plan.steps[boundary-1:])
+        with self.assertRaisesRegex(ValueError, "two-shard"):
+            contract.validate([bad], contract.rulebook())
+        resumed = plan.steps[boundary:]
+        self.assertFalse({"addShard", "enableSharding", "replSetInitiate", "moveCollection"}
+                         .intersection(s.command for s in resumed))
+        self.assertEqual([s.expect.fields["cursor"].fields["firstBatch"]
+                          for s in resumed if "transfer.owner" in s.rules],
+                         [[{"shard": "config"}], [{"shard": owners.SHARD}]])
+        write, routed, stored, old = resumed[-4:]
+        self.assertEqual(write.request["documents"][0]["_id"], 9)
+        self.assertIsInstance(stored, owners.DataStep)
+        self.assertTrue(old.on_member)
+        self.assertEqual(stored.expect.fields["cursor"].fields["firstBatch"][-1]["_id"], 9)
+        self.assertEqual(old.expect.fields["cursor"].fields["firstBatch"], [])
+        self.assertEqual(routed.request["sort"], {"_id": 1})
+
+    def test_use_one_monitored_c_move_and_allow_the_full_timer(self):
+        jobs = list(run.deployments(run.selected("move-recovery", None)))
+        self.assertEqual(len(jobs), 2)
+        h, = [group[-1] for _, group in jobs if group[-1].name.startswith("driver-")]
+        self.assertTrue(contract.long_replacement(h))
+        self.assertEqual(driver.command_timeout(h), 600)
+        self.assertEqual(driver.command_timeout(owners.placed_client()), 10)
+        before, call, after = [s for s in h.steps if "client.transfer" in s.rules]
+        self.assertEqual(call.command, "moveCollection")
+        self.assertEqual(call.request["database"], "admin")
+        self.assertEqual(call.request["command"]["toShard"], owners.SHARD)
+        self.assertEqual(len(call.expect.fields["events"]), 1)
+        for step, shard in ((before, "config"), (after, owners.SHARD)):
+            db, coll = call.request["command"]["moveCollection"].split(".", 1)
+            self.assertEqual(step.request["database"], db)
+            self.assertEqual(step.request["command"]["aggregate"], coll)
+            self.assertEqual(step.expect.fields["reply"].fields["cursor"].fields["firstBatch"], [{"shard": shard}])
+        self.assertNotIn(h, contract.compile_plans("fast"))

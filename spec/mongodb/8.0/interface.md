@@ -211,6 +211,22 @@ outside this check. The explicit clock requirement applies only to
 completion. This profile excludes custom indexes, encryption,
 cross-database dependencies and interrupted transfer recovery.
 
+The recovery variant extends a completed move. Flush each member
+with [fsync](https://www.mongodb.com/docs/v8.0/reference/command/fsync/),
+interrupt both processes and use their original directories and ports.
+Wait for both primaries and a new router. Issue no new membership,
+assignment or movement requests. Require the [placement entry](https://www.mongodb.com/docs/v8.0/reference/config-database/),
+primary and two distinct collection owners to survive. Read all rows
+again. Insert id 9 through the router and check each member separately.
+
+The C variant starts with a fresh assignment and a populated collection.
+Monitor [mongoc_client_command_simple](https://mongoc.org/libmongoc/2.6.1/mongoc_client_command_simple.html)
+on the application database for each owner check and on admin for the
+move. Give the move a ten-minute socket budget. Require a single
+move event, success and the new owner before using fresh handles to
+the same namespace for a multi-batch read, update, delete, count and final read.
+The independent wire histories measure elapsed time and residence.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

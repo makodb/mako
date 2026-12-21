@@ -170,13 +170,26 @@ def placed_client(*, move=False):
     calls = list(admin.steps)
     if move:
         calls.extend(simple_commands("owners_primary", "client.owners_primary", [change(db, SHARD)]).steps)
-    for call in c.calls:
+    calls.extend(in_database(c.calls, db))
+    return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))
+
+
+def in_database(calls, db):
+    for call in calls:
         fields = call.expect.fields
         events = [{**e, "database": db} for e in fields["events"]]
-        calls.append(replace(call, request={**call.request, "database": db},
-                             expect=replace(call.expect, fields={**fields, "events": events}),
-                             rules=(*call.rules, "client.owners_route")))
-    return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))
+        yield replace(call, request={**call.request, "database": db},
+                      expect=replace(call.expect, fields={**fields, "events": events}),
+                      rules=(*call.rules, "client.owners_route"))
+
+
+def reopen():
+    flush = ((*routing.WIRE, "storage.flush", "owners.flush"), {"fsync": 1, "$db": "admin"}, ok())
+    yield DataStep(*flush)
+    yield Step(*flush, on_member=True)
+    for step in (replace(routing.bootstrap().steps[1], reopen_before=True),
+                 primary()[1], routing.hello(), listing(), identity(True)):
+        yield replace(step, rules=(*step.rules, "owners.restart"))
 
 
 def recovery():
@@ -193,14 +206,11 @@ def recovery():
         steps.extend(m.steps)
         m.steps.clear()
         steps.extend(resident(m, owner))
-    flush = ((*routing.WIRE, "storage.flush", "owners.flush"), {"fsync": 1, "$db": "admin"}, ok())
-    steps.extend((DataStep(*flush), Step(*flush, on_member=True)))
+    steps.extend(reopen())
 
     def mark(step, rule="owners.restart"):
         return replace(step, rules=(*step.rules, rule))
 
-    steps.append(mark(replace(routing.bootstrap().steps[1], reopen_before=True)))
-    steps.extend(map(mark, (primary()[1], routing.hello(), listing(), identity(True))))
     for owner, m in models.items():
         steps.append(mark(primary_row(m.database, owner)))
         route(m, {"find": m.collection, "sort": {"_id": 1}})

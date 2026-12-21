@@ -83,7 +83,9 @@ def inputs(plan):
 
 
 def command_timeout(plan):
-    return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection" for s in plan.steps) else 10
+    return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection"
+                      or "client.transfer" in s.rules and s.command == "moveCollection"
+                      for s in plan.steps) else 10
 
 
 def connection_string(port, plan, trust):

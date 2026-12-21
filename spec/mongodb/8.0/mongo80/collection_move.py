@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from . import owners, placement, redistribution, replica, routing
+from .client import Client, simple_commands
 from .model import Model
 from .terms import Bind, Contains, History, Kind, Ref, Step, WallDelay, fail, ok
 
@@ -46,8 +47,10 @@ def inspect(m, shard):
         m.steps.append(replace(step, rules=(*routing.WIRE, "transfer.data")))
 
 
-def move(*, cancel=False):
-    name = "move_cancel" if cancel else "move_complete"
+def move(*, cancel=False, restart=False):
+    if cancel and restart:
+        raise ValueError("restart follows completed placement")
+    name = "move_cancel" if cancel else "move_restart" if restart else "move_complete"
     db = "route_" + name
     primary, select = owners.assignment(db, routing.SHARD)
     recipient = owners.SHARD
@@ -90,4 +93,40 @@ def move(*, cancel=False):
     inspect(m, selected)
     inspect(other, primary)
     m.steps.extend(other.finish().steps)
+    if restart:
+        m.steps.extend(owners.reopen())
+        first = len(m.steps)
+        m.steps.extend((metadata(ns), owners.primary_row(db, primary)))
+        other.steps.clear()
+        inspect(other, primary)
+        m.steps.extend(other.finish().steps)
+        inspect(m, recipient)
+        m.steps[first:] = [replace(s, rules=(*s.rules, "transfer.restart")) for s in m.steps[first:]]
+        first = len(m.steps)
+        mutation(m, {"insert": m.collection, "documents": [{"_id": 9, "label": "recovered"}]})
+        mutation(m, {"find": m.collection, "sort": {"_id": 1}})
+        m.steps.extend(owners.resident(m, recipient))
+        m.steps[first:] = [replace(s, rules=(*s.rules, "transfer.resume")) for s in m.steps[first:]]
     return History(m.name, m.finish().steps, replica.SHARDS)
+
+
+def client():
+    db = "route_client_move"
+    primary, select = owners.assignment(db, routing.SHARD)
+    c = Client("collection_move")
+    target = Model(c.name, c.collection, db)
+    c.insert(owners.items("initial"), many=True)
+    calls = list(simple_commands("choose", "client.owners_assign", [select]).steps)
+    calls.extend(owners.in_database(c.calls, db))
+    c.calls.clear()
+    command = {"moveCollection": db + "." + c.collection, "toShard": owners.SHARD}
+    submit = routing.admin("transfer.submit", command, ok())
+    calls.extend(simple_commands("move", "client.transfer",
+                                [owner(target, primary), submit, owner(target, owners.SHARD)]).steps)
+    c.find({}, sort={"_id": 1}, batchSize=3)
+    c.update({"_id": 4}, {"$inc": {"v": -2}})
+    c.delete({"_id": 7})
+    c.count({"v": {"$gte": 38}})
+    c.find({}, sort={"_id": -1})
+    calls.extend(owners.in_database(c.calls, db))
+    return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))
