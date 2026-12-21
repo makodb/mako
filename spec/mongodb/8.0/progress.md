@@ -1004,6 +1004,30 @@ for `$vectorSearch` cannot satisfy the pipeline reference.
 The source gate verified 840 documents and libmongoc 2.6.1. All
 330 offline tests passed. The audit adds no endpoint checks.
 
+### Window and expression checkpoint
+
+At `795d10d70b79e503` the [matrix](coverage.md) covers 556 unique
+histories, 4,643 steps and 800 mandatory rules. The rules cite 176 of
+320 operator pages. The command and option counts remain unchanged
+at 83 with a required success, three with rejections only, 72 without
+a raw history and three removed, with 297 of 437 candidate options
+witnessed. There are partial histories for 63 C entry points. All
+366 offline tests and the source check passed.
+
+| Target | Histories passed | Mandatory steps passed | Run time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 564/564 | 4,547/4,547 | 26.3 s | source review |
+| Mako durable | 580/580 | 4,739/4,739 | 25.7 s | source review |
+| MongoDB 8.0.38 source check | 563/580 | 4,694/4,739 | 123.8 s | failed nine mandatory rules |
+
+Memory excluded 15 recovery histories and added 23 replica setups.
+Durable runs added 24 setups. Times exclude builds and the offline
+gate. The independent check failed 17 assertions, with 28 later
+steps skipped. Of these failures, three involve object access, five
+involve numeric precision, two involve empty arrays and seven involve
+the prior capped scan, explain, current operation and session rules.
+The eight additional documentary questions remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `1d6a5bbf0f1c9282`. Regenerate with `coverage --matrix`.
+Snapshot `795d10d70b79e503`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 83 have a required successful reply, 72 lack a raw example and 3 were removed.
@@ -18,7 +18,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 132 | 1 | 920 | 576 | 307 | 2 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
-| standalone | 369 | 13 | 2249 | 602 | 452 | 0 |
+| standalone | 420 | 13 | 2461 | 624 | 483 | 0 |
 
 ### Source questions
 
@@ -34,18 +34,22 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 - `client.session_pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
+- `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
+- `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
+- `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
+- `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 
 ### Wire rules
 
 | Rule | configured | replica | secure | standalone |
 |---|---|---|---|---|
-| `wire.body` | 30 | 920 | 1 | 2249 |
-| `wire.bson` | 3 | 279 | 0 | 943 |
+| `wire.body` | 30 | 920 | 1 | 2461 |
+| `wire.bson` | 3 | 279 | 0 | 1035 |
 | `wire.checksum` | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 920 | 1 | 2249 |
+| `wire.frame` | 30 | 920 | 1 | 2461 |
 | `wire.optional` | 0 | 0 | 0 | 1 |
-| `wire.sequence` | 0 | 13 | 0 | 55 |
+| `wire.sequence` | 0 | 13 | 0 | 101 |
 | `wire.silence` | 0 | 0 | 0 | 8 |
 | `wire.tls` | 0 | 0 | 1 | 0 |
 
@@ -103,7 +107,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 82 | 0 | 162 | 193 | 50 | 72 | 12/12 |
+| `aggregate` | partial | 0 | 82 | 0 | 282 | 252 | 111 | 84 | 12/12 |
 | `count` | partial | 0 | 1 | 0 | 13 | 13 | 1 | 0 | 8/8 |
 | `distinct` | partial | 0 | 11 | 0 | 18 | 27 | 2 | 0 | 7/7 |
 | `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
@@ -160,7 +164,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | Command | Status | configured | replica | secure | standalone | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 134 | 0 | 44 | 157 | 21 | 121 | 4/4 |
+| `getMore` | partial | 0 | 134 | 0 | 44 | 157 | 21 | 130 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -177,9 +181,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 21 | 0 | 68 | 86 | 0 | 33 | 10/10 |
-| `find` | partial | 3 | 148 | 0 | 629 | 755 | 23 | 166 | 21/22 |
+| `find` | partial | 3 | 148 | 0 | 675 | 801 | 23 | 171 | 21/22 |
 | `findAndModify` | partial | 0 | 9 | 0 | 22 | 25 | 6 | 9 | 15/15 |
-| `insert` | partial | 1 | 136 | 0 | 349 | 474 | 4 | 141 | 6/6 |
+| `insert` | partial | 1 | 136 | 0 | 395 | 520 | 4 | 146 | 6/6 |
 | `update` | partial | 0 | 30 | 0 | 155 | 181 | 1 | 53 | 16/16 |
 
 ### Replication Commands
@@ -298,12 +302,12 @@ The manual has 317 role-specific declarations. The MQL indexes and shared tables
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 52 | 156 |
-| expression | 0 | 17 |
+| aggregation | 105 | 103 |
+| expression | 9 | 8 |
 | projection | 0 | 3 |
 | query | 20 | 18 |
 | update | 21 | 1 |
-| window-functions | 0 | 32 |
+| window-functions | 21 | 11 |
 
 ## C driver entry points
 
