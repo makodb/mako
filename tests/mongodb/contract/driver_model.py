@@ -349,45 +349,79 @@ def exercise_local(binary, plan):
         check(step.expect, value, bindings, f"{step.request['api']}[{index}]")
 
 
+def select_suites(suite, name=None):
+    """Compile every selected program before the adapter or its peer starts."""
+    keys = ("local", *contract.DRIVER_SUITES) if suite == "all" else (suite,)
+    groups = {}
+    for key in keys:
+        if key == "local":
+            cases = [(None, p, ()) for p in local_plans() if not name or p.name == name]
+        else:
+            model, _ = contract.DRIVER_SUITES[key]
+            cases = [(c, *c.compile()) for c in model.CASES if not name or c.name == name]
+        if cases:
+            groups[key] = cases
+        elif not name:
+            raise ValueError(f"empty driver-model suite {key}")
+    if not groups:
+        raise ValueError("unknown driver-model case")
+    return groups
+
+
+def evaluate(binary, compiled, report):
+    for case, plan, replies in compiled:
+        rules = sorted({r for step in plan.steps for r in step.rules})
+        try:
+            if case is None:
+                exercise_local(binary, plan)
+                result = {"calls": len(plan.steps)}
+            else:
+                result = exercise(binary, case, plan, replies)
+            report["cases"][plan.name] = {**result, "rules": rules}
+            print(plan.name, "passed,", ", ".join(f"{k}={v}" for k, v in result.items()))
+        except (Violation, OSError, ValueError) as error:
+            report["failures"].append({"case": plan.name, "rules": rules, "reason": str(error)[:256]})
+            print(f"{plan.name} failed, {str(error)[:256]}")
+
+
 def run(args):
     start = time.monotonic()
     version, harness = contract.contract_id(), contract.harness_id()
     contract.compile_plans("all")
-    if args.suite == "local":
-        compiled = [(None, p, ()) for p in local_plans() if not args.case or p.name == args.case]
-    else:
-        model, _ = contract.DRIVER_SUITES[args.suite]
-        compiled = [(c, *c.compile()) for c in model.CASES if not args.case or c.name == args.case]
-    if not compiled:
-        raise ValueError("unknown driver-model case")
-    hashes = contract_export.verify(compiled)
-    reviews = contract.mandatory_reviews([plan for _, plan, _ in compiled], contract.rulebook())
-    report = {"target": "driver-model", "suite": args.suite, "specSHA256": version,
-              "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
-              "historySHA256": hashes, "mandatoryReviews": reviews, "cases": {}, "failures": []}
+    groups = select_suites(args.suite, args.case)
+    hashes = contract_export.verify([case for cases in groups.values() for case in cases])
+    registry = contract.rulebook()
+    reports = []
     with tempfile.TemporaryDirectory() as directory:
         binary = driver.compile_adapter(directory, args.offline)
-        report["driverSHA256"] = targets.binary_id(binary)
-        for case, plan, replies in compiled:
-            rules = sorted({r for step in plan.steps for r in step.rules})
-            try:
-                if case is None:
-                    exercise_local(binary, plan)
-                    result = {"calls": len(plan.steps)}
-                else:
-                    result = exercise(binary, case, plan, replies)
-                report["cases"][plan.name] = {**result, "rules": rules}
-                print(plan.name, "passed,", ", ".join(f"{k}={v}" for k, v in result.items()))
-            except (Violation, OSError, ValueError) as error:
-                report["failures"].append({"case": plan.name, "rules": rules, "reason": str(error)[:256]})
-                print(f"{plan.name} failed, {str(error)[:256]}")
+        identity = targets.binary_id(binary)
+        preparation = time.monotonic() - start
+        for key, compiled in groups.items():
+            began = time.monotonic()
+            plans = [plan for _, plan, _ in compiled]
+            reviews = contract.mandatory_reviews(plans, registry)
+            report = {"target": "driver-model", "suite": key, "specSHA256": version,
+                      "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
+                      "historySHA256": {p.name: hashes[p.name] for p in plans},
+                      "mandatoryReviews": reviews, "cases": {}, "failures": [], "driverSHA256": identity}
+            evaluate(binary, compiled, report)
+            report["secondsIncludingStartup"] = round(preparation + time.monotonic() - began, 3)
+            report["sharedPreparationSeconds"] = round(preparation, 3)
+            report["verdict"] = "failed" if report["failures"] else "source-review" if reviews else "passed"
+            reports.append(report)
+        if identity != targets.binary_id(binary):
+            raise RuntimeError("C adapter changed during the driver-model run")
     if (version, harness) != (contract.contract_id(), contract.harness_id()):
         raise RuntimeError("specification or harness changed during the driver-model run")
-    report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
-    report["verdict"] = "failed" if report["failures"] else "source-review" if reviews else "passed"
-    print(f"driver-model {len(report['cases'])}/{len(compiled)} cases, {report['verdict']}")
-    for key in sorted(reviews):
-        print(f"Mandatory driver rule {key} remains under source review.")
-    deployments.record(report)
-    if report["failures"] or reviews:
-        raise SystemExit(1 if report["failures"] else 3)
+    for report in reports:
+        key = report["suite"]
+        print(f"driver-model {key} {len(report['cases'])}/{len(groups[key])} cases, {report['verdict']}")
+        for rule in sorted(report["mandatoryReviews"]):
+            print(f"Mandatory driver rule {rule} remains under source review.")
+        deployments.record(report)
+    print(f"Evaluated {len(hashes)} driver programs in {time.monotonic() - start:.3f} s "
+          f"with one preparation of {preparation:.3f} s")
+    if any(r["failures"] for r in reports):
+        raise SystemExit(1)
+    if any(r["mandatoryReviews"] for r in reports):
+        raise SystemExit(3)

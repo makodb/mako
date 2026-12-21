@@ -156,7 +156,9 @@ every applicable history, including its setup and review requirements.
 
 For client behavior that depends on a controlled handshake or failure,
 use [the synthetic peer](../../spec/mongodb/8.0/README.md#driver-tests-without-a-database)
-and the pinned C library. Derive every reply from the contract before
+and the pinned C library. Use `driver-model --offline --suite all` to
+share contract verification and adapter preparation across the local
+checks and private peers. Keep their reports separate. Derive every reply from the contract before
 opening the connection. Record client-only verdicts separately. A split
 batch, for example, requires checks for each frame, event and item error
 position. This does not establish any server's write semantics.

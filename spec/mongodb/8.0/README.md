@@ -337,6 +337,16 @@ The check does not require a particular number of pushed messages.
 
 ### Driver tests without a database
 
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite all`
+to check the local cases and all private peers in one invocation. The
+runner compiles the contract once, verifies the entire selected manifest
+before building the adapter, then runs each program with fresh client state.
+Each suite retains its own report, history digests and review rules.
+Reports include the common preparation time. Use the printed total to
+measure the invocation. A failed suite does not suppress later suites.
+Exit status 1 denotes a failure and 3 denotes unresolved review only.
+The normal target runs still select exactly one target per invocation.
+
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
