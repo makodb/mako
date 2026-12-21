@@ -41,6 +41,11 @@ def disposition(row, site):
     if row["suite"].startswith("read_write_concern/write-concern-errors/"):
         if kind == "success" and subject == "failPoint":
             return evidence("injectConcern", partial=True)
+        if kind == "success" and subject in ("dropCollection", "createIndex"):
+            return evidence("catalogSetup")
+        if kind == "error" and subject == "dropIndexes":
+            evidence("concernCode")
+            return evidence("wildcardConcern", partial=True)
         if kind == "error":
             return evidence({"bulkWrite": "bulkFailed", "clientBulkWrite": "bulkConcernList",
                              "insertMany": "insertManyFailed"}.get(subject, "concernCode"))

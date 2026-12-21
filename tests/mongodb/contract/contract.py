@@ -30,7 +30,7 @@ from mongo80 import operator_clients
 from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
-from mongo80 import concern_errors, gridfs, grid_retries
+from mongo80 import concern_catalog, concern_errors, gridfs, grid_retries
 from mongo80 import grid_client, grid_ids
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -422,7 +422,8 @@ def transaction_write_cases():
 
 
 def concern_error_cases():
-    programs = (concern_errors.compile_program(item) for item in sources.rows("concern_errors"))
+    programs = [concern_errors.compile_program(item) for item in sources.rows("concern_errors")]
+    programs.extend(concern_catalog.compile_program(item) for item in sources.rows("concern_catalog"))
     return list(stable_client.ordinary(programs))
 
 
@@ -442,7 +443,7 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if layer == "client" and any(concern_errors.RULES.intersection(s.rules)
+        if layer == "client" and any((concern_errors.RULES | concern_catalog.RULES).intersection(s.rules)
                                      or "injectConcern" in s.request or "beforeConcern" in s.expect.fields
                                      for s in plan.steps):
             if acknowledgements is None:
@@ -490,7 +491,7 @@ def validate(plans, rules, layer="wire"):
             if plan != snapshots.get(plan.name):
                 raise ValueError(f"invalid snapshot session schedule in {plan.name}")
         causal_program = layer == "client" and any(
-            s.request["api"] == "mongoc_database_drop_with_opts" or
+            s.request["api"] == "mongoc_database_drop_with_opts" and concern_catalog.CATALOG not in s.rules or
             {"client.causal_program", "client.causal_groups", "client.causal_catalog",
              "client.causal_wildcard"}.intersection(s.rules) for s in plan.steps)
         if causal_program:

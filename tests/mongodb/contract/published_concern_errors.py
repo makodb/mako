@@ -2,6 +2,8 @@
 
 import json
 
+from examples import require_success
+from mongo80 import concern_catalog as catalog
 from mongo80 import concern_errors as model
 from mongo80.terms import Long
 from unified import eligible
@@ -18,9 +20,27 @@ def inputs(data, suite, index):
         actors += [{"database": {"id": "database0", "client": "client0", "databaseName": model.DATABASE}},
                    {"collection": {"id": "collection0", "database": "database0", "collectionName": "coll"}}]
     initial = [{"collectionName": "coll", "databaseName": model.DATABASE, "documents": []}]
-    if data["createEntities"] != actors or data.get("initialData") != (initial if suite == "aggregate" else None):
+    expect_initial = initial if suite in ("aggregate", catalog.COLLECTIONS) else None
+    if data["createEntities"] != actors or data.get("initialData") != expect_initial:
         raise ValueError("unexpected write concern entities or data")
-    setup, op = test["operations"]
+    *prior, setup, op = test["operations"]
+    owner = "client0" if client else "collection0"
+    if suite == catalog.COLLECTIONS:
+        owner = {"dropDatabase": "client0", "rename": "collection0"}.get(op["name"], "database0")
+    if not prior and op["name"] in ("createCollection", "rename", "dropIndex", "dropIndexes"):
+        raise ValueError("missing catalog setup")
+    if prior:
+        if op["name"] in ("createCollection", "rename"):
+            argument = "collection" if op["name"] == "createCollection" else "to"
+            start = {"object": "database0", "name": "dropCollection",
+                     "arguments": {"collection": op["arguments"][argument]}}
+        elif op["name"] in ("dropIndex", "dropIndexes"):
+            start = {"object": "collection0", "name": "createIndex",
+                     "arguments": {"keys": {"x": 1}, "name": "x_1"}}
+        else:
+            raise ValueError("unexpected catalog setup")
+        if prior != [start]:
+            raise ValueError("unknown catalog precondition")
     fault = setup["arguments"]["failPoint"]["data"]
     command, = fault["failCommands"]
     expected = {"configureFailPoint": "failCommand", "mode": {"times": 1},
@@ -28,10 +48,10 @@ def inputs(data, suite, index):
     if (setup != {"name": "failPoint", "object": "testRunner",
                   "arguments": {"client": "client0", "failPoint": expected}}
             or set(test) != {"description", "operations"}
-            or set(op) != {"object", "name", "arguments", "expectError"}
-            or op["object"] != ("client0" if client else "collection0")):
+            or set(op) != {"object", "name", "expectError"} | (set() if op["name"] == "dropIndexes" else {"arguments"})
+            or op["object"] != owner):
         raise ValueError("unrecognized acknowledgement fault")
-    return {"suite": suite, "testIndex": index, "operation": op["name"], "arguments": op["arguments"],
+    return {"suite": suite, "testIndex": index, "operation": op["name"], "arguments": op.get("arguments", {}),
             "command": command, "concern": fault["writeConcernError"]}
 
 
@@ -63,13 +83,28 @@ def audit(plan, assertion):
     return "concernCode"
 
 
-def extract(root):
-    for suite in model.SUITES:
+def extract(root, suites=model.SUITES, compile_program=model.compile_program):
+    for suite in suites:
         name = model.PREFIX + suite
         data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
         for index, test in enumerate(data["tests"]):
             vector = inputs(data, suite, index)
-            plan = model.compile_program(vector)
+            plan = compile_program(vector)
             scope = audit(plan, test["operations"][-1]["expectError"])
+            assertions = ["injectConcern", scope]
+            if len(test["operations"]) == 3:
+                command = {"dropCollection": "drop", "createIndex": "createIndexes"}[test["operations"][0]["name"]]
+                setup, = (s for s in plan.steps if catalog.SETUP in s.rules and s.command == command)
+                require_success(setup)
+                assertions.append("catalogSetup")
+            if vector["operation"] == "dropIndexes":
+                selected, = (s for s in plan.steps if catalog.WILDCARD in s.rules)
+                if selected.request["index"] != "*":
+                    raise ValueError("expected a wildcard index selector")
+                assertions.append("wildcardConcern")
             yield vector, {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
-                           "assertions": ["injectConcern", scope]}
+                           "assertions": assertions}
+
+
+def catalog_examples(root):
+    return extract(root, (catalog.COLLECTIONS, catalog.INDEXES), catalog.compile_program)

@@ -922,6 +922,10 @@ def inventory(offline, write):
         commit_programs = list(vectors(published_commits))
         transaction_writes = list(vectors(published_txn_writes))
         concern_errors = list(vectors(published_concern_errors))
+        concern_catalog = []
+        for vector, audit in published_concern_errors.catalog_examples(root):
+            concern_catalog.append(vector)
+            audited.append(audit)
         audited.extend(published_txn_faults.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
@@ -976,6 +980,7 @@ def inventory(offline, write):
                    "commit_programs": commit_programs,
                    "transaction_writes": transaction_writes,
                    "concern_errors": concern_errors,
+                   "concern_catalog": concern_catalog,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

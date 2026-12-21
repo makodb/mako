@@ -289,6 +289,13 @@
 {"suite": "read_write_concern/write-concern-errors/aggregate", "testIndex": 1, "status": "checked", "history": "driver-ack_aggregate_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/bulkWrite", "testIndex": 0, "status": "checked", "history": "driver-cb_ack_bulkwrite_0", "assertions": ["injectConcern", "bulkFailed"]}
 {"suite": "read_write_concern/write-concern-errors/client-bulkWrite", "testIndex": 0, "status": "checked", "history": "driver-ack_client-bulkwrite_0", "assertions": ["injectConcern", "bulkConcernList"]}
+{"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
+{"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
+{"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 3, "status": "checked", "history": "driver-ack_catalog_db_3", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_index_0", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_index_1", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
+{"suite": "read_write_concern/write-concern-errors/index-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_index_2", "assertions": ["injectConcern", "concernCode", "catalogSetup", "wildcardConcern"]}
 {"suite": "transactions/unified/retryable-writes", "testIndex": 1, "history": "driver-txn_connection_insert_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/do-not-retry-read-in-transaction", "testIndex": 0, "history": "driver-txn_connection_find_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}

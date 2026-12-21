@@ -20,8 +20,8 @@ def write(plan):
 class WriteConcernErrors(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plans = {row["operation"] + str(row["testIndex"]): plan
-                     for row, plan in zip(sources.rows("concern_errors"), contract.concern_error_cases(), strict=True)}
+        cls.plans = {row["operation"] + str(row["testIndex"]): model.compile_program(row)
+                     for row in sources.rows("concern_errors")}
 
     def test_original_and_augmented_replies_are_distinct(self):
         data = {"ok": 1.0, "n": 1, "fields": [1, Long(1), Binary(b"abc")]}

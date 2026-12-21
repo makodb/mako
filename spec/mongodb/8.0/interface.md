@@ -872,6 +872,16 @@ The [source audit](../../../tests/mongodb/contract/published_concern_errors.py)
 distinguishes assertions of failure alone from assertions on codes
 or the contents of the bulk exception.
 
+The [catalog extension](mongo80/concern_catalog.py) uses fresh handles
+to check whether each change took effect. For a rename, a failed C call
+keeps the original collection name on the handle. Lookups must show that
+the server moved the namespace. For a database drop, set up a private
+database and a same-named collection in a second database. Verify only
+the former was removed. For an index change, list the remaining indexes
+after the failure. The [wildcard selector](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/)
+is passed to the single-index public function. Give partial credit to
+the optional multi-index helper, which the pinned C runner omits.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently
