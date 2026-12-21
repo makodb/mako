@@ -8,6 +8,21 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_schema_inventory_distinguishes_omissions_and_extensions(self):
+        rows = sources.rows("schema")
+        omitted = {r["keyword"] for r in rows if r.get("omitted")}
+        self.assertEqual(omitted, {"$ref", "$schema", "default", "definitions", "format", "id"})
+        supported = {r["keyword"] for r in rows if not r.get("omitted")}
+        self.assertEqual(len(supported), 29)
+        self.assertIn("bsonType", supported)
+        self.assertFalse(omitted & supported)
+        self.assertEqual(len(rows), len(supported) + len(omitted))
+        self.assertTrue(all(r["line"] > 0 for r in rows))
+        with self.assertRaisesRegex(ValueError, "draft reference"):
+            list(sources.schema_rows({"manual/reference/operator/query/jsonSchema.txt": "",
+                                     "manual/includes/schema-validation/json-schema-intro.rst": "",
+                                     sources.VALIDATION: ""}))
+
     def test_manual_examples_require_the_versioned_link_and_include(self):
         path = "code-examples/tested/sample.js"
         docs = {"manual/code-examples/tested": "../../../../code-examples/tested",

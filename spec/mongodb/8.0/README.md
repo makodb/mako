@@ -28,6 +28,10 @@ revision to review it.
   location of the notice and any referenced include. The matrix links
   to the notice independently of the command's witness status. An
   environment list that mentions Atlas does not establish exclusivity.
+- The [JSON Schema page](https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonSchema/)
+  names a specific [draft 4 validation document](https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt).
+  Verify the manual's include, the draft reference and the archived text.
+  Apply the MongoDB omissions and BSON extension first.
 - The [driver specifications](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source)
   define driver protocols. The [8.0 wire version](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/wireversion-featurelist/wireversion-featurelist.md)
   must agree with `WIRE_VERSION_8_0` in
@@ -69,6 +73,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
 | `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
 | `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
+| `schema` | JSON Schema keyword names, input types, argument forms, line numbers and named omissions | The integer type omission applies to a type name, separate from the six omitted keywords |
 
 Names, fields and test counts measure extraction only. Every unmodeled item
 stays open. Field names need context, types, constraints and failure behavior

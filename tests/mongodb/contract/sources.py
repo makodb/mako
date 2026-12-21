@@ -17,6 +17,7 @@ ORIGINS = json.loads((SPEC / "origins.json").read_text())
 C_DRIVER = ORIGINS["libmongoc"]
 MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
+VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 
 
 def digest(data):
@@ -28,7 +29,7 @@ def manifest():
     for row in (SPEC / "sources.sha256").read_text().splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
-                or not re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path)
+                or not (path == VALIDATION or re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))
                 or ".." in Path(path).parts):
             raise ValueError(f"bad source lock entry {row!r}")
         files[path] = checksum
@@ -61,6 +62,8 @@ def obtain(path, url, sha, offline=False):
 
 def fetch(item, offline):
     name, sha = item
+    if name == VALIDATION:
+        return obtain(CACHE / "source" / name, ORIGINS["ietf"]["url"], sha, offline).read_text()
     group, path = name.split("/", 1)
     # The versioned manual links to examples in the same docs revision.
     source = {**ORIGINS["manual"], "root": "content"} if group == "examples" else ORIGINS[group]
@@ -386,6 +389,34 @@ def score_examples(docs):
         yield {"scores": data, "p": ps, "median": int(central[key]), "percentiles": result}
 
 
+def schema_rows(docs):
+    page = docs["manual/reference/operator/query/jsonSchema.txt"]
+    intro = docs["manual/includes/schema-validation/json-schema-intro.rst"]
+    draft = Path(VALIDATION).stem
+    if (".. include:: /includes/schema-validation/json-schema-intro.rst" not in page
+            or f"https://tools.ietf.org/html/{draft}>" not in intro
+            or draft not in docs[VALIDATION][:600]
+            or not ORIGINS["ietf"]["url"].endswith("/" + draft + ".txt")):
+        raise ValueError("review the manual's JSON Schema draft reference")
+    table, omissions = page.split(".. _json-schema-omission:")
+    seen = set()
+    for item in re.finditer(r"^   \* - (\w+)\s*\n     - ([^\n]+)\n     - ([^\n]+)", table, re.M):
+        name, applies, form = [part.strip() for part in item.groups()]
+        if name == "Keyword":
+            continue
+        if name in seen:
+            raise ValueError("duplicate JSON Schema keyword " + name)
+        seen.add(name)
+        yield {"keyword": name, "applies": applies, "form": form, "line": page.count("\n", 0, item.start()) + 1}
+    offset = page.index(omissions)
+    for item in re.finditer(r"^  - ``([\w$]+)``[ \t]*$", omissions, re.M):
+        key = item[1]
+        if key in seen:
+            raise ValueError("conflicting JSON Schema keyword " + key)
+        seen.add(key)
+        yield {"keyword": key, "omitted": True, "line": page.count("\n", 0, offset + item.start()) + 1}
+
+
 def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -410,7 +441,7 @@ def inventory(offline, write):
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
                    "examples": examples.extract(root), "decimal": decimal_corpus.extract(root),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
-                   "scores": score_examples(docs)}
+                   "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
         for key, data in output.items():

@@ -9,6 +9,9 @@
     "revision": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
     "root": "source"
   },
+  "ietf": {
+    "url": "https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt"
+  },
   "libmongoc": {
     "repository": "mongodb/mongo-c-driver",
     "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",
