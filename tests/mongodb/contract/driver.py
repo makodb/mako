@@ -49,6 +49,16 @@ def observe(binary, port, plan):
             observations = invoke(binary, relay.server_address[1], plan)
         observations[-1]["transport"] = {"handshakes": relay.handshakes, "requests": relay.requests}
         return observations
+    if any("injectConcern" in s.request for s in plan.steps):
+        from contract import concern_error_cases
+        if plan not in concern_error_cases():
+            raise ValueError("invalid write concern error schedule")
+        (index, call), = ((i, s) for i, s in enumerate(plan.steps) if "injectConcern" in s.request)
+        with loss.discard_first(port, call.command, concern=call.request["injectConcern"]) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        if relay.discarded is not None:
+            observations[index]["beforeConcern"] = relay.discarded
+        return observations
     if any("findFaults" in s.request for s in plan.steps):
         if plan not in grid_retries.histories():
             raise ValueError("invalid GridFS fault schedule")

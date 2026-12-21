@@ -10,6 +10,7 @@ static bool boolean_field(const bson_t *req, const char *key) {
 }
 
 static void note_error(bson_t *out, const bson_error_t *error) {
+    BSON_APPEND_BOOL(out, "writeConcern", error->domain == MONGOC_ERROR_WRITE_CONCERN);
     BSON_APPEND_BOOL(out, "invalidArgument", error->domain == MONGOC_ERROR_COMMAND &&
                      error->code == MONGOC_ERROR_COMMAND_INVALID_ARG);
     BSON_APPEND_INT32(out, "code", (int32_t) error->code);

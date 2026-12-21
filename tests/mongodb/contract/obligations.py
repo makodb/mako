@@ -38,6 +38,12 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"].startswith("read_write_concern/write-concern-errors/"):
+        if kind == "success" and subject == "failPoint":
+            return evidence("injectConcern", partial=True)
+        if kind == "error":
+            return evidence({"bulkWrite": "bulkFailed", "clientBulkWrite": "bulkConcernList",
+                             "insertMany": "insertManyFailed"}.get(subject, "concernCode"))
     if row["suite"].startswith("retryable_reads/unified/gridfs-download"):
         if event:
             return evidence("commandEvents")

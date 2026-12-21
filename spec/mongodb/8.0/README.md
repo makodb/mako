@@ -718,6 +718,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sna
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite commit-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transaction-writes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transaction-faults --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite concern-errors --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams

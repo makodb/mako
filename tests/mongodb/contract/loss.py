@@ -10,6 +10,20 @@ from mongo80.terms import Violation
 import wire
 
 
+def add_concern(message, request_id, error):
+    """Preserve every existing reply element and append one write concern error."""
+    original = wire.reply(message, request_id)
+    if (message[12:21] != struct.pack("<iiB", wire.OP_MSG, 0, 0) or original.get("ok") != 1
+            or "writeConcernError" in original or "writeErrors" in original):
+        raise Violation("write concern injection requires a plain successful OP_MSG reply")
+    extra = wire.encode({"writeConcernError": error})[4:-1]
+    size = len(message) + len(extra)
+    if size > wire.MAX_FRAME:
+        raise Violation("oversized write concern reply")
+    result = wire.i32(size) + message[4:21] + wire.i32(size - 21) + message[25:-1] + extra + b"\0"
+    return result, original
+
+
 def frame(conn):
     first = conn.recv(4)
     if not first:
@@ -78,9 +92,11 @@ class Connection(socketserver.BaseRequestHandler):
                         with server.lock:
                             if server.discarded is None:
                                 request_id, = struct.unpack_from("<i", request, 4)
-                                server.discarded = wire.reply(response, request_id)
-                                # Close before any part of this reply reaches the client.
-                                return
+                                if server.concern is None:
+                                    server.discarded = wire.reply(response, request_id)
+                                    # Close before any part of this reply reaches the client.
+                                    return
+                                response, server.discarded = add_concern(response, request_id, server.concern)
                     self.request.sendall(response)
         except (OSError, ValueError, Violation) as error:
             with server.lock:
@@ -88,7 +104,9 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def discard_first(port, name, *, before=False, find_faults=()):
+def discard_first(port, name, *, before=False, find_faults=(), concern=None):
+    if concern is not None and (before or find_faults or type(concern) is not dict):
+        raise ValueError("invalid write concern injection")
     if find_faults and (name != "find" or not before or len(find_faults) > 2
                         or any(f != "close" and (type(f) is not int or not 0 < f < 2**31) for f in find_faults)):
         raise ValueError("invalid find fault sequence")
@@ -97,6 +115,7 @@ def discard_first(port, name, *, before=False, find_faults=()):
         server.port = port
         server.command = name
         server.before = before
+        server.concern = concern
         server.find_faults = tuple(find_faults)
         server.applied = []
         server.closed_request = None

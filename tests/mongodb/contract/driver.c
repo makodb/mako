@@ -501,6 +501,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         }
         BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                          error.code == MONGOC_ERROR_STREAM_SOCKET);
+        BSON_APPEND_BOOL(&issue, "writeConcern", error.domain == MONGOC_ERROR_WRITE_CONCERN);
         BSON_APPEND_UTF8(&issue, "message", error.message);
         BSON_APPEND_DOCUMENT(output, "error", &issue);
         bson_destroy(&issue);

@@ -846,6 +846,32 @@ remains readable. Neither question proves deadline enforcement. Timed
 dbHash, output pipelines, subsequent cursor batches, delayed members and
 longer explicit limits still need deployment witnesses.
 
+### Write concern failures at the client boundary
+
+The [acknowledgement model](mongo80/concern_errors.py) separates an
+applied operation from its [reported write concern error](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L402-L410).
+The driver calls one owned standalone endpoint. A private relay
+requires a successful original command reply with no write errors
+or concern error. Check that reply against the model. The relay appends
+the specified code 79 subdocument to the same reply once and preserves
+the other BSON elements byte for byte. The published failpoint setup
+has partial credit. No server failpoint is installed.
+
+For CRUD the C call fails, identifies the write concern domain and
+retains result counts. Inserted documents remain visible. Bind each
+generated ObjectId at command start and check it again in the single
+insert result and later read. For find-and-modify on an empty collection,
+preserve the no-match fields alongside the error. For a pipeline writing
+to another collection, surface the error on iteration with no rows.
+
+The collection bulk returns server id zero and one inserted document
+in its counters. Its write error array is empty. The client bulk
+returns a result and an exception. Only the concern error list contains
+an issue. Recheck both insert effects through the read API.
+The [source audit](../../../tests/mongodb/contract/published_concern_errors.py)
+distinguishes assertions of failure alone from assertions on codes
+or the contents of the bulk exception.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently

@@ -275,6 +275,20 @@
 {"suite": "transactions/unified/client-bulkWrite", "testIndex": 1, "history": "driver-txn_writes_client-bulkWrite_1", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/client-bulkWrite", "testIndex": 2, "history": "driver-txn_writes_client-bulkWrite_2", "status": "checked", "assertions": ["operationStatus", "concernConflict"]}
 {"suite": "transactions/unified/retryable-writes", "testIndex": 0, "history": "driver-txn_writes_retryable-writes_0", "status": "checked", "assertions": ["operationStatus", "writeResults", "commandEvents", "finalDocuments"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 0, "status": "checked", "history": "driver-ack_crud_0", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 1, "status": "checked", "history": "driver-ack_crud_1", "assertions": ["injectConcern", "insertManyFailed"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 2, "status": "checked", "history": "driver-ack_crud_2", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 3, "status": "checked", "history": "driver-ack_crud_3", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 4, "status": "checked", "history": "driver-ack_crud_4", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 5, "status": "checked", "history": "driver-ack_crud_5", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/crud", "testIndex": 6, "status": "checked", "history": "driver-ack_crud_6", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/findAndModify", "testIndex": 0, "status": "checked", "history": "driver-ack_findandmodify_0", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/findAndModify", "testIndex": 1, "status": "checked", "history": "driver-ack_findandmodify_1", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/findAndModify", "testIndex": 2, "status": "checked", "history": "driver-ack_findandmodify_2", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/aggregate", "testIndex": 0, "status": "checked", "history": "driver-ack_aggregate_0", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/aggregate", "testIndex": 1, "status": "checked", "history": "driver-ack_aggregate_1", "assertions": ["injectConcern", "concernCode"]}
+{"suite": "read_write_concern/write-concern-errors/bulkWrite", "testIndex": 0, "status": "checked", "history": "driver-cb_ack_bulkwrite_0", "assertions": ["injectConcern", "bulkFailed"]}
+{"suite": "read_write_concern/write-concern-errors/client-bulkWrite", "testIndex": 0, "status": "checked", "history": "driver-ack_client-bulkwrite_0", "assertions": ["injectConcern", "bulkConcernList"]}
 {"suite": "transactions/unified/retryable-writes", "testIndex": 1, "history": "driver-txn_connection_insert_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents", "finalDocuments"]}
 {"suite": "transactions/unified/do-not-retry-read-in-transaction", "testIndex": 0, "history": "driver-txn_connection_find_0", "status": "checked", "assertions": ["operationStatus", "closeRequest", "transientLabel", "commandEvents"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}

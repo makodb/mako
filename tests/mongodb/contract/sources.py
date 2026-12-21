@@ -878,6 +878,7 @@ def inventory(offline, write):
         import published_management
         import published_grid_ids
         import published_grid_retries
+        import published_concern_errors
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -920,6 +921,7 @@ def inventory(offline, write):
         audited.extend(published_implicit.extract(root))
         commit_programs = list(vectors(published_commits))
         transaction_writes = list(vectors(published_txn_writes))
+        concern_errors = list(vectors(published_concern_errors))
         audited.extend(published_txn_faults.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
@@ -973,6 +975,7 @@ def inventory(offline, write):
                    "snapshot_errors": snapshot_errors,
                    "commit_programs": commit_programs,
                    "transaction_writes": transaction_writes,
+                   "concern_errors": concern_errors,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),
