@@ -329,8 +329,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "wire" and any(type(s) is boundaries.Batch
-                                   or "capacity.batch" in s.rules or "wire.batch_size" in s.rules
-                                   or "capacity.document" in s.rules or "capacity.depth" in s.rules
+                                   or "wire.batch_size" in s.rules
+                                   or any(key.startswith("capacity.") for key in s.rules)
                                    for s in plan.steps):
             if plan not in boundaries.histories():
                 raise ValueError(f"invalid capacity history in {plan.name}")

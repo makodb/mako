@@ -1118,10 +1118,18 @@ on a standalone. It checks stored state separately after an error.
   int32. Changing it to an empty string would add one byte. Require
   an item error, zero modifications and the same `n` and
   [BSON size](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/).
-* Count the root object and 99 nested containers. Exercise object
-  paths and alternating objects and arrays. Modify the scalar leaf
-  with a dotted update and reject the addition of one more object.
-  Read the complete document after each attempt.
+* Store a root object with 99 nested containers. Exercise object
+  paths and alternating objects and arrays. Change the scalar leaf.
+  Two additional objects would exceed 100 nested containers under
+  either counting convention. Reject that change and read back the
+  whole document. Also put the excessive value second in an ordered
+  insert and verify that only the first document persisted.
+* Keep rejection of a single extra object as a separate mandatory
+  question. The [libbson example](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/examples/bson-check-depth.c)
+  starts by visiting the root. The [validator](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/validate.c)
+  starts at zero and its stack guard has a separate purpose.
+  Neither defines the server's root convention. The stricter
+  interpretation stays visible in `capacity.depth_root`.
 * Encode 100,000 and 100,001 documents in separate OP_MSG sequences.
   The first two documents share one identifier. All later documents
   use another identifier. The last document in the compact plan

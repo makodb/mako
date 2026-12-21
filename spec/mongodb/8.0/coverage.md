@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `33afa070ffc823aa`. Regenerate with `coverage --matrix`.
+Snapshot `388d47ef97588509`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1100 | 27 | 5179 | 6 | 1 | 1616 | 1353 | 0 |
+| standalone | 1104 | 27 | 5195 | 6 | 1 | 1616 | 1353 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
@@ -57,6 +57,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `backup.all` remains mandatory during review. The 8.0 manual explicitly gives $all precedence over currentOp output filters. This did not validate in an independent 8.0.38 check. Preserve the filter override pending authoritative clarification.
 - `block.release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `calendar.unsigned` remains mandatory during review. The manual uses the ObjectId timestamp and the driver specification explicitly requires unsigned epoch seconds. Independent 8.0.38 validation failed for high-bit ObjectIds in both conversion and extraction. Preserve the unsigned requirement pending version-specific clarification.
+- `capacity.depth_root` remains mandatory during review. The driver visitor example includes the root, while the libbson validator counts nested containers from zero and has its own safety bound. Keep the stricter 101-container rejection under review pending a server-specific definition.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
 - `chunk.clear_hashed` remains mandatory during review. The manual forbids using find on a hashed key and directs the caller to use bounds. Interpreting this prohibition as mandatory command rejection did not validate independently on 8.0.38. Retain the predicate pending clarification of server enforcement.
 - `client.block_release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
@@ -119,12 +120,12 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | Rule | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | voters |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1541 | 852 | 33 | 30 | 2 | 24 | 5179 | 22 | 116 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1541 | 852 | 33 | 30 | 2 | 24 | 5195 | 22 | 116 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 431 | 159 | 4 | 0 | 0 | 0 | 2223 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1541 | 852 | 33 | 30 | 2 | 24 | 5179 | 22 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1541 | 852 | 33 | 30 | 2 | 24 | 5195 | 22 | 116 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
@@ -133,7 +134,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `wire.reply_codec` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| `wire.sequence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 384 | 0 | 0 |
+| `wire.sequence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 388 | 0 | 0 |
 | `wire.silence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 |
 | `wire.tls` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 1 | 0 | 0 | 16 | 0 |
 
@@ -277,10 +278,10 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 18 | 0 | 0 | 19 | 2 | 26 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 100 | 0 | 60 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1467 | 0 | 45 | 1776 | 86 | 513 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 245 | 85 | 2 | 0 | 0 | 3 | 1475 | 0 | 45 | 1784 | 86 | 513 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 933 | 0 | 18 | 1246 | 9 | 380 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 194 | 0 | 0 | 234 | 1 | 91 | 16/16 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 218 | 91 | 2 | 0 | 0 | 0 | 937 | 0 | 18 | 1250 | 9 | 380 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 198 | 0 | 0 | 238 | 1 | 91 | 16/16 |
 
 ### Replication Commands
 

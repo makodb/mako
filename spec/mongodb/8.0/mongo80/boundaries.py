@@ -50,31 +50,43 @@ def document():
                                             change("document", {"n": ""}, allowed=False), size(2)))
 
 
-def depth(mixed):
-    label = "array" if mixed else "object"
+def embedded(mixed, count, value):
+    for level in range(count):
+        value = [value] if mixed and level % 2 == 1 else {"v": value}
+    return {"_id": 1, "v": value}
+
+
+def depth(mixed, extra=1):
+    require(type(extra) is int and extra in (1, 2), "bounded depth increase")
+    label = ("array" if mixed else "object") + ("_over" if extra == 2 else "")
     collection = "depth_" + label
-    def embedded(value):
-        for level in range(99):
-            value = [value] if mixed and level % 2 == 1 else {"v": value}
-        return {"_id": 1, "v": value}
 
     # Derive the path independently of the values stored at its leaf.
     path = ".".join(["v"] + ["0" if mixed and i % 2 == 1 else "v" for i in reversed(range(99))])
-    row = embedded(1)
+    row = embedded(mixed, 99, 1)
 
     def read(expected):
         return command("depth", {"find": collection, "sort": {"_id": 1}},
                        cursor([expected], DB + "." + collection))
 
-    # Change the leaf's scalar value and then try to replace it with
-    # an embedded document. Only the latter increases the nesting depth.
-    def update(v, allowed):
-        return change("depth", {path: v}, allowed=allowed, collection=collection)
-
-    changed = embedded(2)
+    changed = embedded(mixed, 99, 2)
     seed = insert("depth", row, collection=collection)
-    return History("capacity_depth_" + label, (seed, read(row), update(2, True), read(changed),
-                                               update({"extra": 1}, False), read(changed)))
+    update = change("depth", {path: 2}, allowed=True, collection=collection)
+    rule, value = ("depth_root", {"extra": 1}) if extra == 1 else ("depth_excess", {"extra": {"v": 1}})
+    overflow = change(rule, {path: value}, allowed=False, collection=collection)
+    return History("capacity_depth_" + label, (seed, read(row), update, read(changed), overflow, read(changed)))
+
+
+def insert_depth(mixed):
+    name = "depth_insert_" + ("array" if mixed else "object")
+    prefix = {"_id": 0}
+    rows = [prefix, embedded(mixed, 101, 1), {"_id": 2}]
+    error = Contains({"index": Number(1, True), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
+    result = Contains({"ok": Number(1), "n": Number(1, True), "writeErrors": [error]}, ("writeConcernError",))
+    write = command("depth_excess", {"insert": name, "ordered": True, "documents": rows}, result,
+                    sequence="documents")
+    read = command("depth_excess", {"find": name, "sort": {"_id": 1}}, cursor([prefix], DB + "." + name))
+    return History("capacity_" + name, (write, read))
 
 
 @dataclass(frozen=True)
@@ -105,4 +117,5 @@ def batch(count):
 
 
 def histories():
-    return [document(), depth(False), depth(True), batch(BATCH), batch(BATCH + 1)]
+    return [document(), depth(False), depth(True), depth(False, 2), depth(True, 2),
+            insert_depth(False), insert_depth(True), batch(BATCH), batch(BATCH + 1)]

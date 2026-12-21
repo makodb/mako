@@ -38,6 +38,31 @@ class CapacityBoundaryTests(unittest.TestCase):
             self.assertEqual((current, value), (1, 2))
             self.assertEqual(overflow.request["updates"][0]["u"]["$set"], {path: {"extra": 1}})
             self.assertEqual(after, final)
+            over = boundaries.depth(mixed, 2)
+            self.assertEqual(over.steps[4].request["updates"][0]["u"]["$set"], {path: {"extra": {"v": 1}}})
+            self.assertEqual(over.steps[3], over.steps[5])
+            self.assertIn("capacity.depth_root", overflow.rules)
+            self.assertIn("capacity.depth_excess", over.steps[4].rules)
+
+    def test_ordered_excess_depth_preserves_only_prefix(self):
+        for mixed in (True, False):
+            write, read = boundaries.insert_depth(mixed).steps
+            current = write.request["documents"][1]
+            depth = 0
+            while isinstance(current, (dict, list)):
+                depth += 1
+                current = current[0] if isinstance(current, list) else current["v"]
+            self.assertEqual((depth, current), (102, 1))
+            error = {"index": 1, "code": 15, "errmsg": "depth"}
+            result = {"ok": 1, "n": 1, "writeErrors": [error]}
+            check(write.expect, result, {})
+            for bad in ({"n": 0}, {"n": 2}, {"writeErrors": [{**error, "index": 0}]}):
+                with self.assertRaises(Violation):
+                    check(write.expect, {**result, **bad}, {})
+            for values in ([], [{"_id": 0}, {"_id": 2}]):
+                with self.assertRaises(Violation):
+                    check(read.expect, {"ok": 1, "cursor": {"id": 0, "ns": "capacity." + read.request["find"],
+                                                            "firstBatch": values}}, {})
 
     def test_repeated_sequence_is_a_single_complete_message(self):
         for count in (100_000, 100_001):
