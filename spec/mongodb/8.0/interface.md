@@ -2106,6 +2106,22 @@ read. Request journal acknowledgment for each inserted batch in the
 recovery schedule. Repeat the reads after reopening. The ordinary upload API must
 never issue this command.
 
+The [C stream model](mongo80/grid_client.py) keeps one bucket and
+one open stream per actor. On its first write, check the file probe
+and creation of both indexes. For every file, [libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket-file.c#L319-L368)
+inserts each complete chunk during writes. Closing the stream saves the
+tail and file metadata. A successful close is idempotent. Observe a
+fresh lookup, and read back in separate calls that can split a chunk
+or cross a chunk boundary. Require the actual byte count, bytes and
+zero at EOF. An empty file produces no chunk query.
+
+The [abort and deletion rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L564-L579)
+require abort to remove uploaded chunks and reject further writes.
+Verify that the identity is free to use again. On deletion of an
+existing file, remove the file before its chunks. Check both collections
+for absence and require a missing-file error on a repeated deletion
+or download. Verify explicit equality on all driver ID queries.
+
 ## Capped collections
 
 For the [capped model](mongo80/capped.py), use one writer and an ordered

@@ -30,6 +30,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import gridfs
+from mongo80 import grid_client
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -721,7 +722,8 @@ def _suites():
     operator_driver = list(stable_client.ordinary(operator_clients.pipelines(aggregate)))
     operator_driver.extend(stable_client.ordinary(operator_clients.collections(plans)))
     clients.extend(operator_driver)
-    file_clients = list(stable_client.ordinary([gridfs.legacy_client(grid_vectors)]))
+    file_clients = list(stable_client.ordinary([gridfs.legacy_client(grid_vectors),
+                                                *grid_client.histories(grid_vectors)]))
     clients.extend(file_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)

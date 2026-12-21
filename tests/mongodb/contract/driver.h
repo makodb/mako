@@ -3,6 +3,15 @@
 
 #include <mongoc/mongoc.h>
 
+typedef struct {
+    mongoc_gridfs_bucket_t *bucket;
+    mongoc_stream_t *stream;
+    bool upload;
+} grid_state_t;
+
+bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output);
+void destroy_grid(grid_state_t *grid);
+
 const char *text(const bson_t *req, const char *name);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
 bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);

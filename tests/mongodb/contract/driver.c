@@ -397,6 +397,7 @@ typedef struct {
     mongoc_client_session_t *session;
     mongoc_change_stream_t *stream;
     mongoc_cursor_t *cursor;
+    grid_state_t grid;
 } actor_t;
 
 int main(int argc, char **argv) {
@@ -431,7 +432,7 @@ int main(int argc, char **argv) {
         monitor.events = &events;
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
-            if (actor->session || actor->stream || actor->cursor) {
+            if (actor->session || actor->stream || actor->cursor || actor->grid.bucket) {
                 return 2;
             }
             mongoc_client_t *next = new_account_client(argv[1], req);
@@ -447,7 +448,8 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!actor->client) {
             return 2;
-        } else if (!invoke_stream(actor->client, &actor->stream, req, &result) &&
+        } else if (!invoke_grid(actor->client, &actor->grid, req, &result) &&
+                   !invoke_stream(actor->client, &actor->stream, req, &result) &&
                    !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
             invoke(actor->client, &actor->session, req, &result);
         }
@@ -468,6 +470,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
         if (actor->client) {
+            destroy_grid(&actor->grid);
             mongoc_cursor_destroy(actor->cursor);
             mongoc_change_stream_destroy(actor->stream);
             mongoc_client_session_destroy(actor->session);

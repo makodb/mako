@@ -1,0 +1,137 @@
+/* GridFS adapter. Opacity, command monitoring and byte ownership stay with libmongoc. */
+#include "driver.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+void destroy_grid(grid_state_t *grid) {
+    if (grid->stream) {
+        mongoc_stream_destroy(grid->stream);
+        grid->stream = NULL;
+    }
+    if (grid->bucket) {
+        mongoc_gridfs_bucket_destroy(grid->bucket);
+        grid->bucket = NULL;
+    }
+}
+
+static const bson_value_t *file_id(const bson_t *req, bson_iter_t *id) {
+    if (!bson_iter_init_find(id, req, "id")) {
+        exit(2);
+    }
+    return bson_iter_value(id);
+}
+
+static void grid_error(bson_t *output, const bson_error_t *err) {
+    bson_t issue = BSON_INITIALIZER;
+    const char *kind = "other";
+    if (err->domain == MONGOC_ERROR_GRIDFS) {
+        switch (err->code) {
+        case MONGOC_ERROR_GRIDFS_BUCKET_FILE_NOT_FOUND: kind = "file"; break;
+        case MONGOC_ERROR_GRIDFS_CHUNK_MISSING: kind = "chunk"; break;
+        case MONGOC_ERROR_GRIDFS_CORRUPT: kind = "corrupt"; break;
+        case MONGOC_ERROR_GRIDFS_PROTOCOL_ERROR: kind = "protocol"; break;
+        }
+    }
+    BSON_APPEND_UTF8(&issue, "domain", err->domain == MONGOC_ERROR_GRIDFS ? "gridfs" : "other");
+    BSON_APPEND_UTF8(&issue, "kind", kind);
+    BSON_APPEND_UTF8(&issue, "message", err->message);
+    BSON_APPEND_INT64(&issue, "code", err->code);
+    BSON_APPEND_DOCUMENT(output, "error", &issue);
+    bson_destroy(&issue);
+}
+
+bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    if (strncmp(api, "mongoc_gridfs_bucket_", sizeof("mongoc_gridfs_bucket_") - 1) &&
+        strncmp(api, "mongoc_stream_", sizeof("mongoc_stream_") - 1)) {
+        return false;
+    }
+    bson_error_t err = {0};
+    bson_iter_t it;
+    bson_t opts;
+    bool ok = false;
+    if (!strcmp(api, "mongoc_gridfs_bucket_new") && !grid->bucket) {
+        mongoc_database_t *db = mongoc_client_get_database(client, "contract");
+        subdoc(req, "opts", &opts);
+        grid->bucket = mongoc_gridfs_bucket_new(db, &opts, NULL, &err);
+        bson_destroy(&opts);
+        mongoc_database_destroy(db);
+        ok = grid->bucket != NULL;
+    } else if (!grid->bucket) {
+        ok = false;
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_destroy") && !grid->stream) {
+        destroy_grid(grid);
+        ok = true;
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_open_upload_stream_with_id") && !grid->stream) {
+        subdoc(req, "opts", &opts);
+        grid->stream = mongoc_gridfs_bucket_open_upload_stream_with_id(
+            grid->bucket, file_id(req, &it), text(req, "filename"), &opts, &err);
+        grid->upload = true;
+        ok = grid->stream != NULL;
+        bson_destroy(&opts);
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_open_download_stream") && !grid->stream) {
+        grid->stream = mongoc_gridfs_bucket_open_download_stream(grid->bucket, file_id(req, &it), &err);
+        grid->upload = false;
+        ok = grid->stream != NULL;
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_find")) {
+        bson_t filter;
+        subdoc(req, "filter", &filter);
+        subdoc(req, "opts", &opts);
+        ok = drain(mongoc_gridfs_bucket_find(grid->bucket, &filter, &opts), output, &err);
+        bson_destroy(&opts);
+        bson_destroy(&filter);
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_delete_by_id")) {
+        ok = mongoc_gridfs_bucket_delete_by_id(grid->bucket, file_id(req, &it), &err);
+    } else if (!grid->stream) {
+        ok = false;
+    } else if (!strcmp(api, "mongoc_stream_write") && grid->upload) {
+        const uint8_t *bytes;
+        uint32_t len;
+        bson_subtype_t subtype;
+        if (!bson_iter_init_find(&it, req, "data") || !BSON_ITER_HOLDS_BINARY(&it)) {
+            exit(2);
+        }
+        bson_iter_binary(&it, &subtype, &len, &bytes);
+        if (subtype != BSON_SUBTYPE_BINARY || !len) {
+            exit(2);
+        }
+        ssize_t n = mongoc_stream_write(grid->stream, (void *) bytes, len, 0);
+        BSON_APPEND_INT64(output, "count", n);
+        ok = n >= 0;
+    } else if (!strcmp(api, "mongoc_stream_read") && !grid->upload) {
+        uint8_t data[65536];
+        if (!bson_iter_init_find(&it, req, "size") || !BSON_ITER_HOLDS_INT32(&it)) {
+            exit(2);
+        }
+        int32_t size = bson_iter_int32(&it);
+        if (size <= 0 || (size_t)size > sizeof data) {
+            exit(2);
+        }
+        ssize_t n = mongoc_stream_read(grid->stream, data, (size_t)size, 1, 0);
+        BSON_APPEND_INT64(output, "count", n);
+        ok = n >= 0 && n <= size;
+        if (ok) {
+            BSON_APPEND_BINARY(output, "data", BSON_SUBTYPE_BINARY, data, (uint32_t)n);
+        }
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_abort_upload") && grid->upload) {
+        ok = mongoc_gridfs_bucket_abort_upload(grid->stream);
+    } else if (!strcmp(api, "mongoc_stream_close")) {
+        int status = mongoc_stream_close(grid->stream);
+        BSON_APPEND_INT32(output, "status", status);
+        ok = status == 0;
+    } else if (!strcmp(api, "mongoc_gridfs_bucket_stream_error")) {
+        bool has_error = mongoc_gridfs_bucket_stream_error(grid->stream, &err);
+        BSON_APPEND_BOOL(output, "hasError", has_error);
+        ok = true;
+    } else if (!strcmp(api, "mongoc_stream_destroy")) {
+        mongoc_stream_destroy(grid->stream);
+        grid->stream = NULL;
+        ok = true;
+    }
+    BSON_APPEND_BOOL(output, "success", ok);
+    if (err.code) {
+        grid_error(output, &err);
+    }
+    return true;
+}

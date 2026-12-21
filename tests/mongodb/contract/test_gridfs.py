@@ -3,8 +3,8 @@ import unittest
 
 import contract
 import sources
-from mongo80 import gridfs
-from mongo80.terms import Binary, Long, Unsupported, Violation, check
+from mongo80 import grid_client, gridfs
+from mongo80.terms import Binary, Long, Millis, Unsupported, Violation, check
 
 
 class GridTests(unittest.TestCase):
@@ -66,3 +66,45 @@ class GridTests(unittest.TestCase):
                                   contract.rulebook())
         with self.assertRaisesRegex(ValueError, "recovery boundary"):
             contract.recovery_boundary(plan, 0)
+
+    def test_streams_require_index_creation_once_and_no_legacy_command(self):
+        regular, abort = grid_client.histories(self.rows)
+        for history in (regular, abort):
+            names = [e["name"] for s in history.steps for e in s.expect.fields["events"]]
+            self.assertNotIn("filemd5", names)
+            self.assertEqual(names[:5], ["find", "listIndexes", "createIndexes", "listIndexes", "createIndexes"])
+            self.assertEqual(names.count("createIndexes"), 2)
+        closed = [s for s in regular.steps if "client.grid_save" in s.rules]
+        self.assertEqual(len(closed), 7)
+        self.assertEqual([len(s.expect.fields["events"]) for s in closed],
+                         [1 + int(len(f.data) % f.size != 0) for f in self.files[::-1]])
+        example = self.files[-1]
+        pattern = closed[0].expect.fields["events"][-1]["command"].fields["documents"][0]
+        doc = example.info(Millis(1730000000000))
+        check(pattern, doc, {})
+        for bad in ({**doc, "md5": example.legacy_digest}, {**doc, "metadata": {}}, {**doc, "length": 2}):
+            with self.assertRaises(Violation):
+                check(pattern, bad, {})
+
+    def test_empty_download_has_no_chunk_query_and_no_bytes(self):
+        regular, _ = grid_client.histories(self.rows)
+        reads = [s for s in regular.steps if s.request["api"] == "mongoc_stream_read"]
+        self.assertEqual(len(reads), 21)
+        reply = {"events": [], "count": Long(0), "success": True, "data": Binary(b"")}
+        for s in reads[:3]:
+            check(s.expect, reply, {})
+            with self.assertRaises(Violation):
+                check(s.expect, {**reply, "events": [{"name": "find"}]}, {})
+        with self.assertRaises(Violation):
+            check(reads[3].expect, reply, {})
+
+    def test_abort_is_terminal_and_observable(self):
+        _, plan = grid_client.histories(self.rows)
+        stop = next(i for i, s in enumerate(plan.steps) if "client.grid_abort" in s.rules)
+        write, status = plan.steps[stop + 1:stop + 3]
+        self.assertEqual(write.expect.fields["count"], Long(-1))
+        self.assertEqual(status.expect.fields["error"].fields["kind"], "protocol")
+        with self.assertRaises(Violation):
+            check(write.expect, {"events": [], "count": Long(1), "success": True}, {})
+        with self.assertRaises(Violation):
+            check(status.expect, {"events": [], "hasError": False, "success": True}, {})
