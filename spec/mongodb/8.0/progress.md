@@ -1756,6 +1756,26 @@ on durable Mako and 4.085 s in the independent 8.0.38 check.
 Combinations near the exact byte threshold, cross-member resumption
 and interruption during fragmentation remain open.
 
+### Query statistics access
+
+The [access model](mongo80/query_stats.py) specifies admin placement,
+required transformation options, an empty account, the monitor role and
+a reader with one cluster action. The command page requires an extra
+privilege to transform identifiers. Mako missed that check in the
+limited reader case. Commit `922250bb9` enforces the rule from
+`8cd15d7d1`. The focused Rust authorization test, formatting and Clippy
+passed. The offline gate passed 679 tests.
+
+Under contract `70208f5791d05370` memory passed 6 histories with
+20 steps. Durable storage passed 6 histories with 20 steps. Independent
+MongoDB 8.0 validation passed 6 histories with 20 steps.
+
+The stage carries an unsupported warning. Successful collection of
+statistics, result shape, retention, transformation and the case of
+a user with only queryStatsReadTransformed stay open. The stage page
+requires both actions while the privilege reference describes the
+transformed action as sufficient for either form.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
