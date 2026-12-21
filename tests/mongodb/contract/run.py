@@ -12,7 +12,8 @@ import uuid
 
 import contract
 import driver
-from mongo80 import replica
+import log_target
+from mongo80 import replica, rotation
 from mongo80.terms import Violation, check
 from sources import CACHE
 import targets
@@ -56,15 +57,20 @@ def execute(target, plans, deployment, report, adapter):
         if routed:
             env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
         secure = plan.profile in replica.TLS
+        logging = plan.profile in rotation.MODES
         step = plan.steps[0]
         index = 0
         try:
             if "api" in step.request:
+                if logging:
+                    before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
                 observations = (driver.invoke(adapter, port, plan, trust=deployment.trust) if secure
                                 else driver.observe(adapter, port, plan))
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
+                    if logging:
+                        rotation.verify(step, before, log_target.capture(deployment))
                     passed.update(step.rules)
                     report["passedSteps"] += 1
             else:
@@ -74,6 +80,11 @@ def execute(target, plans, deployment, report, adapter):
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
                     for index, step in enumerate(plan.steps, 1):
+                        if logging:
+                            before = log_target.prepare(deployment, step)
+                            if "log.activity" in step.rules:
+                                sockets.close()
+                                connections.clear()
                         if step.reopen_before:
                             sockets.close()
                             deployment.reopen()
@@ -111,6 +122,8 @@ def execute(target, plans, deployment, report, adapter):
                             matched = wire.exchange(connection, index, step, env)
                         if multi:
                             deployment.verify_window(step)
+                        if logging:
+                            rotation.verify(step, before, log_target.capture(deployment))
                         if step.expect is None:
                             pending.append(step)
                             continue
@@ -157,7 +170,7 @@ def deployments(plans):
                 if plan not in shared:
                     yield profile, [first, plan]
             continue
-        if profile == "secure":
+        if profile == "secure" or profile in rotation.MODES:
             for plan in group:
                 yield profile, [plan]
             continue

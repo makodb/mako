@@ -252,6 +252,10 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite dri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite maintenance
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-quorum
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite voters --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite live-quorum --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gridfs --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log-rotation --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped

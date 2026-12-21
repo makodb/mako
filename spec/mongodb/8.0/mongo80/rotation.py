@@ -1,0 +1,91 @@
+"""Observable log destinations on a private file-logging standalone."""
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+from .client import simple_commands
+from .locks import admin
+from .terms import History, Violation, fail, ok
+
+RENAME = "log-rename"
+REOPEN = "log-reopen"
+MODES = {RENAME: "rename", REOPEN: "reopen"}
+ACTIVE = "mongod.log"
+ARCHIVE = ACTIVE + ".previous"
+COMMENT = "private rotation checkpoint"
+
+
+@dataclass(frozen=True)
+class Log:
+    identity: tuple[int, int]
+    content: bytes
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    files: dict[str, Log]
+    instant: float
+
+
+def verify(step, before, after):
+    """Keep only the verdict. Neither logs nor paths become test fixtures."""
+    original = before.files.get(ACTIVE)
+    active = after.files.get(ACTIVE)
+    if original is None or active is None:
+        raise Violation("server log must exist under the configured name")
+    if "log.activity" in step.rules:
+        if (active.identity != original.identity or len(active.content) <= len(original.content)
+                or not active.content.startswith(original.content)):
+            raise Violation("new connection did not append to the active log")
+        if ({k: v for k, v in before.files.items() if k != ACTIVE}
+                != {k: v for k, v in after.files.items() if k != ACTIVE}):
+            raise Violation("post-rotation activity changed the archive")
+        return
+    if not original.content or set(before.files) != {ACTIVE}:
+        raise Violation("expected a private active server log before rotation")
+    if "log.isolate" in step.rules:
+        if (set(after.files) != {ACTIVE} or active.identity != original.identity
+                or not active.content.startswith(original.content)):
+            raise Violation("a rejected rotation changed the destination")
+        return
+    archives = set(after.files) - {ACTIVE}
+    if len(archives) != 1 or active.identity == original.identity:
+        raise Violation("expected one archive and a distinct active log")
+    name = archives.pop()
+    old = after.files[name]
+    if old.identity != original.identity or not old.content.startswith(original.content):
+        raise Violation("rotation did not preserve the original file")
+    if "log.reopen" in step.rules:
+        if name != ARCHIVE:
+            raise Violation("external archive was replaced")
+    else:
+        suffix = name.removeprefix(ACTIVE + ".")
+        if name == suffix:
+            raise Violation("missing rotation timestamp")
+        form = "%Y-%m-%dT%H-%M-%S"
+        try:
+            stamp = datetime.strptime(suffix, form).replace(tzinfo=timezone.utc)
+        except ValueError as error:
+            raise Violation("invalid rotation timestamp") from error
+        if stamp.strftime(form) != suffix or not int(before.instant) <= stamp.timestamp() <= int(after.instant):
+            raise Violation("archive timestamp outside the UTC rotation interval")
+    if "comment" in step.request:
+        marker = step.request["comment"].encode()
+        if marker not in old.content[len(original.content):] and marker not in active.content:
+            raise Violation("rotation comment missing from server logs")
+
+
+def schedule(profile):
+    rotate = admin("log." + MODES[profile], {"logRotate": "server", "comment": COMMENT}, ok())
+    steps = []
+    if profile == RENAME:
+        wrong = admin("log.isolate", {"logRotate": "server"}, fail())
+        steps += [replace(wrong, request={**wrong.request, "$db": "logging"}),
+                  admin("log.isolate", {"logRotate": "unknown"}, fail())]
+    steps.extend((rotate, admin("log.activity", {"ping": 1}, ok())))
+    return History(profile, tuple(steps), profile)
+
+
+def client():
+    command = admin("log.rename", {"logRotate": 1}, ok())
+    return replace(simple_commands("rotate_all", "client.log_rotate", [command]), profile=RENAME)

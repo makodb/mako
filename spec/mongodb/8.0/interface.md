@@ -2445,6 +2445,28 @@ in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. See the two [view source
 questions](progress.md#standard-views) for cursor and sorting limits.
 
+## Rotating a private server log
+
+Use a fresh standalone with its own file and append enabled. The
+[command](https://www.mongodb.com/docs/v8.0/reference/command/logRotate/)
+on the admin database accepts `server` for the server log. A separate
+libmongoc call uses the integer selector `1` for all enabled logs.
+An unknown selector or a call on an application database must fail
+while retaining the original log name, identity and prior bytes.
+
+The [file model](mongo80/rotation.py) takes two observations from the
+private directory, one on either side of the operation. In
+[rename mode](https://www.mongodb.com/docs/v8.0/tutorial/rotate-log-files/),
+the original file acquires a UTC suffix of the form
+`.YYYY-MM-DDTHH-MM-SS` within the observed interval. In reopen mode
+the owner first moves the file and the server reopens the original
+name. Both modes require a distinct active file, preservation of the
+original bytes on the original file, and the supplied comment among
+new log entries. A fresh connection must add activity only to the
+active file. No log content leaves the adapter. Audit destinations,
+signals, concurrent rotation, startup collisions and file errors are
+outside these histories.
+
 ## Version and outgoing connections
 
 The [node administration model](mongo80/node_admin.py) assumes an

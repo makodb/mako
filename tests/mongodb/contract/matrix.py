@@ -141,6 +141,7 @@ def markdown(report):
     yield "## Deployment profiles"
     yield ""
     yield ("Standalone uses defaults. Configured uses explicit startup settings. "
+           "Log-rename and log-reopen observe distinct private file destinations. "
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "

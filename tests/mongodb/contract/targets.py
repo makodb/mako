@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured, replica
+from mongo80 import configured, replica, rotation
 
 
 def build_mako(memory, offline):
@@ -258,6 +258,10 @@ def server(target, binary, data, profile, replica_port=None):
             from mongo80.observed_queries import SETTINGS
             for key, value in SETTINGS.items():
                 args.extend(["--setParameter", f"{key}={value}"])
+    elif profile in rotation.MODES:
+        args.extend(["--logRotate", rotation.MODES[profile]])
+        if target != "mongodb":
+            args.extend(["--logpath", data / rotation.ACTIVE, "--logappend"])
     elif profile == "configured":
         args.extend(configured.arguments())
     elif profile == "no-scripting":

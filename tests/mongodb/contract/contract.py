@@ -32,6 +32,7 @@ from mongo80 import live_quorum
 from mongo80 import gridfs
 from mongo80 import grid_client
 from mongo80 import node_admin
+from mongo80 import rotation
 from mongo80 import voters
 from mongo80 import geo_near_cases
 from mongo80 import geo_cases
@@ -280,8 +281,14 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, *replica.SETUPS):
+        if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
+                                 *replica.SETUPS, *rotation.MODES):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
+            allowed = (tuple(rotation.schedule(p) for p in rotation.MODES) if layer == "wire" else
+                       tuple(stable_client.ordinary([rotation.client()])))
+            if plan not in allowed:
+                raise ValueError("unexpected private log rotation")
         if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
                 plan.profile != scripting_cases.DISABLED):
             raise ValueError("disabled execution requires --noscripting")
@@ -481,6 +488,8 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if node.module == "datetime" and [a.name for a in node.names] == ["datetime", "timezone"]:
+                    continue
                 if node.module == "json" and [alias.name for alias in node.names] == ["loads"]:
                     continue
                 if node.module == "base64" and [alias.name for alias in node.names] == ["b64decode", "b64encode"]:
@@ -490,6 +499,8 @@ def isolated():
                 modules = set()
             if modules - permitted:
                 raise ValueError(f"external dependency in {path.name} {modules - permitted}")
+            if isinstance(node, ast.Attribute) and node.attr in ("now", "utcnow", "today"):
+                raise ValueError(f"external clock in {path.name}")
             if isinstance(node, ast.Name) and node.id in ("open", "__import__", "exec", "eval"):
                 raise ValueError(f"external input or dynamic code in {path.name}")
 
@@ -699,6 +710,8 @@ def _suites():
     plans.append(legacy_file)
     admin_actions = list(node_admin.histories())
     plans.extend(admin_actions)
+    rotations = [rotation.schedule(p) for p in rotation.MODES]
+    plans.extend(rotations)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -735,6 +748,8 @@ def _suites():
     clients.extend(file_clients)
     admin_clients = list(node_admin.clients())
     clients.extend(admin_clients)
+    rotation_clients = list(stable_client.ordinary([rotation.client()]))
+    clients.extend(rotation_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
@@ -898,6 +913,7 @@ def _suites():
             "live-quorum": [voters.bootstrap(), *building],
             "gridfs": [legacy_file, *file_clients, grid_restart],
             "node-admin": [*admin_actions, *admin_clients],
+            "log-rotation": [*rotations, *rotation_clients],
             "voters": voter_wire + voter_clients,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
