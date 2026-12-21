@@ -2,6 +2,7 @@
 
 from enum import Enum
 
+from . import set_expressions as sets
 from .predicate import NUMBERS, equals
 from .query import fields, simple
 from .terms import Bag, Kind, Long, require
@@ -95,6 +96,10 @@ def value(expr, row, rules, scope=None):
         rules.add("expr.compare")
         return compare(name, *map(evaluate, arg))
     rules.add("expr." + name[1:].lower())
+    if name in sets.SETS or name in sets.LOGIC:
+        require(type(arg) is list, "array of set or boolean expressions")
+        operands = [evaluate(part) for part in arg]
+        return sets.combine(name, operands) if name in sets.SETS else sets.logical(name, operands)
     if name == "$literal":
         return arg
     if name == "$rand":

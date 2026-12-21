@@ -3,7 +3,7 @@
 from .expressions import ExpressionFailure, MISSING, truth, user_name, value
 from .predicate import equals
 from .query import fields, simple
-from .terms import Long, require
+from .terms import Bag, Long, require
 
 
 def offset(n):
@@ -12,6 +12,7 @@ def offset(n):
 
 
 def as_array(items, nullable=True):
+    require(type(items) is not Bag, "a set result has no defined element order")
     if nullable and (items is None or items is MISSING):
         return None
     if type(items) is not list:
@@ -125,6 +126,8 @@ def array_value(name, arg, row, rules, scope):
         if len(arg) != 2:
             raise ExpressionFailure("array.membership")
         needle, items = map(evaluate, arg)
+        if type(items) is Bag:
+            items = items.members
         if type(items) is not list:
             raise ExpressionFailure("array.membership")
         return any(equals(needle, item) for item in items)

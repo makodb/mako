@@ -302,6 +302,12 @@ rules and C aggregation cases with batching. All 337 offline tests
 and pinned source verification passed. Memory, durable and independent
 MongoDB 8.0.38 each passed seven histories and 42 steps.
 
+Spec `8b66a4cfeaebe1d6` extends that suite through five set
+expressions, five boolean expressions and an additional C cursor.
+The source gate verified 842 documents and libmongoc 2.6.1. All
+341 offline tests passed. Memory, durable and independent MongoDB
+8.0.38 each passed ten histories and 51 steps.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

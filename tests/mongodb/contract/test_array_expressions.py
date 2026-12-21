@@ -74,3 +74,38 @@ class ArrayExpressionTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(s.expect, {"ok": 1, "cursor": {"id": 0, "firstBatch": []}}, {})
                 check(s.expect, {"ok": 0, "code": 2, "errmsg": "invalid"}, {})
+
+
+class SetExpressionTests(unittest.TestCase):
+    def test_set_result_is_unordered_but_duplicate_free(self):
+        pattern = value({"$setUnion": [[1, 1, 2], [1, 3], [2, 3]]}, {}, set())
+        check(pattern, [3, 2, 1], {})
+        for wrong in ([1, 2], [1, 2, 3, 3], [1, 2, 2], [True, 2, 3]):
+            with self.assertRaises(Violation):
+                check(pattern, wrong, {})
+
+    def test_top_level_only_and_bson_equality(self):
+        nested = value({"$setIntersection": [[[True], False, 0], [[True], 0]]}, {}, set())
+        check(nested, [0, [True]], {})
+        with self.assertRaises(Violation):
+            check(nested, [False, [True]], {})
+        with self.assertRaises(Violation):
+            check(nested, [0, True], {})
+        self.assertFalse(value({"$setEquals": [[[1, 2]], [[2, 1]]]}, {}, set()))
+        self.assertTrue(value({"$setEquals": [[1, 2, 2], [2, 1]]}, {}, set()))
+
+    def test_unknown_set_order_does_not_enter_positional_evaluation(self):
+        both = {"$setUnion": [[1], [2]]}
+        with self.assertRaises(Unsupported):
+            value({"$arrayElemAt": [both, 0]}, {}, set())
+        self.assertTrue(value({"$setIsSubset": [[2], both]}, {}, set()))
+        self.assertTrue(value({"$in": [2, both]}, {}, set()))
+
+    def test_array_quantification_does_not_flatten(self):
+        for items, every, some in (([], True, False), ([None, 0, False], False, False),
+                                   ([[False], []], True, True), ([0, -2], False, True)):
+            self.assertIs(value({"$allElementsTrue": [items]}, {}, set()), every)
+            self.assertIs(value({"$anyElementTrue": [items]}, {}, set()), some)
+        self.assertIs(value({"$not": [""]}, {}, set()), False)
+        self.assertIs(value({"$and": []}, {}, set()), True)
+        self.assertIs(value({"$or": []}, {}, set()), False)

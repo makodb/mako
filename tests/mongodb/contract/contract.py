@@ -348,7 +348,7 @@ def _suites():
     aggregate.extend(facets)
     buckets = list(bucket_cases.histories())
     aggregate.extend(buckets)
-    array_exprs = list(array_cases.histories())
+    array_exprs = [*array_cases.histories(), *array_cases.set_histories()]
     aggregate.extend(array_exprs)
     joins = list(join_cases.histories())
     aggregate.extend(joins)
@@ -479,7 +479,7 @@ def _suites():
     clients.extend(facet_clients)
     bucket_clients = list(stable_client.ordinary(bucket_cases.clients()))
     clients.extend(bucket_clients)
-    array_clients = list(stable_client.ordinary(array_cases.clients()))
+    array_clients = list(stable_client.ordinary([*array_cases.clients(), *array_cases.set_clients()]))
     clients.extend(array_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)

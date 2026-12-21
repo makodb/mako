@@ -638,6 +638,19 @@ cases. They finish by reading the source. Large arrays, non-simple
 collation, sort ties, mixed numeric ordering and error precedence
 for multiple invalid expressions remain open.
 
+### Set and boolean expressions
+
+The [set evaluator](mongo80/set_expressions.py) uses typed BSON
+equality on whole elements. It removes repeated values, treats each
+nested array as one ordered element and checks the outer result as
+an unordered collection with exact multiplicity. Nested set results
+may feed another set operation or membership test. No positional
+selection on an unordered result is modeled. Boolean conversions
+distinguish false, null and zero from strings and arrays. An empty
+array satisfies universal quantification and fails existential
+quantification. Mixed numeric representations of equivalent elements,
+undefined values and evaluation order on errors remain open.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),

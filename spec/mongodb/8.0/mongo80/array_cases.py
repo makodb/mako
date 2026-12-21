@@ -101,3 +101,44 @@ def clients():
     c.aggregate(transpose())
     c.find({}, sort={"_id": 1})
     yield c.finish()
+
+
+def sets():
+    return [{"_id": 1, "a": [2, 1, 2, 3], "b": [2, 2, 1], "c": [1, 2, 3]},
+            {"_id": 2, "a": [2, 2, 1], "b": [1, 2, 1], "c": [2, 1]},
+            {"_id": 3, "a": [], "b": [], "c": [4]},
+            {"_id": 4, "a": [[1, 2], [1, 2], 1], "b": [[2, 1], [1, 2]], "c": [[1, 2]]},
+            {"_id": 5, "a": [False, True, None, 0], "b": [1, None, False], "c": [None]}]
+
+
+def set_fields():
+    return project(
+        common={"$setIntersection": ["$a", "$b", "$c"]}, combined={"$setUnion": ["$a", "$b", "$c"]},
+        onlyLeft={"$setDifference": ["$a", "$b"]}, onlyRight={"$setDifference": ["$b", "$a"]},
+        equal={"$setEquals": ["$a", "$b", "$c"]}, subset={"$setIsSubset": ["$b", "$a"]},
+        covered={"$setIsSubset": ["$c", {"$setUnion": ["$a", "$b"]}]},
+        one={"$in": [1, {"$setIntersection": ["$a", "$b"]}]})
+
+
+def boolean_fields():
+    return project(
+        universal={"$allElementsTrue": ["$a"]}, existential={"$anyElementTrue": ["$a"]},
+        none={"$not": [{"$anyElementTrue": ["$a"]}]}, both={"$and": ["$a", "$v"]},
+        either={"$or": [False, "$v"]}, vacuous={"$and": []}, opposite={"$or": []})
+
+
+def set_histories():
+    yield run("sets", sets(), [set_fields()])
+    rows = [{"_id": i, "a": a, "v": v} for i, (a, v) in enumerate((
+        ([], False), ([False, None, 0], None), ([[]], []), ([[False]], ""),
+        ([1, 2, -3], -2), ([0, 1], 0), (["", {}], True),
+    ))]
+    yield run("boolean", rows, [boolean_fields()])
+
+
+def set_clients():
+    c = Client("set_expressions")
+    c.insert(sets(), many=True)
+    c.aggregate(set_fields(), batchSize=3)
+    c.find({}, sort={"_id": 1})
+    yield c.finish()
