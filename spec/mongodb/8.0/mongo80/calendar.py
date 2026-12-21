@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from .query import fields
-from .terms import Long, Millis, ObjectId, Timestamp, require
+from .terms import Long, Millis, Number, ObjectId, Timestamp, require
 
 
 DAY = 86_400_000
@@ -169,4 +169,5 @@ def calculate(op, arg, evaluate, rules):
     item = evaluate(arg)
     if type(item) is str:
         raise ExpressionFailure("calendar.string")
-    return civil(instant(item, rules), offset).components()[op[1:]]
+    # The component pages give integer values and ranges without a BSON width.
+    return Number(civil(instant(item, rules), offset).components()[op[1:]], integral=True)

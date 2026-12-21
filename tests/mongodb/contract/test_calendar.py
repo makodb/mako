@@ -37,7 +37,7 @@ class CalendarTests(unittest.TestCase):
                 rules = set()
                 date = value({"$toDate": "$v"}, data, rules)
                 check(Millis(row["milliseconds"]), date, {})
-                self.assertEqual(value({"$year": "$v"}, data, set()), int(row["utc"][:4]))
+                check(value({"$year": "$v"}, data, set()), int(row["utc"][:4]), {})
                 self.assertEqual("calendar.unsigned" in rules, oid[0] >= 128)
                 if oid[0] >= 128:
                     with self.assertRaises(Violation):
@@ -73,8 +73,19 @@ class CalendarTests(unittest.TestCase):
         for op in cal.TIME | cal.DATES | cal.ISO:
             with self.assertRaisesRegex(ExpressionFailure, "calendar.string"):
                 value({op: "2018-03-20"}, {}, set())
-        self.assertEqual(value({"$year": {"$toDate": "2018-03-20"}}, {}, set()), 2018)
+        check(value({"$year": {"$toDate": "2018-03-20"}}, {}, set()), 2018, {})
         with self.assertRaises(ExpressionFailure):
             value({"$toDate": "Friday"}, {}, set())
         with self.assertRaises(Unsupported):
             cal.Civil(1900, 2, 29).instant()
+
+    def test_integer_fields_allow_either_width_and_timestamp_parts_require_long(self):
+        for op in cal.ISO | cal.TIME | cal.DATES:
+            expected = value({op: "$v"}, {"v": Millis(0)}, set())
+            check(expected, expected.value, {})
+            check(expected, Long(expected.value), {})
+            for wrong in (float(expected.value), True, None, expected.value + 1):
+                with self.assertRaises(Violation):
+                    check(expected, wrong, {})
+        with self.assertRaises(Violation):
+            check(value({"$tsSecond": "$v"}, {"v": Timestamp(1)}, set()), 0, {})

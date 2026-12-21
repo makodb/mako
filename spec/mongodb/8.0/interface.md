@@ -1121,7 +1121,9 @@ Use four-digit years 1 to 9999. Apply an optional fixed offset in minutes
 before extracting fields. Sunday begins week 1 on the first Sunday of
 the calendar year. The preceding days belong to week 0. ISO week 1
 begins on Monday and contains January 4. The ISO week
-year can therefore differ from the calendar year.
+year can therefore differ from the calendar year. Match integer calendar
+components at either BSON integer width. These observations cannot feed
+later operations that require a particular width.
 
 For a BSON timestamp, extract unsigned seconds and ordinal separately
 as 64-bit integers. Only seconds affect the date. The
