@@ -356,9 +356,11 @@ It still checks cleanup metrics and the `reshard-control` cases.
 `redistribution` includes all three suites. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 
-Run up to six independent private routers alongside the foreground
-checks on the selected target. Give the three long replacements
-and two rejection cases first priority. A server that misses the zone or collation
+Use up to six workers for independent routers and voting groups
+alongside the foreground checks on the selected target. Give the three
+long replacements and two rejection cases first priority. At most two
+workers run three-voter deployments. Each completes its entire group,
+including shutdown, before starting another. A server that misses the zone or collation
 prerequisite could spend the entire replacement interval on the command.
 The rejection cases remain in the fast suite.
 They have distinct directories, processes, ports and results. The

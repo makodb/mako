@@ -264,8 +264,8 @@ def private_replacement(plan):
 
 
 def evaluate_groups(target, binary, groups, adapter):
-    """Prioritize long clocks, then overlap other isolated routers with the foreground."""
-    long, private = [], []
+    """Overlap isolated deployments while preserving each group's schedule."""
+    long, private, voting = [], [], []
     for i, (profile, group) in enumerate(groups):
         alone = profile == replica.ROUTER and len(group) == 2 and group[0].name == replica.ROUTER_INIT
         if any(private_replacement(h) for h in group):
@@ -274,6 +274,8 @@ def evaluate_groups(target, binary, groups, adapter):
             long.append(i)
         elif alone:
             private.append(i)
+        elif profile == replica.VOTERS:
+            voting.append(i)
 
     results = [empty_counts() for _ in groups]
     timings = [None] * len(groups)
@@ -285,9 +287,17 @@ def evaluate_groups(target, binary, groups, adapter):
         timings[i] = {"profile": profile, "first": group[0].name, "last": group[-1].name,
                       "histories": len(group), "seconds": round(time.monotonic() - start, 3)}
 
-    background = long + private
+    def run_voters(indices):
+        for i in indices:
+            evaluate(i)
+
+    background = set(long + private + voting)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = [pool.submit(evaluate, i) for i in background]
+        futures = [pool.submit(evaluate, i) for i in long]
+        # Bound voting deployments to six data processes in total,
+        # including initial elections, without reserving idle workers.
+        futures.extend(pool.submit(run_voters, voting[lane::2]) for lane in range(min(2, len(voting))))
+        futures.extend(pool.submit(evaluate, i) for i in private)
         for i in range(len(groups)):
             if i not in background:
                 evaluate(i)

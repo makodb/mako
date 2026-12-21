@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 import signal
 import tempfile
+from threading import Barrier, Lock
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -113,6 +114,37 @@ class VoterTests(unittest.TestCase):
             for proc in procs:
                 proc.terminate.assert_called_once()
                 proc.wait.assert_called_once()
+
+    def test_voters_overlap_the_foreground_in_two_bounded_workers(self):
+        voting = list(run.deployments(run.selected("voters", None)))
+        foreground = next(run.deployments(run.selected("graph", None)))
+        groups = [voting[0], foreground, *voting[1:]]
+        sync = Barrier(3, timeout=10)
+        seen, lock = [], Lock()
+        active = 0
+
+        def evaluate(target, binary, profile, group, report, adapter):
+            nonlocal active
+            if profile == replica.VOTERS:
+                with lock:
+                    active += 1
+                    self.assertLessEqual(active, 2)
+                    seen.append(group[-1].name)
+                    overlap = len(seen) <= 2
+                if overlap:
+                    sync.wait()
+                with lock:
+                    active -= 1
+            else:
+                sync.wait()
+            report["passedHistories"] = len(group)
+            report["passingWitnesses"] = {group[-1].name: 1}
+
+        with patch.object(run, "run_group", evaluate):
+            report = run.evaluate_groups("durable", None, groups, None)
+        self.assertCountEqual(seen, [group[-1].name for _, group in voting])
+        self.assertEqual(report["passedHistories"], sum(len(group) for _, group in groups))
+        self.assertEqual(list(report["passingWitnesses"]), [group[-1].name for _, group in groups])
 
     def test_raft_diagnostics_are_neither_address_nor_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:
