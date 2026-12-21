@@ -15,7 +15,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
-from mongo80 import projection_cases
+from mongo80 import date_cases, projection_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -409,6 +409,8 @@ def _suites():
     rs.extend(parameters)
     deadlines = list(read_limits.histories())
     rs.extend(deadlines)
+    empty_changes = date_cases.empty()
+    rs.append(empty_changes)
     parameter_restart = cluster_parameters.recovery()
     parameter_local = list(cluster_parameters.standalones())
     shapes = list(query_settings.histories())
@@ -429,6 +431,8 @@ def _suites():
     projections = list(projection_cases.histories())
     find_wire.extend(projections)
     crud_wire = list(crud_cases.histories())
+    dated = list(date_cases.histories())
+    crud_wire.extend(dated)
     collated = list(collation_cases.histories())
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
@@ -528,6 +532,8 @@ def _suites():
     output_clients.extend(merge_clients)
     clients.extend(output_clients)
     crud_clients = list(stable_client.ordinary(crud_cases.clients()))
+    date_clients = list(stable_client.ordinary(date_cases.clients()))
+    crud_clients.extend(date_clients)
     clients.extend(crud_clients)
     catalog_clients = list(stable_client.ordinary(catalog_client.histories()))
     clients.extend(catalog_clients)
@@ -594,6 +600,7 @@ def _suites():
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,
+            "date-updates": dated + [empty_changes] + date_clients,
             "index-options": index_cases + [index_quorum, index_reopen] + catalog_clients,
             "index-conditions": filtered + index_restarts + filtered_clients,
             "views": views + [view_reopen] + view_clients,

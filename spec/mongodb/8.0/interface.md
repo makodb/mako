@@ -721,6 +721,26 @@ positional writes returning images and precise server error codes.
   A miss can insert an upsert with an explicit integer key. No concurrency
   or scheduling property is inferred from these sequential witnesses.
 
+For [current date assignments](mongo80/current_date.py), replace the
+target of each assignment by a typed symbolic value. On a member with
+a nondecreasing wall clock, bracket the write and first observation
+between two `hello.localTime` dates. Each BSON date must lie in this
+closed interval. A timestamp is a distinct positive BSON logical time.
+No relationship between its ordinal and wall time is asserted. A later
+read must reproduce each observed value, including dates and timestamps
+in different rows. The [cases](mongo80/date_cases.py) use disjoint object
+paths with absent fields or known replacements, including additions on
+upsert. Capitalized type names must fail without partial effects.
+The C cases check event options and returned values without clock bounds.
+
+Apply each of the 15 documented empty operands singly to a matched row
+on a one-member replica. Require a match with zero modifications and
+preserve the data. Check the collection's sole insert in the local
+oplog before and after the sequence, including timestamp identity.
+Oplog evidence assumes an isolated namespace and no rollover during
+the history. Reassignments to recent dates, clock rollback, combinations
+of modifiers and traversal of arrays remain open.
+
 Given a stable small result sequence `V` and batch bound `b`, take the
 prefix of size `min(b, |V|)`. If rows remain and the command did not
 request a single batch, add a handle for the suffix to L. A live handle

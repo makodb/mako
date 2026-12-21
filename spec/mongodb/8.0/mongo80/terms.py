@@ -164,6 +164,15 @@ class WallDelay:
 
 
 @dataclass(frozen=True)
+class WallFloor:
+    """A BSON date no earlier than each of the given dates."""
+    bounds: tuple[Ref, ...]
+
+    def __post_init__(self):
+        require(self.bounds and all(type(ref) is Ref for ref in self.bounds), "earlier clock readings")
+
+
+@dataclass(frozen=True)
 class PendingSnapshot:
     """A read-only wait target one minute beyond a member's current snapshot."""
     base: Ref
@@ -188,7 +197,7 @@ class Metric:
 @dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | NamespaceIn | Metric
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric
     fresh: bool = False
 
 
@@ -376,6 +385,12 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is WallFloor:
+        earlier = [resolve(bound, env) for bound in pattern.bounds]
+        if (Kind.WALL_TIME.accepts(value) and
+                all(Kind.WALL_TIME.accepts(v) and v.value <= value.value for v in earlier)):
+            return
+        raise Violation(f"{path} outside the member's write interval")
     if type(pattern) is LastField:
         if type(value) is not dict or not value or next(reversed(value)) != pattern.last:
             raise Violation(f"{path} must end with {pattern.last}")

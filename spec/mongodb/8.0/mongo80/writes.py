@@ -3,7 +3,7 @@
 from copy import deepcopy
 from math import isfinite
 
-from . import collation, projection
+from . import collation, current_date, projection
 from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
@@ -77,6 +77,13 @@ MODIFIERS = {
 
 def modifications(update, rules, selector, filters):
     require(type(update) is dict and update, "expected modifiers")
+    if (len(update) == 1 and next(iter(update)) in MODIFIERS.keys() | ARRAY | {"$currentDate"}
+            and next(iter(update.values())) == {} and filters is None):
+        rules.add("modify.empty")
+        return lambda row, inserting=False: deepcopy(row)
+    if "$currentDate" in update:
+        require(filters is None, "no current date array filters")
+        return current_date.compile_change(update, rules)
     if filters is not None or any(k in ARRAY or (type(v) is dict and any("." in p for p in v))
                                   for k, v in update.items()):
         return compile_change(update, selector, filters, rules)
@@ -219,6 +226,12 @@ def update(data, request, rules, reject=None, default=None):
             local = bindings(op["c"], None, rules, {})
             rules.add("write.variables")
         selected = choose(data, op["q"], op.get("sort"), multi, rules, scope, mode)
+        if current_date.malformed(op["u"]):
+            require(len(operations) == 1 and selected and set(op) == {"q", "u"}, "isolated invalid date")
+            rules.add("date.reject")
+            error = Contains({"index": Number(index, True), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
+            return Contains({"ok": Number(1), "n": Number(0, True), "nModified": Number(0, True),
+                             "writeErrors": [error]}, ("writeConcernError", "upserted"))
         if "sort" in op:
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
@@ -293,6 +306,9 @@ def find_and_modify(data, request, rules, reject=None, default=None):
     mode = collation.operation(request, default, rules)
     if "fields" in request and (reason := projection.violation(request["fields"])):
         rules.add(reason)
+        return fail()
+    if current_date.malformed(request.get("update")):
+        rules.add("date.reject")
         return fail()
     require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
             and "arrayFilters" not in request, "collated remove or assignment only")
