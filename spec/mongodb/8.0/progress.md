@@ -615,6 +615,27 @@ steps across 16 histories including a restart. Both returned status 3.
 The checks address catalog behavior. Read timeouts and image expiry
 remain separate obligations.
 
+### Read time budgets
+
+Spec `4d88893f701a88f8` adds 17 histories with private deployments,
+profiled controls and authenticated C calls. All 402 offline tests
+passed. The source gate verified 905 documents and libmongoc. The
+independent MongoDB 8.0.38 run passed 34 scheduled histories and all
+277 mandatory steps. Before implementation Mako memory passed 30 of
+34 histories and 253 steps. Four ordinary authenticated reads failed.
+
+The initial snapshot experiment failed all seven independent expiration
+predictions. A timestamp invented beyond the primary's clock does not
+establish the [delayed member premise](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/).
+Retain `read_limit.wait` as a review, require no successful read of that
+snapshot and exercise time limits separately using measured server work.
+Four independent predictions in the unauthenticated profile also failed.
+The [access control manual](https://www.mongodb.com/docs/v8.0/core/authorization/)
+does not settle implicit bypass for an unnamed caller. Preserve
+`read_limit.default` under review. Require expiration with the read
+role and successful default bypass with the root role in separate
+authenticated calls. Both questions prevent a clean verdict.
+
 ### User write blocking
 
 Spec `9fee23a05f1baf09` defines six raw histories, six C histories

@@ -148,9 +148,45 @@ The authenticated C history permits each principal only its assigned
 command. After both cross-permission attempts the reader must still see
 the original setting.
 
-The current checks address the parameter catalog. Actual query deadlines,
-image reclamation, parameter propagation, sharded deployments, role defaults
-and audit configuration need separate rules and observations.
+These checks address the parameter catalog. Image reclamation, parameter
+propagation, sharded deployments, role defaults and audit configuration
+need separate rules and observations.
+
+### Read time limits
+
+The [budget function](mongo80/read_limits.py) selects an explicit
+`maxTimeMS` first. With no explicit limit use
+[`defaultMaxTimeMS`](https://www.mongodb.com/docs/v8.0/reference/cluster-parameters/defaultMaxTimeMS/)
+for find, count, distinct, dbHash and read-only aggregation unless
+the caller has [default timeout bypass](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/#mongodb-authaction-bypassDefaultMaxTimeMS).
+Zero denotes unlimited processing. Write pipelines are exempt from
+the default. An explicit deadline still applies.
+
+For the four ordinary query witnesses, an unbounded scan filters
+256 rows. For each row count integers in the half-open interval
+`[0, upper)` above its `edge`. Only the first row has 1,023 matches.
+Run the control with a distinct comment and require
+[`system.profile.millis`](https://www.mongodb.com/docs/v8.0/reference/database-profiler/#mongodb-data-system.profile.millis)
+of at least five for that comment. This is an experimental precondition
+on the workload. It gives no guarantee about timer precision. On this
+workload require error 50 at a one millisecond budget, then require
+the complete result for explicit zero. The authenticated C calls also
+check expiration with a read-only role, successful bypass with root,
+expiration for root with an explicit limit and ordinary reads after
+reset. No transport error can satisfy an expiration.
+
+Two separate questions stay open. Without access control the manual
+does not assign a bypass action to an unauthenticated principal. Retain
+the default expiration prediction and require either that error or the
+complete result. On a single voter, a timestamp 60 seconds beyond
+an issued snapshot is an unissued time. The
+[snapshot manual](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/#read-concern-and-atclustertime)
+discusses waiting for a lagging replica. It does not establish admission
+of this synthetic value. Require failure without data, check the original
+expiration prediction separately and verify the earlier issued snapshot
+remains readable. Neither question proves deadline enforcement. Timed
+dbHash, output pipelines, subsequent cursor batches, delayed members and
+longer explicit limits still need deployment witnesses.
 
 ### Global concern defaults
 

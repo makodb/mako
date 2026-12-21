@@ -153,6 +153,15 @@ class CollectionOf:
 
 
 @dataclass(frozen=True)
+class PendingSnapshot:
+    """A read-only wait target one minute beyond a member's current snapshot."""
+    base: Ref
+
+    def __post_init__(self):
+        require(type(self.base) is Ref and self.base.kind is Kind.LOGICAL_TIME, "typed snapshot time")
+
+
+@dataclass(frozen=True)
 class TimeFloor:
     """A logical time at or after the timestamp bound to an earlier step."""
     lower: Ref
@@ -319,6 +328,11 @@ class Violation(AssertionError):
 
 
 def resolve(value, bindings):
+    if type(value) is PendingSnapshot:
+        target = resolve(value.base, bindings).value + (60 << 32)
+        if target >= 2**64:
+            raise Violation("pending snapshot would wrap the BSON timestamp")
+        return Timestamp(target)
     if type(value) is ConfigVersion:
         base = resolve(value.initial, bindings)
         if (not Kind.POSITIVE.accepts(base) or type(value.offset) is not int

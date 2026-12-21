@@ -202,6 +202,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sec
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite session-access
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite write-block
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cluster-parameters
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite read-limits
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cache
@@ -297,6 +298,13 @@ selection, updates and persistence of two cluster settings. Each
 writer gets a fresh replica. The C driver checks both selectors and
 permissions. A durable run also reads both values after a flush and
 process restart.
+
+The [read-limits suite](mongo80/read_limits.py) requires a profiled
+unbounded control on each qualifying replica. A missing or too-fast
+control fails the history and leaves the timeout untested. Check the
+recorded step before diagnosing the deadline. The TLS cases run both
+an ordinary reader and a user with default timeout bypass. No client
+clock or socket timeout can satisfy a server timeout rule.
 
 Every backup lock history runs on its own private standalone process.
 The `locks` suite checks administrative lock counts, bounded writes,
