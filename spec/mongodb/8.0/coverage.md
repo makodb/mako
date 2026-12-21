@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `632f251715607148`. Regenerate with `coverage --matrix`.
+Snapshot `b88cf65f5893fe6b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -465,7 +465,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 16 | 16 |
 | crud | 364 | 238 | 0 | 126 | 0 | 0 | 238 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
-| index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0 |
+| index-management | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 13 |
 | load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 0 | 0 |
 | mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 0 | 0 |
@@ -477,7 +477,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 0 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 315 | 315 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 328 | 328 |
 
 ## C driver entry points
 

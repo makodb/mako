@@ -3936,6 +3936,16 @@ requiring an error mentioning Atlas. The replica profile must reject
 it without a cursor. Check the ordinary index listing and the stored
 document after each failure.
 
+The [source audit](../../../tests/mongodb/contract/published_search.py)
+links 13 published input programs to nine request shapes. The
+[C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L3530-L3716)
+uses a generic collection command or an aggregate cursor. The event
+must identify the private database in both the name getter and the
+assembled `$db` field. Twelve cases require the Atlas diagnostic.
+One drop example only requires failure. It shares an identical
+input with a stricter example. No positive hosted-service behavior
+is implied by these checks.
+
 The [update](https://www.mongodb.com/docs/v8.0/reference/command/updateSearchIndex/)
 and [drop](https://www.mongodb.com/docs/v8.0/reference/command/dropSearchIndex/)
 grammars also accept a string ID instead of the name. Check the

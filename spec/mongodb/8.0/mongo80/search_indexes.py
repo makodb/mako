@@ -93,12 +93,13 @@ def clients():
         c.insert([{"_id": 1, "title": "title"}])
         req = {**request, next(iter(request)): c.collection}
         if "aggregate" in req:
-            cmd = {**req, "cursor": {k: Number(v, True) for k, v in req["cursor"].items()}}
+            cmd = {**req, "cursor": {k: Number(v, True) for k, v in req["cursor"].items()}, "$db": "contract"}
             c.call("aggregate", {"pipeline": req["pipeline"], "opts": req["cursor"]},
-                   ("client.search_list",), [cmd], absent=("batchSize",), success=False,
+                   ("client.search_list", "client.search_db"), [cmd], absent=("batchSize",), success=False,
                    error=CLIENT_ERROR, rows=[])
         elif rule == "search.modify":
-            c.call("command_simple", {"command": req}, ("client.search_modify",), [req],
+            c.call("command_simple", {"command": req}, ("client.search_modify", "client.search_db"),
+                   [{**req, "$db": "contract"}],
                    absent=("id",), success=False, reply=ERROR, error=CLIENT_ERROR)
         else:
             absent = tuple(k for k in ("id", "name") if k not in req)

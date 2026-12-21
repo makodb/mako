@@ -829,6 +829,11 @@ def search_index_rows(root):
     folder = root / "src/libmongoc/tests/json/index-management"
     for path in sorted(folder.glob("*SearchIndex*.json")):
         suite = json.loads(path.read_text())
+        if suite["schemaVersion"] != "1.4" or "initialData" in suite or suite["createEntities"] != [
+                {"client": {"id": "client0", "useMultipleMongoses": False, "observeEvents": ["commandStartedEvent"]}},
+                {"database": {"id": "database0", "client": "client0", "databaseName": "database0"}},
+                {"collection": {"id": "collection0", "database": "database0", "collectionName": "collection0"}}]:
+            raise ValueError(f"unreviewed search entities in {path.name}")
         def applies(condition):
             lower = tuple(map(int, condition.get("minServerVersion", "0.0.0").split(".")))
             upper = tuple(map(int, condition.get("maxServerVersion", "999.0.0").split(".")))
@@ -840,7 +845,11 @@ def search_index_rows(root):
             monitor, = test["expectEvents"]
             event, = monitor["events"]
             error = operation["expectError"]
-            if (operation["object"] != "collection0" or error.get("isError") is not True
+            if (set(test) != {"description", "operations", "expectEvents"}
+                    or set(operation) - {"name", "object", "arguments", "expectError"}
+                    or monitor["client"] != "client0" or set(monitor) != {"client", "events"}
+                    or set(event) != {"commandStartedEvent"} or set(event["commandStartedEvent"]) != {"command"}
+                    or operation["object"] != "collection0" or error.get("isError") is not True
                     or set(error) - {"isError", "errorContains"} or "runOnRequirements" in test):
                 raise ValueError(f"unreviewed driver operation in {path.name}")
             command = event["commandStartedEvent"]["command"]
@@ -867,6 +876,7 @@ def inventory(offline, write):
         import published_api
         import published_monitor
         import published_management
+        import published_search
         import published_keys
         import published_hints
         import published_output
@@ -902,6 +912,8 @@ def inventory(offline, write):
         clustered = list(clustered_rows((management / "clustered-indexes.json").read_text()))
         series = list(time_series_rows((management / "timeseries-collection.json").read_text()))
         audited.extend(published_management.extract(management, clustered, series))
+        search = list(search_index_rows(root))
+        audited.extend(published_search.link(search))
         audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
@@ -933,7 +945,7 @@ def inventory(offline, write):
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),
-                   "search_indexes": search_index_rows(root),
+                   "search_indexes": search,
                    "time_series": series,
                    "clustered": clustered,
                    "clustered_dates": clustered_dates(docs),

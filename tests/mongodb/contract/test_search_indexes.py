@@ -2,26 +2,31 @@ import unittest
 
 import contract
 import sources
+import published_search
 from mongo80 import search_indexes as search
 from mongo80.terms import Violation, check
 
 
-def from_example(example):
-    op = example["operation"]
-    args = example["arguments"]
-    if op in ("createSearchIndex", "createSearchIndexes"):
-        indexes = [args["model"]] if op == "createSearchIndex" else args["models"]
-        return {"createSearchIndexes": "collection0", "indexes": indexes}
-    if op in ("dropSearchIndex", "updateSearchIndex"):
-        return {op: "collection0", **args}
-    if op != "listSearchIndexes":
-        raise ValueError(op)
-    spec = {"name": args["name"]} if "name" in args else {}
-    return {"aggregate": "collection0", "pipeline": [{"$listSearchIndexes": spec}],
-            "cursor": args.get("aggregationOptions", {})}
-
-
 class SearchIndexTests(unittest.TestCase):
+    def test_all_published_assertions_link_to_nine_distinct_rejections(self):
+        rows = [r for r in sources.rows("unified") if r["suite"].startswith("index-management/")]
+        plans = list(search.clients())[:len(list(search.requests("collection0")))]
+        self.assertEqual(len(rows), 13)
+        self.assertEqual({r["history"] for r in rows}, {p.name for p in plans})
+        self.assertEqual(sum("errorContains" in r["checked"] for r in rows), 12)
+        self.assertTrue(all("commandEvents" in r["checked"] and "error" in r["checked"] for r in rows))
+
+    def test_unknown_option_wrong_namespace_and_other_errors_are_rejected(self):
+        rows = sources.rows("search_indexes")
+        first = rows[0]
+        for field, changed in (("event", {**first["event"], "$db": "other"}),
+                               ("arguments", {**first["arguments"], "unknown": 1}),
+                               ("error", {"isError": True, "errorContains": "other"})):
+            with self.assertRaises(ValueError):
+                list(published_search.link([{**first, field: changed}, *rows[1:]]))
+        with self.assertRaisesRegex(ValueError, "missing search error evidence"):
+            list(published_search.link([{**row, "error": {"isError": True}} for row in rows]))
+
     def test_every_upstream_operation_and_started_command_has_a_witness(self):
         examples = sources.rows("search_indexes")
         self.assertEqual(len(examples), 13)
@@ -29,7 +34,7 @@ class SearchIndexTests(unittest.TestCase):
         requests = list(search.requests("collection0"))
         used, explicit = set(), set()
         for item in examples:
-            cmd = from_example(item)
+            cmd = published_search.from_example(item)
             index = requests.index(cmd)
             used.add(index)
             event = dict(item["event"])
@@ -62,6 +67,10 @@ class SearchIndexTests(unittest.TestCase):
             operation = client.steps[1]
             expected = list(search.cases(operation.request["collection"]))[i][0]
             self.assertEqual(step.command, operation.command)
+            if "client.search_db" in operation.rules:
+                with self.assertRaises(Violation):
+                    check(operation.expect.fields["events"][0]["command"], expected, {})
+                expected["$db"] = "contract"
             check(operation.expect.fields["events"][0]["command"], expected, {})
             self.assertFalse(operation.expect.fields["success"])
 

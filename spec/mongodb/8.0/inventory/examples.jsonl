@@ -237,6 +237,19 @@
 {"suite": "collection-management/createCollection-pre_and_post_images", "testIndex": 0, "status": "checked", "history": "driver-images_create", "assertions": ["commandEvents", "collectionExists"]}
 {"suite": "collection-management/modifyCollection-pre_and_post_images", "testIndex": 0, "status": "checked", "history": "driver-images_modify", "assertions": ["commandEvents", "collectionExists"]}
 {"suite": "collection-management/modifyCollection-errorResponse", "testIndex": 0, "status": "checked", "history": "driver-prepare_violations", "assertions": ["serverErrors", "errorResponse"]}
+{"suite": "index-management/createSearchIndex", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_1", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndex", "testIndex": 1, "status": "checked", "history": "driver-hosted_index_2", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndex", "testIndex": 2, "status": "checked", "history": "driver-hosted_index_3", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndexes", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_0", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndexes", "testIndex": 1, "status": "checked", "history": "driver-hosted_index_1", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndexes", "testIndex": 2, "status": "checked", "history": "driver-hosted_index_2", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/createSearchIndexes", "testIndex": 3, "status": "checked", "history": "driver-hosted_index_3", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/dropSearchIndex", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_5", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/dropSearchIndexes", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_5", "assertions": ["commandEvents", "error"]}
+{"suite": "index-management/listSearchIndexes", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_6", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/listSearchIndexes", "testIndex": 1, "status": "checked", "history": "driver-hosted_index_7", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/listSearchIndexes", "testIndex": 2, "status": "checked", "history": "driver-hosted_index_8", "assertions": ["commandEvents", "error", "errorContains"]}
+{"suite": "index-management/updateSearchIndex", "testIndex": 0, "status": "checked", "history": "driver-hosted_index_4", "assertions": ["commandEvents", "error", "errorContains"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}
