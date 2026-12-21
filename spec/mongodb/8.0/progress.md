@@ -2229,6 +2229,22 @@ All 809 offline tests passed and each independent target passed six
 histories and 35 steps. Certificate revocation, rollover during a
 login, complex names and cluster member identities remain open.
 
+### Internal diagnostics
+
+Contract `2903ee4b9cae0b9f` in `8e4156ae3` checks diagnostics on
+admin, including an available grant during a backup lock and the
+documented server scope. The current-client probe requires content
+beyond common metadata. The response field name and address semantics
+are unspecified. Keep these commands internal.
+
+Mako `3201b48ca` adds the inactive conversion mode to backup lock
+requests and removes the member-only command from router admission
+and listing. Both Rust tests, formatting, Clippy and 813 offline
+tests passed. Memory and durable each passed 5 histories and 19 steps.
+Independent 8.0.38 validation passed 3 histories and 14 steps. The
+failed `locks.report` and `locks.router` obligations remain under review
+and three dependent checks were skipped.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
