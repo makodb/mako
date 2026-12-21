@@ -866,6 +866,7 @@ def inventory(offline, write):
         import published_reads
         import published_api
         import published_monitor
+        import published_management
         import published_keys
         import published_hints
         import published_output
@@ -897,6 +898,10 @@ def inventory(offline, write):
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))
+        management = root / "src/libmongoc/tests/json/collection-management"
+        clustered = list(clustered_rows((management / "clustered-indexes.json").read_text()))
+        series = list(time_series_rows((management / "timeseries-collection.json").read_text()))
+        audited.extend(published_management.extract(management, clustered, series))
         audited.extend(published_api.helper_cases(root))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
@@ -929,10 +934,8 @@ def inventory(offline, write):
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),
                    "search_indexes": search_index_rows(root),
-                   "time_series": time_series_rows((root / "src/libmongoc/tests/json/collection-management"
-                                                    / "timeseries-collection.json").read_text()),
-                   "clustered": clustered_rows((root / "src/libmongoc/tests/json/collection-management"
-                                                / "clustered-indexes.json").read_text()),
+                   "time_series": series,
+                   "clustered": clustered,
                    "clustered_dates": clustered_dates(docs),
                    "wildcard_products": wildcard_products(docs),
                    "storage_options": storage_examples(root),

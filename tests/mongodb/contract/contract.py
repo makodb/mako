@@ -51,7 +51,7 @@ from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
-from mongo80 import index_conversion
+from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
 from mongo80 import shard_analysis
 from mongo80 import address_rules
@@ -512,6 +512,12 @@ def validate(plans, rules, layer="wire"):
             expected = stable_client.ordinary(measurements.clients(sources.rows("time_series")))
             if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
                 raise ValueError("unexpected historical measurement deployment")
+        if layer == "client" and any(
+                (s.request["api"] == collection_management.MODIFY and "owner" not in s.request)
+                or {"client.image_create", "client.collection_modify", "client.collection_violations",
+                    "client.image_catalog"}.intersection(s.rules) for s in plan.steps):
+            if plan not in stable_client.ordinary(collection_management.histories()):
+                raise ValueError(f"invalid collection management program in {plan.name}")
         if plan.profile == lifecycle.PROFILE or any(
                 s.command == "shutdown" or type(s.expect) is ProcessExit for s in plan.steps):
             allowed = ((*lifecycle.histories(), lifecycle.recovery()) if layer == "wire" else (lifecycle.denied(),))
@@ -1225,11 +1231,14 @@ def _suites():
     audit_denied = audit.denied()
     clients.append(audit_denied)
     series_clients = list(stable_client.ordinary(measurements.clients(sources.rows("time_series"))))
+    series_examples = series_clients.copy()
     series_clients.extend(stable_client.ordinary([series_changes.client()]))
     series_clients.extend(stable_client.ordinary([measurements.client_batches()]))
     clients.extend(series_clients)
     clustered_clients = list(stable_client.ordinary(clustered.clients(sources.rows("clustered"))))
     clients.extend(clustered_clients)
+    management_clients = list(stable_client.ordinary(collection_management.histories()))
+    clients.extend(management_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
     owners_clients = list(stable_client.ordinary(owners.clients()))
@@ -1470,6 +1479,7 @@ def _suites():
             "audit": [*audits, audit_denied],
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
+            "collection-management": [*clustered_clients, *series_examples, *management_clients],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
             "collection-move": moves,

@@ -534,6 +534,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite time-series --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite clustered --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-management --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wildcards --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite engine-options --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite renames --offline

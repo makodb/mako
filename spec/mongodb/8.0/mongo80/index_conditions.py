@@ -2,7 +2,7 @@
 
 from .predicate import predicate
 from .query import fields
-from .terms import Contains, Millis, Number, fail, ok, require
+from .terms import Bag, Contains, Millis, Number, fail, ok, require
 
 
 def partial_filter(expr):
@@ -136,7 +136,12 @@ def convert(indexes, data, cmd, rules):
     if collisions:
         require(len(data) <= 100, "small conflict diagnostic")
         rules.add("convert_index.scan")
-        return Contains(fail(359).fields, conflict_groups=collisions)
+        failure = fail(359).fields
+        if not cmd.get("dryRun"):
+            # The published modification error names the enclosing array.
+            rules.add("convert_index.violations")
+            failure["violations"] = Bag([Contains({"ids": Bag(list(ids))}) for ids in collisions])
+        return Contains(failure, conflict_groups=collisions)
     rules.add("convert_index.commit")
     if cmd.get("dryRun"):
         return ok()

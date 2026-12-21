@@ -92,7 +92,7 @@ def command_line():
                                           "shutdown",
                                           "audit",
                                           "time-series",
-                                          "clustered",
+                                          "clustered", "collection-management",
                                           "wildcards",
                                           "owners",
                                           "collection-move", "move-recovery", "partitions", "partition-loss",

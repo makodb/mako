@@ -51,6 +51,9 @@ class IndexConversion(unittest.TestCase):
         groups = [{"ids": [3, 2, 6]}, {"ids": [5, 1]}]
         for key in ("violations", "details"):
             check(failures[0], {**fields, key: groups}, {})
+        check(failures[1], {**fields, "violations": groups}, {})
+        with self.assertRaises(Violation):
+            check(failures[1], {**fields, "details": groups}, {})
         check(failures[-1], {**fields, "details": groups[:1]}, {})
         for broken in ([], groups[:1], [*groups, groups[0]], [groups[0], {"ids": [1, 1]}],
                        [{"ids": [2, 3, 5]}, {"ids": [1, 6]}]):

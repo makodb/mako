@@ -228,6 +228,15 @@
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 12, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_12"}
 {"suite": "command_monitoring/unified/writeConcernError", "testIndex": 0, "status": "checked", "history": "monitor_concern_retry", "events": 4, "assertions": ["commandEvents", "writeConcernError"]}
 {"suite": "mongodb-handshake/metadata-not-propagated", "testIndex": 0, "status": "checked", "history": "metadata_not_propagated", "assertions": ["commandResults", "commandEvents", "singleSocket"]}
+{"suite": "collection-management/clustered-indexes", "testIndex": 0, "status": "checked", "history": "driver-clustered_0", "assertions": ["commandEvents", "collectionExists"]}
+{"suite": "collection-management/clustered-indexes", "testIndex": 1, "status": "checked", "history": "driver-clustered_1", "assertions": ["commandEvents", "rows"]}
+{"suite": "collection-management/clustered-indexes", "testIndex": 2, "status": "checked", "history": "driver-clustered_2", "assertions": ["commandEvents", "rows"]}
+{"suite": "collection-management/timeseries-collection", "testIndex": 0, "status": "checked", "history": "driver-series_0", "assertions": ["commandEvents", "collectionExists"]}
+{"suite": "collection-management/timeseries-collection", "testIndex": 1, "status": "checked", "history": "driver-series_1", "assertions": ["commandEvents", "collectionExists", "rows"]}
+{"suite": "collection-management/timeseries-collection", "testIndex": 2, "status": "checked", "history": "driver-series_2", "assertions": ["commandEvents", "collectionExists"]}
+{"suite": "collection-management/createCollection-pre_and_post_images", "testIndex": 0, "status": "checked", "history": "driver-images_create", "assertions": ["commandEvents", "collectionExists"]}
+{"suite": "collection-management/modifyCollection-pre_and_post_images", "testIndex": 0, "status": "checked", "history": "driver-images_modify", "assertions": ["commandEvents", "collectionExists"]}
+{"suite": "collection-management/modifyCollection-errorResponse", "testIndex": 0, "status": "checked", "history": "driver-prepare_violations", "assertions": ["serverErrors", "errorResponse"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}

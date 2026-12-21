@@ -342,15 +342,18 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         invoke_bulk(client, *session, req, output);
         return;
     }
-    if (!strcmp(api, "mongoc_client_command_simple") || !strcmp(api, "mongoc_database_command_simple")) {
+    const bool database_write = !strcmp(api, "mongoc_database_write_command_with_opts");
+    if (!strcmp(api, "mongoc_client_command_simple") || !strcmp(api, "mongoc_database_command_simple") ||
+        database_write) {
         bson_t cmd, reply;
         bson_error_t error = {0};
         subdoc(req, "command", &cmd);
-        const bool database = !strcmp(api, "mongoc_database_command_simple");
+        const bool database = database_write || !strcmp(api, "mongoc_database_command_simple");
         bool ok;
         if (database) {
             mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
-            ok = mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
+            ok = database_write ? mongoc_database_write_command_with_opts(db, &cmd, NULL, &reply, &error)
+                                : mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
             mongoc_database_destroy(db);
         } else {
             ok = mongoc_client_command_simple(client, text(req, "database"), &cmd, NULL, &reply, &error);

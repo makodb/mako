@@ -199,7 +199,8 @@ def extract(root, docs, examples):
 
 def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
-    ordinary = {"standalone": "single", "replica": "replicaset", "session-store": "replicaset"}
+    ordinary = {"standalone": "single", "historical-series": "single",
+                "replica": "replicaset", "session-store": "replicaset"}
     pending = dict(guards or {})
     for row in rows:
         if "history" not in row:

@@ -3777,8 +3777,11 @@ with preparation. Reject an unprepared conversion and `unique: false`.
 Partition the documents by key and retain identifier groups of size
 greater than one. With conflicts, both trial and real conversion must
 return error 359 with exactly these small groups. The shell example
-names each `ids` member. Check one enclosing array without assuming
-its name. Neither group order nor identifier order matters. A clean
+names each `ids` member. A trial must have one enclosing array. For
+an actual conversion the [published error response](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/collection-management/modifyCollection-errorResponse.json#L87-L115)
+requires the field `violations`. The general rule allows either order
+of groups and identifiers. The separate C example constrains its
+particular pair to the published sequence. A clean
 trial leaves the index prepared. A clean conversion returns
 `unique_new: true`, makes uniqueness visible through the catalog and
 enforces the constraint on later inserts. Flush and restart once in
@@ -3786,6 +3789,27 @@ the prepared state, preserving an existing conflict, and again after
 successful conversion. Check the constraint on each side of recovery.
 Oversized diagnostics,
 concurrent index changes, compound and sharded conversion remain open.
+
+### Published collection management
+
+The [collection programs](mongo80/collection_management.py) rebind
+each database and collection to a private namespace. For the two
+image examples, create an empty collection before the specified drop.
+Recreate it with capture enabled or explicitly disabled. Check that
+the collection exists, apply the requested change through the
+[database write helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1444-L1475)
+and read back the catalog entry on a replica. The existence check and
+final catalog query are separate from the author's command event list.
+
+For the conflicting conversion, start with two identical indexed
+values. Require duplicate key 11000 on the third insert after preparation.
+The next `collMod` must return false through the helper, expose server
+code 359 and preserve the full conflict result. A sorted read must still
+return the original pair. Six more cases check clustered definitions
+and time series creation, including the historical measurements under
+the existing TTL-disabled standalone profile. These nine links cover
+the published assertions recorded in the source ledger. They leave
+concurrent DDL and oversized diagnostic replies open.
 
 The command page labels its write-concern flag `w`. The
 [driver specification](https://specifications.readthedocs.io/en/latest/read-write-concern/read-write-concern/)

@@ -678,8 +678,8 @@ def _match(pattern, value, env, path):
                     key not in pattern.payload_beyond and val not in (None, "", {}, []) for key, val in value.items()):
                 raise Violation(f"{path} missing diagnostic information")
             if pattern.conflict_groups:
-                # The conversion tutorial shows grouped ids in a shell
-                # diagnostic. It does not label the enclosing BSON field.
+                # A trial has only a shell diagnostic. For a real conversion
+                # the driver case also constrains the field name below.
                 arrays = [v for v in value.values() if type(v) is list and
                           any(type(item) is dict and "ids" in item for item in v)]
                 if len(arrays) != 1:
