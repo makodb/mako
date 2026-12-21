@@ -4148,6 +4148,46 @@ setups remain partial. The memory run passed 14/14 histories and 44/44
 steps in 0.599 s. Durable passed 14/14 and 44/44 in 0.473 s. The MongoDB
 8.0.38 validation run passed 14/14 and 44/44 in 1.312 s.
 
+### Full checkpoint through GridFS retries
+
+Tree `2f1395b8be4f` at `a5024770c` froze specification
+`c65665a16cef31de` and adapter `ab48675287e190c`. The offline gate
+passed 1,128 tests. This checkpoint predates the acknowledgement
+error programs.
+
+- Memory passed 2,172 applicable histories and 17,774 steps in
+  336.630 s. The profile omits 38 recovery and ten voter histories.
+  It performed 160 additional bootstraps. The source review verdict
+  includes 63 mandatory rules and 19 other open questions.
+- Durable passed 2,235 histories and 18,673 steps in 350.418 s,
+  with 175 additional bootstraps. The source review verdict includes
+  64 mandatory rules and 20 other open questions.
+- The MongoDB 8.0.38 check passed 2,116 of 2,235 histories and
+  18,342 of 18,673 steps in 671.482 s. Of 119 failing steps, 118
+  involve 60 existing mandatory reviews. Another 212 steps were
+  skipped. There were no blocked deployments. An immediate restart
+  with changed options in `indexes_maintenance_recover` failed the
+  required success predicate at step 14 with error 314. The
+  [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
+  allows a restart once disabled. The timing of that transition
+  after a successful stop needs review.
+- The C driver passed 16 local programs and 91 of 98 private peer
+  cases. The seven failures involve three ordered insert cases, one
+  exhaust request and three metadata cases. All five cited rules
+  remain mandatory.
+
+### Catalog acknowledgement errors
+
+The relay in `70b4f4ac8` selected the first matching setup command
+in the create case. Adapter `a87fc5db5` counts preceding matching
+events from the plan. The predicates and inputs are unchanged. For
+snapshot `b7907f6563921364` the offline gate passed 1,138 tests.
+Memory passed 21/21 histories and 75/75 steps in 0.757 s. Durable
+passed 21/21 and 75/75 in 0.711 s. The independent MongoDB 8.0.38
+validation passed 21/21 and 75/75 in 1.668 s. The seven added cases
+cover ten modeled and eight partial assertions. The wildcard call
+uses a single-index method because the optional helper is absent.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
