@@ -370,6 +370,17 @@ The verdict includes all setup attempts and steps in its totals and
 records repeated setup histories as `additionalReplicaBootstraps`. The
 coverage inventory counts each generated history once.
 
+The [session-store suite](mongo80/session_store.py) runs the synchronization
+and restart histories on a private replica with
+`logicalSessionRefreshMillis=1000`. It checks the local session record,
+then polls the documented listing for that UUID. Only an empty, exhausted
+batch can be pending. A 30-second test deadline bounds the wait without
+asserting a server timing guarantee. After synchronization, require the
+same UUID and owner in a read of `config.system.sessions` and the listing.
+The recovery case repeats those reads after a flush, interruption and
+reelection, without refreshing the session. Stage restrictions and C
+cursor calls use the ordinary replica profile.
+
 The [router profile](interface.md#single-config-shard) uses the production
 member and embedded router listeners on Mako. Independent validation
 starts a private config server and a separate `mongos` from the same
