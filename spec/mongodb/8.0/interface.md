@@ -2130,6 +2130,31 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+## Inspecting a clean collection
+
+The [inspection model](mongo80/inspection.py) exercises
+[`validate`](https://www.mongodb.com/docs/v8.0/reference/command/validate/)
+on new private collections with three readable documents and two
+indexes. Bind the UUID from the catalog, then check the name, UUID,
+validity and counts. No errors or repairs are expected on these
+inputs. Require zero unreadable and zero noncompliant documents.
+Under full validation, count three index entries for each index even
+though the secondary key has just two distinct values. Both index
+details must indicate validity.
+
+Run metadata validation separately from every enabled scan option.
+Require a valid result without assuming a document scan. Reject
+combining metadata with another enabled option, repair with explicit
+BSON conformance, and repair on a replica member. Run the background
+case after a successful flush on a quiescent database. Require every
+original document and both indexes after each raw schedule. Send
+metadata and full requests separately through the C command helper.
+
+This bounded domain does not test recovery of damaged BSON, repair
+of missing or extra entries, concurrent writes during background
+validation, checkpoint selection, secondary locking or mixed-schema
+time series records. A clean repair request cannot close those gaps.
+
 ## Namespace moves
 
 The [rename histories](mongo80/renames.py) send

@@ -268,6 +268,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite clu
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wildcards --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite engine-options --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite renames --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite inspection --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples

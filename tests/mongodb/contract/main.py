@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "inspection",
                                           "renames",
                                           "engine-options",
                                           "ttl-removal",
