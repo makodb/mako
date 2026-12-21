@@ -89,8 +89,10 @@ observation.
 
 In a settled collection with a single owner and no migration, the
 filtered [distribution stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardedDataDistribution/)
-reports ownership of every live row, positive owned size, no orphans and
-zero orphan bytes. Accept a nonnegative metadata count when requested
+reports ownership of every live row, the sum of uncompressed BSON bytes,
+no orphans and zero orphan bytes. For flat, equal-sized integer records
+compute this sum with the [logical size model](mongo80/statistics.py).
+Accept a nonnegative metadata count when requested
 from `$collStats`. Require one shard's index statistics with access and
 time fields. Require empty, exhausted consistency cursors in a fresh
 cluster, database and collection with no known anomalies.
@@ -101,8 +103,11 @@ size, preserve it through unrelated changes and reset it to the global
 [balancerCollectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/).
 The `enableBalancing` option is scoped to
 [8.0.10 and later](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/).
-Check admission of the migration switch and persistence of application
-data. On isolated deployments require off and full modes after stopping
+With the cluster balancer running, admit a namespace to new rounds only
+if both collection balancing and migrations are enabled. Preserve each
+switch across changes to the other one. Check migration commands and
+ownership on the wire. Round selection is an internal invariant tested
+separately. On isolated deployments require off and full modes after stopping
 and starting the balancer, allowing either round flag and a nondecreasing
 count during one lifetime. The tests do not establish that any migration
 or merge happened, validate anomalous catalogs or measure lock latency.

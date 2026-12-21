@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import replica
 from .client import simple_commands
 from .histories import read_all
-from .placement import DEFAULT_SIZE, HASH, WIRE, Placement, balancer, compliance, consistency, cursor, migrations
+from .placement import DEFAULT_SIZE, HASH, WIRE, Placement, balancer, compliance, consistency, cursor
 from .terms import History, Step, fail
 
 
@@ -86,7 +86,8 @@ def controls(label):
     p.configure(enableAutoMerger=True)
     p.configure(chunkSize=512)
     p.configure(chunkSize=0)
-    p.m.steps.extend([migrations(p.ns, False), migrations(p.ns, True)])
+    p.migrations(False)
+    p.migrations(True)
     p.m.steps.append(consistency(p.db, p.c, checkIndexes=True, cursor={"batchSize": 2}))
     read_all(p.m)
     return p
@@ -97,7 +98,10 @@ def histories():
     yield balancer()
     yield controls("sizing").finish()
     p = normal("migrations")
-    p.m.steps.extend([migrations(p.ns, False), migrations(p.ns, True)])
+    p.migrations(False)
+    p.distribution()
+    p.migrations(True)
+    p.distribution()
     read_all(p.m)
     yield p.finish()
 

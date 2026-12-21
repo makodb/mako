@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 from . import replica
-from .histories import read_all
 from .model import Model
 from .routing import SHARD, WIRE, admin
+from .statistics import octets
 from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Long, Metric, Number, OneOf,
                     Ref, SourceReview, Step, fail, ok, require)
 
@@ -31,11 +31,6 @@ def consistency(database, name=1, **options):
     return Step((*WIRE, "placement.consistent"), request, cursor([]))
 
 
-def migrations(namespace, allowed):
-    require(type(allowed) is bool, "explicit migration switch")
-    return admin("placement.migrations", {"setAllowMigrations": namespace, "allowMigrations": allowed}, ok())
-
-
 class Placement:
     def __init__(self, label, *, collated=False):
         self.m = Model("place_" + label, "items", "catalog_route_" + label)
@@ -44,6 +39,7 @@ class Placement:
         self.key = None
         self.presplit_index = None
         self.size = DEFAULT_SIZE
+        self.balancing = self.migratable = self.auto_merge = True
         self.collated = collated
         spec = {"collation": {"locale": "fr", "strength": 2}} if collated else {}
         self.m.issue({"create": self.c, **spec})
@@ -137,13 +133,24 @@ class Placement:
     def distribution(self):
         require(self.key is not None, "sharded collection")
         stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": self.ns}}]
+        size = sum(octets(row) for row in self.m.state.data.values())
         stats = Contains({"shardName": SHARD, "numOwnedDocuments": Number(len(self.m.state.data), True),
                           "numOrphanedDocs": Number(0, True),
-                          "ownedSizeBytes": Kind.POSITIVE if self.m.state.data else Number(0, True),
+                          "ownedSizeBytes": Number(size, True),
                           "orphanedSizeBytes": Number(0, True)})
         rows = [Contains({"ns": self.ns, "shards": [stats]})]
-        self.m.steps.append(admin("placement.distribution", {"aggregate": 1, "pipeline": stages, "cursor": {}},
-                                  cursor(rows)))
+        step = admin("placement.distribution", {"aggregate": 1, "pipeline": stages, "cursor": {}}, cursor(rows))
+        self.m.steps.append(replace(step, rules=(*step.rules, "stats.bson")))
+
+    def eligible(self):
+        """Eligible to participate in a new round when cluster balancing is enabled."""
+        return self.key is not None and self.balancing and self.migratable
+
+    def migrations(self, allowed):
+        require(self.key and type(allowed) is bool, "explicit migration switch on a sharded collection")
+        self.migratable = allowed
+        command = {"setAllowMigrations": self.ns, "allowMigrations": allowed}
+        self.m.steps.append(admin("placement.migrations", command, ok()))
 
     def statistics(self, count=False):
         options = {"count": {}} if count else {}
@@ -168,6 +175,8 @@ class Placement:
         self.m.steps.append(admin("placement.configure", {"configureCollectionBalancing": self.ns, **opts}, ok()))
         if "chunkSize" in opts:
             self.size = opts["chunkSize"] or DEFAULT_SIZE
+        self.balancing = opts.get("enableBalancing", self.balancing)
+        self.auto_merge = opts.get("enableAutoMerger", self.auto_merge)
         self.m.steps.append(compliance(self.ns, self.size))
 
 

@@ -100,13 +100,32 @@ class PlacementTests(unittest.TestCase):
         reports = [s.expect.fields["cursor"].fields["firstBatch"][0].fields["shards"] for s in first.steps
                    if "placement.distribution" in s.rules]
         shard = {"shardName": "config", "numOwnedDocuments": Long(3), "numOrphanedDocs": 0,
-                 "ownedSizeBytes": Long(60), "orphanedSizeBytes": 0}
+                 "ownedSizeBytes": Long(93), "orphanedSizeBytes": 0}
         check(reports[0], [shard], {})
-        check(reports[1], [{**shard, "numOwnedDocuments": 1}], {})
+        check(reports[1], [{**shard, "numOwnedDocuments": 1, "ownedSizeBytes": 31}], {})
         for bad in ({"numOwnedDocuments": 2}, {"numOrphanedDocs": 1}, {"shardName": "foreign"},
-                    {"ownedSizeBytes": "60"}, {"orphanedSizeBytes": 1}):
+                    {"ownedSizeBytes": 92}, {"ownedSizeBytes": 93.0}, {"orphanedSizeBytes": 1}):
             with self.assertRaises(Violation):
                 check(reports[0], [{**shard, **bad}], {})
+
+    def test_round_admission_requires_both_switches(self):
+        p = Placement("switches")
+        self.assertFalse(p.eligible())
+        with self.assertRaises(Unsupported):
+            p.migrations(False)
+        p.shard()
+        self.assertTrue(p.eligible())
+        p.migrations(False)
+        self.assertFalse(p.eligible())
+        p.configure(enableBalancing=False, enableAutoMerger=False)
+        p.migrations(True)
+        self.assertFalse(p.eligible())
+        p.configure(enableBalancing=True)
+        self.assertTrue(p.eligible())
+        self.assertFalse(p.auto_merge)
+        with self.assertRaises(Unsupported):
+            p.migrations(1)
+        self.assertTrue(p.eligible())
 
     def test_chunk_size_preservation_and_reset(self):
         p = cases.controls("test")
