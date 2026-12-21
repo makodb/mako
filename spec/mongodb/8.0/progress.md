@@ -479,6 +479,19 @@ passed all 24 and 261 in 1.401 s. Both returned 3. The independent
 hashed prohibition failed and two later steps were skipped. Positive
 jumbo clearing, zone relocation and migration history remain open.
 
+### Shard key refinement
+
+Spec `088f2f70276d786c` checks ordered compound keys, filtered and
+missing candidates, prefix changes, hidden and dropped indexes, unique
+index restrictions and the [hashed-index exception](https://www.mongodb.com/docs/v8.0/core/sharding-shard-key-indexes/).
+The source gate verified 981 documents and libmongoc. All 464 offline
+tests passed. On the refinement suite each target passed 15 histories
+and 185 steps with status 0. Memory took 0.887 s, durable 1.138 s and
+the independent 8.0.38 check 10.697 s. No production change was needed.
+With the stronger index cursor checks, the placement suite passed
+all 210 mandatory steps on memory and durable and retained the three
+registered size-type failures in the independent check.
+
 ### Stable API and sessions
 
 The Stable API inventory includes 26 command rows, one method, 135
