@@ -392,6 +392,11 @@ impl ChunkMap {
             tx.split_chunk(self, index, point)?;
             return Ok(doc! {"ok":1.0});
         } else if let Some(query) = find {
+            if clear && collection::hashed(key) {
+                return Err(options(
+                    "clearJumboFlag requires bounds for a hashed shard key",
+                ));
+            }
             let Some(point) = find_key(key, query)? else {
                 let msg = format!("no shard key found in chunk query {}", format_key(query)?);
                 return if clear {
