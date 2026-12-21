@@ -2072,6 +2072,16 @@ formatting and Clippy passed. Memory passed 15/15 histories and
 returned status 3 for the open review. The separate memory router
 run passed 11/11 histories and 58/58 steps.
 
+### Clustered date expiration
+
+At `15fcba0d5`, contract `83bbb5a4ec8419f7` and harness
+`1dc4c2be34d5287` extended the [TTL cycle](interface.md#background-ttl-removal)
+to two clustered collections. The old identifier must disappear only
+from the one with an expiration setting. All 775 offline tests passed.
+Each target completed 29/29 steps. Memory took 60.540 s, durable
+storage 60.544 s and independent 8.0.38 validation 61.144 s. Neither
+the observed durations nor the polling budget set a removal deadline.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
