@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .client import Client
 from .model import Model
-from .terms import Contains, Kind, Number, Step, TextIncludes
+from .terms import Contains, Kind, Number, Step, TextIncludes, require
 
 
 ATLAS = TextIncludes(("Atlas",))
@@ -35,6 +35,35 @@ def valid_selector(request):
     return len(values) == 1 and type(values[0]) is str
 
 
+def standard(mapping, **settings):
+    require(type(mapping) is dict and type(mapping.get("dynamic", False)) is bool, "dynamic mapping flag")
+    require(mapping.get("dynamic", False) or type(mapping.get("fields")) is dict and mapping["fields"],
+            "explicit mappings when dynamic is absent or false")
+    require(type(settings.get("storedSource", False)) in (bool, dict), "stored source flag or document")
+    for field in ("synonyms", "analyzers"):
+        require(type(settings.get(field, [])) is list, "array of " + field)
+    return {"mappings": mapping, **settings}
+
+
+def definitions(collection):
+    text = {"type": "string", "analyzer": "lucene.french"}
+    french = standard({"fields": {"subject": {"fields": {"fr": text}, "type": "document"}}})
+    yield {"createSearchIndexes": collection, "indexes": [{"name": "frenchIndex01", "definition": french}]}
+    title = {"type": "string", "analyzer": "lucene.simple"}
+    static = standard({"fields": {"title": title}})
+    dynamic = standard({"dynamic": True})
+    yield {"createSearchIndexes": collection, "indexes": [
+        {"name": "searchIndex02", "definition": static},
+        {"name": "searchIndex03", "definition": dynamic}]}
+    stored = standard({"dynamic": True}, storedSource={"exclude": ["directors", "imdb.rating"]})
+    yield {"updateSearchIndex": collection, "name": "searchIndex01", "definition": stored}
+    synonym = {"name": "terms", "source": {"collection": "terms"}, "analyzer": "lucene.french"}
+    full = standard({"dynamic": False, "fields": {"subject": text}}, analyzer="lucene.french",
+                    searchAnalyzer="lucene.french", storedSource=True, analyzers=[], synonyms=[synonym])
+    yield {"createSearchIndexes": collection, "indexes": [{"name": "named", "definition": full}]}
+    yield {"updateSearchIndex": collection, "name": "named", "definition": full}
+
+
 def cases(collection):
     for req in requests(collection):
         yield req, "search.list" if "aggregate" in req else "search.modify", ERROR
@@ -43,6 +72,8 @@ def cases(collection):
         for selector in ({"id": INDEX_ID}, {}, {"id": INDEX_ID, "name": NAME}):
             rule = "search.identifier" if valid_selector(selector) else "search.selector"
             yield {**changes, **selector}, rule, REJECTION
+    for request in definitions(collection):
+        yield request, "search.definition", REJECTION
 
 
 def histories():
@@ -71,7 +102,8 @@ def clients():
                    absent=("id",), success=False, reply=ERROR, error=CLIENT_ERROR)
         else:
             absent = tuple(k for k in ("id", "name") if k not in req)
-            c.call("command_simple", {"command": req}, ("client.search_selector",), [req],
+            key = "client.search_definition" if rule == "search.definition" else "client.search_selector"
+            c.call("command_simple", {"command": req}, (key,), [req],
                    absent=absent, success=False, reply=error, error=SERVER_ERROR)
         c.find({}, sort={"_id": 1})
         yield replace(c.finish(), profile="replica")

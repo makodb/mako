@@ -65,6 +65,10 @@ def included(key, line, symbol):
     if source == RESTRICTIONS:
         info["effectiveType"] = "array of strings"
         evidence.append(f"{source}#L13-L28")
+    if source == DEFINITION and symbol in ("storedSource", "synonyms"):
+        info["effectiveType"] = "boolean or document" if symbol == "storedSource" else "array"
+        info["typeRule"] = "search.definition"
+        evidence.append(f"{source}#L87-L114")
     if role == "helper":
         info["status"] = "helper only"
     return role, prefix + path, info

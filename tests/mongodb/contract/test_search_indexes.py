@@ -47,10 +47,10 @@ class SearchIndexTests(unittest.TestCase):
     def test_both_paths_require_replica_and_embed_each_request(self):
         raw = list(search.histories())
         calls = list(search.clients())
-        self.assertEqual(len(raw), 15)
-        self.assertEqual(len(calls), 15)
+        self.assertEqual(len(raw), 20)
+        self.assertEqual(len(calls), 20)
         plans = contract.compile_plans("search-indexes")
-        self.assertEqual(len(plans), 30)
+        self.assertEqual(len(plans), 40)
         for plan in plans:
             self.assertEqual(plan.profile, "replica")
             self.assertIn(plan, contract.compile_plans("replica"))
@@ -81,11 +81,25 @@ class SearchIndexTests(unittest.TestCase):
     def test_ledger_checks_nested_models_but_keeps_table_cell(self):
         fields = contract.coverage(command="createSearchIndexes")["createSearchIndexes"]["fields"]
         paths = {f["path"]: f for f in fields}
-        for key, count in (("name", 2), ("type", 3), ("definition", 3)):
+        for key, count in (("name", 6), ("type", 3), ("definition", 7)):
             record = paths["indexes[]." + key]
             self.assertEqual(record["occurrences"], count)
             self.assertEqual(record["sourceCell"], "indexes." + key)
             self.assertTrue(record["evidence"])
+
+    def test_standard_definition_form_and_shared_row_types(self):
+        for mapping in ({}, {"dynamic": False}, {"fields": {}}, {"dynamic": 0}):
+            with self.assertRaises(ValueError):
+                search.standard(mapping)
+        for bad in ({"storedSource": 1}, {"synonyms": "terms"}, {"analyzers": {}}):
+            with self.assertRaises(ValueError):
+                search.standard({"dynamic": True}, **bad)
+        for command in ("createSearchIndexes", "updateSearchIndex"):
+            shared = [f for f in contract.coverage(command=command)[command]["fields"] if "source" in f]
+            self.assertEqual(len(shared), 8)
+            self.assertTrue(all(f["status"] == "witnessed" for f in shared))
+            [stored] = [f for f in shared if f["sourceCell"] == "storedSource"]
+            self.assertEqual(stored["effectiveType"], "boolean or document")
 
     def test_generic_failure_or_cursor_never_counts_as_atlas_rejection(self):
         check(search.ERROR, {"ok": 0, "errmsg": "Requires Atlas"}, {})

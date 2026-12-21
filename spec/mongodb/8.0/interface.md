@@ -2743,6 +2743,15 @@ errors separate. The field ledger follows each element of the
 [indexes array](https://www.mongodb.com/docs/v8.0/reference/command/createSearchIndexes/)
 while retaining the original table labels.
 
+The language analyzer and multiple-index examples supply static
+and dynamic mappings. The update example supplies an exclusion
+document for stored source. Check both forms of stored source, an
+empty custom analyzer list and the shape of a synonym mapping in
+paired create and update attempts. Offline, require explicit field
+mappings when dynamic indexing is disabled or omitted. A local
+rejection cannot establish that a definition is accepted on a
+hosted deployment.
+
 The generic C collection command returns false with the reply and server
 error. Aggregation reports the error while iterating the cursor and
 yields no documents. Monitor the started command and keep a requested
