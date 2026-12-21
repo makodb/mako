@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `de364122f8f56789`. Regenerate with `coverage --matrix`.
+Snapshot `85c26240aaa5e7ad`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
-| replica | 528 | 4 | 1550 | 0 | 9 | 3034 | 765 | 1616 | 2 |
+| replica | 538 | 4 | 1550 | 0 | 9 | 3080 | 765 | 1661 | 2 |
 | router | 110 | 0 | 877 | 0 | 0 | 320 | 0 | 168 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
@@ -176,7 +176,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 68 | 4 | 0 | 0 | 0 | 129 | 0 | 0 | 0 | 200 | 35 | 141 | 22/22 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 68 | 4 | 0 | 0 | 0 | 129 | 0 | 0 | 0 | 200 | 35 | 147 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 31 | 36 | 0 | 0 | 0 | 0 | 184 | 0 | 0 | 2 | 218 | 34 | 96 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 18 | 0 | 15 | 2/2 |
@@ -190,7 +190,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
 | `getDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 3 | 2/2 |
 | `getParameter` | partial | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 7 | 1 | 0 | 0 | 0 | 0 | 48 | 0 | 1 | 0 | 76 | 1 | 7 | 2/2 |
-| `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 44 | 0 | 20 | 2/2 |
+| `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 44 | 0 | 23 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 8 | 2 | 0 | 0 | 0 | 172 | 0 | 0 | 0 | 216 | 0 | 47 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 10 | 0 | 19 | 4/4 |
@@ -214,7 +214,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 11 | 0 | 0 | 14 | 880 | 0 | 31 | 0 | 763 | 376 | 439 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 11 | 0 | 0 | 14 | 880 | 0 | 31 | 0 | 763 | 376 | 460 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 20 | 0 | 42 | 1 | 21 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 15 | 0 | 52 | 4 | 28 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -288,9 +288,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 23 | 2 | 83 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 14 | 0 | 114 | 0 | 137 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 86 | 2 | 0 | 0 | 6 | 1614 | 0 | 534 | 45 | 2455 | 90 | 1254 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 86 | 2 | 0 | 0 | 6 | 1614 | 0 | 534 | 45 | 2455 | 90 | 1266 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 14 | 0 | 48 | 16 | 127 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 93 | 2 | 0 | 0 | 1 | 955 | 0 | 71 | 18 | 1343 | 9 | 1039 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 93 | 2 | 0 | 0 | 1 | 955 | 0 | 71 | 18 | 1343 | 9 | 1042 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 2 | 1 | 0 | 0 | 0 | 206 | 0 | 35 | 0 | 281 | 1 | 252 | 16/16 |
 
 ### Replication Commands
@@ -460,7 +460,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | Suite group | Cases | Candidate | Conditional | Other version | No common topology | Author skip | Runner exclusion | Source audit | Named history |
 |---|---|---|---|---|---|---|---|---|---|
 | auth | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
-| backpressure | 103 | 103 | 0 | 0 | 0 | 0 | 9 | 78 | 78 |
+| backpressure | 103 | 103 | 0 | 0 | 0 | 0 | 9 | 88 | 88 |
 | causal_consistency | 18 | 18 | 0 | 0 | 0 | 0 | 1 | 18 | 18 |
 | change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 0 | 10 | 10 |
 | client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 | 0 |
@@ -481,7 +481,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 16 | 16 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 592 | 592 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 602 | 602 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 33 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -491,21 +491,21 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 247 | 211 | 875 | 936 | 0 |
+| success | 2269 | 250 | 221 | 862 | 936 | 0 |
 | result | 921 | 316 | 22 | 170 | 413 | 0 |
-| error | 698 | 185 | 14 | 147 | 352 | 0 |
+| error | 698 | 192 | 14 | 140 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 499 | 4 | 176 | 522 | 0 |
-| events | 2953 | 1019 | 4 | 480 | 1450 | 0 |
+| eventGroups | 1201 | 508 | 4 | 167 | 522 | 0 |
+| events | 2953 | 1061 | 4 | 438 | 1450 | 0 |
 | expectLogMessages | 50 | 0 | 0 | 44 | 6 | 0 |
 | messages | 144 | 0 | 0 | 123 | 21 | 0 |
 | outcome | 467 | 216 | 1 | 106 | 144 | 0 |
-| Total | 8705 | 2482 | 256 | 2121 | 3844 | 2 |
+| Total | 8705 | 2543 | 266 | 2050 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
 | auth | 33 | 0 | 0 | 0 | 33 | 0 |
-| backpressure | 799 | 520 | 84 | 195 | 0 | 0 |
+| backpressure | 799 | 581 | 94 | 124 | 0 | 0 |
 | causal_consistency | 92 | 91 | 1 | 0 | 0 | 0 |
 | change_streams | 537 | 60 | 0 | 323 | 154 | 0 |
 | client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
@@ -526,7 +526,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 130 | 2 | 551 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 2482 | 256 | 2121 | 3844 | 2 |
+| Total | 8705 | 2543 | 266 | 2050 | 3844 | 2 |
 
 ## C driver entry points
 

@@ -347,6 +347,8 @@
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 1, "status": "checked", "history": "driver-overload_loop_1", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 2, "status": "checked", "history": "driver-overload_loop_2", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 3, "status": "checked", "history": "driver-overload_loop_3", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 4, "status": "checked", "history": "driver-overload_loop_4", "assertions": ["faultPlacement", "streamStatus", "operationSuccess", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 5, "status": "checked", "history": "driver-overload_loop_5", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 8, "status": "checked", "history": "driver-overload_loop_8", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 9, "status": "checked", "history": "driver-overload_loop_9", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 10, "status": "checked", "history": "driver-overload_loop_10", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
@@ -356,6 +358,8 @@
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 14, "status": "checked", "history": "driver-overload_loop_14", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 15, "status": "checked", "history": "driver-overload_loop_15", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 16, "status": "checked", "history": "driver-overload_loop_16", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 17, "status": "checked", "history": "driver-overload_loop_17", "assertions": ["faultPlacement", "streamStatus", "operationSuccess", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 18, "status": "checked", "history": "driver-overload_loop_18", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 19, "status": "checked", "history": "driver-overload_loop_19", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 20, "status": "checked", "history": "driver-overload_loop_20", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 21, "status": "checked", "history": "driver-overload_loop_21", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
@@ -372,6 +376,8 @@
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 32, "status": "checked", "history": "driver-overload_loop_32", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 33, "status": "checked", "history": "driver-overload_loop_33", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 34, "status": "checked", "history": "driver-overload_loop_34", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 35, "status": "checked", "history": "driver-overload_loop_35", "assertions": ["faultPlacement", "streamStatus", "operationSuccess", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-loop", "testIndex": 36, "status": "checked", "history": "driver-overload_loop_36", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 37, "status": "checked", "history": "driver-overload_loop_37", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 38, "status": "checked", "history": "driver-overload_loop_38", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 39, "status": "checked", "history": "driver-overload_loop_39", "assertions": ["faultPlacement", "operationSuccess", "commandEvents"]}
@@ -396,10 +402,12 @@
 {"suite": "backpressure/backpressure-retry-loop", "testIndex": 66, "status": "checked", "history": "driver-overload_loop_66", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 0, "status": "checked", "history": "driver-overload_max_0", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 1, "status": "checked", "history": "driver-overload_max_1", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 2, "status": "checked", "history": "driver-overload_max_2", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 4, "status": "checked", "history": "driver-overload_max_4", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 5, "status": "checked", "history": "driver-overload_max_5", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 6, "status": "checked", "history": "driver-overload_max_6", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 7, "status": "checked", "history": "driver-overload_max_7", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 8, "status": "checked", "history": "driver-overload_max_8", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 9, "status": "checked", "history": "driver-overload_max_9", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 10, "status": "checked", "history": "driver-overload_max_10", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 11, "status": "checked", "history": "driver-overload_max_11", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
@@ -408,6 +416,7 @@
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 14, "status": "checked", "history": "driver-overload_max_14", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 15, "status": "checked", "history": "driver-overload_max_15", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 16, "status": "checked", "history": "driver-overload_max_16", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 17, "status": "checked", "history": "driver-overload_max_17", "assertions": ["faultPlacement", "streamStatus", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 18, "status": "checked", "history": "driver-overload_max_18", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 19, "status": "checked", "history": "driver-overload_max_19", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 20, "status": "checked", "history": "driver-overload_max_20", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
@@ -421,6 +430,7 @@
 {"suite": "backpressure/backpressure-retry-max-attempts", "testIndex": 32, "status": "checked", "history": "driver-overload_max_32", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
 {"suite": "backpressure/getMore-retried", "testIndex": 0, "status": "checked", "history": "driver-overload_more_0", "assertions": ["faultPlacement", "operationSuccess", "continuedRows", "commandEvents"]}
 {"suite": "backpressure/getMore-retried", "testIndex": 1, "status": "checked", "history": "driver-overload_more_1", "assertions": ["faultPlacement", "serverError", "commandEvents"]}
+{"suite": "backpressure/backpressure-connection-checkin", "testIndex": 0, "status": "checked", "history": "driver-overload_checkout", "assertions": ["faultPlacement", "serverError"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}

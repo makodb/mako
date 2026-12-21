@@ -1527,6 +1527,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-write-command.c", "lines": 1236}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-write-concern.c", "lines": 503}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-write-concern.h", "lines": 101}
+{"source": "libmongoc/src/libmongoc/tests/json/backpressure/backpressure-connection-checkin.json", "lines": 111}
 {"source": "libmongoc/src/libmongoc/tests/json/backpressure/backpressure-retry-loop.json", "lines": 4553}
 {"source": "libmongoc/src/libmongoc/tests/json/backpressure/backpressure-retry-max-attempts.json", "lines": 2569}
 {"source": "libmongoc/src/libmongoc/tests/json/backpressure/getMore-retried.json", "lines": 253}

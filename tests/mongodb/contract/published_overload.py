@@ -4,7 +4,7 @@ import json
 
 from examples import require_success
 from mongo80 import overload as model
-from mongo80.terms import check
+from mongo80.terms import Contains, check
 from unified import eligible
 
 
@@ -38,7 +38,17 @@ def inputs(data, suite, index):
     if gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]:
         raise ValueError("unexpected overload profile")
     fault, op = test["operations"]
-    if suite == model.MORE:
+    if suite == model.POOL:
+        if ("initialData" in data or data["createEntities"] != [
+                {"client": {"id": "client", "useMultipleMongoses": False,
+                            "observeEvents": ["connectionCheckedOutEvent", "connectionCheckedInEvent"]}},
+                {"client": {"id": "fail_point_client", "useMultipleMongoses": False}},
+                {"database": {"id": "database", "client": "client", "databaseName": suite}},
+                {"collection": {"id": "collection", "database": "database", "collectionName": "coll"}}]
+                or op["object"] != "collection"):
+            raise ValueError("unknown connection check-in setup")
+        scope, client = "collection", {"id": "client"}
+    elif suite == model.MORE:
         if data["createEntities"] != [
                 {"client": {"id": "client0", "useMultipleMongoses": False, "observeEvents": [
                     "commandStartedEvent", "commandFailedEvent", "commandSucceededEvent"]}},
@@ -62,8 +72,10 @@ def inputs(data, suite, index):
                 {"expectResult"} if suite == model.MORE else set())
             or set(test) != {"description", "operations", "expectEvents"}):
         raise ValueError("unexpected overload setup")
-    initial, = data["initialData"]
+    initial, = data.get("initialData", [{"collectionName": "coll", "databaseName": suite, "documents": []}])
     collection, db = ("default", "default") if suite == model.MORE else ("coll", "retryable-writes-tests")
+    if suite == model.POOL:
+        db = suite
     if initial != {"collectionName": collection, "databaseName": db,
                    "documents": initial["documents"]}:
         raise ValueError("unknown overload data")
@@ -80,10 +92,23 @@ def audit(row, plan, test):
         raise ValueError("unverified overload interruption")
     assertions = ["faultPlacement"]
     op = test["operations"][-1]
+    status = result
+    if model.WATCH in call.rules:
+        require_success(call)
+        accessor = plan.steps[plan.steps.index(call) + 1]
+        require_success(accessor)
+        if accessor.request["api"] != "mongoc_change_stream_error_document":
+            raise ValueError("missing stream error observation")
+        status = accessor.expect.fields
+        if status["hasError"] != ("expectError" in op):
+            raise ValueError("unchecked stream status")
+        assertions.append("streamStatus")
     if "expectError" in op:
-        if (op["expectError"] != {"isError": True, "isClientError": False} or result["success"] is not False
-                or result["error"].fields["domain"] != "server"
-                or result["error"].fields["code"] != row["fault"]["data"]["errorCode"]):
+        if "hasError" not in status and status["success"] is not False:
+            raise ValueError("expected failure, found success")
+        failure = status if "hasError" in status else status["error"].fields
+        if (op["expectError"] != {"isError": True, "isClientError": False}
+                or failure["domain"] != "server" or failure["code"] != row["fault"]["data"]["errorCode"]):
             raise ValueError("unverified overload command error")
         assertions.append("serverError")
     else:
@@ -93,8 +118,16 @@ def audit(row, plan, test):
             rows = [{"a": d["a"]} for d in result["rows"]]
             check(rows, op["expectResult"], {}, "continued rows")
             assertions.append("continuedRows")
+    if row["suite"] == model.POOL:
+        pair = [{"connectionCheckedOutEvent": {}}, {"connectionCheckedInEvent": {}}]
+        if test["expectEvents"] != [{"client": row["client"], "eventType": "cmap", "events": pair * 3}]:
+            raise ValueError("unreviewed pool assertions")
+        # The runner skips CMAP. Keep those sites open.
+        return assertions
     events = []
     for item in result["attemptEvents"]:
+        if type(item) is Contains:
+            item = item.fields
         phase = item["phase"]
         key = "command" + phase.capitalize() + "Event"
         events.append({key: {"commandName": item["commandName"]}})
@@ -103,13 +136,13 @@ def audit(row, plan, test):
 
 
 def extract(root):
-    for suite in (model.LOOP, model.MAX, model.MORE):
+    for suite in (model.LOOP, model.MAX, model.MORE, model.POOL):
         name = model.PREFIX + suite
         data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
         for index, test in enumerate(data["tests"]):
             op = test["operations"][-1]
             if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
-                    or op["name"] in (*model.catalog.CASES, "runCommand") or suite == model.MORE):
+                    or op["name"] in (*model.catalog.CASES, "runCommand", "createChangeStream") or suite == model.MORE):
                 continue
             row = inputs(data, suite, index)
             plan = model.compile_program(row)

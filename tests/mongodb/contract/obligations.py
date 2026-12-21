@@ -40,12 +40,16 @@ def disposition(row, site):
         return crud_disposition(site, audited, evidence)
     if family == "backpressure":
         if event:
+            if site["channel"] == "cmap":
+                return "open", None
             return evidence("commandEvents")
         if kind == "result" and subject == "find":
             return evidence("continuedRows")
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)
         if kind in ("success", "error"):
+            if subject == "createChangeStream":
+                evidence("streamStatus")
             return evidence("operationSuccess" if kind == "success" else "serverError",
                             partial=subject in ("findOne", "listIndexNames"))
     if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):

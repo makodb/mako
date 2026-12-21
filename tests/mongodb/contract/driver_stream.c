@@ -51,6 +51,8 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         BSON_APPEND_BOOL(output, "hasError", failed);
         if (failed) {
             BSON_APPEND_UTF8(output, "message", error.message);
+            BSON_APPEND_INT32(output, "code", (int32_t)error.code);
+            BSON_APPEND_UTF8(output, "domain", error.domain == MONGOC_ERROR_SERVER ? "server" : "other");
         }
         if (reply) {
             BSON_APPEND_DOCUMENT(output, "reply", reply);

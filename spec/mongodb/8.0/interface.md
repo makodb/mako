@@ -1672,6 +1672,14 @@ session fixed on every continuation. A sorted success returns all three
 documents once and closes with ID zero. Failure leaves an unordered prefix
 of two distinct documents and requires a matching `killCursors` pair.
 
+Watch initialization at collection, database and client scope returns
+an owned stream. Ask the error accessor about the last attempt before
+destroying it. A successful empty first batch binds the cursor, namespace
+and session for cleanup. An exhausted command exposes the supplied server
+failure and leaves no cursor to kill. The pool case constrains the repeated
+find and its final error. The [C runner skips CMAP events](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L1495-L1501).
+The checkout group and all six notifications remain open.
+
 The relay consumes only the specified command attempts, after setup.
 It leaves the server's failpoint configuration untouched. The ledger
 marks the failpoint operation partial. For the optional `findOne` helper,

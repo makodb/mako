@@ -25,13 +25,36 @@ class Overload(unittest.TestCase):
             control = self.inputs[key]["options"]
             fields = step.expect.fields
             self.assertEqual(len(fields["attemptEvents"]), 2 if control else 6)
-            self.assertEqual(fields["success"], key[0] == model.LOOP and not control)
+            successful = (not plan.steps[plan.steps.index(step) + 1].expect.fields["hasError"]
+                          if model.WATCH in step.rules else fields["success"])
+            self.assertEqual(successful, key[0] == model.LOOP and not control)
             self.assertEqual(len(fields["events"]) * 2, len(fields["attemptEvents"]))
             self.assertEqual(fields["overloadApplied"], step.request["overloadFaults"])
         for i in (15, 16):
             plan = self.plans[model.LOOP, i]
             self.assertFalse(plan.retry_reads and plan.retry_writes)
             self.assertTrue(plan.retry_reads or plan.retry_writes)
+
+    def test_watch_handles_do_not_imply_open_cursors(self):
+        for index in (4, 17, 35):
+            for failure in (False, True):
+                plan = self.plans[model.LOOP, index + int(failure)]
+                opened, status, close = plan.steps[1:4]
+                self.assertTrue(opened.expect.fields["success"])
+                self.assertEqual(status.expect.fields["hasError"], failure)
+                if failure:
+                    self.assertEqual(status.expect.fields["domain"], "server")
+                    self.assertEqual(status.expect.fields["code"], 2)
+                    self.assertEqual(close.expect.fields["events"], [])
+                else:
+                    batch = opened.expect.fields["attemptEvents"][-1].fields
+                    kill, = close.expect.fields["events"]
+                    self.assertEqual(kill["name"], "killCursors")
+                    self.assertEqual(kill["command"].fields["cursors"][0].name, batch["id"].name)
+
+    def test_pool_notifications_stay_open(self):
+        entry, = (s for s in sources.rows("assertions") if s["suite"] == model.PREFIX + model.POOL + ".json")
+        self.assertEqual([s["status"] for s in entry["sites"] if s.get("channel") == "cmap"], ["open"] * 7)
 
     def test_catalog_scope_and_options_survive_reselection(self):
         for index in (0, 2, 8, 10, 12, 31, 33):

@@ -6,13 +6,14 @@ from dataclasses import replace
 from . import api_programs, estimated, overload_catalog as catalog, retry_writes
 from .atomic_client import AtomicClient
 from .client import Call, event
-from .terms import Bind, Contains, Kind, Long, Number, Ref, Sample, ok, require
+from .terms import Bind, CollectionOf, Contains, Kind, Long, NamespaceIn, Number, Ref, Sample, ok, require
 
 
 PREFIX = "backpressure/"
 LOOP = "backpressure-retry-loop"
 MAX = "backpressure-retry-max-attempts"
 MORE = "getMore-retried"
+POOL = "backpressure-connection-checkin"
 LABELS = ("RetryableError", "SystemOverloadedError")
 WRITES = (*retry_writes.SINGLE, *retry_writes.MULTI)
 READS = ("find", "findOne", "estimatedDocumentCount", "countDocuments", "aggregate", "distinct")
@@ -23,7 +24,9 @@ WRITE = "client.overload_write"
 RUN = "client.overload_run"
 ONE = "client.overload_one"
 CONTINUE = "client.overload_more"
-RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, catalog.LIST, catalog.SESSION))
+WATCH = "client.overload_watch"
+CHECKOUT = "client.overload_checkout"
+RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, WATCH, CHECKOUT, catalog.LIST, catalog.SESSION))
 
 
 def schedule(fault, name, enabled):
@@ -183,10 +186,64 @@ def continuation(row):
     return replace(c.finish(), profile="replica", retry_reads=True, retry_writes=True)
 
 
+def watch(c, row):
+    scope = row["scope"]
+    require(scope in ("client", "database", "collection") and row["arguments"] == {"pipeline": []},
+            "one public watch scope without options")
+    db = "admin" if scope == "client" else "contract"
+    stage = {"allChangesForCluster": True} if scope == "client" else {}
+    cmd = {"aggregate": c.collection if scope == "collection" else 1, "cursor": {},
+           "pipeline": [{"$changeStream": stage}]}
+    req = {"api": f"mongoc_{scope}_watch", "pipeline": [], "opts": {}, "observeAttempts": True,
+           "observeAttemptCursor": True}
+    if scope == "collection":
+        req["collection"] = c.collection
+    elif scope == "database":
+        req["database"] = db
+    actions, success = schedule(row["fault"], "aggregate", row["options"].get("retryReads", True))
+    req["overloadFaults"] = actions
+    events = []
+    session = Ref("watchSession", Kind.UUID4)
+    for i in range(len(actions) + int(success)):
+        owner = session if i else Bind(session.name, session.kind)
+        events.append({**event({**cmd, "lsid": {"id": owner}}), "database": db})
+    attempts = notifications(events, actions)
+    checks = {"events": [], "success": True, "hasError": not success}
+    close = []
+    if success:
+        ns = db + "." + c.collection if scope == "collection" else Bind("watchNamespace", NamespaceIn(db))
+        handle = Ref("watchCursor", Kind.LIVE_CURSOR)
+        attempts[-1] = Contains({**attempts[-1], "id": Bind(handle.name, handle.kind), "ns": ns,
+                                 "count": 0, "postBatchResumeToken": Kind.TOKEN})
+        collection = c.collection if scope == "collection" else CollectionOf(Ref("watchNamespace"), db)
+        kill = {"killCursors": collection, "cursors": [handle], "lsid": {"id": session}}
+        close = [{**event(kill), "database": db}]
+    else:
+        checks.update(domain="server", code=2, message=Kind.NONEMPTY, reply=Contains(actions[-1]["error"]))
+    # A watch returns an owned handle even if initialization failed.
+    opened = Contains({"success": True, "events": events, "attemptEvents": attempts,
+                       "overloadApplied": actions}, ("error",))
+    c.calls.append(Call(("client.monitor", WATCH, RETRY, EVENTS, READ), "aggregate", req, opened))
+    status = Contains(checks, ("message", "reply", "domain", "code") if success else ())
+    c.calls.append(Call(("client.stream_status" if success else "client.stream_error",), None,
+                        {"api": "mongoc_change_stream_error_document"}, status))
+    rules = ("client.monitor", "client.stream_close") if success else ("client.stream_error",)
+    c.calls.append(Call(rules, "killCursors" if success else None, {"api": "mongoc_change_stream_destroy"},
+                        Contains({"events": close, "success": True}, ("error",))))
+
+
 def compile_program(row):
     suite = row["suite"]
     if suite == MORE:
         return continuation(row)
+    if suite == POOL:
+        require(row["operation"] == "find" and row["arguments"] == {"filter": {}} and not row["options"]
+                and row["fault"]["mode"] == "alwaysOn", "one perpetual find interruption")
+        c = AtomicClient("overload_checkout")
+        c.find({})
+        call = transform(c.calls[-1], row, READ)
+        c.calls[-1] = replace(call, rules=(*call.rules, CHECKOUT))
+        return replace(c.finish(), profile="replica", retry_reads=True, retry_writes=True)
     require(suite in (LOOP, MAX) and (row["fault"]["mode"] == "alwaysOn") == (suite == MAX),
             "bounded overload fixture")
     opts = row["options"]
@@ -200,6 +257,11 @@ def compile_program(row):
         cmd = {"create": c.collection}
         c.call("write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
     initial = deepcopy(c.data)
+    if row["operation"] == "createChangeStream":
+        watch(c, row)
+        c.find({}, sort={"_id": 1})
+        return replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
+                       retry_writes=opts.get("retryWrites", True))
     if suite == MAX:
         # No request can reach storage. Derive only command shape without
         # assuming an order or applying a write to the actual seeded rows.
