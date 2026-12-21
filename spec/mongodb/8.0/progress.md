@@ -3113,6 +3113,24 @@ excludes authentication, TLS and automatic discovery of new endpoints.
 Membership is read from the authoritative config catalog. Placement
 checks follow separately.
 
+### Two-shard unsharded database placement
+
+The [placement schedule](interface.md#database-placement-on-two-shards)
+at `b7829ee16dc6ba20` passed five histories with 69 steps on each
+applicable target. It checks ordered errors, cursor refreshes, counting
+and mutation with direct observations of both stores. The original
+Mako run failed the remote selection at step seven and the C admin
+call. The implementation now routes by the catalog entry, keeps
+the selected primary in placement history and fails a missing peer.
+Ten focused Rust tests, Clippy, formatting, 921 offline tests and
+re-extraction from 1,264 documents passed. The vendored BSON code
+continues to report six lifetime warnings.
+
+This is a bounded IPv4 loopback profile. Each remote operation opens
+a connection, verifies the primary and the reciprocal configuration
+and waits for the member's own result. A pool, cross-shard operations,
+mixed DDL, distributed transactions and failover need separate work.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
