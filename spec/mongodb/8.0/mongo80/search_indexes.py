@@ -11,6 +11,9 @@ ATLAS = TextIncludes(("Atlas",))
 ERROR = Contains({"ok": Number(0), "errmsg": ATLAS}, ("cursor",))
 CLIENT_ERROR = Contains({"domain": "server", "message": ATLAS, "code": Kind.INTEGER})
 NAME = "test index"
+INDEX_ID = "65e0fc6a974415ab2fc00011"
+REJECTION = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY}, ("cursor",))
+SERVER_ERROR = Contains({"domain": "server", "message": Kind.NONEMPTY, "code": Kind.INTEGER})
 
 
 def requests(collection):
@@ -27,20 +30,34 @@ def requests(collection):
         yield {"aggregate": collection, "cursor": cursor, "pipeline": [{"$listSearchIndexes": selector}]}
 
 
+def valid_selector(request):
+    values = [request[key] for key in ("id", "name") if key in request]
+    return len(values) == 1 and type(values[0]) is str
+
+
+def cases(collection):
+    for req in requests(collection):
+        yield req, "search.list" if "aggregate" in req else "search.modify", ERROR
+    for changes in ({"updateSearchIndex": collection, "definition": {"mappings": {"dynamic": True}}},
+                    {"dropSearchIndex": collection}):
+        for selector in ({"id": INDEX_ID}, {}, {"id": INDEX_ID, "name": NAME}):
+            rule = "search.identifier" if valid_selector(selector) else "search.selector"
+            yield {**changes, **selector}, rule, REJECTION
+
+
 def histories():
-    for i, req in enumerate(requests("places")):
+    for i, (req, key, error) in enumerate(cases("places")):
         name = f"hosted_index_{i}"
         m = Model(name, "places", "catalog_" + name, profile="replica")
         m.issue({"insert": m.collection, "documents": [{"_id": 1, "title": "title"}]})
-        key = "search.list" if "aggregate" in req else "search.modify"
-        m.steps.append(Step(("wire.frame", "wire.body", key), {**req, "$db": m.database}, ERROR))
+        m.steps.append(Step(("wire.frame", "wire.body", key), {**req, "$db": m.database}, error))
         m.issue({"listIndexes": m.collection})
         m.issue({"find": m.collection, "sort": {"_id": 1}})
         yield m.finish()
 
 
 def clients():
-    for i, request in enumerate(requests("places")):
+    for i, (request, rule, error) in enumerate(cases("places")):
         c = Client(f"hosted_index_{i}")
         c.insert([{"_id": 1, "title": "title"}])
         req = {**request, next(iter(request)): c.collection}
@@ -49,9 +66,13 @@ def clients():
             c.call("aggregate", {"pipeline": req["pipeline"], "opts": req["cursor"]},
                    ("client.search_list",), [cmd], absent=("batchSize",), success=False,
                    error=CLIENT_ERROR, rows=[])
-        else:
+        elif rule == "search.modify":
             c.call("command_simple", {"command": req}, ("client.search_modify",), [req],
-                   success=False, reply=ERROR, error=CLIENT_ERROR)
+                   absent=("id",), success=False, reply=ERROR, error=CLIENT_ERROR)
+        else:
+            absent = tuple(k for k in ("id", "name") if k not in req)
+            c.call("command_simple", {"command": req}, ("client.search_selector",), [req],
+                   absent=absent, success=False, reply=error, error=SERVER_ERROR)
         c.find({}, sort={"_id": 1})
         yield replace(c.finish(), profile="replica")
 
@@ -84,8 +105,7 @@ def stage_histories():
         m = Model(name, "titles", "catalog_" + name, profile="replica")
         m.issue({"insert": m.collection, "documents": [example()]})
         req = {"aggregate": m.collection, "cursor": {}, "pipeline": pipeline, "$db": m.database}
-        rejected = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY}, ("cursor",))
-        m.steps.append(Step(("wire.frame", "wire.body", rule), req, rejected))
+        m.steps.append(Step(("wire.frame", "wire.body", rule), req, REJECTION))
         m.issue({"find": m.collection, "sort": {"_id": 1}})
         yield m.finish()
 

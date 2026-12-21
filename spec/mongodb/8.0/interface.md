@@ -2645,6 +2645,18 @@ requiring an error mentioning Atlas. The replica profile must reject
 it without a cursor. Check the ordinary index listing and the stored
 document after each failure.
 
+The [update](https://www.mongodb.com/docs/v8.0/reference/command/updateSearchIndex/)
+and [drop](https://www.mongodb.com/docs/v8.0/reference/command/dropSearchIndex/)
+grammars also accept a string ID instead of the name. Check the
+exclusive choice offline. Send the ID alone, neither selector and both
+through raw commands and the generic C API. Reject these attempts on
+the local replica without assuming which validation runs first or
+requiring a particular error message. The C command must preserve
+omissions. Keep the original driver cases and their explicit Atlas
+errors separate. The field ledger follows each element of the
+[indexes array](https://www.mongodb.com/docs/v8.0/reference/command/createSearchIndexes/)
+while retaining the original table labels.
+
 The generic C collection command returns false with the reply and server
 error. Aggregation reports the error while iterating the cursor and
 yields no documents. Monitor the started command and keep a requested

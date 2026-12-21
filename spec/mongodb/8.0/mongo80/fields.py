@@ -45,6 +45,10 @@ REFINEMENTS = {
 # Keys include the header, row and original extracted cell to detect drift.
 # Entries contain the role, path, optional argument form and evidence lines.
 ROW_REVIEWS = {
+    ("createSearchIndexes", 65, 80, "indexes.name"): ("option", "indexes[].name", None, "L40-L52", "L75-L88"),
+    ("createSearchIndexes", 65, 90, "indexes.type"): ("option", "indexes[].type", None, "L40-L52", "L90-L93"),
+    ("createSearchIndexes", 65, 95, "indexes.definition"): (
+        "option", "indexes[].definition", None, "L40-L52", "L95-L100"),
     ("getParameter", 62, 102, None): ("option", "<parameter>", None, "L102-L106"),
     ("getClusterParameter", 61, 65, None): ("argument", "getClusterParameter", None, "L39-L74"),
     ("currentOp", 71, 90, None): ("option", "<filter>", None, "L90-L93", "L161-L212"),

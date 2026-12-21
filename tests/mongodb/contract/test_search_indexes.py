@@ -47,10 +47,10 @@ class SearchIndexTests(unittest.TestCase):
     def test_both_paths_require_replica_and_embed_each_request(self):
         raw = list(search.histories())
         calls = list(search.clients())
-        self.assertEqual(len(raw), 9)
-        self.assertEqual(len(calls), 9)
+        self.assertEqual(len(raw), 15)
+        self.assertEqual(len(calls), 15)
         plans = contract.compile_plans("search-indexes")
-        self.assertEqual(len(plans), 18)
+        self.assertEqual(len(plans), 30)
         for plan in plans:
             self.assertEqual(plan.profile, "replica")
             self.assertIn(plan, contract.compile_plans("replica"))
@@ -58,12 +58,34 @@ class SearchIndexTests(unittest.TestCase):
             step = wire.steps[1]
             self.assertEqual([s.command for s in wire.steps[2:]], ["listIndexes", "find"])
             self.assertEqual({k: v for k, v in step.request.items() if k != "$db"},
-                             list(search.requests("places"))[i])
+                             list(search.cases("places"))[i][0])
             operation = client.steps[1]
-            expected = list(search.requests(operation.request["collection"]))[i]
+            expected = list(search.cases(operation.request["collection"]))[i][0]
             self.assertEqual(step.command, operation.command)
             check(operation.expect.fields["events"][0]["command"], expected, {})
             self.assertFalse(operation.expect.fields["success"])
+
+    def test_selectors_are_exclusive_and_wire_events_preserve_omissions(self):
+        for selector in ({"id": "a"}, {"name": "b"}):
+            self.assertTrue(search.valid_selector(selector))
+        for invalid in ({}, {"id": 1}, {"name": False}, {"id": "a", "name": "b"}):
+            self.assertFalse(search.valid_selector(invalid))
+        for plan in search.clients():
+            call = plan.steps[1]
+            if "client.search_selector" in call.rules:
+                pattern = call.expect.fields["events"][0]["command"]
+                for key in ("id", "name"):
+                    with self.assertRaises(Violation):
+                        check(pattern, {**call.request["command"], key: "unexpected"}, {})
+
+    def test_ledger_checks_nested_models_but_keeps_table_cell(self):
+        fields = contract.coverage(command="createSearchIndexes")["createSearchIndexes"]["fields"]
+        paths = {f["path"]: f for f in fields}
+        for key, count in (("name", 2), ("type", 3), ("definition", 3)):
+            record = paths["indexes[]." + key]
+            self.assertEqual(record["occurrences"], count)
+            self.assertEqual(record["sourceCell"], "indexes." + key)
+            self.assertTrue(record["evidence"])
 
     def test_generic_failure_or_cursor_never_counts_as_atlas_rejection(self):
         check(search.ERROR, {"ok": 0, "errmsg": "Requires Atlas"}, {})
