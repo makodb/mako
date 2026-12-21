@@ -1724,6 +1724,25 @@ histories and 27 calls passed on each target under TLS with a private
 replica. These cases use synthetic records. Filter and update bodies
 can contain application data.
 
+### Large events and resume points
+
+Contract `6477abe7a` and digest `592c0e3d42cde591` model one final
+split stage, intact top-level fields, ordered indexes and distinct
+opaque tokens. A projection forces two smaller fields into the first
+piece and a single larger field into the second. Resume independently
+from each boundary and verify the following small insert. The manual
+three-fragment example checks the complete 16,776,223-byte image.
+The libmongoc watch follows driver test 19 with 10 MiB values.
+Rejections cover invalid stage placement, an indivisible 20 MiB
+field and a large event without the stage.
+
+Extraction verified 1,139 documents and libmongoc 2.6.1. All 668
+offline tests passed. Each deployment passed the setup and nine
+histories, 70 steps total. Execution took 2.292 s in memory, 14.851 s
+on durable Mako and 4.085 s in the independent 8.0.38 check.
+Combinations near the exact byte threshold, cross-member resumption
+and interruption during fragmentation remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
