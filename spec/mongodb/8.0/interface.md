@@ -216,8 +216,11 @@ The [administration histories](mongo80/routing_admin.py) use a fresh
 one-shard deployment per case. Address the member directly for the
 deprecated [orphan cleanup wait](https://www.mongodb.com/docs/v8.0/reference/command/cleanupOrphaned/).
 No range contains orphans. Check the full namespace and the deprecated
-starting key, then check distribution and every owned record. Also
-require rejection on the router. For
+starting key, then check distribution and every owned record. A
+populated unsharded collection also admits a direct wait on admin.
+Require rejection on the router and outside admin. Keep privileged
+access as a prerequisite when authorization is enabled. This profile
+does not exercise privileged cleanup with authentication. For
 [cache invalidation](https://www.mongodb.com/docs/v8.0/reference/command/flushRouterConfig/),
 exercise collection, database and global scopes separately on each
 endpoint. Route the next insert and read through the router. This

@@ -127,8 +127,8 @@ def markdown(report):
     yield (f"Of {len(rows)} command pages, {stats['partial']} have a required successful reply, "
            f"{stats['open']} lack a raw example and {stats['removed']} were removed.")
     if stats['rejection only'] or stats['no required success']:
-        yield (f"Another {stats['rejection only']} have only rejections and "
-               f"{stats['no required success']} have other checks without required success.")
+        yield (f"Rejection cases alone cover {stats['rejection only']} pages. "
+               f"Other checks without a required success cover {stats['no required success']}.")
     yield "No command is certified complete."
     yield ""
     labels = Counter(label.split()[0] for row in rows.values() for label in row["notices"])

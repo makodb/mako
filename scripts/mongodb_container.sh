@@ -48,7 +48,7 @@ else
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
         ( "${3:-}" == native || ( "${3:-}" == run && "${4:-}" == durable ) ) ]]; then
     revision=$(git -C "$checkout" rev-parse HEAD)
-    if ! changes=$(git -C "$checkout" status --porcelain --untracked-files=normal); then
+    if ! changes=$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=normal); then
       revision+=-unverified
     elif [ -n "$changes" ]; then
       revision+=-dirty

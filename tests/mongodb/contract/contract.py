@@ -229,7 +229,8 @@ def validate(plans, rules, layer="wire"):
             if getattr(step, "on_member", False) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
-                    and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup())):
+                    and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
+                                     routing_admin.cleanup_ordinary())):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]

@@ -40,6 +40,16 @@ def cleanup():
     return finish(p)
 
 
+def cleanup_ordinary():
+    p = Placement("maintenance_ordinary")
+    p.insert((1, 4), (2, 7))
+    cmd = {"cleanupOrphaned": p.ns}
+    wrong = Step((*WIRE, "refresh.clean_admin"), {**cmd, "$db": p.db}, fail(), on_member=True)
+    p.m.steps.extend([wrong, admin("refresh.ordinary", cmd, ok(), member=True)])
+    read_all(p.m)
+    return p.finish()
+
+
 def registration():
     p = populated("registration")
     p.m.steps.append(listing())
@@ -117,6 +127,7 @@ def histories():
     yield refresh("router")
     yield refresh("member", True)
     yield cleanup()
+    yield cleanup_ordinary()
     yield registration()
     yield dedicated()
     yield chunks()

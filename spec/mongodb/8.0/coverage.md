@@ -1,10 +1,10 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `1f4fe5e26dfb6b5e`. Regenerate with `coverage --matrix`.
+Snapshot `823b25b6ce4e0989`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
-Another 11 have only rejections and 1 have other checks without required success.
+Rejection cases alone cover 11 pages. Other checks without a required success cover 1.
 No command is certified complete.
 
 The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
@@ -17,7 +17,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
 | replica | 168 | 4 | 1196 | 584 | 315 | 2 |
-| router | 77 | 0 | 700 | 123 | 125 | 0 |
+| router | 78 | 0 | 705 | 123 | 125 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
 | secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
 | standalone | 476 | 13 | 2729 | 663 | 525 | 0 |
@@ -66,10 +66,10 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 
 | Rule | configured | replica | router | secure | secure-replica | standalone |
 |---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 700 | 1 | 2 | 2729 |
-| `wire.bson` | 3 | 315 | 142 | 0 | 0 | 1202 |
+| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 2729 |
+| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1202 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.frame` | 30 | 1196 | 700 | 1 | 2 | 2729 |
+| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 2729 |
 | `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
 | `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 109 |
@@ -92,7 +92,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
 | `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 17 | 53 | 0 | 0 | 51 | 113 | 8 | 13 | 12/22 |
+| `create` | partial | 0 | 17 | 54 | 0 | 0 | 51 | 114 | 8 | 13 | 12/22 |
 | `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 77 | 113 | 14 | 14 | 12/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 8 | 0 | 0 | 0 | 6 | 14 | 0 | 1 | 2/2 |
@@ -204,9 +204,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
 | `delete` | partial | 0 | 22 | 5 | 0 | 0 | 69 | 93 | 0 | 39 | 10/10 |
-| `find` | partial | 3 | 189 | 68 | 0 | 0 | 808 | 1020 | 45 | 250 | 21/22 |
+| `find` | partial | 3 | 189 | 69 | 0 | 0 | 808 | 1021 | 45 | 250 | 21/22 |
 | `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 34 | 32 | 12 | 11 | 15/15 |
-| `insert` | partial | 1 | 154 | 74 | 0 | 0 | 437 | 654 | 4 | 192 | 6/6 |
+| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 437 | 655 | 4 | 192 | 6/6 |
 | `update` | partial | 0 | 45 | 2 | 0 | 0 | 160 | 203 | 1 | 62 | 16/16 |
 
 ### Replication Commands
@@ -270,7 +270,7 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 | `balancerStatus` | partial | 0 | 0 | 5 | 0 | 0 | 0 | 4 | 1 | 0 | — |
 | `balancerStop` | partial | 0 | 0 | 20 | 0 | 0 | 0 | 19 | 1 | 3 | 1/1 |
 | `checkMetadataConsistency` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 1 | 4/4 |
-| `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 3 | 0 | 0 | 0 | 2 | 1 | 0 | — |
+| `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 5 | 0 | 0 | 0 | 3 | 2 | 0 | — |
 | `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `clearJumboFlag` | rejection only | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 2/2 |
 | `commitReshardCollection` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | — |

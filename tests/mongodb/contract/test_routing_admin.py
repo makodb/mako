@@ -72,6 +72,18 @@ class RouterMaintenanceTests(unittest.TestCase):
                 contract.validate([replace(plan, steps=tuple(altered if s is scoped else s for s in plan.steps))],
                                   contract.rulebook())
 
+    def test_only_admin_cleanup_succeeds_for_an_unsharded_namespace(self):
+        plan = ops.cleanup_ordinary()
+        self.assertNotIn("shardCollection", [s.command for s in plan.steps])
+        wrong, accepted = (s for s in plan.steps if s.command == "cleanupOrphaned")
+        self.assertTrue(wrong.on_member and accepted.on_member)
+        self.assertEqual({**wrong.request, "$db": "admin"}, accepted.request)
+        with self.assertRaises(Violation):
+            check(wrong.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(accepted.expect, {"ok": 0}, {})
+        self.assertEqual(len(plan.steps[-1].expect.fields["cursor"].fields["firstBatch"]), 2)
+
     def test_successful_drain_requires_another_recipient(self):
         history = ops.dedicated()
         _, drain = (s for s in history.steps if s.command == "transitionToDedicatedConfigServer")
