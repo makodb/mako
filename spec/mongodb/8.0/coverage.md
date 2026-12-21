@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `744048d8194aac20`. Regenerate with `coverage --matrix`.
+Snapshot `67c5ecb578179948`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -481,7 +481,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 
 ## C driver entry points
 
-The separate `driver-model` check has 93 cases covering 28 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 93 cases covering 29 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|

@@ -2900,6 +2900,12 @@ may occupy up to 128 UTF-8 bytes. Reject an attempt to replace it or set
 it after connection. Use the C delimiter ` / ` and reject it inside
 an input field. Reject empty wrapper names.
 
+Late name assignment needs source review. The [setter contract](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_appname.rst)
+requires rejection after the first handshake. Its [state check](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L1545-L1554)
+uses the background scanner flag. Only [pool monitoring](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-background-monitoring.c#L116-L137)
+sets that flag. A direct connection completes discovery without it.
+Keep the documented return value mandatory.
+
 Apply the [driver rules for metadata updates](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L490-L563)
 to each ordered triple of name, version and platform. A repeated triple
 has no effect. The two positional rules require source review. The

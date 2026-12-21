@@ -60,7 +60,7 @@ class ClientMetadataTests(unittest.TestCase):
         with self.assertRaises(Violation):
             match(tuples, driver={**full, "version": "2.6.1 / 1 / 2"})
         reviews = contract.mandatory_reviews([c.compile()[0] for c in model.CASES], contract.rulebook())
-        self.assertEqual(set(reviews), {*tuples.rules, *alignment.rules})
+        self.assertEqual(set(reviews), {*tuples.rules, *alignment.rules, "client.metadata_late"})
 
     def test_rejections_leave_metadata_intact(self):
         case = CASES["metadata_reject"]
@@ -86,6 +86,8 @@ class ClientMetadataTests(unittest.TestCase):
         with self.assertRaises(Violation):
             match(case, application={"name": "replaced"})
         late = CASES["metadata_late_name"]
+        self.assertEqual([s.expect.fields["success"] for s in late.compile()[0].steps
+                          if s.request["api"] == model.SET_APP], [False])
         match(late)
         with self.assertRaises(Violation):
             match(late, application={"name": late.late_name})

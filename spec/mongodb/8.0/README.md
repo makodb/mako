@@ -315,8 +315,8 @@ require earlier server versions.
 
 Use `driver-model --offline --suite metadata` for
 [handshake metadata](interface.md#handshake-metadata). This includes
-the published two-ping case and two source conflicts about wrapper
-versions and duplicate detection. Connection checks use a private socket.
+the published two-ping case and open source conflicts about late names,
+wrapper versions and duplicate detection. Connection checks use a private socket.
 
 Use `driver-model --offline --suite api` to inspect the initial
 handshake and database command helper. The six ping cases also have

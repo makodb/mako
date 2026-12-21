@@ -112,7 +112,7 @@ CASES = (
     Case("metadata_reject", before=(("", None, None), ("bad / library", "1", None),
                                     ("x", "bad / version", None), ("y", "3", "bad / platform"), WRAPPER)),
     Case("metadata_utf8", applications=("é" * 64 + "x", "é" * 64, "replaced"), rules=(APP,)),
-    Case("metadata_late_name", late_name="too-late", rules=(APP,)),
+    Case("metadata_late_name", late_name="too-late", rules=("client.metadata_late",)),
     Case("metadata_version_slot", before=(("A", None, None), ("B", "7", None)),
          rules=("client.metadata_alignment",)),
     Case("metadata_tuple", before=(("A", "1", None), ("B", "2", None), ("A", "2", None)),
