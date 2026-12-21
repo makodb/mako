@@ -1739,6 +1739,15 @@ with the original command body and the same explicit session. Each
 operation must expose the expected label constraints through its own
 error result. No successful reply is reconstructed from an event.
 
+For a collection bulk, attach the existing session to the creation
+options before queuing the one insert, update or delete. Let the
+transaction control write concern. After the failed execution, check
+the zero server ID, error and merged reply and destroy the bulk before
+sampling ownership. For the 8.0 client bulk, set the session on the
+bulk handle and require a top-level exception. Its error reply carries
+the label constraints. The single dispatched command cannot produce
+a partial result or item errors in this pre-dispatch fault profile.
+
 ## Client backpressure
 
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)

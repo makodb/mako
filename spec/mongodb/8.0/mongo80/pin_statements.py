@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from . import api_programs, pin_faults, pinning, replica, retry_writes, routed_txn
+from . import api_programs, pin_bulk, pin_faults, pinning, replica, retry_writes, routed_txn
 from .atomic_client import AtomicClient
 from .client import Client
 from .commit_programs import replace_event
@@ -14,7 +14,8 @@ SUITE = "mongos-pin-auto"
 WRITES = ("insertOne", "insertMany", "updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany",
           "findOneAndDelete", "findOneAndUpdate", "findOneAndReplace")
 READS = ("find", "aggregate", "countDocuments", "distinct", "runCommand")
-SUPPORTED = WRITES + READS
+BULKS = ("bulkWrite", "clientBulkWrite")
+SUPPORTED = WRITES + READS + BULKS
 STATEMENT = "client.router_statement"
 SOCKET = "client.router_network"
 COMMAND = "client.router_interrupted"
@@ -32,6 +33,10 @@ def labels(transient):
 
 def request_shape(c, name, args):
     """Use a disposable copy for construction. The fault precedes execution."""
+    if name == "bulkWrite":
+        return pin_bulk.batch(c, args)
+    if name == "clientBulkWrite":
+        return pin_bulk.client(c, args)
     preview = AtomicClient(c.name)
     preview.data = deepcopy(c.data)
     if name == "find":
@@ -84,6 +89,14 @@ def interrupt(c, op, fault):
     else:
         error.update(domain="server", code=action["error"]["code"])
     public = Contains({"errorLabels": labels(transient)})
+    request = {**step.request, "observeRouter": True, "routerFault": action}
+    if op["name"] != "bulkWrite":
+        request["useSession"] = True
+    rules = ("client.monitor", STATEMENT, SOCKET if lost else COMMAND)
+    if op["name"] in BULKS:
+        outcome, rule = pin_bulk.result(step, result, error, public, lost)
+        c.calls.append(replace(step, request=request, rules=(*rules, rule), expect=outcome))
+        return not transient
     result.update(error=Contains(error), success=False)
     if op["name"] in ("find", "aggregate"):
         result.update(errorReply=public, rows=[])
@@ -91,8 +104,6 @@ def interrupt(c, op, fault):
         result.update(reply=public)
         if op["name"] == "countDocuments":
             result.update(count=Long(-1))
-    request = {**step.request, "useSession": True, "observeRouter": True, "routerFault": action}
-    rules = ("client.monitor", STATEMENT, SOCKET if lost else COMMAND)
     if op["name"] in READS:
         rules += (READ,)
     c.calls.append(replace(step, request=request, rules=rules, expect=Contains(result)))
@@ -146,6 +157,8 @@ def compile_program(row):
     routed_txn.owner(c, True)
     pinned = interrupt(c, second, row["fault"])
     offsets.append(len(c.calls) - 1)
+    if second["name"] == "bulkWrite":
+        pin_bulk.destroy(c)
     routed_txn.owner(c, pinned)
     offsets.append(len(c.calls) - 1)
     commit = end["name"] == "commitTransaction"

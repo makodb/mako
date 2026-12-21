@@ -19,6 +19,7 @@ INPUTS = {
     "findOneAndUpdate": {"filter", "update", "returnDocument"},
     "find": {"filter"}, "countDocuments": {"filter"}, "aggregate": {"pipeline"},
     "distinct": {"fieldName", "filter"}, "runCommand": {"command", "commandName"},
+    "bulkWrite": {"requests"}, "clientBulkWrite": {"models"},
 }
 
 
@@ -26,7 +27,9 @@ def inputs(data, index):
     test = data["tests"][index]
     gate = eligible(data, test)
     if (gate["gate"] != "candidate" or gate["ordinary"] != ["sharded"]
-            or set(test) - {"description", "operations", "expectEvents", "outcome"}
+            or set(test) - {"description", "operations", "expectEvents", "outcome", "runOnRequirements"}
+            or test.get("runOnRequirements") != ([{"minServerVersion": "8.0"}]
+                                                if test["operations"][3]["name"] == "clientBulkWrite" else None)
             or data["createEntities"] != [
                 {"client": {"id": CLIENT, "useMultipleMongoses": True, "observeEvents": ["commandStartedEvent"]}},
                 {"database": {"id": "database0", "client": CLIENT, "databaseName": DB}},
@@ -48,7 +51,7 @@ def inputs(data, index):
                 raise ValueError("wrong session accessor")
             name, args = pinning.SAMPLE, {}
         elif name in INPUTS:
-            actor = "database0" if name == "runCommand" else "collection0"
+            actor = {"runCommand": "database0", "clientBulkWrite": CLIENT}.get(name, "collection0")
             if (op["object"] != actor or args.pop("session", None) != SESSION
                     or set(args) != INPUTS[name]):
                 raise ValueError("unreviewed statement actor or options")
@@ -61,11 +64,18 @@ def inputs(data, index):
 
 def failure(step, expected):
     fields = step.expect.fields
-    if (fields["success"] is not False or not expected
+    failed = fields["server"] == 0 if "server" in fields else fields["success"] is False
+    if (not failed or not expected
             or set(expected) - {"errorLabelsContain", "errorLabelsOmit", "errorCodeName"}):
         raise ValueError("expected a statement error with label constraints")
     reply = "errorReply" if step.command in ("find", "aggregate") and "count" not in fields else "reply"
-    labels = fields[reply].fields["errorLabels"]
+    if step.command == "bulkWrite":
+        exception = fields["exception"].fields
+        if exception["topLevelError"] is not True or "result" not in step.expect.absent:
+            raise ValueError("client bulk requires a top-level error without a partial result")
+        labels = exception["errorReply"].fields["errorLabels"]
+    else:
+        labels = fields[reply].fields["errorLabels"]
     optional = isinstance(labels, IfPresent)
     labels = labels.pattern if optional else labels
     wanted = set(expected.get("errorLabelsContain", []))
@@ -109,8 +119,6 @@ def extract(root):
     name = pinning.PREFIX + model.SUITE
     data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
     for i, test in enumerate(data["tests"]):
-        if test["operations"][3]["name"] not in model.SUPPORTED:
-            continue
         row = inputs(data, i)
         plan, offsets = model.compile_program(row)
         checked = audit(plan, offsets, data["initialData"][0], test)

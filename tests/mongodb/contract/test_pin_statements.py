@@ -4,7 +4,7 @@ import unittest
 import contract
 import published_pin_statements as published
 import sources
-from mongo80 import pin_faults, pin_statements as model, pinning, routed_txn
+from mongo80 import collection_bulk, pin_bulk, pin_faults, pin_statements as model, pinning, routed_txn
 from mongo80.terms import Long, Unsupported, Violation, check
 
 
@@ -15,6 +15,7 @@ class PinnedStatements(unittest.TestCase):
         cls.plans = {i: model.compile_program(row) for i, row in cls.rows.items()}
 
     def test_only_the_first_insert_can_commit(self):
+        self.assertEqual(set(self.rows), set(range(59)))
         for i, (plan, offsets) in self.plans.items():
             expected = [{"_id": 1}, {"_id": 2}] + ([{"_id": 3}] if i == 0 else [])
             self.assertEqual(plan.steps[-1].expect.fields["rows"], expected)
@@ -31,6 +32,38 @@ class PinnedStatements(unittest.TestCase):
             sent = finish.expect.fields["events"][0]["command"]
             self.assertEqual(sent.fields["recoveryToken"], pinning.TOKEN)
             self.assertEqual(self.rows[i]["steps"][3], {"name": pinning.SAMPLE, "arguments": {}})
+
+    def test_collection_bulk_uses_the_existing_session_and_returns_zero(self):
+        for index in (12, 13, 14, *range(41, 47)):
+            plan, offsets = self.plans[index]
+            position = offsets[2]
+            create, queue, execute, end = plan.steps[position - 2:position + 2]
+            self.assertEqual(create.request["api"], collection_bulk.CREATE)
+            self.assertTrue(create.request["useSession"])
+            self.assertNotIn("writeConcern", create.request["opts"])
+            self.assertTrue(queue.expect.fields["queued"])
+            self.assertEqual(end.request["api"], collection_bulk.PREFIX + "destroy")
+            self.assertIn(pin_bulk.GROUP, execute.rules)
+            self.assertNotIn("success", execute.expect.fields)
+            self.assertEqual(execute.expect.fields["server"], Long(0))
+            false_success = deepcopy(execute)
+            false_success.expect.fields["server"] = Long(1)
+            with self.assertRaises(ValueError):
+                published.failure(false_success, {"errorLabelsContain": [pin_faults.TRANSIENT]})
+
+    def test_client_bulk_requires_an_exception_and_no_partial_result(self):
+        for index in (20, 57, 58):
+            plan, offsets = self.plans[index]
+            step = plan.steps[offsets[2]]
+            self.assertIn(pin_bulk.CLIENT, step.rules)
+            self.assertIs(step.request["useSession"], True)
+            self.assertIn("result", step.expect.absent)
+            self.assertEqual(step.request["models"][0]["insertOne"]["namespace"],
+                             "contract." + plan.steps[-1].request["collection"])
+            mutated = deepcopy(step)
+            mutated.expect.fields["exception"].fields["topLevelError"] = False
+            with self.assertRaisesRegex(ValueError, "top-level error"):
+                published.failure(mutated, {"errorLabelsOmit": [pin_faults.TRANSIENT]})
 
     def test_interrupt_stays_pinned_but_network_loss_and_transient_release(self):
         for index in (0, 1, 2, 21, 22):

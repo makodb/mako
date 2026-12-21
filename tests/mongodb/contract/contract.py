@@ -617,7 +617,7 @@ def validate(plans, rules, layer="wire"):
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
-            if not versioned_program and not causal_program and batches.get(plan.name) != plan:
+            if not paired and not versioned_program and not causal_program and batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):

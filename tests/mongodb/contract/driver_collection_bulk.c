@@ -11,6 +11,8 @@ static bool boolean_field(const bson_t *req, const char *key) {
 
 static void note_error(bson_t *out, const bson_error_t *error) {
     BSON_APPEND_UTF8(out, "domain", error->domain == MONGOC_ERROR_SERVER ? "server" : "other");
+    BSON_APPEND_BOOL(out, "streamSocket", error->domain == MONGOC_ERROR_STREAM &&
+                     error->code == MONGOC_ERROR_STREAM_SOCKET);
     BSON_APPEND_BOOL(out, "writeConcern", error->domain == MONGOC_ERROR_WRITE_CONCERN);
     BSON_APPEND_BOOL(out, "invalidArgument", error->domain == MONGOC_ERROR_COMMAND &&
                      error->code == MONGOC_ERROR_COMMAND_INVALID_ARG);
@@ -73,7 +75,15 @@ bool invoke_collection_bulk(mongoc_client_t *client, mongoc_client_session_t *se
         mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
         collection_concern(coll, req, out);
         bson_t opts;
-        subdoc(req, "opts", &opts);
+        if (bson_has_field(req, "useSession")) {
+            bson_t view;
+            subdoc(req, "opts", &view);
+            bson_copy_to(&view, &opts);
+            bson_destroy(&view);
+            if (!session || !mongoc_client_session_append(session, &opts, NULL)) exit(2);
+        } else {
+            subdoc(req, "opts", &opts);
+        }
         *bulk = mongoc_collection_create_bulk_operation_with_opts(coll, &opts);
         BSON_APPEND_BOOL(out, "created", *bulk != NULL);
         mongoc_collection_destroy(coll);
