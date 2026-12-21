@@ -2082,6 +2082,18 @@ Each target completed 29/29 steps. Memory took 60.540 s, durable
 storage 60.544 s and independent 8.0.38 validation 61.144 s. Neither
 the observed durations nor the polling budget set a removal deadline.
 
+### Projected wildcard indexes
+
+Commit `a0fe02c18`, contract `182c97c37592a01f`, harness
+`548b1f8f52a49f2`, adds the [projection model](interface.md#wildcard-index-projections).
+All 779 offline tests passed. Source extraction verified 1,227
+documents and libmongoc 2.6.1. Memory passed 23/23 histories
+and 91/91 steps in 0.244 s. Durable passed 24/24 and 104/104 in
+0.363 s. Independent 8.0.38 validation passed 24/24 and 104/104
+in 2.367 s. No server change was needed. The compound cases
+target new builds from 8.0.18 onward. Upgrades, access plans,
+coverage analysis and arbitrary multikey paths remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
