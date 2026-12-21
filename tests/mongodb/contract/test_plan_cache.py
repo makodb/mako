@@ -1,10 +1,40 @@
 import unittest
 
 from mongo80 import plan_cache
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class PlanCacheTests(unittest.TestCase):
+    def test_entry_identity_and_activity_are_independent_of_engine(self):
+        row = {"version": 1, "planCacheShapeHash": "AB12", "queryHash": "AB12", "planCacheKey": "34cd",
+               "isActive": False, "host": "host:port", "indexFilterSet": False, "works": Long(1),
+               "estimatedSizeBytes": 1000, "cachedPlan": {"stage": "FETCH"}}
+        initial = plan_cache.entry("one", bind=True, inactive=True)
+        again = plan_cache.entry("one")
+        for v in (1, 2, "1", "2"):
+            env = {}
+            check(initial, {**row, "version": v}, env)
+            check(again, {**row, "version": v, "isActive": True}, env)
+            with self.assertRaises(Violation):
+                check(again, {**row, "planCacheKey": "4321"}, env)
+        for invalid in ({"version": 3}, {"version": "02"}, {"queryHash": "ABC"}, {"planCacheKey": ""},
+                        {"indexFilterSet": True}, {"works": 1}, {"isActive": True}, {"cachedPlan": None}):
+            env = {}
+            with self.assertRaises(Violation):
+                check(initial, {**row, **invalid}, env)
+            self.assertEqual(env, {})
+
+    def test_numeric_version_stays_in_source_review(self):
+        inventory = plan_cache.populated().steps[3]
+        self.assertEqual(inventory.review.rule, "cache.version")
+
+        def reply(version):
+            return {"ok": 1, "cursor": {"firstBatch": [{"version": version}]}}
+
+        check(inventory.review.expect, reply(1), {})
+        with self.assertRaises(Violation):
+            check(inventory.review.expect, reply("2"), {})
+
     def test_scalar_values_do_not_partition_filters(self):
         key = plan_cache.key_of
         q = {"query": {"x": 1}}
@@ -13,7 +43,8 @@ class PlanCacheTests(unittest.TestCase):
                   {**q, "collation": {"locale": "fr"}}, {**q, "sort": {"y": 1}},
                   {**q, "sort": {"y": -1}}, {**q, "projection": {"y": 1}}]
         self.assertEqual(len(set(map(key, shapes))), len(shapes))
-        for bad in ({"query": {"x": True}}, {"query": {"x": 1, "y": 2}}, {**q, "sort": {"y": True}},
+        self.assertEqual(key({"query": {"x": 1, "y": 10}}), key({"query": {"y": 40, "x": 4}}))
+        for bad in ({"query": {"x": True}}, {"query": {}}, {**q, "sort": {"y": True}},
                     {**q, "collation": {"locale": "unknown"}}):
             with self.assertRaises(Unsupported):
                 key(bad)

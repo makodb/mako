@@ -81,6 +81,7 @@ class Kind(Enum):
     UUID4 = "BSON UUID version 4"
     DOCUMENT = "document"
     CHECKSUM = "32 hexadecimal digits"
+    HEX = "nonempty hexadecimal string"
     UNIT_DOUBLE = "double bounded by zero and one"
 
     def accepts(self, value):
@@ -115,8 +116,10 @@ class Kind(Enum):
                     and (value.data[8] & 0xc0) == 0x80)
         if self is Kind.DOCUMENT:
             return type(value) is dict
+        if self is Kind.HEX:
+            return type(value) is str and bool(value) and all(c in "0123456789abcdefABCDEF" for c in value)
         if self is Kind.CHECKSUM:
-            return type(value) is str and len(value) == 32 and all(c in "0123456789abcdefABCDEF" for c in value)
+            return Kind.HEX.accepts(value) and len(value) == 32
         if self is Kind.LIVE_CURSOR:
             return type(value) is Long and value != 0
         if self is Kind.COUNTER:

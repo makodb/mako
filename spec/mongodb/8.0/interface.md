@@ -1019,8 +1019,8 @@ questions](progress.md#standard-views) for cursor and sorting limits.
 The [plan cache profile](mongo80/plan_cache.py) models a collection
 with distinct single-field indexes. Index filters are
 [deprecated in 8.0](https://www.mongodb.com/docs/v8.0/reference/command/planCacheSetFilter/).
-The filter key consists of a single integer predicate's field
-and operator, the sort, the inclusion projection and the collation.
+The filter key consists of the field and operator pairs of one or
+two integer predicates, the sort, inclusion projection and collation.
 Equality and greater-than have different keys. Changing the integer
 alone leaves the key unchanged. Store the latest creation predicate
 and the allowed index names or key patterns for that key.
@@ -1040,6 +1040,22 @@ the plain find in this domain. An explanation cannot populate the
 cache. Check empty [`$planCacheStats`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/planCacheStats/)
 and reject a later stage position, facet nesting, majority read
 concern and `allHosts: true` on standalone.
+
+For two independently usable single-field indexes, the first
+multi-candidate find produces an inactive [plan entry](https://www.mongodb.com/docs/v8.0/core/query-plans/).
+Repetition may change its activity according to measured work.
+Require stable opaque hexadecimal identifiers for a given shape
+and index set, including after eviction by an explicit clear.
+Require equal `queryHash` and `planCacheShapeHash` in each entry.
+Observe two shapes together, clear only the equality shape using
+new literal values, then create an index and require an empty cache.
+
+The [version field](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/planCacheStats/#output)
+is described as numeric. A [worked example](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/planCacheStats.txt#L444-L497)
+uses quoted identifiers. Limit the required value to 1 or 2 as
+an integer or a single decimal digit. Track numeric representation
+separately in `cache.version`. The engine choice, work amount and
+cache key bytes remain implementation-specific.
 
 ## Multi-namespace writes
 

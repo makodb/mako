@@ -1,4 +1,4 @@
-"""Process-local index filters for one-field equality and range shapes."""
+"""Process-local index filters and cached plans for small indexed shapes."""
 
 from copy import deepcopy
 from dataclasses import replace
@@ -7,7 +7,8 @@ from .catalog_options import base, definition
 from .client import simple_commands
 from .explain import explain
 from .query import fields, simple
-from .terms import Bag, Contains, IfPresent, Long, Number, OneOf, Step, fail, ok, require
+from .terms import Bag, Bind, Contains, Elements, IfPresent, Kind, Long, Number, OneOf, Ref, SourceReview, Step
+from .terms import fail, ok, require
 
 FRENCH = {"caseLevel": False, "caseFirst": "off", "strength": Number(3, True),
           "numericOrdering": False, "alternate": "non-ignorable", "maxVariable": "punct",
@@ -17,14 +18,16 @@ FRENCH = {"caseLevel": False, "caseFirst": "off", "strength": Number(3, True),
 def key_of(shape):
     fields(shape, ["query"], ["sort", "projection", "collation"])
     query = shape["query"]
-    require(type(query) is dict and len(query) == 1, "one predicate")
-    name, value = next(iter(query.items()))
-    operator = "$eq"
-    if type(value) is dict:
-        fields(value, ["$gt"])
-        value = value["$gt"]
-        operator = "$gt"
-    require(type(value) is int, "integer predicate")
+    require(type(query) is dict and 1 <= len(query) <= 2, "one or two predicates")
+    predicates = []
+    for name, value in query.items():
+        operator = "$eq"
+        if type(value) is dict:
+            fields(value, ["$gt"])
+            value = value["$gt"]
+            operator = "$gt"
+        require(type(value) is int, "integer predicate")
+        predicates.append((simple(name), operator))
     sort, projection = shape.get("sort", {}), shape.get("projection", {})
     collation = shape.get("collation", {})
     require(type(sort) is dict and len(sort) <= 1 and all(
@@ -32,7 +35,7 @@ def key_of(shape):
     require(type(projection) is dict and all(
         simple(k) and type(v) is int and v == 1 for k, v in projection.items()), "inclusion projection")
     require(collation in ({}, {"locale": "fr"}), "fixed collation")
-    return (simple(name), operator, tuple(sort.items()), tuple(sorted(projection.items())),
+    return (tuple(sorted(predicates)), tuple(sort.items()), tuple(sorted(projection.items())),
             collation.get("locale"))
 
 
@@ -200,11 +203,62 @@ def restrictions():
     return c.finish()
 
 
+def entry(name, *, bind=False, inactive=False):
+    def identity(field):
+        label = name + "_" + field
+        return Bind(label, Kind.HEX) if bind else Ref(label)
+
+    # Both documented execution engines expose these common fields.
+    shared = {"planCacheShapeHash": identity("shape"), "queryHash": Ref(name + "_shape"),
+              "planCacheKey": identity("key"), "isActive": False if inactive else Kind.BOOLEAN,
+              "indexFilterSet": False, "host": Kind.NONEMPTY, "works": Kind.COUNTER,
+              "estimatedSizeBytes": Kind.NONNEGATIVE, "cachedPlan": Kind.DOCUMENT}
+    versions = (Number(1, True), Number(2, True), "1", "2")
+    return OneOf(tuple(Contains({"version": v, **shared}) for v in versions))
+
+
+def populated():
+    c = Cache("populated")
+    m = c.model
+    ns = m.database + "." + m.collection
+
+    def query(predicate):
+        m.issue({"find": m.collection, "filter": predicate})
+
+    def inventory(rule, rows):
+        body = {"aggregate": m.collection, "pipeline": [{"$planCacheStats": {}}], "cursor": {},
+                "readConcern": {"level": "local"}}
+        c.add(rule, body, ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": rows})))
+        numeric = OneOf(tuple(Contains({"version": Number(v, True)}) for v in (1, 2)))
+        check = ok(cursor=Contains({"firstBatch": Elements(numeric, minimum=1)}))
+        m.steps[-1] = replace(m.steps[-1], review=SourceReview("cache.version", check))
+
+    first = {"x": 1, "y": 10}
+    second = {"x": {"$gt": 1}, "y": 30}
+    for name, predicate in (("exact", first), ("range", second)):
+        query(predicate)
+        inventory("cache.initial", [entry(name, bind=True, inactive=True)])
+        query(predicate)
+        inventory("cache.reuse", [entry(name)])
+        c.clear(plans=True)
+        c.empty()
+    query(first)
+    query(second)
+    inventory("cache.distinct", Bag([entry("exact"), entry("range")]))
+    c.clear({"query": {"x": 4, "y": 40}}, plans=True)
+    inventory("cache.target", [entry("range")])
+    m.issue({"createIndexes": m.collection, "indexes": [definition("z")]})
+    c.empty()
+    m.steps[-1] = replace(m.steps[-1], rules=(*m.steps[-1].rules, "cache.ddl"))
+    return c.finish()
+
+
 def histories():
     yield lifecycle()
     yield components()
     yield explain_filters()
     yield restrictions()
+    yield populated()
 
 
 def clients():

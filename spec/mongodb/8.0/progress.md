@@ -551,6 +551,14 @@ defaults of any optional fields. This checkpoint covers empty plan
 inventories, filter management and explanation, leaving populated
 entries and eviction for separate checks.
 
+Spec `9f7c768c2476b9a5` adds a populated cache history. All 308
+offline tests passed and 748 documents and libmongoc reproduced the
+inventory. Independent 8.0.38 passed the 21 mandatory steps with
+status 3 for `cache.version`. See the field definition and worked
+example in the [interface](interface.md#plan-cache-and-index-filters).
+Before implementation work, Mako memory failed `cache.initial`.
+The first inventory after a find with two usable indexes was empty.
+
 ### Backup locks and operation filters
 
 Spec `f7dbff9b6122cea6` has 631 mandatory rules. The source gate
