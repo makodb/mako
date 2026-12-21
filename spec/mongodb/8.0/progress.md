@@ -3972,6 +3972,28 @@ The source audit verified 1,271 documents and libmongoc 2.6.1.
 All 1,089 offline checks passed. The two seeded exports reproduced
 the 2,074 existing history digests. This review adds no target verdicts.
 
+### First review of every linked case
+
+At `37c64412b`, each of 41 Stable API examples and ten image
+scenarios has per-operation and per-event evidence. The CRUD review
+covers another 238 cases. Across the nine reviewed groups the ledger
+has 1,308 modeled sites, 24 partial sites and 3,527 open sites.
+The other 3,846 are gated or explicitly ignored. All 352 named
+histories in this part of the inventory have individual assertion
+dispositions. A narrower check still needs work.
+
+In particular, scripted peer faults leave server failpoint installation
+unverified. The count view uses a private namespace in place of an
+initial drop. Two sorted collection bulks infer a reply count, and
+one empty-filter update admits a second consistent choice.
+The C runner's five counters and upsert ID map are checked from the
+actual reply predicates. Its normalized result omits inserted IDs.
+
+Snapshot `1afc7a163a6e9804` passed the pinned source audit and 1,095
+offline tests. Two seeds reproduced the 2,074-entry manifest.
+The added C result clause changes 33 history digests. Target verdicts
+remain separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
