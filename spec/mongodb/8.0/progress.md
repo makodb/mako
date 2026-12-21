@@ -3056,6 +3056,18 @@ invalid names, an explicit false flag, independent copies, release
 before first use and two monitored commands. All 894 offline checks,
 source re-extraction and compilation of the C adapter passed.
 
+### Local concern checks
+
+The [settings run](interface.md#c-settings-and-owned-handles) at
+`a601b4268aa40aeb` passed six histories and 285 calls per target.
+The inventory includes 151 public C functions. The
+[local-only invocation](README.md#driver-tests-without-a-database)
+checked 257 calls in five histories without a client connection.
+The full synthetic batch run still recorded its three ordered errors.
+All 899 offline tests and source verification passed. The C adapter
+isolates the two deprecated hedge accessor calls when compiling with
+warnings as errors. This result covers local metadata only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
