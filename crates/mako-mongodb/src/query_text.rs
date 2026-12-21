@@ -58,6 +58,18 @@ impl Query {
         request(&self.root)
     }
 
+    /// Aggregation checks placement before optimizing away query branches.
+    pub(crate) fn text_under_or(&self) -> bool {
+        fn visit(expr: &Expression) -> bool {
+            match expr {
+                Expression::And(children) => children.iter().any(visit),
+                Expression::Or(_) => request(expr).is_some(),
+                _ => false,
+            }
+        }
+        visit(&self.root)
+    }
+
     pub(crate) fn text_root_or(&self) -> bool {
         let mut root = &self.root;
         while let Expression::And(children) = root {

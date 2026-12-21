@@ -800,6 +800,12 @@ impl Pipeline {
                         Query::parse_unoptimized(&document, context)?
                     };
                     if query.text().is_some() {
+                        if query.text_under_or() {
+                            return Err(Error::bad_value(
+                                "$text cannot appear inside $or in an aggregation $match",
+                            )
+                            .before_execution());
+                        }
                         if index != 0 {
                             return Err(Error::new(
                                 17313,
@@ -2182,6 +2188,20 @@ impl Pipeline {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn text_disjunction_restriction_belongs_to_the_match_stage() {
+        let text = doc! {"$text": {"$search": "green"}};
+        let branch = doc! {"$or": [{"$and": [text.clone(), {"flag": 1}]}, {"_id": 5}]};
+        for query in [branch.clone(), doc! {"$and": [{"other": 1}, branch]}] {
+            assert!(Query::parse(&query).is_ok());
+            let stages = [Bson::Document(doc! {"$match": query})];
+            assert!(Pipeline::parse_stages(&stages, &Context::default(), false, true).is_err());
+        }
+        let unrelated = doc! {"$and": [text, {"$or": [{"_id": 2}, {"_id": 3}]}]};
+        let stages = [Bson::Document(doc! {"$match": unrelated})];
+        assert!(Pipeline::parse_stages(&stages, &Context::default(), false, true).is_ok());
+    }
 
     #[test]
     fn random_filter_replays_cached_prefix_instead_of_rescanning_source() {
