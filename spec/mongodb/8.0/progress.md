@@ -4434,6 +4434,22 @@ verdict covers 5/5 and 53/53. The independent MongoDB 8.0.38 verdict
 covers 5/5 and 53/53. This includes the private deployment bootstrap,
 abort and three paths after commit. Interrupted operations remain open.
 
+### Interrupted router completion
+
+Contract `8013280ea79cad5f` at `e3990275e` links all seven ordinary
+[unpin programs](interface.md#interrupting-the-pinned-router) to 34
+modeled assertions and three partial targeted faults. All 1,199
+offline tests passed. The memory check passed 8/8 histories and
+83/83 steps. The durable check passed 8/8 and 83/83. The MongoDB
+8.0.38 check passed 8/8 and 83/83. The extra history verifies the
+config member and both routers before the C client starts.
+
+The relay supplies the declared command errors. The driver must expose
+or suppress them according to the transaction operation, preserve
+the failure in command monitoring and clear its selected server.
+Failpoint administration, automatic server labeling and orphaned
+transaction cleanup remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
