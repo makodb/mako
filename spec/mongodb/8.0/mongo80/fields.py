@@ -132,6 +132,8 @@ def compatible(label, value):
         return label == "string"
     if label == "int, string, document":
         return type(value) in (int, Long, str, dict)
+    if label == "string, document, array,  or integer":
+        return type(value) in (str, dict, list, int, Long)
     if label in ("string", "namespace"):
         return type(value) in (str, CollectionOf)
     if label == "integer one":

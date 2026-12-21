@@ -241,6 +241,28 @@ class Labels:
 
 
 @dataclass(frozen=True)
+class Privileges:
+    """Exact resource/action relation, independent of array order and grouping."""
+    database: str
+    grants: tuple
+
+    def accepts(self, value):
+        if type(value) is not list:
+            return False
+        actual = set()
+        for doc in value:
+            if type(doc) is not dict or set(doc) != {"resource", "actions"}:
+                return False
+            target, actions = doc["resource"], doc["actions"]
+            if (type(target) is not dict or set(target) != {"db", "collection"}
+                    or target["db"] != self.database or type(target["collection"]) is not str
+                    or type(actions) is not list or not actions or any(type(a) is not str for a in actions)):
+                return False
+            actual.update((target["collection"], action) for action in actions)
+        return actual == set(self.grants)
+
+
+@dataclass(frozen=True)
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
@@ -322,7 +344,7 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
-    if type(pattern) in (Kind, NamespaceIn):
+    if type(pattern) in (Kind, NamespaceIn, Privileges):
         if pattern.accepts(value):
             return
     elif type(pattern) is OneOf:

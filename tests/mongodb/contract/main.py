@@ -35,7 +35,7 @@ def main():
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
-                                          "views", "facet", "joins",
+                                          "views", "facet", "joins", "roles",
                                           "concern", "defaults", "replica", "topology", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")

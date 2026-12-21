@@ -102,6 +102,28 @@ The C simple command returns settings on `admin`. The
 to a replica member uses `primaryPreferred` for these generic calls.
 Multi-member propagation, read isolation and restarts remain open.
 
+## Role administration
+
+The [local catalog](mongo80/roles.py) models acyclic user-defined
+[roles](https://www.mongodb.com/docs/v8.0/core/authorization/) in a
+private, ordinary database with access control disabled. Direct grants
+are a relation on database, collection and CRUD action. A blank collection
+means the ordinary database resource. A role's effective grants are the
+union of its own grants with those of every reachable parent. Removing
+one edge of a diamond preserves a grant reachable along the other edge.
+Grant and revoke edit the named entries. Revocation requires the exact
+resource. An update replaces supplied lists and preserves omitted ones.
+
+[`rolesInfo`](https://www.mongodb.com/docs/v8.0/reference/command/rolesInfo/)
+returns direct and inherited roles, optionally with privilege relations
+and authentication restrictions. Compare actions independently of their
+grouping by resource. Check named, qualified, array and all-role
+selectors, built-in visibility, loopback address restrictions and the
+count of user roles removed. A C client exercises an inheritance graph.
+A durable history flushes the catalog and reopens the store before
+reading it again. Actual permission checks, cross-database inheritance,
+built-in privilege definitions and cache propagation remain open.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)

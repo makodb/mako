@@ -506,6 +506,16 @@ the documented implicit value when a field is present. The
 [C command assembly](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799)
 also distinguishes direct replica connections from standalone servers.
 
+### Role administration
+
+At `9d97d732a1e56fbe` 276 offline tests passed and the inventory
+reproduced from 713 documents and libmongoc. Memory passed six histories
+and 68 steps. Durable Mako and the independent 8.0.38 check each passed
+seven histories and 82 steps. All ten role management commands have
+partial cases covering 30 extracted options. Access control is disabled
+in these private deployments. Cache invalidation currently checks command
+acceptance and preservation of the role catalog only.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
