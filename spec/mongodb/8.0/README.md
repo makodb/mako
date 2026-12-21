@@ -115,8 +115,9 @@ profiles in an upstream suite were tested. Only metadata is generated.
 ## Reproduction
 
 From the repository root, use the existing build image. The default check
-uses the Python standard library and requires neither network access nor a
-server. `sources` verifies downloaded files before use and compares a fresh
+uses Python's standard library and the image's Snappy and Zstandard shared
+libraries for codec checks. It requires neither network access nor a server.
+`sources` verifies downloaded files before use and compares a fresh
 extraction to the checked-in inventory. The cache is inside
 `$CARGO_TARGET_DIR/mongodb-spec`. Only the explicit `--write-inventory`
 flag replaces generated metadata. Review any new source pins and resulting
@@ -266,6 +267,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite fas
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --case cursor-lifetime
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wire
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite compression
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite client
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite catalog
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema

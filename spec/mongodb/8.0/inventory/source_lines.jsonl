@@ -9,6 +9,7 @@
 {"source": "drivers/client-side-encryption/client-side-encryption.md", "lines": 2673}
 {"source": "drivers/collation/collation.md", "lines": 190}
 {"source": "drivers/command-logging-and-monitoring/command-logging-and-monitoring.md", "lines": 501}
+{"source": "drivers/compression/OP_COMPRESSED.md", "lines": 405}
 {"source": "drivers/crud/bulk-write.md", "lines": 985}
 {"source": "drivers/crud/crud.md", "lines": 2841}
 {"source": "drivers/enumerate-collections/enumerate-collections.md", "lines": 320}

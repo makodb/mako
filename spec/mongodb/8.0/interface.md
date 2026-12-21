@@ -1079,6 +1079,35 @@ kind-1 section supplies a named document sequence missing from the body.
 Unknown optional high flag bits are ignored. Unknown required bits make
 a reply invalid. A present checksum covers all bytes before the checksum.
 
+### Negotiated message compression
+
+The [connection model](mongo80/wire_compression.py) starts on a new
+standalone socket with a plain `hello`. In the default profile all three
+[server compressors](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--networkMessageCompressors)
+are enabled. Let `C` be the ordered offer and `S` the supported set.
+Require the [hello field](https://www.mongodb.com/docs/v8.0/reference/command/hello/#mongodb-data-hello.compression)
+to be `[c for c in C if c in S]`, omitted for an empty intersection.
+Test one empty offer, all singletons and all permutations of three.
+The client uses the first common name for eligible operations on that
+connection. The [driver specification](https://specifications.readthedocs.io/en/latest/compression/OP_COMPRESSED/)
+excludes handshake and credential-bearing commands from compression.
+
+For [opcode 2012](https://www.mongodb.com/docs/v8.0/reference/mongodb-wire-protocol/#op_compressed),
+copy the initiating and response IDs and replace the 16-byte header.
+The envelope has length `25 + len(block)`, inner opcode 2013, the exact
+length of the uncompressed payload after the original header, and a
+one-byte identifier (1 Snappy, 2 zlib, 3 Zstandard). Decode the block
+with that identifier. Reconstruct the original header before checking
+flags, CRC-32C, sections, BSON and the request ID. Enforce the frame
+budget before allocating the output. Each response, including the
+initial hello, may be plain or compressed with a common codec.
+
+Carry a checksummed ping, document sequences, an unacknowledged write,
+ordered cursor batches and an exhausted handle error through the same
+connection. All use existing command transitions. Negative framing
+checks use synthetic in-process bytes. Mixed server configurations,
+reconnects, TLS combinations and other inner opcodes remain open.
+
 ### Decimal128
 
 The [decimal value model](mongo80/decimal128.py) keeps the full unsigned

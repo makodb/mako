@@ -5,11 +5,10 @@ import struct
 import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
+from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
 from mongo80 import retention
 from mongo80.terms import Violation, check, resolve
-
-MAX_FRAME = 48_000_000
-OP_MSG = 2013
+from mongo80.wire_compression import Packet
 
 
 def crc32c(data):
@@ -37,9 +36,11 @@ def frame(request_id, request, sequence=None, flags=0):
     return msg
 
 
-def reply(msg, request_id):
+def reply(msg, request_id, negotiated=()):
     if not 26 <= len(msg) <= MAX_FRAME:
         raise Violation("wire.frame invalid frame size")
+    if struct.unpack_from("<i", msg, 12)[0] == OP_COMPRESSED:
+        msg = unwrap(msg, negotiated)
     length, _, response_to, opcode, flags = struct.unpack_from("<iiiiI", msg)
     if length != len(msg) or response_to != request_id or opcode != OP_MSG:
         raise Violation(f"wire.frame invalid header {length=}, {response_to=}, {opcode=}")
@@ -67,18 +68,23 @@ def read_exact(connection, n):
 
 def dispatch(connection, number, step, env):
     request = prepare_request(resolve(step.request, env))
-    connection.sendall(frame(number, request, step.sequence, step.flags))
+    msg = frame(number, request, step.sequence, step.flags)
+    if type(step) is Packet and step.compressor:
+        msg = wrap(msg, step.compressor)
+    connection.sendall(msg)
 
 
-def receive(connection, number):
+def receive(connection, number, negotiated=()):
     prefix = read_exact(connection, 4)
     length, = struct.unpack("<i", prefix)
     if not 26 <= length <= MAX_FRAME:
         raise Violation(f"wire.frame invalid declared length {length}")
-    return reply(prefix + read_exact(connection, length - 4), number)
+    return reply(prefix + read_exact(connection, length - 4), number, negotiated)
 
 
 def completion(connection, number, step):
+    if type(step) is Packet:
+        return receive(connection, number, step.negotiated)
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.
     if step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",

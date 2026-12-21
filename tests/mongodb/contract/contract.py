@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import index_conversion
@@ -324,6 +325,12 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "wire" and any(
+                type(s) is wire_compression.Packet or "compression" in s.request
+                or {"wire.negotiate", "wire.envelope", "wire.reply_codec"}.intersection(s.rules)
+                for s in plan.steps):
+            if plan not in wire_compression.histories():
+                raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER):
@@ -821,6 +828,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    compression_wire = list(wire_compression.histories())
+    plans.extend(compression_wire)
     status_options_wire = [status_options.plan(False), status_options.plan(True)]
     plans.extend(status_options_wire)
     identity_options_wire = [identity_options.secure(), identity_options.transactions()]
@@ -1119,6 +1128,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "compression": [*compression_wire],
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],

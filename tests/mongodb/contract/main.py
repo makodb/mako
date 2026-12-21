@@ -75,6 +75,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "compression",
                                           "status-options",
                                           "identity-options",
                                           "index-conversion",
