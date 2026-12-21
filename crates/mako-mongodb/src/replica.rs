@@ -476,6 +476,7 @@ impl Node {
         matches!(
             name,
             "replSetInitiate"
+                | "analyzeShardKey"
                 | "appendOplogNote"
                 | "cleanupOrphaned"
                 | "replSetResizeOplog"
@@ -548,6 +549,7 @@ impl Node {
             (state.member.clone().ok_or_else(uninitialized)?, state.role)
         };
         match name {
+            "analyzeShardKey" => store.analyze_shard_key(worker, cmd),
             "appendOplogNote" => self.note(store, worker, cmd),
             "setUserWriteBlockMode" => store.set_user_write_block(worker, self, cmd),
             "replSetGetStatus" => self.status(store, &primary, role),

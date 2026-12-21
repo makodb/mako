@@ -69,6 +69,7 @@ pub(crate) mod reindex;
 mod retry;
 pub(crate) mod routing;
 mod sessions;
+mod shard_analysis;
 #[cfg(test)]
 mod snapshot_read;
 mod timeseries;

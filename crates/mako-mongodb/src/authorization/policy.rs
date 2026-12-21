@@ -223,6 +223,10 @@ impl Access {
             "shardCollection" | "shardcollection" | "balancerCollectionStatus" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, "enableSharding")),
+            // The 8.0.40 access rule protects the sampled field values.
+            "analyzeShardKey" => coll.split_once('.').is_some_and(|(db, c)| {
+                self.requirement(db, c, name) && self.requirement(db, c, "find")
+            }),
             "refineCollectionShardKey" => coll
                 .split_once('.')
                 .is_some_and(|(db, c)| self.requirement(db, c, name)),

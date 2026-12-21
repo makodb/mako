@@ -235,3 +235,21 @@ fn localhost_exception_depends_on_socket_and_first_account_state() {
         Ok(13)
     );
 }
+
+#[test]
+fn shard_analysis_requires_both_grants_on_the_target_namespace() {
+    let analysis = Name::new("example", "enableSharding");
+    let read = Name::new("example", "read");
+    let other = Name::new("other", "read");
+    let allowed = |roles: &[Name]| {
+        actor("analyst", roles).allows(
+            &doc! {"analyzeShardKey":"example.events","key":{"region":1}},
+            "analyzeShardKey",
+            "admin",
+        )
+    };
+    assert!(!allowed(std::slice::from_ref(&analysis)));
+    assert!(!allowed(std::slice::from_ref(&read)));
+    assert!(!allowed(&[analysis.clone(), other]));
+    assert!(allowed(&[analysis, read]));
+}
