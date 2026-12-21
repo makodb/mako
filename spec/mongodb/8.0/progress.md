@@ -1796,6 +1796,45 @@ The manual says calls while active fail. Whether an identical
 enable is covered during continuous operation needs clarification.
 Keep the changed-settings, stop and restart checks independent.
 
+### Index build quorum
+
+Commit `0518eb48a` froze `142be629daf76ddb` after 695 offline tests.
+The model covers changing a live quorum and rejects a request on
+part of a group or a disabled build. Wire and driver cases address
+completed or missing builds, checking the surviving catalog and
+constraint. Mako memory passed 6 histories and 41 steps in 0.258 s.
+Mako durable passed 6 and 41 in 0.181 s. Independent 8.0 validation
+passed 6 and 41 in 1.924 s. A live change still needs a wire history.
+
+### Three voting members and primary handoff
+
+Commit `9b52459a4` froze the first voting profile under
+`94eb2ad263658e52`. An initial durable launch failed before initiation.
+The launcher now drains diagnostics through a private file and looks
+for complete local notifications. Mako accepts the literal localhost
+identity in the peer configuration and verifies the corresponding
+local socket. The launcher can request the initial Raft leader's
+listener to deliver the one initiation. No readiness marker supplies
+an API verdict. Two Rust identity tests and the lint gate passed.
+At `f7d528460` the offline gate passed 702 tests. Mako durable passed
+3 histories and 20 steps in 2.224 s. Independent 8.0 validation
+passed 3 and 20 in 27.249 s.
+
+Commit `8bee66dd5` added a private election with one candidate
+temporarily frozen and idle catch-up abort refusals. Contract
+`a612ef36c23ab8c8` passed 705 offline tests. Mako durable passed 6
+histories and 51 steps in 6.455 s, including the second setup.
+Independent 8.0 validation passed 6 and 51 in 66.047 s.
+
+Commit `44b58b6ad` added interruption and rejoin under
+`43aff5a85704e6c1`. The focused case requires all-member journal
+acknowledgment before interruption, majority progress, a write
+concern timeout that preserves the insert and catch-up from the same
+storage. Mako durable passed 2 histories and 22 steps in 2.816 s.
+Independent 8.0 validation passed 2 and 22 in 29.753 s. The offline
+gate passed 708 tests. Verification covered 1,155 documents and
+libmongoc 2.6.1. The memory backend cannot run this profile.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
