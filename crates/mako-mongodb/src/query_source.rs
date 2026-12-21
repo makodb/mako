@@ -11,6 +11,30 @@ use bson::{spec::BinarySubtype, Bson};
 
 pub(crate) const SETTINGS: &str = "$querySettings";
 pub(crate) const STATS: &str = "$queryStats";
+pub(crate) const SAMPLED: &str = "$listSampledQueries";
+
+pub(crate) fn sampled_namespace(options: &bson::Document) -> Result<Option<String>> {
+    let mut namespace = None;
+    for (key, value) in options {
+        // The reference names this field "namespace". The configuration
+        // example also uses "ns". Never silently widen a filtered request.
+        if key != "namespace" && key != "ns" {
+            return Err(unknown(SAMPLED, key));
+        }
+        if namespace.is_some() {
+            return Err(Error::bad_value("specify a single sample namespace"));
+        }
+        let name = value
+            .as_str()
+            .ok_or_else(|| wrong_type("namespace", value, "string"))?;
+        let (db, coll) = name
+            .split_once('.')
+            .ok_or_else(|| Error::bad_value("expected a collection namespace"))?;
+        crate::collection_stats::validate_namespace(db, coll)?;
+        namespace = Some(name.to_owned());
+    }
+    Ok(namespace)
+}
 const TRANSFORM: &str = "$queryStats.transformIdentifiers";
 
 fn transform(value: &Bson) -> Result<()> {
@@ -69,11 +93,14 @@ fn transform(value: &Bson) -> Result<()> {
 // read concern and Stable API rules, including inside subpipelines.
 pub(crate) fn preliminary(name: &str, operand: &Bson) -> Result<()> {
     match name {
-        "$listSampledQueries" => {
+        SAMPLED => {
             if operand.as_document().is_none() {
                 let mut message = b"$listSampledQueries must take a nested object but found: $listSampledQueries: ".to_vec();
                 crate::bson_diagnostic::value(&mut message, operand)?;
                 return Err(Error::from_bytes(6876000, "Location6876000", message));
+            }
+            if crate::replica::active() {
+                return Ok(());
             }
             return Err(Error::new(
                 20,
@@ -126,7 +153,9 @@ pub(crate) fn validate(
             format!("{name} is not allowed with 'apiStrict: true' in API Version 1"),
         ));
     }
-    if name == STATS {
+    if name == SAMPLED {
+        sampled_namespace(operand.as_document().expect("validated sample options"))?;
+    } else if name == STATS {
         if collection || context.database() != "admin" {
             return Err(Error::new(
                 73,
@@ -185,7 +214,7 @@ pub(crate) fn source(
     let mut misplaced = None;
     for (i, stage) in stages.iter().enumerate() {
         let (key, value) = stage.as_document().unwrap().iter().next().unwrap();
-        let Some(name @ (SETTINGS | STATS)) = key.as_str() else {
+        let Some(name @ (SETTINGS | STATS | SAMPLED)) = key.as_str() else {
             continue;
         };
         validate(name, value, context, collection)?;

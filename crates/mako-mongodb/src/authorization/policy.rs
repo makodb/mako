@@ -136,9 +136,11 @@ impl Access {
             | "collStats"
             | "convertToCapped"
             | "analyze"
-            | "configureQueryAnalyzer"
             | "compactStructuredEncryptionData"
             | "cleanupStructuredEncryptionData" => has(name),
+            "configureQueryAnalyzer" => coll
+                .split_once('.')
+                .is_some_and(|(database, collection)| self.requirement(database, collection, name)),
             "createSearchIndexes"
             | "updateSearchIndex"
             | "dropSearchIndex"

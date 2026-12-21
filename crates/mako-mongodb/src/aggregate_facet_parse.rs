@@ -196,8 +196,11 @@ impl Facet {
             let mut blocked = None;
             for stage in stages {
                 let (stage_name, operand) = stage.as_document().unwrap().iter().next().unwrap();
-                if let Some(key @ (crate::query_source::SETTINGS | crate::query_source::STATS)) =
-                    stage_name.as_str()
+                if let Some(
+                    key @ (crate::query_source::SETTINGS
+                    | crate::query_source::STATS
+                    | crate::query_source::SAMPLED),
+                ) = stage_name.as_str()
                 {
                     crate::query_source::validate(key, operand, &context, collection_source)?;
                     blocked.get_or_insert_with(|| stage_name.clone());

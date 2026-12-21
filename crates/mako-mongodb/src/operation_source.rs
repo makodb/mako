@@ -161,6 +161,9 @@ impl Source {
                 .registry
                 .visible(self.options.idle_connections, self.options.all_users)?;
             if let Some(engine) = self.engine.upgrade() {
+                if self.options.all_users && crate::authorization::access::may_observe(None, true) {
+                    rows.extend(engine.sampling_operations());
+                }
                 if self.options.idle_cursors {
                     rows.extend(engine.idle_cursors(self.registry.host(), self.options.all_users)?);
                 }

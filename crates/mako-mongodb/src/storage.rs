@@ -45,6 +45,7 @@ mod deletion;
 mod find_modify;
 pub(crate) mod history;
 pub(crate) mod list_catalog;
+mod sampling;
 pub(crate) mod validate_metadata;
 pub(crate) use deletion::DeleteCursor;
 mod collection_validation;
@@ -557,6 +558,9 @@ impl Store {
         self.index_usage.publish(index_changes);
         if !cache_invalidations.is_empty() {
             self.retire_bucket_stats(&cache_invalidations);
+            if let Some(node) = self.replica.get() {
+                node.sampler.invalidate(&cache_invalidations);
+            }
             let mut cache = self
                 .plan_cache
                 .lock()
@@ -1305,6 +1309,7 @@ impl DocumentTransaction<'_> {
                 Ok(())
             })?;
         }
+        self.remove_sampling_database(database)?;
         let previous = self.database_epoch(database)?;
         let mut marker = vec![4];
         marker.extend(database.as_bytes());
@@ -1473,6 +1478,7 @@ impl DocumentTransaction<'_> {
         }
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
+        self.remove_sampling(database, collection)?;
         self.queue_collection_cleanup(&metadata)?;
         self.forget_indexes(database, &metadata);
         self.cache_invalidations
@@ -1575,6 +1581,8 @@ impl DocumentTransaction<'_> {
         }
         self.route_database(target.0)?;
         self.rename_routing_collection(source, target)?;
+        self.remove_sampling(source.0, source.1)?;
+        self.remove_sampling(target.0, target.1)?;
         metadata.database_epoch = self.database_epoch(target.0)?;
         metadata.options.remove("temp");
         use crate::catalog::CatalogOrder;

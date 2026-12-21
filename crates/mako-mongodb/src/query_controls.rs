@@ -259,12 +259,29 @@ pub(crate) fn execute(
         return Ok(doc! {"help":format!("help for: {name} {}",help(name)),"ok":1.0});
     }
     crate::operation::set_deadline(request.options(true)?);
-    if name != "configureQueryAnalyzer" {
-        if let Some(node) = store.replica.get() {
-            return node
-                .query_settings
-                .change(node, store, worker, name, command);
+    if let Some(node) = store.replica.get() {
+        if name == "configureQueryAnalyzer" {
+            let ns = command
+                .get_str(name)
+                .map_err(|_| Error::bad_value("invalid query sampling namespace"))?;
+            let rate = if command.get_str("mode") == Ok("full") {
+                Some(
+                    command
+                        .get("samplesPerSecond")
+                        .and_then(crate::arithmetic::as_double)
+                        .filter(|r| *r > 0.0 && *r <= 50.0)
+                        .ok_or_else(|| {
+                            Error::bad_value("full sampling requires a positive rate at most 50")
+                        })?,
+                )
+            } else {
+                None
+            };
+            return store.configure_sampler(worker, ns, rate);
         }
+        return node
+            .query_settings
+            .change(node, store, worker, name, command);
     }
     let reason = if name == "configureQueryAnalyzer" {
         "configureQueryAnalyzer command is not supported on a standalone mongod".to_owned()

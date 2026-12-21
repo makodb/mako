@@ -167,6 +167,7 @@ enum DocumentInput {
     Statistics(crate::collection_stats::Stage),
     Sessions(crate::session_listing::Local),
     QuerySettings(crate::query_settings::Listing),
+    SampledQueries(Option<String>),
 }
 
 enum CursorSource {
@@ -523,6 +524,12 @@ impl Cursor {
 }
 
 impl Engine {
+    pub(crate) fn sampling_operations(&self) -> Vec<Document> {
+        self.store.replica.get().map_or_else(Vec::new, |node| {
+            node.sampler.operations(crate::router::active())
+        })
+    }
+
     pub(crate) fn resharding_operations(&self) -> Result<Vec<Document>> {
         match self.store.replica.get() {
             Some(node) if node.writable_primary() => node.replacements.current_operations(),
@@ -786,6 +793,11 @@ impl Engine {
             let writable = if let Some(node) = self.store.replica.get() {
                 node.elect_if_due(&self.store, &mut worker)?;
                 self.store.checkpoint_replica()?;
+                if (node.single_voter() || self.store.config_server()) && node.writable_primary() {
+                    if let Err(err) = node.sampler.tick(&self.store, &mut worker, &node.limits) {
+                        eprintln!("MongoDB query sampling worker failed: {err}");
+                    }
+                }
                 if self.store.config_server() && node.writable_primary() {
                     if let Err(err) = node.replacements.tick(&self.store, &mut worker) {
                         eprintln!("MongoDB placement worker failed: {err}");
@@ -987,6 +999,12 @@ impl Context {
             crate::operation::set_owner(crate::authorization::access::owner());
         }
         let sample = self.engine.profiler.command(command);
+        let candidate = self
+            .engine
+            .store
+            .replica
+            .get()
+            .and_then(|node| node.sampler.begin(command));
         let reply = if self.engine.store.replica.get().is_some() {
             self.run_member_command(command, raw, has_document_sequences, connection_id)
         } else {
@@ -1000,6 +1018,9 @@ impl Context {
         }
         if let Some(event) = sample {
             event.complete(&self.engine.store, &mut self.worker, command, &reply);
+        }
+        if let (Some(node), Some(ticket)) = (self.engine.store.replica.get(), candidate) {
+            node.sampler.complete(ticket, command, &reply, &node.limits);
         }
         if let Some((component, level)) = self.engine.parameters.debug_component(command) {
             if let Ok(registry) = crate::operation::registry() {
@@ -2841,15 +2862,21 @@ impl Context {
         let collection_stats =
             crate::collection_source::source(values, collection, &context, allow_disk)?;
         let document_source = if let Some(pipeline) = query_source {
-            let input = match values
-                .first()
-                .and_then(Bson::as_document)
-                .and_then(|stage| stage.get_document(crate::query_source::SETTINGS).ok())
-            {
-                Some(options) => DocumentInput::QuerySettings(
-                    crate::query_settings::Listing::open(&self.engine.store, options)?,
-                ),
-                None => DocumentInput::Single(None),
+            let stage = values[0].as_document().expect("validated query source");
+            let input = if let Ok(options) = stage.get_document(crate::query_source::SETTINGS) {
+                DocumentInput::QuerySettings(crate::query_settings::Listing::open(
+                    &self.engine.store,
+                    options,
+                )?)
+            } else if let Ok(options) = stage.get_document(crate::query_source::SAMPLED) {
+                if self.engine.store.config_server() && !self.routed {
+                    return Err(Error::unsupported(
+                        "list sampled queries through the router",
+                    ));
+                }
+                DocumentInput::SampledQueries(crate::query_source::sampled_namespace(options)?)
+            } else {
+                DocumentInput::Single(None)
             };
             Some(("$cmd.aggregate", pipeline, input))
         } else if let Some(users) = local {

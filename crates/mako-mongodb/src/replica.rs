@@ -106,6 +106,7 @@ pub(crate) struct Node {
     pub(crate) metrics: metrics::Metrics,
     defaults: Mutex<defaults::Defaults>,
     pub(crate) query_settings: crate::query_settings::Catalog,
+    pub(crate) sampler: crate::query_sampling::Sampler,
     pub(crate) user_writes_blocked: AtomicBool,
     pub(crate) read_limit: crate::cluster_parameters::ReadLimit,
     pub(crate) image_metrics: crate::storage::ttl::ImageMetrics,
@@ -229,6 +230,7 @@ impl Node {
             metrics: metrics::Metrics::default(),
             defaults: Mutex::default(),
             query_settings: Default::default(),
+            sampler: Default::default(),
             user_writes_blocked: AtomicBool::new(false),
             read_limit: Default::default(),
             image_metrics: Default::default(),
@@ -257,6 +259,7 @@ impl Node {
             let previous = previous.ok_or_else(invalid_state)?;
             node.restore_defaults(tx)?;
             node.query_settings.restore(tx)?;
+            tx.restore_sampling(&node.sampler)?;
             node.read_limit
                 .publish(crate::cluster_parameters::read_limit(tx)?);
             node.user_writes_blocked

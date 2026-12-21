@@ -97,6 +97,7 @@ mod projection;
 mod quantile;
 mod query;
 mod query_controls;
+mod query_sampling;
 mod query_settings;
 mod query_source;
 mod read_deadline;

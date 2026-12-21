@@ -603,8 +603,11 @@ impl Pipeline {
                 split_event = true;
                 continue;
             }
-            if let Some(key @ (crate::query_source::SETTINGS | crate::query_source::STATS)) =
-                name.as_str()
+            if let Some(
+                key @ (crate::query_source::SETTINGS
+                | crate::query_source::STATS
+                | crate::query_source::SAMPLED),
+            ) = name.as_str()
             {
                 crate::query_source::nested(key, operand, context, collection_source)?;
             }

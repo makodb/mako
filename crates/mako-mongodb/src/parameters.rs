@@ -35,6 +35,9 @@ const TTL_BATCH: &str = "ttlMonitorBatchDeletes";
 const TTL_ENABLED: &str = "ttlMonitorEnabled";
 const TTL_SLEEP: &str = "ttlMonitorSleepSecs";
 const TTL_SUBPASS: &str = "ttlMonitorSubPassTargetSecs";
+const SAMPLE_REFRESH: &str = "queryAnalysisSamplerConfigurationRefreshSecs";
+const SAMPLE_WRITE: &str = "queryAnalysisWriterIntervalSecs";
+const SAMPLE_TTL: &str = "queryAnalysisSampleExpirationSecs";
 
 #[derive(Clone, Copy)]
 pub(crate) struct TtlPolicy {
@@ -63,6 +66,9 @@ pub(crate) struct Limits {
     ttl_enabled: AtomicBool,
     ttl_sleep: AtomicI32,
     ttl_subpass: AtomicI32,
+    sample_refresh: AtomicI32,
+    sample_write: AtomicI32,
+    sample_ttl: AtomicI32,
 }
 
 impl Default for Limits {
@@ -85,6 +91,9 @@ impl Default for Limits {
             ttl_batch: AtomicBool::new(true),
             ttl_enabled: AtomicBool::new(true),
             ttl_sleep: AtomicI32::new(60),
+            sample_refresh: AtomicI32::new(10),
+            sample_write: AtomicI32::new(90),
+            sample_ttl: AtomicI32::new(7 * 24 * 3600),
             ttl_subpass: AtomicI32::new(60),
         }
     }
@@ -106,6 +115,13 @@ impl Limits {
     }
     pub(crate) fn ttl_interval(&self) -> Duration {
         Duration::from_secs(self.ttl_sleep.load(Ordering::Relaxed) as u64)
+    }
+    pub(crate) fn sample_intervals(&self) -> (Duration, Duration) {
+        let seconds = |p: &AtomicI32| Duration::from_secs(p.load(Ordering::Relaxed) as u64);
+        (seconds(&self.sample_refresh), seconds(&self.sample_write))
+    }
+    pub(crate) fn sample_lifetime_ms(&self) -> i64 {
+        i64::from(self.sample_ttl.load(Ordering::Relaxed)) * 1000
     }
     pub(crate) fn ttl_enabled(&self) -> bool {
         self.ttl_enabled.load(Ordering::Relaxed)
@@ -155,6 +171,9 @@ impl Limits {
             TTL_TIME => (&self.ttl_time, 0),
             TTL_SUBPASS => (&self.ttl_subpass, 0),
             TTL_SLEEP => (&self.ttl_sleep, 1),
+            SAMPLE_REFRESH => (&self.sample_refresh, 1),
+            SAMPLE_WRITE => (&self.sample_write, 1),
+            SAMPLE_TTL => (&self.sample_ttl, 1),
             _ => unreachable!(),
         }
     }
@@ -241,6 +260,9 @@ impl Limits {
                 | TTL_TIME
                 | TTL_SLEEP
                 | TTL_SUBPASS
+                | SAMPLE_REFRESH
+                | SAMPLE_WRITE
+                | SAMPLE_TTL
         ) {
             return Ok(false);
         }
@@ -274,7 +296,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 32] = [
+const NAMES: [&str; 35] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -295,6 +317,9 @@ const NAMES: [&str; 32] = [
     INTERVAL,
     RESHARD_DELAY,
     RESHARD_MIN,
+    SAMPLE_TTL,
+    SAMPLE_REFRESH,
+    SAMPLE_WRITE,
     "scramIterationCount",
     "scramSHA256IterationCount",
     "sslMode",
@@ -328,6 +353,8 @@ fn available(name: &str, routed: bool) -> bool {
                 | TTL_ENABLED
                 | TTL_SLEEP
                 | TTL_SUBPASS
+                | SAMPLE_WRITE
+                | SAMPLE_TTL
         )
 }
 
@@ -354,6 +381,9 @@ fn runtime(name: &str) -> bool {
             | TTL_ENABLED
             | TTL_SLEEP
             | TTL_SUBPASS
+            | SAMPLE_REFRESH
+            | SAMPLE_WRITE
+            | SAMPLE_TTL
             | NOOPS
             | "scramIterationCount"
             | "scramSHA256IterationCount"
@@ -545,7 +575,8 @@ impl Parameters {
                     Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
                 CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | INTERVAL
-                | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
+                | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
+                | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -622,7 +653,8 @@ impl Parameters {
         for (key, value) in settings {
             let result = match key {
                 CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | RESHARD_MIN
-                | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS => {
+                | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
+                | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {
                     let count = integer(key, value)?;
                     let old = self.limits.update(key, count)?;
                     doc! {"was":old,"ok":1.0}

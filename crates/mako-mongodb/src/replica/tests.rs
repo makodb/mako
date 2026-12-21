@@ -1177,3 +1177,63 @@ fn old_term_cannot_publish_after_the_same_member_is_reelected() {
         }
     }
 }
+
+#[test]
+fn sampler_changes_commit_with_catalog_and_restore_by_uuid() {
+    let dir = tempfile::tempdir().unwrap();
+    for fresh in [true, false] {
+        let store = Store::open(dir.path()).unwrap();
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine.clone()).unwrap();
+        let config =
+            doc! {"configureQueryAnalyzer":"shop.events", "mode":"full", "samplesPerSecond":2.5};
+        if fresh {
+            let reply = ctx.execute(&doc! {"create":"events", "$db":"shop"}, 11);
+            assert_eq!(reply.get_f64("ok"), Ok(1.0));
+            assert!(!run(&mut ctx, config.clone()).contains_key("oldConfiguration"));
+            drop(ctx);
+            let mut worker = store.attach_worker().unwrap();
+            let rollback = store.transaction(&mut worker, |tx| {
+                tx.rename_collection(("shop", "events"), ("shop", "other"), false)?;
+                Err::<(), _>(Error::bad_value("rollback the catalog change"))
+            });
+            assert_eq!(
+                rollback.unwrap_err().message,
+                b"rollback the catalog change"
+            );
+            drop(worker);
+            ctx = Context::new(engine.clone()).unwrap();
+        }
+        let changed = run(&mut ctx, config.clone());
+        assert_eq!(
+            changed
+                .get_document("oldConfiguration")
+                .unwrap()
+                .get_f64("samplesPerSecond"),
+            Ok(2.5)
+        );
+        if !fresh {
+            run(
+                &mut ctx,
+                doc! {"renameCollection":"shop.events","to":"shop.archive"},
+            );
+            run(
+                &mut ctx,
+                doc! {"renameCollection":"shop.archive","to":"shop.events"},
+            );
+            assert!(!run(&mut ctx, config.clone()).contains_key("oldConfiguration"));
+            let disabled = run(
+                &mut ctx,
+                doc! {"configureQueryAnalyzer":"shop.events","mode":"off"},
+            );
+            assert_eq!(
+                disabled
+                    .get_document("newConfiguration")
+                    .unwrap()
+                    .get_str("mode"),
+                Ok("off")
+            );
+            assert!(!run(&mut ctx, config).contains_key("oldConfiguration"));
+        }
+    }
+}
