@@ -262,7 +262,7 @@ def validate(plans, rules, layer="wire"):
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.VOTERS:
-            allowed = (voters.bootstrap(), voters.replicated()) if layer == "wire" else tuple(
+            allowed = (voters.bootstrap(), voters.replicated(), voters.abort_idle(), voters.handoff()) if layer == "wire" else tuple(
                 stable_client.ordinary([voters.client()]))
             if plan not in allowed:
                 raise ValueError("invalid three-voter schedule")
@@ -358,7 +358,7 @@ def validate(plans, rules, layer="wire"):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if plan.profile == replica.VOTERS:
-                        if not wait or "voter.visible" not in step.rules:
+                        if not wait or not {"voter.visible", "voter.successor"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules):
                         if not wait or plan.profile != replica.SAMPLING or not step.pending:
@@ -624,7 +624,7 @@ def _suites():
     access_setup = [replica.secure_bootstrap()]
     plans.extend(access_setup)
     plans.extend(store_wire)
-    voter_wire = [voters.bootstrap(), voters.replicated()]
+    voter_wire = [voters.bootstrap(), voters.replicated(), voters.abort_idle(), voters.handoff()]
     plans.extend(voter_wire)
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)

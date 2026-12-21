@@ -101,6 +101,8 @@ def execute(target, plans, deployment, report, adapter):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         else:
                             matched = wire.exchange(connection, index, step, env)
+                        if multi:
+                            deployment.verify_window(step)
                         if step.expect is None:
                             pending.append(step)
                             continue
@@ -138,7 +140,13 @@ def deployments(plans):
         if profile == replica.VOTERS:
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")
-            yield profile, group
+            first, *cases = group
+            shared = [p for p in cases if not any(s.command == "replSetStepDown" for s in p.steps)]
+            if shared or not cases:
+                yield profile, [first, *shared]
+            for plan in cases:
+                if plan not in shared:
+                    yield profile, [first, plan]
             continue
         if profile == "secure":
             for plan in group:

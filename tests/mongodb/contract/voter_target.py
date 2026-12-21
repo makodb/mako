@@ -23,6 +23,7 @@ class Group:
         self.raft = ",".join(f"{host}@127.0.0.1:{targets.available_port()}" for host in self.addresses)
         self.number = str(secrets.randbelow(2 ** 63 - 1) + 1)
         self.roles = None
+        self.exclusions = {}
         self.nodes = {}
 
     def launch(self, i, fresh):
@@ -144,6 +145,8 @@ class Group:
                 time.sleep(0.1)
 
     def select(self, step, env):
+        if "voter.freeze" in step.rules or "voter.step_down" in step.rules:
+            self.exclusions[step.via] = time.monotonic() + step.request[step.command]
         if step.via == "initiator":
             return self.ports[self.initiator]
         if self.roles is None:
@@ -152,3 +155,10 @@ class Group:
             self.roles = self.elect(step)
             env.update(self.bindings())
         return self.ports[self.roles[step.via]]
+
+    def verify_window(self, step):
+        if {"voter.successor", "voter.release", "voter.status"}.intersection(step.rules):
+            if any(time.monotonic() >= deadline for deadline in self.exclusions.values()):
+                raise TimeoutError("election exclusion expired before role checks finished")
+        if "voter.release" in step.rules:
+            self.exclusions.pop(step.via)

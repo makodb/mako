@@ -128,3 +128,45 @@ class VoterTests(unittest.TestCase):
                 log.write_text(line)
                 with self.assertRaises(RuntimeError):
                     group.notification("LISTEN", [0], timeout=0)
+
+    def test_handoff_keeps_initial_slots_and_locks_out_two_candidates(self):
+        h = voters.handoff()
+        seen = [s for s in h.steps if "voter.successor" in s.rules]
+        self.assertEqual([s.via for s in seen], ["right", "primary", "left"])
+        env = voters.bindings(ADDRESSES, {"primary": 0, "left": 1, "right": 2})
+        for step, slot in zip(seen, (2, 0, 1)):
+            check(step.expect, hello(slot, 2), env)
+            with self.assertRaises(Violation):
+                check(step.expect, hello(slot, 1), env)
+        old, new = [s for s in h.steps if s.command == "insert"]
+        self.assertEqual((old.via, new.via), ("primary", "right"))
+        rows = old.request["documents"] + new.request["documents"]
+        for step in h.steps[-3:]:
+            self.assertEqual(step.expect.fields["cursor"].fields["firstBatch"], rows)
+            self.assertEqual("$readPreference" in step.request, step.via != "right")
+        deployments = list(run.deployments(run.selected("voters", None)))
+        self.assertEqual(deployments[-1][1], [voters.bootstrap(), h])
+        self.assertNotIn(h, deployments[0][1])
+
+    def test_expired_freeze_cannot_earn_handoff_credit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            group = voter_target.Group("durable", "unused", Path(tmp))
+            group.roles = {"primary": 2, "left": 0, "right": 1}
+            steps = voters.handoff().steps
+            with patch("voter_target.time.monotonic", return_value=10):
+                for s in steps:
+                    if "voter.freeze" in s.rules or "voter.step_down" in s.rules:
+                        group.select(s, {})
+            self.assertEqual(group.exclusions, {"primary": 130, "left": 190})
+            successor = next(s for s in steps if "voter.successor" in s.rules)
+            with patch("voter_target.time.monotonic", return_value=130):
+                with self.assertRaises(TimeoutError):
+                    group.verify_window(successor)
+
+    def test_idle_abort_never_credits_a_real_catchup(self):
+        plan = voters.abort_idle()
+        self.assertEqual([s.via for s in plan.steps[::2]], list(voters.ROLES))
+        for step in plan.steps[::2]:
+            self.assertEqual(step.command, "replSetAbortPrimaryCatchUp")
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1}, {})

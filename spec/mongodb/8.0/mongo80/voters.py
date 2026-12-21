@@ -61,15 +61,15 @@ def bindings(addresses, roles=None):
     return env
 
 
-def hello(role):
-    primary = role == "primary"
+def hello(role, leader="primary"):
+    primary = role == leader
     return MemberStep((*WIRE, "voter.roles"), {"hello": 1, "$db": "admin"},
                       ok(setName=NAME, isWritablePrimary=primary, secondary=not primary,
-                         me=MEMBERS[role], primary=MEMBERS["primary"], hosts=Bag(list(HOSTS))), via=role)
+                         me=MEMBERS[role], primary=MEMBERS[leader], hosts=Bag(list(HOSTS))), via=role)
 
 
-def status(role):
-    primary = role == "primary"
+def status(role, leader="primary"):
+    primary = role == leader
     state = 1 if primary else 2
     rows = []
     for name, address in MEMBERS.items():
@@ -94,16 +94,16 @@ def bootstrap():
                                       *(status(r) for r in ROLES)), replica.VOTERS)
 
 
-def write(rows, w=3):
-    cmd = {"insert": COLL, "documents": rows, "writeConcern": {"w": w, "wtimeout": 8000}, "$db": DB}
-    return MemberStep((*WIRE, "voter.all"), cmd, ok(n=Number(len(rows), True)))
+def write(rows, *, via="primary", collection=COLL):
+    cmd = {"insert": collection, "documents": rows, "writeConcern": {"w": 3, "wtimeout": 8000}, "$db": DB}
+    return MemberStep((*WIRE, "voter.all"), cmd, ok(n=Number(len(rows), True)), via=via)
 
 
-def read(role, rows, previous=None):
-    command = {"find": COLL, "filter": {}, "sort": {"_id": 1}}
-    if role != "primary":
+def read(role, rows, previous=None, *, leader="primary", collection=COLL):
+    command = {"find": collection, "filter": {}, "sort": {"_id": 1}}
+    if role != leader:
         command["$readPreference"] = {"mode": "secondary"}
-    ns = DB + "." + COLL
+    ns = DB + "." + collection
     return MemberStep((*WIRE, "voter.visible"), {**command, "$db": DB}, cursor(rows, ns),
                       pending=cursor(previous, ns) if previous is not None else None, via=role)
 
@@ -126,3 +126,41 @@ def client():
     c.find({}, sort={"_id": 1})
     calls = tuple(replace(call, rules=(*call.rules, "client.voters")) for call in c.calls)
     return replace(c.finish(), steps=calls, profile=replica.VOTERS)
+
+
+def abort_idle():
+    # A writable primary has already finished its transition. No
+    # secondary is an elected primary completing catch-up either.
+    steps = []
+    for member in ROLES:
+        cmd = {"replSetAbortPrimaryCatchUp": 1, "$db": "admin"}
+        steps.append(MemberStep((*WIRE, "voter.idle"), cmd, fail(), via=member))
+        steps.append(hello(member))
+    return History("voter_idle", tuple(steps), replica.VOTERS)
+
+
+def handoff():
+    # All slot names refer to the original election, including after
+    # stepdown. The old primary and left are temporarily ineligible.
+    first, second = [{"_id": 1, "term": "before"}], [{"_id": 2, "term": "after"}]
+    coll = "handoff"
+    steps = [write(first, collection=coll)]
+    for member in ROLES[1:]:
+        steps.append(read(member, first, [], collection=coll))
+    steps += [
+        MemberStep((*WIRE, "voter.freeze_admin"), {"replSetFreeze": 180, "$db": DB}, fail(), via="left"),
+        MemberStep((*WIRE, "voter.freeze"), {"replSetFreeze": 180, "$db": "admin"}, ok(), via="left"),
+        MemberStep((*WIRE, "voter.step_down"),
+                   {"replSetStepDown": 120, "secondaryCatchUpPeriodSecs": 5, "force": False, "$db": "admin"},
+                   ok()),
+    ]
+    for member in ("right", "primary", "left"):
+        h = hello(member, "right")
+        steps.append(replace(h, rules=(*h.rules, "voter.successor"), pending=ok(isWritablePrimary=False)))
+    steps.extend(status(member, "right") for member in ROLES)
+    steps.append(MemberStep((*WIRE, "voter.release"), {"replSetFreeze": 0, "$db": "admin"}, ok(), via="left"))
+    steps.append(write(second, via="right", collection=coll))
+    for member in ("right", "primary", "left"):
+        previous = None if member == "right" else first
+        steps.append(read(member, first + second, previous, leader="right", collection=coll))
+    return History("voter_handoff", tuple(steps), replica.VOTERS)
