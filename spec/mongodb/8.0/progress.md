@@ -308,6 +308,19 @@ The source gate verified 842 documents and libmongoc 2.6.1. All
 341 offline tests passed. Memory, durable and independent MongoDB
 8.0.38 each passed ten histories and 51 steps.
 
+### Object expressions and type checks
+
+Spec `b9c3158a07f9bba7` has 730 mandatory rules. The source gate
+verified 844 documents and libmongoc 2.6.1. All 347 offline checks
+passed. Independent MongoDB 8.0.38 validation passed eight of 11
+object histories and 36 of 46 steps. `object.missing_input` failed
+in both dynamic and constant lookup histories. `object.read_type`
+failed in the scalar input history. Seven later steps were skipped.
+Retain both explicit [8.0 obligations](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getField/#behavior)
+under mandatory review. The initial Mako memory run failed these
+rules. Inspection found that missing input bypassed the null branch
+and a non-object input reached the ordinary key lookup.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

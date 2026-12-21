@@ -1,6 +1,7 @@
 """Finite integral, exactly representable mixed numeric and ordered group folds."""
 
 from .expressions import MISSING, value
+from .object_expressions import merge
 from .predicate import NUMBERS
 from .query import fields, nat, simple
 from .terms import Bag, Long, require
@@ -55,6 +56,8 @@ def fold(rows, accumulator, ordered, rules, scope):
                 "present homogeneous scalar set required")
         return Bag(list(dict.fromkeys(values)))
     require(ordered or len(rows) == 1, "order-dependent accumulator needs a stable stream")
+    if name == "$mergeObjects":
+        return merge(values)
     if name == "$push":
         require(MISSING not in values, "push requires present expressions")
         return values

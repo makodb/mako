@@ -651,6 +651,27 @@ array satisfies universal quantification and fails existential
 quantification. Mixed numeric representations of equivalent elements,
 undefined values and evaluation order on errors remain open.
 
+### Object expressions
+
+The [object evaluator](mongo80/object_expressions.py) handles literal
+dots and dollar prefixes in keys. Get accepts a field-name expression.
+Set and unset require a constant name. Assignment of `$$REMOVE` removes
+the key. The current object's top-level key-value pairs can be
+represented as an array. Converting back accepts two-item arrays or
+documents with `k` and `v`. Later duplicate keys replace earlier ones.
+Merge ignores null documents, preserves null field values and uses
+the last value for a repeated key. The accumulator requires a total
+input order. The expression merges operands from a single row.
+
+Follow [the 8.0 getField behavior clauses](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getField/#behavior).
+Distinguish a missing key in an existing object from a missing object
+operand, an explicit null object operand and a scalar object operand.
+The missing input and scalar rejection clauses remain mandatory
+during source review. The [histories](mongo80/object_cases.py) include
+separate controls for mutations, BSON type names, numeric type tests
+and a C cursor. Error precedence, malformed pair encodings and the
+remaining BSON types still need coverage.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),
