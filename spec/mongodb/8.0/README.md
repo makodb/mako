@@ -209,6 +209,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tex
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite strings
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite patterns
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bson-decimal
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite conversions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

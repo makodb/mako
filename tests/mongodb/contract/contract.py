@@ -22,6 +22,7 @@ from mongo80 import routing_admin
 from mongo80 import text_cases
 from mongo80 import text_transform_cases
 from mongo80 import decimal_cases, pattern_cases
+from mongo80 import conversion_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -426,6 +427,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    conversion_cases_wire = list(conversion_cases.histories())
+    aggregate.extend(conversion_cases_wire)
     pattern_cases_wire = list(pattern_cases.histories())
     aggregate.extend(pattern_cases_wire)
     text_transform_cases_wire = list(text_transform_cases.histories())
@@ -631,6 +634,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    conversion_cases_clients = list(stable_client.ordinary(conversion_cases.clients()))
+    clients.extend(conversion_cases_clients)
     pattern_cases_clients = list(stable_client.ordinary(pattern_cases.clients()))
     clients.extend(pattern_cases_clients)
     text_transform_cases_clients = list(stable_client.ordinary(text_transform_cases.clients()))
@@ -722,6 +727,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "conversions": conversion_cases_wire + conversion_cases_clients,
             "patterns": pattern_cases_wire + pattern_cases_clients,
             "bson-decimal": [decimal_wire, *decimal_clients, decimal_restart],
             "strings": text_transform_cases_wire + text_transform_cases_clients,

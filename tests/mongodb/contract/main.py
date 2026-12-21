@@ -47,6 +47,7 @@ def main():
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "routing-admin",
                                           "transactions", "retry", "snapshot", "causal", "streams",
+                                          "conversions",
                                           "patterns", "bson-decimal",
                                           "strings",
                                           "text-units",

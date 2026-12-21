@@ -455,6 +455,17 @@ Keep that requirement under review. The fast memory gate from this
 commit passed 863 histories and 6,862 steps in 48.566 s, returning 3.
 That gate excludes recovery and selected timed cases.
 
+### Decimal128 transport and storage
+
+Spec `b66856f534dd21ce` passed all 518 offline tests. Re-extraction
+verified 1,011 documents and libmongoc, including 606 valid Decimal128
+vectors, 319 alternate text forms and 131 invalid strings. Memory
+passed seven steps in two histories in 0.190 s. Durable passed eleven
+steps in three histories in 0.115 s and the independent 8.0.38 check
+passed eleven in 2.131 s. All returned 0. The persistent profiles
+include an interrupted process and a journaled read after restart.
+No Mako change was needed for these representations.
+
 ## 4. Sessions and deployments
 
 ### Single config shard

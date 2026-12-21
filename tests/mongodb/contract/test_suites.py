@@ -4,6 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
+from mongo80 import conversion_cases
 from mongo80 import pattern_cases
 from mongo80 import text_transform_cases
 from mongo80 import text_cases
@@ -38,6 +39,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):
         families = {"facet": facet_cases, "buckets": bucket_cases, "joins": join_cases,
+                    "conversions": conversion_cases,
                     "patterns": pattern_cases,
                     "strings": text_transform_cases,
                     "text-units": text_cases,

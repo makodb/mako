@@ -1069,6 +1069,28 @@ transformation to bulk operations and `findAndModify` with their respective
 result rules. The checker distinguishes an omitted option from a present
 option with an invalid value, even where omission and false are equivalent.
 
+### Scalar conversions
+
+The [conversion model](mongo80/conversions.py) dispatches by name,
+numeric BSON identifier or documented shorthand. Evaluate a named
+conversion's target in the row environment. Null and missing inputs
+select `onNull`, defaulting to null. A defined conversion failure
+selects `onError` or stops the command. Evaluate a selected fallback
+in the same row. Inputs outside the defined domain have no prediction,
+including when an error fallback exists.
+
+Truncate finite decimal and double fractions toward zero before
+checking signed 32-bit or 64-bit range. Integer text requires a
+base-ten integer, so a trailing decimal point and fraction fail.
+Require an exact binary value for a successful conversion to double.
+For decimal output preserve input precision and isolate the manual's
+[worked double example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDecimal/).
+Numeric zeros become false. Strings, including empty strings and
+`"false"`, and empty arrays or documents become true. ObjectId text
+uses exactly 24 hexadecimal digits. Date-to-number conversion uses
+milliseconds. More general floating-point rounding, nonfinite number
+conversions and unlisted text grammars remain open.
+
 ### UTF-8 strings and BSON lengths
 
 The [text model](mongo80/text_units.py) treats a valid string as a

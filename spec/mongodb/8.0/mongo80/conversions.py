@@ -1,0 +1,164 @@
+"""Source-directed conversions. An unmodeled case must bypass onError."""
+
+from math import isfinite
+
+from . import decimal128
+from .query import fields
+from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
+
+
+TYPES = {1: "double", 2: "string", 7: "objectId", 8: "bool", 16: "int", 18: "long", 19: "decimal"}
+NAMES = {"$to" + kind[0].upper() + kind[1:]: kind for kind in TYPES.values()}
+OPS = {"$convert", *NAMES}
+
+
+class InvalidConversion(ValueError):
+    """The source prescribes conversion failure for these values."""
+
+
+def decimal_ratio(n):
+    negative, coefficient, power = decimal128.finite(n)
+    magnitude = coefficient * 10**max(0, power)
+    return (-magnitude if negative else magnitude), 10**max(0, -power)
+
+
+def plain_string(text):
+    require(text.isascii() and 0 < len(text) <= 64 and text == text.strip()
+            and not text.startswith("+"), "bounded base ten text")
+    if (text.lower().removeprefix("-").startswith("0x") or
+            text.isalpha() and text.lower() not in ("inf", "infinity", "nan", "snan")):
+        raise InvalidConversion()
+    valid = text.removeprefix("-").split(".")
+    require(len(valid) <= 2 and all(field.isdigit() for field in valid), "plain decimal notation")
+    return len(valid) == 1
+
+
+def integer(n, width):
+    if type(n) is Decimal128:
+        top, bottom = decimal_ratio(n)
+        n = (-1 if top < 0 else 1) * (abs(top) // bottom)
+    elif type(n) is Millis and width == 64:
+        n = n.value
+    elif type(n) is str:
+        if not plain_string(n):
+            raise InvalidConversion()
+        n = int(n)
+    elif type(n) in (int, Long, float, bool):
+        n = int(n)
+    elif type(n) in (list, dict):
+        raise InvalidConversion()
+    else:
+        require(False, "unmodeled integer source")
+    bound = 1 << (width - 1)
+    if not -bound <= n < bound:
+        raise InvalidConversion()
+    return Long(n) if width == 64 else int(n)
+
+
+def as_double(n):
+    if type(n) is float:
+        return n
+    if type(n) is str:
+        plain_string(n)
+        require(len(n) <= 34, "short decimal text")
+        n = decimal128.parse(n)
+    if type(n) is Decimal128:
+        top, bottom = decimal_ratio(n)
+        require(abs(top) <= 2**53 * bottom and (not top or abs(top) * 2**53 >= bottom),
+                "bounded decimal magnitude")
+        result = top / bottom
+        numerator, denominator = result.as_integer_ratio()
+        require(numerator * bottom == top * denominator, "exact binary result")
+        return result
+    if type(n) is Millis:
+        n = n.value
+    require(type(n) in (int, Long, bool) and abs(n) <= 2**53, "exact integral double")
+    return float(n)
+
+
+def as_decimal(n):
+    if type(n) is Decimal128:
+        return n
+    if type(n) is Millis:
+        n = n.value
+    if type(n) in (int, Long, bool):
+        return decimal128.parse(str(int(n)))
+    if type(n) is float:
+        require(n == 2.5, "precision from the manual's worked example")
+        return decimal128.parse("2.50000000000000")
+    require(type(n) is str, "plain decimal input")
+    plain_string(n)
+    require(len(n.lstrip("-").replace(".", "").lstrip("0")) <= 34, "at most 34 significant digits")
+    return decimal128.parse(n)
+
+
+def as_string(n):
+    if type(n) is str:
+        return n
+    if type(n) is bool:
+        return "true" if n else "false"
+    if type(n) in (int, Long):
+        return str(n)
+    if type(n) is Decimal128:
+        return decimal128.render(n)
+    if type(n) is ObjectId:
+        require(len(n.data) == 12, "valid identifier")
+        return n.data.hex()
+    require(type(n) is float and abs(n) < 1000 and n * 8 == int(n * 8) and not n.is_integer(),
+            "small nonintegral eighths")
+    return str(n)
+
+
+def cast(n, target):
+    if type(n) is float:
+        require(isfinite(n), "finite double")
+    if target == "bool":
+        if type(n) is Decimal128:
+            return decimal128.finite(n)[1] != 0
+        if type(n) in (bool, int, Long, float):
+            return n != 0
+        require(type(n) in (str, list, dict, Millis, Binary, ObjectId, Regex, Timestamp), "boolean source")
+        return True
+    if target in ("int", "long"):
+        return integer(n, 32 if target == "int" else 64)
+    if target == "double":
+        return as_double(n)
+    if target == "decimal":
+        return as_decimal(n)
+    if target == "string":
+        return as_string(n)
+    require(target == "objectId" and type(n) is str, "hexadecimal identifier source")
+    if len(n) != 24 or any(ch not in "0123456789abcdefABCDEF" for ch in n):
+        raise InvalidConversion()
+    return ObjectId(bytes.fromhex(n))
+
+
+def calculate(op, arg, evaluate, rules):
+    from .expressions import ExpressionFailure, MISSING
+
+    if op == "$convert":
+        fields(arg, ["input", "to"], ["onNull", "onError"])
+        target = evaluate(arg["to"])
+        if type(target) is int and target in TYPES:
+            rules.add("convert.numeric_id")
+            target = TYPES[target]
+        require(type(target) is str and target in TYPES.values(), "known type identifier")
+        rules.add("expr.to" + target.lower())
+    else:
+        require(op in NAMES, "shorthand conversion")
+        target = NAMES[op]
+        if type(arg) is list:
+            require(len(arg) == 1, "one conversion operand")
+            arg = arg[0]
+        arg = {"input": arg}
+    n = evaluate(arg["input"])
+    if n is MISSING or n is None:
+        rules.add("convert.null")
+        return evaluate(arg.get("onNull"))
+    try:
+        return cast(n, target)
+    except InvalidConversion as error:
+        if "onError" in arg:
+            rules.add("convert.fallback")
+            return evaluate(arg["onError"])
+        raise ExpressionFailure("convert.error") from error
