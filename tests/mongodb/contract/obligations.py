@@ -47,7 +47,7 @@ def disposition(row, site):
             return evidence("faultPlacement", partial=True)
         if kind in ("success", "error"):
             return evidence("operationSuccess" if kind == "success" else "serverError",
-                            partial=subject == "findOne")
+                            partial=subject in ("findOne", "listIndexNames"))
     if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):
         if event:
             return evidence("commandEvents")

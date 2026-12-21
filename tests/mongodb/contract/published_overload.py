@@ -109,7 +109,7 @@ def extract(root):
         for index, test in enumerate(data["tests"]):
             op = test["operations"][-1]
             if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
-                    or op["name"] == "runCommand" or suite == model.MORE):
+                    or op["name"] in (*model.catalog.CASES, "runCommand") or suite == model.MORE):
                 continue
             row = inputs(data, suite, index)
             plan = model.compile_program(row)

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from . import api_programs, estimated, retry_writes
+from . import api_programs, estimated, overload_catalog as catalog, retry_writes
 from .atomic_client import AtomicClient
 from .client import Call, event
 from .terms import Bind, Contains, Kind, Long, Number, Ref, Sample, ok, require
@@ -23,7 +23,7 @@ WRITE = "client.overload_write"
 RUN = "client.overload_run"
 ONE = "client.overload_one"
 CONTINUE = "client.overload_more"
-RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE))
+RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE, catalog.LIST, catalog.SESSION))
 
 
 def schedule(fault, name, enabled):
@@ -91,14 +91,16 @@ def transform(step, row, rule):
             result["rows"] = []
         outcome = Contains({"success": False, **result, "error": error})
         base = ("client.monitor",)
-        if ONE in step.rules:
-            base += (ONE,)
+        base += tuple(key for key in step.rules if key in (ONE, catalog.LIST, catalog.SESSION))
     return replace(step, request={**step.request, **options}, expect=outcome,
                    rules=(*base, RETRY, EVENTS, rule))
 
 
 def operation(c, row):
     name, args = row["operation"], row["arguments"]
+    if name in catalog.CASES and catalog.CASES[name][0] == row["scope"]:
+        catalog.read(c, row)
+        return READ
     if row["scope"] == "database":
         require(name == "runCommand" and args == {"command": {"ping": 1}, "commandName": "ping"},
                 "generic ping")
@@ -208,5 +210,6 @@ def compile_program(row):
     if not call.expect.fields["success"]:
         c.data = initial
     c.find({}, sort={"_id": 1})
-    return replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
+    plan = replace(c.finish(), profile="replica", retry_reads=opts.get("retryReads", True),
                    retry_writes=opts.get("retryWrites", True))
+    return catalog.private_collections(plan) if call.command == "listCollections" else plan

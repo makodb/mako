@@ -59,7 +59,8 @@ class Attempts:
     def __init__(self, prefix, names, actions, *, overload=False):
         commands = {"insert", "update", "delete", "findAndModify", "bulkWrite"}
         if overload:
-            commands.update(("aggregate", "find", "count", "distinct", "ping", "getMore", "killCursors"))
+            commands.update(("aggregate", "find", "count", "distinct", "ping", "getMore", "killCursors",
+                             "listDatabases", "listCollections", "listIndexes"))
             if not all(x == "send" or type(x) is dict and "error" in x for x in actions):
                 raise ValueError("only command errors allowed during overload")
         if (not 1 <= len(actions) <= len(names) <= 64 or len(prefix) > 64

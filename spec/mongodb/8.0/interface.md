@@ -1656,6 +1656,15 @@ name. The observer copies a failed reply before the callback returns.
 Check the [published event groups](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/backpressure)
 after compiling the input program.
 
+Catalog reads include the known database or collection in the returned
+names or documents. Collection listings use a private database to keep
+the unfiltered cursor in one batch. An index listing returns the primary
+index for a newly created collection. The C driver omits the optional
+`listIndexNames` helper. Its underlying listing operation checks the event
+sequence and leaves the helper site partial. Database aggregate uses a
+local session read limited to one, after creating the collection with an
+implicit session.
+
 For `getMore`, a three-document fixture assigns unique integer IDs to
 the anonymous documents in input order. The first successful find binds
 a live cursor, its namespace and a two-row batch. Keep that cursor and

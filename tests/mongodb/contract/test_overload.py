@@ -33,6 +33,28 @@ class Overload(unittest.TestCase):
             self.assertFalse(plan.retry_reads and plan.retry_writes)
             self.assertTrue(plan.retry_reads or plan.retry_writes)
 
+    def test_catalog_scope_and_options_survive_reselection(self):
+        for index in (0, 2, 8, 10, 12, 31, 33):
+            plan = self.plans[model.LOOP, index]
+            call = plan.steps[-2]
+            events = call.expect.fields["events"]
+            self.assertEqual(len(events), 3)
+            self.assertEqual(events, [events[0]] * 3)
+            first = events[0]
+            if index in (10, 12):
+                self.assertTrue(all(step.request["database"] == plan.name for step in plan.steps))
+                self.assertEqual(first["database"], plan.name)
+            if index in (0, 2):
+                self.assertEqual(first["database"], "admin")
+            if index in (2, 12):
+                self.assertTrue(first["command"].fields["nameOnly"])
+                with self.assertRaises(Violation):
+                    check(call.expect.fields["names"], ["unrelated"], {})
+            if index == 8:
+                self.assertEqual(first["command"].fields["aggregate"], 1)
+                with self.assertRaises(Violation):
+                    check(call.expect.fields["rows"], [], {})
+
     def test_continuation_owns_the_cursor_and_no_repeated_rows(self):
         for index in (0, 1):
             plan = self.plans[model.MORE, index]
