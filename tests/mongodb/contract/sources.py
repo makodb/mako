@@ -879,6 +879,7 @@ def inventory(offline, write):
         import published_grid_ids
         import published_causal
         import published_snapshot
+        import published_snapshot_errors
         import published_search
         import published_keys
         import published_hints
@@ -910,6 +911,7 @@ def inventory(offline, write):
         monitored = list(vectors(published_monitor))
         causal_inputs = list(vectors(published_causal))
         snapshot_inputs = list(vectors(published_snapshot))
+        snapshot_errors = list(vectors(published_snapshot_errors))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))
@@ -958,6 +960,7 @@ def inventory(offline, write):
                    "monitored_reads": monitored,
                    "causal_programs": causal_inputs,
                    "snapshot_programs": snapshot_inputs,
+                   "snapshot_errors": snapshot_errors,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

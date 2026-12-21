@@ -38,6 +38,12 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] in ("sessions/unified/snapshot-sessions-not-supported-server-error.json",
+                        "sessions/unified/snapshot-sessions-unsupported-ops.json"):
+        if kind == "error":
+            return evidence("serverError")
+        if event:
+            return evidence("commandEvents")
     if row["suite"] == "sessions/unified/snapshot-sessions.json":
         if event:
             return evidence("commandEvents")

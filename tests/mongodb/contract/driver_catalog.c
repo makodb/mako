@@ -96,13 +96,21 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         *ok = mongoc_database_drop_with_opts(db, opts, error);
         mongoc_database_destroy(db);
     } else if (!strcmp(api, "mongoc_database_find_collections_with_opts") ||
+               !strcmp(api, "mongoc_database_command_with_opts") ||
                !strcmp(api, "mongoc_database_get_collection_names_with_opts") ||
                !strcmp(api, "mongoc_database_aggregate") ||
                !strcmp(api, "mongoc_database_create_collection") ||
                !strcmp(api, "mongoc_database_has_collection")) {
         const char *name = bson_has_field(req, "database") ? text(req, "database") : "contract";
         mongoc_database_t *db = mongoc_client_get_database(client, name);
-        if (!strcmp(api, "mongoc_database_aggregate")) {
+        if (!strcmp(api, "mongoc_database_command_with_opts")) {
+            bson_t command, reply;
+            subdoc(req, "command", &command);
+            *ok = mongoc_database_command_with_opts(db, &command, NULL, opts, &reply, error);
+            BSON_APPEND_DOCUMENT(output, "reply", &reply);
+            bson_destroy(&reply);
+            bson_destroy(&command);
+        } else if (!strcmp(api, "mongoc_database_aggregate")) {
             aggregate_preference(NULL, db, req);
             bson_t pipeline;
             subdoc(req, "pipeline", &pipeline);

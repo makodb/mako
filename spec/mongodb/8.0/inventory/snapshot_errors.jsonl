@@ -1,0 +1,12 @@
+{"suite": "snapshot-sessions-not-supported-server-error", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "method": "find", "arguments": {"session": "session0", "filter": {}}}
+{"suite": "snapshot-sessions-not-supported-server-error", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "method": "aggregate", "arguments": {"session": "session0", "pipeline": []}}
+{"suite": "snapshot-sessions-not-supported-server-error", "testIndex": 2, "documents": [{"_id": 1, "x": 11}], "method": "distinct", "arguments": {"fieldName": "x", "filter": {}, "session": "session0"}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "method": "insertOne", "arguments": {"session": "session0", "document": {"_id": 22, "x": 22}}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "method": "insertMany", "arguments": {"session": "session0", "documents": [{"_id": 22, "x": 22}, {"_id": 33, "x": 33}]}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 2, "documents": [{"_id": 1, "x": 11}], "method": "deleteOne", "arguments": {"session": "session0", "filter": {}}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 3, "documents": [{"_id": 1, "x": 11}], "method": "updateOne", "arguments": {"session": "session0", "filter": {"_id": 1}, "update": {"$inc": {"x": 1}}}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 4, "documents": [{"_id": 1, "x": 11}], "method": "findOneAndUpdate", "arguments": {"session": "session0", "filter": {"_id": 1}, "update": {"$inc": {"x": 1}}}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 5, "documents": [{"_id": 1, "x": 11}], "method": "listDatabases", "arguments": {"session": "session0"}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 6, "documents": [{"_id": 1, "x": 11}], "method": "listCollections", "arguments": {"session": "session0"}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 7, "documents": [{"_id": 1, "x": 11}], "method": "listIndexes", "arguments": {"session": "session0"}}
+{"suite": "snapshot-sessions-unsupported-ops", "testIndex": 8, "documents": [{"_id": 1, "x": 11}], "method": "runCommand", "arguments": {"session": "session0", "commandName": "listCollections", "command": {"listCollections": 1}}}

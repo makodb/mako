@@ -1350,6 +1350,23 @@ source filters. The isolated seed and final sorted read stay outside it.
 The eight multi-value distinct or unsorted find assertions have multiset
 checks. Order remains open. No clock value comes from a different run.
 
+### Snapshot rejections
+
+The [rejection model](mongo80/snapshot_errors.py) separates
+[standalone reads](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/sessions/unified/snapshot-sessions-not-supported-server-error.json)
+from [writes and catalog requests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/sessions/unified/snapshot-sessions-unsupported-ops.json)
+on a single voter. For the first operation in the snapshot session,
+require the session identifier and `readConcern: {level: "snapshot"}`.
+The [session specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/snapshot-sessions.md#L236-L242)
+requires dispatch even for commands that do not accept this concern.
+
+The started callback precedes a failed callback for the same request.
+Bind the positive server error code from the failed reply and require it
+in the callback error and the public helper error. A local validation
+failure cannot satisfy these observations. The operation must leave the
+seed data intact, as verified by a sorted read after session destruction.
+The published cases leave the exact error number unconstrained.
+
 ## Transaction visibility
 
 The [transaction transition](mongo80/transactions.py) maintains committed
