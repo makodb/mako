@@ -17,8 +17,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured
-from mongo80.replica import SET_NAME
+from mongo80 import configured, replica
 
 
 def build_mako(memory, offline):
@@ -141,7 +140,7 @@ class Deployment:
 
     @property
     def trust(self):
-        if self.profile != "secure":
+        if self.profile not in replica.TLS:
             raise ValueError("no test CA in this profile")
         return self.data / "transport" / "ca.pem"
 
@@ -176,8 +175,10 @@ def server(target, binary, data, profile, replica_port=None):
         args = [binary]
     else:
         raise ValueError("unknown target")
-    if profile == "replica":
-        args.extend(["--replSet", SET_NAME, "--oplogSize", "64"])
+    if profile in replica.SETUPS:
+        args.extend(["--replSet", replica.SET_NAME, "--oplogSize", "64"])
+        if profile == replica.SECURE:
+            args.extend(transport.arguments(data, member_key=target == "mongodb"))
     elif profile == "configured":
         args.extend(configured.arguments())
     elif profile == "secure":

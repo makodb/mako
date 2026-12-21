@@ -1,4 +1,4 @@
-/* Keep one cursor alive across explicit API calls. Local getters do not
+/* Keep one cursor per client alive across calls. Local getters do not
  * trigger iteration. The command monitor records any network activity. */
 #include "driver.h"
 #include <stdlib.h>
@@ -14,7 +14,8 @@ bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
         bson_t opts, filter;
         subdoc(req, "opts", &opts);
         subdoc(req, "filter", &filter);
-        mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+        const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
+        mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
         *cursor = mongoc_collection_find_with_opts(coll, &filter, &opts, NULL);
         BSON_APPEND_BOOL(out, "success", *cursor != NULL);
         mongoc_collection_destroy(coll);
@@ -46,6 +47,17 @@ bool invoke_cursor(mongoc_client_t *client, mongoc_cursor_t **cursor,
         BSON_APPEND_BOOL(out, "failed", failed);
         if (failed) {
             BSON_APPEND_UTF8(out, "message", error.message);
+        }
+    } else if (!strcmp(api, "mongoc_cursor_error_document")) {
+        const bson_t *reply = NULL;
+        bson_error_t error = {0};
+        bool failed = mongoc_cursor_error_document(*cursor, &error, &reply);
+        BSON_APPEND_BOOL(out, "failed", failed);
+        if (failed) {
+            BSON_APPEND_UTF8(out, "message", error.message);
+        }
+        if (reply) {
+            BSON_APPEND_DOCUMENT(out, "reply", reply);
         }
     } else if (!strcmp(api, "mongoc_cursor_set_limit")) {
         bson_iter_t it;

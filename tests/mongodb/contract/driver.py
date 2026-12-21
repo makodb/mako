@@ -8,6 +8,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import loss
+from mongo80 import replica
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -43,7 +44,7 @@ def inputs(plan):
     passwords = {}
     for step in plan.steps:
         request = bsoncodec.prepare_request(step.request)
-        if plan.profile == "secure":
+        if plan.profile in replica.TLS:
             if step.command == "createUser":
                 cmd = request["command"]
                 if type(step.request["command"].get("pwd")) is not FreshPassword:
@@ -63,7 +64,7 @@ def invoke(binary, port, plan, *, trust=None):
     reads = "true" if plan.retry_reads else "false"
     uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
-    if (plan.profile == "secure") != (trust is not None):
+    if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")
     if trust is not None:
         uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")

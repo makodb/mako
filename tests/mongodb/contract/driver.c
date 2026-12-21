@@ -389,24 +389,39 @@ static mongoc_client_t *new_account_client(const char *base, const bson_t *req) 
     return next;
 }
 
+/* slot 0 runs ordinary histories. Two additional authenticated owners
+ * can keep cursors alive while a different client issues a command. */
+typedef struct {
+    mongoc_client_t *client;
+    mongoc_client_session_t *session;
+    mongoc_change_stream_t *stream;
+    mongoc_cursor_t *cursor;
+} actor_t;
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         return 2;
     }
     mongoc_init();
     mongoc_log_set_handler(driver_log, NULL);
-    mongoc_client_t *client = mongoc_client_new(argv[1]);
+    actor_t actors[3] = {0};
+    actors[0].client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
-    if (!monitor_client(client, &monitor)) {
+    if (!monitor_client(actors[0].client, &monitor)) {
         return 2;
     }
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
-    mongoc_client_session_t *session = NULL;
-    mongoc_change_stream_t *stream = NULL;
-    mongoc_cursor_t *cursor = NULL;
     bool eof;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
+        bson_iter_t it;
+        actor_t *actor = actors;
+        if (bson_iter_init_find(&it, req, "clientSlot")) {
+            if (!BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) < 1 || bson_iter_int32(&it) > 2) {
+                return 2;
+            }
+            actor = &actors[bson_iter_int32(&it)];
+        }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
         monitor.stream = bson_has_field(req, "observeStream");
@@ -415,7 +430,7 @@ int main(int argc, char **argv) {
         monitor.events = &events;
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
-            if (session || stream || cursor) {
+            if (actor->session || actor->stream || actor->cursor) {
                 return 2;
             }
             mongoc_client_t *next = new_account_client(argv[1], req);
@@ -424,12 +439,16 @@ int main(int argc, char **argv) {
                 return 2;
             }
             monitor.events = NULL;
-            mongoc_client_destroy(client);
-            client = next;
+            if (actor->client) {
+                mongoc_client_destroy(actor->client);
+            }
+            actor->client = next;
             BSON_APPEND_BOOL(&result, "success", true);
-        } else if (!invoke_stream(client, &stream, req, &result) &&
-            !invoke_cursor(client, &cursor, req, &result)) {
-            invoke(client, &session, req, &result);
+        } else if (!actor->client) {
+            return 2;
+        } else if (!invoke_stream(actor->client, &actor->stream, req, &result) &&
+                   !invoke_cursor(actor->client, &actor->cursor, req, &result)) {
+            invoke(actor->client, &actor->session, req, &result);
         }
         monitor.events = NULL;
         if (monitor.metadata) {
@@ -445,10 +464,15 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
-    mongoc_cursor_destroy(cursor);
-    mongoc_change_stream_destroy(stream);
-    mongoc_client_session_destroy(session);
-    mongoc_client_destroy(client);
+    for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
+        actor_t *actor = &actors[i];
+        if (actor->client) {
+            mongoc_cursor_destroy(actor->cursor);
+            mongoc_change_stream_destroy(actor->stream);
+            mongoc_client_session_destroy(actor->session);
+            mongoc_client_destroy(actor->client);
+        }
+    }
     mongoc_cleanup();
     return eof ? 0 : 2;
 }

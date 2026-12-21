@@ -34,8 +34,10 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if any(p.profile == "replica" for p in plans) and not any(p.name == replica.BOOTSTRAP for p in plans):
-        plans = [contract.compile_plans("replica")[0], *plans]
+    for profile, name in replica.SETUPS.items():
+        if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
+            setup, = (p for p in contract.compile_plans("wire") if p.name == name)
+            plans = [setup, *plans]
     return plans
 
 
@@ -45,8 +47,8 @@ def execute(target, plans, deployment, report, adapter):
     for position, plan in enumerate(plans):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
-        env = {"member": f"localhost:{deployment.port}"} if plan.profile == "replica" else {}
-        secure = plan.profile == "secure"
+        env = {"member": f"localhost:{deployment.port}"} if plan.profile in replica.SETUPS else {}
+        secure = plan.profile in replica.TLS
         step = plan.steps[0]
         index = 0
         try:
@@ -104,7 +106,7 @@ def execute(target, plans, deployment, report, adapter):
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
-            if plan.name == replica.BOOTSTRAP or isinstance(error, targets.StartupError):
+            if plan.name in replica.SETUPS.values() or isinstance(error, targets.StartupError):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
     report["passingWitnesses"] = dict(passed)
@@ -117,6 +119,15 @@ def deployments(plans):
         if profile == "secure":
             for plan in group:
                 yield profile, [plan]
+            continue
+        if profile == replica.SECURE:
+            first, *cases = group
+            if first != replica.secure_bootstrap():
+                raise ValueError("secure replica bootstrap missing or out of order")
+            if not cases:
+                yield profile, [first]
+            for plan in cases:
+                yield profile, [first, plan]
             continue
         if profile == "replica":
             if group[0].name != replica.BOOTSTRAP:
@@ -168,7 +179,7 @@ def run(args):
     if args.target == "memory":
         excluded = [p.name for p in plans if any(getattr(s, "reopen_before", False) for s in p.steps)]
         plans = [p for p in plans if p.name not in excluded]
-        if not plans or excluded and all(p.name == replica.BOOTSTRAP for p in plans):
+        if not plans or excluded and all(p.name in replica.SETUPS.values() for p in plans):
             raise ValueError("recovery histories require a persistent target")
     groups = list(deployments(plans))
     scheduled = [plan for _, group in groups for plan in group]

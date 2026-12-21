@@ -30,7 +30,8 @@ from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
+from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
+from mongo80 import transaction_client, transactions
 from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
@@ -178,8 +179,10 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "replica", "secure"):
+        if plan.profile not in ("standalone", "configured", "replica", "secure", replica.SECURE):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
+            raise ValueError(f"invalid secure replica setup in {plan.name}")
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(getattr(s, "start_before", 0) or s.command == "killOp"
@@ -187,25 +190,36 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or plan != interrupt.interrupted():
                 raise ValueError("invalid private interruption schedule")
         accounts = set()
-        bound = {"member": Kind.STRING} if plan.profile == "replica" else {}
+        logins = {}
+        bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
         identities = set()
         silent = False
         seen_commands = set()
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
-            if plan.profile == "secure" and layer == "wire" and step.reopen_before:
+            if layer == "client" and "clientSlot" in step.request:
+                slot = step.request["clientSlot"]
+                if (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
+                        or (step.request["api"] == secure.OPEN) != (slot not in logins)):
+                    raise ValueError(f"invalid client slot in {plan.name}")
+            if plan.profile in replica.TLS and layer == "wire" and step.reopen_before:
                 raise ValueError("secure requests require a fresh TLS connection")
             if layer == "client" and step.request["api"] == secure.OPEN:
                 req = step.request
-                if (plan.profile != "secure" or step.command is not None
-                        or set(req) - {"api", "authSource", "username", "authMechanism"}
+                if (plan.profile not in replica.TLS or step.command is not None
+                        or set(req) - {"api", "authSource", "username", "authMechanism", "clientSlot"}
                         or req.get("authMechanism", secure.SHA256) != secure.SHA256
                         or (req.get("authSource"), req.get("username")) not in accounts):
                     raise ValueError("unregistered account or invalid client configuration")
+                identity = (req["authSource"], req["username"])
+                slot = req.get("clientSlot", 0)
+                if any(k != slot and identity == v for k, v in logins.items()):
+                    raise ValueError(f"duplicate client identity in {plan.name}")
+                logins[slot] = identity
             if step.command in ("createUser", "updateUser", "usersInfo"):
                 setup = step.request if layer == "wire" else step.request["command"]
-                if layer == "client" and plan.profile == "secure":
+                if layer == "client" and plan.profile in replica.TLS:
                     if (step.command != "createUser" or type(setup.get("pwd")) is not FreshPassword
                             or setup.get("mechanisms") != [secure.SHA256]):
                         raise ValueError("secure credentials must use a fresh disposable input")
@@ -234,14 +248,14 @@ def validate(plans, rules, layer="wire"):
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and "interrupt.observe" not in step.rules
                         and (step.pending or "stream.await" in step.rules)):
-                    wait = (plan.profile == "replica" and not step.review and not step.flags
+                    wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if "stream.await" in step.rules:
                         if (not wait or step.command != "getMore" or not step.pending
                                 or type(step.request["getMore"]) is not Ref
                                 or step.pending != streams.empty_batch(step.request)):
                             raise ValueError(f"invalid stream wait in {plan.name}")
-                    elif (not wait or plan.name != replica.BOOTSTRAP or step.command != "hello"
+                    elif (not wait or plan.name != replica.SETUPS[plan.profile] or step.command != "hello"
                           or list(handles(step.pending))):
                         raise ValueError(f"invalid primary wait in {plan.name}")
                 if silent and step.reopen_before:
@@ -407,6 +421,8 @@ def _suites():
     plans.extend(users)
     encrypted = [secure.handshake()]
     plans.extend(encrypted)
+    access_setup = [replica.secure_bootstrap()]
+    plans.extend(access_setup)
     barriers = list(locks.histories())
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
@@ -438,6 +454,8 @@ def _suites():
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
     clients.extend(secure_clients)
+    owner_clients = list(session_access.clients())
+    clients.extend(owner_clients)
     barrier_clients = list(stable_client.ordinary(locks.clients()))
     clients.extend(barrier_clients)
     cache_clients = list(stable_client.ordinary(plan_cache.clients()))
@@ -504,6 +522,7 @@ def _suites():
             "roles": roles + role_clients + [role_restart],
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
+            "session-access": access_setup + owner_clients,
             "locks": barriers + barrier_clients,
             "interrupt": interruptions,
             "cache": caches + cache_clients + [cache_reopen],

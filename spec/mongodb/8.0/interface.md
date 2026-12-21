@@ -156,7 +156,8 @@ The [secure profile](mongo80/secure.py) enables authorization and
 A client can validate the loopback endpoint using its private authority
 and run `hello` without presenting a client certificate. Use the
 [localhost exception](https://www.mongodb.com/docs/v8.0/core/localhost-exception/)
-only to create the first administrator in an empty installation.
+to initiate a private set when applicable and to create the first
+administrator after the member becomes writable.
 
 Every subsequent connection is a new C client. The application checks
 the selected account and authentication source with
@@ -205,8 +206,30 @@ gets a private member. In a separate case,
 [$listLocalSessions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listLocalSessions/#output)
 with a match on each UUID binds one shared, binary owner. Pass only
 this opaque owner as a uid pattern. Every owned cursor must close.
-User and role selection, in-flight operations, prepared transactions
-and clock-driven expiration remain outside these cases.
+
+In the authenticated [session cases](mongo80/session_access.py),
+start from two users sharing read access. Each owns a separate
+session and live cursor with one consumed document and two remaining.
+On a third connection use an operator with explicit cluster privileges.
+For a list of users, select by the exact pair (name, authentication
+database). For roles, select an owner when the set of its direct
+(role, database) assignments intersects the requested set. These
+histories use a single pattern with one or two entries.
+
+- Direct user selection with `killAllSessions` requires `killAnySession`
+  when targeting another user. For user and role patterns require both
+  [session actions](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/#session-actions)
+  on the cluster. If either is missing, require error 13 and preserve
+  all cursor bindings.
+- On success, remove exactly the selected bindings. Each subsequent
+  advance must use the original cursor and session. An unaffected owner
+  reads the second document without an error. A closed cursor returns
+  no row and the C error document must identify error 43.
+
+The unrelated cursor check `client.pattern_survives` is mandatory and
+under review. Inherited roles, changes in membership during a session,
+mixed pattern fields, self-service exceptions, prepared transactions,
+in-flight operations and clock-driven expiration remain open.
 
 The UUID-only pattern in the command table is mandatory and under
 source review on both the raw and C paths. The session identifier

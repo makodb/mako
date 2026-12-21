@@ -649,6 +649,22 @@ after role grants and revocation. The raw case exercises a verified
 TLS connection. The contract has 620 mandatory rules and 63 partially
 covered public C functions.
 
+### Authenticated session selection
+
+Spec `a9457433959ddc95` has 811 mandatory rules and 64 C entry
+points with partial checks. The session-access suite runs eleven C
+histories and eleven two-step secure replica setups. All 370 offline
+tests passed. The independent MongoDB 8.0.38 check passed 18 of 22
+histories and 347 of 363 steps. Four `client.pattern_survives`
+checks failed on an unrelated cursor and twelve later steps were
+skipped. Keep the [selector requirements](interface.md#session-ownership)
+mandatory. Both missing privileges and patterns with neither
+a matching user nor a matching role have separate cases.
+
+The pre-change Mako memory run passed 337 of 363 steps. Four
+continuation checks failed and two `client.owner_denied` checks
+failed for the account without `impersonate`.
+
 ### Plan cache and index filters
 
 Spec `ad470e100c157f57` covers the four plan cache commands partially

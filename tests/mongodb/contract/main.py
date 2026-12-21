@@ -41,7 +41,7 @@ def main():
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           "object-expressions", "numeric", "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",
-                                          "topology", "sessions",
+                                          "topology", "sessions", "session-access",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

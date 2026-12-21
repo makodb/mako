@@ -1,6 +1,7 @@
 """Private, short-lived TLS material for a single loopback deployment."""
 
 from pathlib import Path
+import secrets
 import socket
 import ssl
 import subprocess
@@ -35,10 +36,16 @@ def issue(directory):
     return ca, server
 
 
-def arguments(data):
+def arguments(data, *, member_key=False):
     ca, server = issue(data / "transport")
-    return ["--auth", "--tlsMode", "requireTLS", "--tlsCAFile", ca, "--tlsCertificateKeyFile", server,
+    args = ["--auth", "--tlsMode", "requireTLS", "--tlsCAFile", ca, "--tlsCertificateKeyFile", server,
             "--tlsAllowConnectionsWithoutCertificates"]
+    if member_key:
+        key = ca.parent / "member.key"
+        key.touch(mode=0o600, exist_ok=False)
+        key.write_text(secrets.token_hex(48))
+        args.extend(["--keyFile", key])
+    return args
 
 
 def connect(port, ca):

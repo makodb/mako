@@ -19,25 +19,35 @@ def handshake():
 
 
 class Access:
-    def __init__(self):
+    def __init__(self, *, replica=False):
         self.accounts = Users("secure")
         self.data = Model("secure", "reports", self.accounts.database)
         self.principal = None
         self.grants = set()
         self.calls = []
+        self.replica = replica
+        self.slot = 0
+
+    def record(self, call):
+        if self.slot:
+            call = replace(call, request={**call.request, "clientSlot": self.slot})
+        self.calls.append(call)
 
     def send(self, rule, database, cmd, reply, *, allowed=True):
         name = next(iter(cmd))
         request = {"api": "mongoc_client_command_simple", "database": database, "command": cmd}
         hidden = name == "createUser"
-        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
-        event = {"name": name, "database": database, "command": {} if hidden else Contains(cmd, absent)}
+        observed = {**cmd, "$readPreference": {"mode": "primaryPreferred"}} if self.replica else cmd
+        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in observed)
+        event = {"name": name, "database": database, "command": {} if hidden else Contains(observed, absent)}
         result = {"success": allowed, "reply": reply, "events": [event]}
         if not allowed:
             result["error"] = Kind.NONEMPTY
         expected = Contains(result, ("error",) if allowed else ())
         rules = (rule, "client.redact_user" if hidden else "client.monitor")
-        self.calls.append(Call(rules, name, request, expected))
+        if self.replica and not hidden:
+            rules += ("client.secure_direct",)
+        self.record(Call(rules, name, request, expected))
 
     def bootstrap(self):
         require(not self.calls, "first user on an empty deployment")
@@ -45,18 +55,22 @@ class Access:
                   "mechanisms": [SHA256], "roles": ["userAdminAnyDatabase"]}, ok())
         self.connect(ADMIN)
 
-    def connect(self, name, *, default=False):
+    def login(self, database, name, slot=0, *, default=False):
+        self.slot = slot
+        request = {"api": OPEN, "authSource": database, "username": name}
+        if not default:
+            request["authMechanism"] = SHA256
+        self.record(Call(("client.secure_connect",), None, request,
+                         Contains({"success": True, "events": []}, ("error",))))
+        self.principal = name
+        self.grants = set()
+
+    def connect(self, name, *, default=False, slot=0):
         admin = name == ADMIN
         users = self.accounts
         require(self.calls and (admin or name in users.catalog), "registered principal")
         database = "admin" if admin else users.database
-        request = {"api": OPEN, "authSource": database, "username": name}
-        if not default:
-            request["authMechanism"] = SHA256
-        self.calls.append(Call(("client.secure_connect",), None, request,
-                               Contains({"success": True, "events": []}, ("error",))))
-        self.principal = name
-        self.grants = set()
+        self.login(database, name, slot, default=default)
         status = {"connectionStatus": 1}
         info = {"authenticatedUsers": [{"user": name, "db": database}]}
         privileges = "authenticatedUserPrivileges"

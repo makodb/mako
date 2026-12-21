@@ -1,10 +1,16 @@
 """A new local one-voter set, bootstrapped from the deployment's own port."""
 
+from dataclasses import replace
+
 from .client import Call, ClientHistory
 from .terms import Contains, History, Number, Ref, Step, ok, require
 
 SET_NAME = "specRS"
 BOOTSTRAP = "replica-init"
+SECURE = "secure-replica"
+SECURE_INIT = SECURE + "-init"
+SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT}
+TLS = {"secure", SECURE}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
@@ -45,3 +51,13 @@ def bootstrap():
         admin("replica.config", {"replSetGetConfig": 1}, ok(config=result)),
         admin("replica.status", {"replSetGetStatus": 1}, ok(set=SET_NAME, myState=1, members=[status])),
     ), "replica")
+
+
+def secure_bootstrap():
+    # The localhost exception allows initiation. Wait for a writable
+    # primary before the first createUser. No unprivileged config read.
+    first, ready = bootstrap().steps[:2]
+    return History(SECURE_INIT, (
+        replace(first, rules=(*first.rules, "wire.secure_init")),
+        replace(ready, rules=(*ready.rules, "wire.secure_init", "wire.tls")),
+    ), SECURE)
