@@ -4252,6 +4252,48 @@ Mako memory passed seven histories and 97 steps, with recovery excluded.
 The source table records all 21 native types and these histories use 18.
 Undefined, DBPointer and Symbol remain open.
 
+### Full checkpoint through retryable writes
+
+Tree `ada0d72ec876` at `cc8e415d5` froze `bb8558b96bd1c6c7` and
+adapter `34690a05cd083db` with 1,160 passing offline tests. This run
+predates the native BSON histories and the fresh session-cache setup.
+
+- Mako memory passed all 2,255 applicable histories and 18,288 steps
+  in 497.023 seconds. It excluded 48 recovery or voter histories and
+  performed 160 extra bootstraps. The verdict includes 64 mandatory
+  reviews and 19 other open questions.
+- Mako durable passed 2,317 of 2,318 histories and 19,179 of 19,187
+  steps in 527.806 seconds. In `sessions-uid`, step 9 returned an empty
+  local listing. Seven steps were skipped. There were 175 extra
+  bootstraps, 65 mandatory reviews and 20 other open questions.
+- MongoDB 8.0.38 passed 2,199 of 2,318 histories and 18,855 of 19,187
+  steps in 774.481 seconds. There were 119 failed and 213 skipped
+  steps. Of the failures, 118 involve 60 existing mandatory reviews.
+  In `indexes_maintenance_recover`, step 13 returned error 314 on the
+  disable immediately after enabling following a process restart.
+  The earlier issue at step 14 concerned the following start.
+  No deployment was blocked in any of the three runs.
+- The pinned driver passed all 16 local cases and 91 of 98 peer
+  cases. Seven failures remain across the five mandatory driver reviews.
+
+### One driver preparation and a fresh session interval
+
+With `driver-model --offline --suite all` at `abb38e9ef`, 114 programs
+ran in 24.158 seconds including 15.836 seconds of common preparation.
+All 13 reports are separate. All 16 local programs passed. Seven of
+98 peer cases failed, retaining all five mandatory review rules.
+
+The local session command enumerates the in-memory cache, which a
+periodic refresh can drain between operations. A private election does
+not establish a fresh cache interval. This is a possible cause of the
+durable failure. The failed run did not record refresh timing.
+At `7804796e0`, specification `24474517955235d5` establishes a new
+interval with the session-store setup. It requires all three local
+session rows and verifies the same owner and cursor effects. The
+offline run passed 1,169 tests. The focused `sessions-uid` run passed
+both histories and 24 steps on each of MongoDB 8.0.38, Mako memory
+and Mako durable. A new full run is still required.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
