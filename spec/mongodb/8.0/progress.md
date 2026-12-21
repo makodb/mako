@@ -806,6 +806,26 @@ status 3 for the scalar-key question. Actual merge scheduling, general
 scripting semantics, disabled execution and deprecation logs remain
 open at this checkpoint.
 
+### Map-reduce and disabled scripting
+
+Spec `e103c95a044ae701` covers all 16 published field rows of
+`mapReduce` with bounded examples. Command success is separate from
+output state and the two C histories check successful calls only.
+All 661 offline tests passed. Memory passed 16 histories and 71
+steps. Durable Mako and independent 8.0.38 each passed 17 histories
+and 77 steps, including the flush and reopen of reduced values.
+Cross-database merge, rejection of scoped code, destination
+validation and bypass have explicit checks. Replica restrictions,
+causal sessions, permissions and the upstream failpoint case remain
+open. No command has complete option semantics.
+
+Under `753579f0050874d9`, a separate standalone with `--noscripting`
+checks four disabled execution paths, storage of Code and failed
+replacement of a populated destination. Each target passed all seven
+histories and 25 steps. The offline gate passed 663 tests. Re-extraction
+verified 1,137 documents and libmongoc 2.6.1. No Mako change was
+needed for these two slices.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
