@@ -1841,6 +1841,37 @@ seconds of its own deployment. The previous independent checkpoint
 took 682.048 seconds with a different case inventory. These measurements
 precede recursive redaction and random sampling.
 
+### Schema, text and geospatial checkpoint
+
+Commit `5bfb687b7`, frozen tree `cd5c21665642`, contract
+`76cc5e3c358eb424` and harness `943f179854f5c58` cover through
+proximity and the operator notice inventory. The gate passed 612
+offline tests and verified 1,092 documents and libmongoc 2.6.1.
+There are 1,100 distinct histories, 8,208 steps and 1,322 mandatory
+rules. Of 161 command pages, 118 have a required success, 11 only
+rejections, one other checks, 28 no raw example and three were removed.
+There are 361 of 437 candidate options and 80 of 92 command argument
+rows with witnesses, plus 64 C entry points. Rules cite 305 of 320
+operator pages. Eleven operator pages carry scope or deprecation
+notices independently of their citation counts.
+
+- Mako memory passed 1,190/1,190 histories and 8,489/8,489 mandatory
+  steps in 300.272 s across 167 deployments. There were 113 added
+  setups and 23 excluded recovery histories. Status 3 for review.
+- Mako durable passed 1,217/1,217 histories and 8,782/8,782 mandatory
+  steps in 300.217 s across 176 deployments with 117 added setups.
+  Status 3 for review.
+- MongoDB 8.0.38 passed 1,132/1,217 histories and 8,552/8,782 mandatory
+  steps in 333.618 s across 176 deployments with 117 added setups.
+  Status 1 for 85 failed assertions on 46 mandatory rules. These
+  failures skipped 145 subsequent steps.
+
+Times include deployment startup and exclude builds and the offline
+gate. No deployment was blocked. The zone prerequisite remains under
+review despite passing. In total 47 mandatory rules await clarification
+and a further 18 questions cover 44 persistent checks. The checkpoint
+precedes reciprocal rank fusion.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
