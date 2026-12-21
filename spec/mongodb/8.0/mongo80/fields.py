@@ -217,8 +217,10 @@ def compatible(label, value):
     """Check supported positive forms only. Unrecognized labels require review."""
     if label in ("any", "any type", "bson type"):
         return True
-    if value in (Ref("member"), Ref("configConnection", Kind.STRING)):
-        # Profiles supply only the address of their own private deployment.
+    if value == Ref("member") or (type(value) is Ref and value.kind is Kind.STRING
+                                  and value.name in ("configConnection", "primary", "left", "right")):
+        # These are typed private endpoints. Validation checks the profile,
+        # election schedule and bindings separately.
         return label == "string"
     if type(value) is FreshPassword:
         return label == "string"

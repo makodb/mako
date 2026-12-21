@@ -416,7 +416,8 @@ def validate(plans, rules, layer="wire"):
         logins = {}
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
         if plan.profile == replica.VOTERS:
-            bound = {ref.name: Kind.STRING for ref in (*voters.HOSTS, *voters.MEMBERS.values())}
+            bound = {ref.name: ref.kind for ref in (*voters.HOSTS, *voters.MEMBERS.values(),
+                                                     *voters.MEMBER_IDS.values())}
         if plan.profile == replica.ROUTER:
             bound["configConnection"] = Kind.STRING
         identities = set()
@@ -496,7 +497,8 @@ def validate(plans, rules, layer="wire"):
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
                     elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
-                                            "voter.maintenance_state", "quorum.observe"}.intersection(step.rules):
+                                            "voter.maintenance_state", "voter.sync_status",
+                                            "quorum.observe"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules):
                         if not wait or plan.profile != replica.SAMPLING or not step.pending:
@@ -1107,6 +1109,7 @@ def _suites():
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
+            "voter-sync": [voters.bootstrap(), voters.sync_primary()],
             "gridfs": [legacy_file, *file_clients, grid_restart],
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],

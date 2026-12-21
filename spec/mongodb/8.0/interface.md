@@ -309,6 +309,25 @@ budget. Check it on the other follower and after release on the served
 member. This checks synchronization and restored access separately.
 Removing a task at zero, interruption and concurrent elections remain open.
 
+### Requesting the primary as a sync source
+
+Use default chaining and index build settings with three healthy
+data members after both followers can read a common prefix. Resolve
+roles once to both the configured addresses and their numeric member IDs.
+[Source selection](https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/)
+outside admin or naming the requesting secondary itself must fail.
+Confirm the data remains readable. Request the current primary once.
+Allow the already selected primary as a valid case.
+
+In [status](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetStatus/)
+require the source address and ID in both the outer document and the
+local member row. The primary always reports the empty string and
+`-1`. While the follower selects a source, allow the other follower
+or an empty source transiently. Require the primary as the final source
+before and after a replicated write. The override is temporary. A
+different upstream follower, disabled chaining, initial synchronization
+and expiry after disconnection, lag or restart are separate obligations.
+
 ### Controlled primary change
 
 First verify a common prefix on all members. [Freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)

@@ -11,6 +11,7 @@ from .terms import Bag, Contains, History, IfPresent, Kind, Number, OneOf, Ref, 
 HOSTS = tuple(Ref("host" + str(i), Kind.STRING) for i in range(3))
 ROLES = ("primary", "left", "right")
 MEMBERS = {name: Ref(name, Kind.STRING) for name in ROLES}
+MEMBER_IDS = {name: Ref(name + "Id", Kind.INTEGER) for name in ROLES}
 NAME = replica.SET_NAME
 DB = "voting"
 COLL = "events"
@@ -60,6 +61,7 @@ def bindings(addresses, roles=None):
         require(set(roles) == set(ROLES) and all(type(i) is int for i in roles.values())
                 and set(roles.values()) == {0, 1, 2}, "one role per voter")
         env.update({role: addresses[i] for role, i in roles.items()})
+        env.update({MEMBER_IDS[role].name: i for role, i in roles.items()})
     return env
 
 
@@ -70,17 +72,18 @@ def hello(role, leader="primary"):
                          me=MEMBERS[role], primary=MEMBERS[leader], hosts=Bag(list(HOSTS))), via=role)
 
 
-def member_state(role, state):
+def member_state(role, state, *, source_fields=None):
     label = {1: "PRIMARY", 2: "SECONDARY", 3: "RECOVERING"}[state]
+    local = {} if source_fields is None else {"_id": MEMBER_IDS[role], **source_fields}
     rows = []
     for name, address in MEMBERS.items():
         if name == role:
             rows.append(Contains({"name": address, "self": True, "state": state,
-                                  "stateStr": label}))
+                                  "stateStr": label, **local}))
         else:
             # A peer's last heartbeat may lag its current state.
             rows.append(Contains({"name": address}, ("self",)))
-    return ok(set=NAME, myState=state, members=Bag(rows))
+    return ok(set=NAME, myState=state, members=Bag(rows), **(source_fields or {}))
 
 
 def status(role, leader="primary"):
@@ -254,5 +257,35 @@ def maintenance():
     return History("voter_maintenance", tuple(steps), replica.VOTERS)
 
 
+def source_status(member, source):
+    fields = {"syncSourceHost": MEMBERS[source] if source else "",
+              "syncSourceId": MEMBER_IDS[source] if source else -1}
+    return member_state(member, 1 if member == "primary" else 2, source_fields=fields)
+
+
+def sync_primary():
+    coll = "upstream"
+    rows = [{"_id": 1}, {"_id": 2}]
+
+    def select(target, *, db="admin"):
+        allowed = target == "primary" and db == "admin"
+        rule = "voter.sync_primary" if allowed else "voter.sync_invalid"
+        return MemberStep((*WIRE, rule), {"replSetSyncFrom": MEMBERS[target], "$db": db},
+                          ok() if allowed else fail(), via="left")
+
+    primary = status("primary")
+    primary = replace(primary, rules=(*primary.rules, "voter.sync_status"), expect=source_status("primary", None))
+    secondary = status("left")
+    secondary = replace(secondary, rules=(*secondary.rules, "voter.sync_status"),
+                        expect=source_status("left", "primary"))
+    interim = OneOf((source_status("left", "right"), source_status("left", None)))
+    steps = [write(rows[:1], collection=coll),
+             *(read(member, rows[:1], [], collection=coll) for member in ROLES[1:]),
+             primary, select("primary", db=DB), select("left"), read("left", rows[:1], collection=coll),
+             select("primary"), replace(secondary, pending=interim), write(rows[1:], collection=coll),
+             read("left", rows, rows[:1], collection=coll), secondary, primary]
+    return History("voter_sync_primary", tuple(steps), replica.VOTERS)
+
+
 def wire():
-    return [bootstrap(), replicated(), abort_idle(), handoff(), loss(), maintenance()]
+    return [bootstrap(), replicated(), abort_idle(), handoff(), loss(), maintenance(), sync_primary()]

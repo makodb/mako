@@ -12,7 +12,7 @@ import driver
 import run
 import targets
 import voter_target
-from mongo80 import replica, voters
+from mongo80 import fields, replica, voters
 from mongo80.terms import Long, Unsupported, Violation, check, resolve
 
 ADDRESSES = ("localhost:10001", "localhost:10002", "localhost:10003")
@@ -299,6 +299,47 @@ class VoterTests(unittest.TestCase):
             check(restored.expect, {"ok": 1, "cursor": cursor}, {})
         cursor["firstBatch"] = cursor["firstBatch"] + write.request["documents"]
         check(restored.expect, {"ok": 1, "cursor": cursor}, {})
+
+    def test_sync_source_id_follows_the_configured_endpoint_across_elections(self):
+        self.assertTrue(fields.compatible("string", voters.MEMBERS["primary"]))
+        self.assertFalse(fields.compatible("string", voters.MEMBER_IDS["primary"]))
+        self.assertFalse(fields.compatible("string", replace(voters.MEMBERS["left"], name="other")))
+        plan = voters.sync_primary()
+        self.assertIn((replica.VOTERS, [voters.bootstrap(), plan]),
+                      list(run.deployments(run.selected("voters", None))))
+        wrong_db, self_request, selection = [s for s in plan.steps if s.command == "replSetSyncFrom"]
+        for wrong in (wrong_db, self_request):
+            with self.assertRaises(Violation):
+                check(wrong.expect, {"ok": 1}, {})
+        for winner in range(3):
+            roles = voters.assignment([hello(i, winner) for i in range(3)])
+            env = voters.bindings(ADDRESSES, roles)
+            self.assertEqual(resolve(selection.request, env),
+                             {"replSetSyncFrom": ADDRESSES[winner], "$db": "admin"})
+            self.assertEqual(resolve(self_request.request, env)["replSetSyncFrom"], env["left"])
+            view = voters.source_status("left", "primary")
+            members = [{"name": name} for name in ADDRESSES]
+            source = {"syncSourceHost": ADDRESSES[winner], "syncSourceId": winner}
+            own = members[roles["left"]]
+            own.update({"_id": roles["left"], "self": True, "state": 2, "stateStr": "SECONDARY", **source})
+            status = {"set": replica.SET_NAME, "myState": 2, "ok": 1, "members": members, **source}
+            check(view, status, env)
+            with self.assertRaises(Violation):
+                check(view, {**status, "syncSourceId": roles["right"]}, env)
+            own["syncSourceHost"] = env["right"]
+            with self.assertRaises(Violation):
+                check(view, status, env)
+
+    def test_sync_selection_never_retries_mutations_or_finishes_without_a_source(self):
+        plan = voters.sync_primary()
+        polls = [s for s in plan.steps if "voter.sync_status" in s.rules]
+        self.assertEqual([s.via for s in polls], ["primary", "left", "left", "primary"])
+        self.assertEqual([bool(s.pending) for s in polls], [False, True, False, False])
+        self.assertTrue(all(not s.pending for s in plan.steps if s.command == "replSetSyncFrom"))
+        self.assertEqual(polls[1].expect, polls[2].expect)
+        self.assertEqual(polls[1].pending.choices,
+                         (voters.source_status("left", "right"), voters.source_status("left", None)))
+        self.assertNotIn(polls[1].expect, polls[1].pending.choices)
 
     def test_idle_abort_never_credits_a_real_catchup(self):
         plan = voters.abort_idle()
