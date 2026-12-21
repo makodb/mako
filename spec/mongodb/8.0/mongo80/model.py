@@ -8,7 +8,7 @@ from .catalog import Catalog
 from .expressions import ExpressionFailure
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
-from .terms import fail, ok, require
+from .terms import Scores, fail, ok, require
 
 
 @dataclass
@@ -255,7 +255,7 @@ class Model:
             mode = collation.operation(request, default, rules)
             try:
                 values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
-                                              sources=sources)
+                                              sources=sources, indexes=state.catalog.indexes)
             except (aggregation.buckets.InvalidBucket, aggregation.windows.InvalidWindow, ExpressionFailure) as error:
                 rules.add(str(error))
                 return fail(), None
@@ -304,8 +304,8 @@ class Model:
         return ok(cursor=Contains({"id": cursor_id, "ns": ns, field: batch})), handle
 
     def _batch(self, state, rows, size, single, field_name, rules, previous=None):
-        if type(rows) in (Bag, Sample):
-            maximum = len(rows.members) if type(rows) is Bag else len(rows.population)
+        if type(rows) in (Bag, Sample, Scores):
+            maximum = len(rows.population) if type(rows) is Sample else len(rows.members)
             require(size > maximum, "unordered result must fit one batch")
             rules.update(("cursor.reply", "cursor.end"))
             return ok(cursor=Contains({"id": Long(0), "ns": f"{self.database}.{self.collection}",

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import buckets, collation, gaps, graph, joins, redaction, sampling, text_transform, windows
+from . import buckets, collation, fulltext, gaps, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -90,10 +90,13 @@ def database(stages, rules, let=None):
     return pipeline(rows, stages[1:], rules, scope=scope)
 
 
-def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=False, sources=None):
+def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=False, sources=None, indexes=None):
     require(type(stages) is list, "pipeline must be an array")
     require(not prohibited_facet(stages), "prohibited facet branch")
     require(not joins.violation(stages), "unsupported source or subpipeline")
+    if fulltext.applies(stages):
+        require(not (mode or let or scope), "simple text pipeline")
+        return fulltext.pipeline(rows, indexes, stages, rules)
     scope = {} if scope is None else scope
     if let is not None:
         rules.add("aggregate.let")

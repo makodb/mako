@@ -42,9 +42,11 @@ class MetadataTests(unittest.TestCase):
                 check(step.expect, {"ok": 1, "apiVersionErrors": [{**error, **change}]}, {})
         with self.assertRaises(Unsupported):
             check_metadata(self.catalogs, strict=1)
-        with self.assertRaises(Unsupported):
-            self.catalogs["a", "sales"].create_indexes(
-                [{"key": {"other": "text"}, "name": "another"}], {}, set())
+        sales = self.catalogs["a", "sales"]
+        before = deepcopy(sales.indexes)
+        result = sales.create_indexes([{"key": {"other": "text"}, "name": "another"}], {}, set())
+        check(result, {"ok": 0}, {})
+        self.assertEqual(sales.indexes, before)
         self.catalogs["a", "stock"].create_indexes([SPARSE], {}, set())
         with self.assertRaises(Unsupported):
             check_metadata(self.catalogs)

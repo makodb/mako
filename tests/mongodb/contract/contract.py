@@ -20,6 +20,7 @@ from mongo80 import refinement
 from mongo80 import redistribution
 from mongo80 import routing_admin
 from mongo80 import schema_cases
+from mongo80 import fulltext_cases
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
@@ -427,6 +428,9 @@ def _suites():
     schema_wire = list(schema_cases.histories())
     schema_restart = schema_cases.lifecycle(reopen=True)
     catalog.extend(schema_wire)
+    text_wire = list(fulltext_cases.histories())
+    text_restart = fulltext_cases.lifecycle(reopen=True)
+    catalog.extend(text_wire)
     index_cases = [*catalog_options.pages(), catalog_options.hidden(), catalog_options.visibility()]
     index_quorum = catalog_options.quorum()
     index_reopen = catalog_options.hidden(reopen=True)
@@ -561,6 +565,7 @@ def _suites():
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
     storage.append(schema_restart)
+    storage.append(text_restart)
     storage.extend(index_restarts)
     storage.append(view_reopen)
     storage.append(role_restart)
@@ -646,6 +651,8 @@ def _suites():
     clients.extend(catalog_clients)
     schema_clients = list(stable_client.ordinary(schema_cases.clients()))
     clients.extend(schema_clients)
+    text_clients = list(stable_client.ordinary(fulltext_cases.clients()))
+    clients.extend(text_clients)
     filtered_clients = list(stable_client.ordinary(index_conditions.clients()))
     clients.extend(filtered_clients)
     view_clients = list(stable_client.ordinary(view_cases.clients()))
@@ -693,6 +700,7 @@ def _suites():
     return {"wire": plans, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
+            "text-search": text_wire + text_clients + [text_restart],
             "router": routed + route_clients,
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],

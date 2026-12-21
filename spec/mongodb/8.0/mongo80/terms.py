@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from math import isnan
+from math import isfinite, isnan
 from typing import Any
 
 from .log_records import valid_record
@@ -90,6 +90,7 @@ class Kind(Enum):
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
     NONNEGATIVE_NUMBER = "finite nonnegative number"
+    FINITE_NUMBER = "finite number"
     COUNTER = "nonnegative int64"
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
@@ -114,6 +115,8 @@ class Kind(Enum):
             return type(value) in (int, Long, float) and value in (32, 64)
         if self is Kind.NONNEGATIVE_NUMBER:
             return type(value) in (int, Long, float) and 0 <= value < float("inf")
+        if self is Kind.FINITE_NUMBER:
+            return type(value) in (int, Long, float) and isfinite(value)
         if self is Kind.WALL_TIME:
             return type(value) is Millis and type(value.value) is int and -(2**63) <= value.value < 2**63
         if self is Kind.TOKEN:
@@ -358,6 +361,13 @@ class Privileges:
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
+
+
+@dataclass(frozen=True)
+class Scores:
+    """Every matching row, ordered by a projected relevance score."""
+    members: list
+    field: str
 
 
 @dataclass(frozen=True)
@@ -655,6 +665,14 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path}[{i}] unrequested parameter")
         if not seen.issuperset(pattern.selected):
             raise Violation(f"{path} missing parameters {sorted(pattern.selected.keys() - seen)}")
+        return
+    elif type(pattern) is Scores and type(value) is list:
+        _match(Bag(pattern.members), value, env, path)
+        scores = [v.get(pattern.field) for v in value]
+        if not all(Kind.FINITE_NUMBER.accepts(n) for n in scores):
+            raise Violation(f"{path} expected numeric text scores")
+        if any(left < right for left, right in zip(scores, scores[1:])):
+            raise Violation(f"{path} scores are not descending")
         return
     elif type(pattern) is Sample and type(value) is list:
         if pattern.count is not None and len(value) != pattern.count:

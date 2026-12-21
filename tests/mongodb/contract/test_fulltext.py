@@ -1,0 +1,38 @@
+import unittest
+
+import contract
+from mongo80 import fulltext, fulltext_cases as cases
+from mongo80.terms import Scores, Violation, check
+
+
+class FullTextTests(unittest.TestCase):
+    def test_complete_terms_phrases_and_negation(self):
+        m = cases.prepare("offline")
+        for raw, matches in (("tea mint", [1, 2, 3, 10, 13]), ('"green tea" cake', [1]),
+                             ("tea -mint -cake", [1, 13]), ("-mint", []), ("blue", []),
+                             ("blueberry", [4, 5]), ("cafe", [6, 7]), ("the and", [])):
+            selected = fulltext.search(cases.data(), m.state.catalog.indexes, cases.search(raw), set())
+            self.assertEqual([d["_id"] for d in selected], matches)
+
+    def test_score_order_allows_ties_and_rejects_extra_missing_and_corrupt_members(self):
+        m = cases.prepare("offline")
+        spec = {"find": "items", "filter": cases.search("tea"), **cases.scores()}
+        pattern = fulltext.find(cases.data(), m.state.catalog.indexes, spec, set())
+        self.assertIs(type(pattern), Scores)
+        items = [{**row, "score": float(7 - i)} for i, row in enumerate(pattern.members)]
+        check(pattern, items, {})
+        check(pattern, [{**row, "score": 2.5} for row in reversed(items)], {})
+        for wrong in (items[::-1], items[1:], items + items[:1], items[:2] * 2):
+            with self.assertRaises(Violation):
+                check(pattern, wrong, {})
+        for wrong in (True, "abc", float("inf"), float("nan")):
+            with self.assertRaises(Violation):
+                check(pattern, [{**items[0], "score": wrong}, *items[1:]], {})
+
+    def test_one_index_and_reopen(self):
+        m = cases.prepare("offline")
+        m.issue({"createIndexes": m.collection, "indexes": [{"key": {"v": "text"}, "name": "other"}]})
+        check(m.steps[-1].expect, {"ok": 0}, {})
+        self.assertEqual(set(m.state.catalog.indexes), {"_id_", "words"})
+        self.assertIn(cases.lifecycle(True), contract.compile_plans("storage"))
+        self.assertIn(cases.lifecycle(True), contract.compile_plans("text-search"))

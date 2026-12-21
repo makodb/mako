@@ -2002,6 +2002,30 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Full-text queries
+
+For a version 3 text index on one field, the
+[model](mongo80/fulltext.py) searches strings and arrays of strings.
+Require the index and reject a second text index. Read the current
+contents after index changes or recovery. For
+[`$text`](https://www.mongodb.com/docs/v8.0/reference/operator/query/text/)
+match any included complete term, require a quoted sequence and
+exclude all negated terms. A purely negative search matches nothing.
+The bounded English vocabulary includes the documented blueberry
+stem example. The `none` language keeps stop words and suffixes.
+The model includes document language overrides and independent
+case and accent switches. Reject forbidden hints, natural sorts and
+clause positions. Require an initial match stage in aggregation.
+
+[`$meta`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/)
+with `textScore` requires text search. Project a finite number in
+place of an existing field if requested. With visible scores, check
+the full matching multiset and nonincreasing order independently.
+Do not impose an order for equal scores. With a hidden sort key,
+check membership only. The [examples](mongo80/fulltext_cases.py)
+leave the scoring formula, weighting effects, unrestricted language
+rules, compound text indexes and phrase punctuation open.
+
 ### JSON Schema and validation levels
 
 The [schema predicate](mongo80/schema.py) follows the

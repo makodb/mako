@@ -198,7 +198,8 @@ class Client:
             rules.append("client.comment")
         absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
         mode = collation.operation(opts, None, set())
-        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode, sources=sources)
+        rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode,
+                                    sources=sources, indexes=self.catalog.indexes)
         commands = [command]
         if size := opts.get("batchSize"):
             require(type(rows) is not Sample, "single default batch for sampled rows")
