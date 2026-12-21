@@ -516,6 +516,18 @@ partial cases covering 30 extracted options. Access control is disabled
 in these private deployments. Cache invalidation currently checks command
 acceptance and preservation of the role catalog only.
 
+### User administration
+
+At `7da1388a96dcf1a3` all 285 offline tests passed. The source gate
+verified 717 documents and libmongoc. Memory passed seven histories
+and 78 steps. Durable Mako and independent MongoDB 8.0.38 each passed
+eight histories and 92 steps. The seven user commands have partial
+cases including all five `usersInfo` selectors and the 33 extracted
+option rows. The field table lists `createUser.digestPassword` twice.
+The contract checks UUID recovery, local role membership, mechanism
+selection and metadata redaction. No authentication or transport
+verdict follows from these cases.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and

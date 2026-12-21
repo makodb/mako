@@ -43,13 +43,15 @@ def invoke(binary, port, plan):
     reads = "true" if plan.retry_reads else "false"
     uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
-    batch = b"".join(bsoncodec.encode(step.request) for step in steps)
+    batch = b"".join(bsoncodec.encode(bsoncodec.prepare_request(step.request)) for step in steps)
     try:
         result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,
                                 capture_output=True, timeout=35)
     except subprocess.TimeoutExpired as error:
         raise ValueError("libmongoc adapter did not respond within 35 seconds") from error
     if result.returncode:
+        if any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
+            raise ValueError(f"account adapter exited {result.returncode}")
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
     stream = bsoncodec.Reader(result.stdout)

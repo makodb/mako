@@ -36,6 +36,11 @@ class Binary:
 
 
 @dataclass(frozen=True)
+class FreshPassword:
+    """Runtime-only input for a disposable account. No value is stored here."""
+
+
+@dataclass(frozen=True)
 class Millis:
     value: int
 
@@ -522,6 +527,7 @@ class Step:
     reopen_before: bool = False
     review: SourceReview | None = None
     pending: Contains | None = None
+    preserve: tuple[str, ...] = ()
 
     @property
     def command(self):

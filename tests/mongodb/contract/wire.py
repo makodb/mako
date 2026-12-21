@@ -4,7 +4,7 @@ import socket
 import struct
 import time
 
-from bsoncodec import cstring, decode, encode, i32
+from bsoncodec import cstring, decode, encode, i32, prepare_request
 from mongo80.terms import Violation, check, resolve
 
 MAX_FRAME = 48_000_000
@@ -65,7 +65,7 @@ def read_exact(connection, n):
 
 
 def observe(connection, number, step, env):
-    request = resolve(step.request, env)
+    request = prepare_request(resolve(step.request, env))
     connection.sendall(frame(number, request, step.sequence, step.flags))
     if step.expect is None:
         return None

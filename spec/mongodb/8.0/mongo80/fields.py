@@ -4,7 +4,7 @@ An index row identifies a table by its header line. Subfields are resolved
 against the syntax block, which may use a different nesting from the tables.
 """
 
-from .terms import CollectionOf, Long, Ref
+from .terms import CollectionOf, FreshPassword, Long, Ref
 
 
 # Tables of reply fields, including nested reply objects.
@@ -129,6 +129,8 @@ def compatible(label, value):
         return True
     if value == Ref("member"):
         # The replica deployment supplies this address before the first command.
+        return label == "string"
+    if type(value) is FreshPassword:
         return label == "string"
     if label == "int, string, document":
         return type(value) in (int, Long, str, dict)

@@ -4,9 +4,10 @@ Grammar: https://bsonspec.org/spec.html. Extra reply metadata may contain
 timestamps and non-generic binary values. No coercion through JSON.
 """
 
+import secrets
 import struct
 
-from mongo80.terms import Binary, Long, Millis, ObjectId, Timestamp, Violation
+from mongo80.terms import Binary, FreshPassword, Long, Millis, ObjectId, Timestamp, Violation
 
 
 def i32(n):
@@ -46,6 +47,17 @@ def element(value):
     if type(value) is Timestamp:
         return 17, struct.pack("<Q", value.value)
     raise ValueError(f"unsupported BSON value {value!r}")
+
+
+def prepare_request(doc, *, generate=secrets.token_urlsafe):
+    """Replace a setup marker only at the adapter boundary, never in the plan."""
+    if "api" in doc and "command" in doc and type(doc["command"]) is dict:
+        return {**doc, "command": prepare_request(doc["command"], generate=generate)}
+    if type(doc.get("pwd")) is not FreshPassword:
+        return doc
+    if next(iter(doc)) not in ("createUser", "updateUser"):
+        raise ValueError("password input outside account setup")
+    return {**doc, "pwd": generate(32)}
 
 
 def encode(doc):

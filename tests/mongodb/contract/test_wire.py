@@ -30,7 +30,8 @@ class FramingTests(unittest.TestCase):
         for history in contract.compile_plans():
             for step in history.steps:
                 if not list(contract.handles(step.request)):
-                    check(step.request, bsoncodec.decode(bsoncodec.encode(step.request)), {})
+                    request = bsoncodec.prepare_request(step.request, generate=lambda _: "offline-marker")
+                    check(request, bsoncodec.decode(bsoncodec.encode(request)), {})
 
     def test_corruption(self):
         for raw in ("04000000", "0500000001", "050000000000", "0800000008610200",

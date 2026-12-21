@@ -178,6 +178,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite def
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite replica
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -229,6 +230,13 @@ requesting a role or sync-source change runs on a private replica set.
 The verdict includes all setup attempts and steps in its totals and
 records repeated setup histories as `additionalReplicaBootstraps`. The
 coverage inventory counts each generated history once.
+
+User catalog histories have separate temporary servers. Requests carry
+an empty password marker. Only the local adapters generate disposable
+input during setup. The offline codec check uses a fixed marker.
+These processes use loopback without TLS. They receive no real account
+data. The runner suppresses sensitive failure payloads. The user suite
+tests administration with access control disabled.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

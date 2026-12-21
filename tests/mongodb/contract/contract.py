@@ -27,11 +27,11 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults, role_cases, topology
+from mongo80 import defaults, role_cases, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
-from mongo80.terms import Bind, CatalogPage, Elements, IfPresent, OneOf, Ref
+from mongo80.terms import Bind, CatalogPage, Elements, FreshPassword, IfPresent, Kind, OneOf, Ref
 import ledger
 import matrix
 
@@ -181,12 +181,24 @@ def validate(plans, rules, layer="wire"):
         if plan.profile not in ("standalone", "configured", "replica"):
             raise ValueError(f"unknown deployment {plan.profile}")
         bound = {"member"} if plan.profile == "replica" else set()
+        identities = set()
         silent = False
         seen_commands = set()
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
+            if step.command in ("createUser", "updateUser", "usersInfo"):
+                setup = step.request if layer == "wire" else step.request["command"]
+                if ("pwd" in setup and type(setup["pwd"]) is not FreshPassword
+                        or setup.get("showCredentials", False) is not False):
+                    raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
+                if step.preserve and (not step.reopen_before or step.command != "usersInfo"
+                                      or not set(step.preserve) <= identities):
+                    raise ValueError(f"invalid persistent identity in {plan.name}")
+                if step.reopen_before:
+                    bound = set(step.preserve)
+                    identities.intersection_update(bound)
                 if type(step.expect) is OneOf and step.expect.agreement is not None:
                     name = step.expect.agreement
                     if (type(name) is not str or not name or step.pending or step.reopen_before
@@ -237,6 +249,8 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} rebinds {term.name}")
                 else:
                     bound.add(term.name)
+                    if step.command == "usersInfo" and term.kind is Kind.UUID:
+                        identities.add(term.name)
         for positions in agreements.values():
             i, arity = positions[0]
             if positions != [(i, arity), (i + 1, arity)]:
@@ -341,11 +355,15 @@ def _suites():
     roles = list(role_cases.histories())
     plans.extend(roles)
     role_restart = role_cases.permissions(reopen=True)
+    users = list(user_cases.histories())
+    plans.extend(users)
+    user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
     storage.extend(index_restarts)
     storage.append(view_reopen)
     storage.append(role_restart)
+    storage.append(user_restart)
     validate(plans + storage, rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
@@ -360,6 +378,8 @@ def _suites():
     clients.extend(topology_clients)
     role_clients = list(stable_client.ordinary(role_cases.clients()))
     clients.extend(role_clients)
+    user_clients = list(user_cases.clients())
+    clients.extend(user_clients)
     session_clients = list(stable_client.ordinary(session_client.histories()))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -408,6 +428,7 @@ def _suites():
             "defaults": global_defaults + default_clients,
             "topology": members + topology_clients,
             "roles": roles + role_clients + [role_restart],
+            "users": users + user_clients + [user_restart],
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

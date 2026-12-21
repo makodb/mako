@@ -62,7 +62,7 @@ def execute(target, plans, deployment, report, adapter):
                         if step.reopen_before:
                             sockets.close()
                             deployment.reopen()
-                            env.clear()
+                            env = {key: env[key] for key in step.preserve}
                             connection = sockets.enter_context(wire.connect(deployment.port))
                         matched = wire.exchange(connection, index, step, env)
                         if step.expect is None:
@@ -77,11 +77,15 @@ def execute(target, plans, deployment, report, adapter):
                         pending.clear()
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
+            # Account setup can fail in an adapter, an event or the server.
+            # Never print or persist those payloads, including malformed ones.
+            sensitive = any(s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
+            reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
             failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
-                       "obligations": list(step.rules), "reason": str(error)[:600],
+                       "obligations": list(step.rules), "reason": reason,
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
-            print(f"{target} {plan.name} step {index} {step.command} {error}", flush=True)
+            print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
             if plan.name == replica.BOOTSTRAP or isinstance(error, targets.StartupError):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
@@ -107,7 +111,8 @@ def deployments(plans):
             continue
         shared = []
         for plan in group:
-            if any(s.command in ("setParameter", "validateDBMetadata") for s in plan.steps):
+            if any(s.command in ("setParameter", "validateDBMetadata", "createUser", "usersInfo", "updateUser")
+                   for s in plan.steps):
                 if shared:
                     yield profile, shared
                     shared = []

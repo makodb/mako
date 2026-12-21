@@ -124,6 +124,32 @@ A durable history flushes the catalog and reopens the store before
 reading it again. Actual permission checks, cross-database inheritance,
 built-in privilege definitions and cache propagation remain open.
 
+## User administration
+
+The [account model](mongo80/users.py) uses a database and username as
+the lookup key. A named [`usersInfo`](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
+read binds a system UUID. Keep it through metadata replacement,
+password replacement, role changes and recovery. After removal and
+recreation require a fresh UUID. A restart can retain only explicitly
+declared, previously bound user identifiers. Runtime handles expire.
+
+Exercise all five selector forms, including a shared name in two
+databases. Public output omits credentials and, on request, custom
+data. Check effective actions against the role graph. Direct membership
+and derived grants are distinct. Listing every user excludes privilege
+and restriction expansion. Filter public fields with match semantics.
+[`updateUser`](https://www.mongodb.com/docs/v8.0/reference/command/updateUser/)
+can reduce the mechanism list alone. Expanding it requires a new
+password. The contract tests selection and metadata, leaving
+authentication to a separate profile.
+
+An account password is a runtime-only input on a private local server.
+No check requests a stored verifier. The
+[monitoring rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L131-L163)
+requires a completely empty started-event body for `createUser` and
+`updateUser`, including metadata-only updates. Check the public caller
+reply independently. These histories do not test transport protection.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)
