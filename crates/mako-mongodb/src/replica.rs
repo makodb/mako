@@ -98,6 +98,7 @@ pub(crate) struct Node {
     pub(crate) history: Arc<crate::storage::history::History>,
     pub(crate) metrics: metrics::Metrics,
     defaults: Mutex<defaults::Defaults>,
+    pub(crate) query_settings: crate::query_settings::Catalog,
     pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
@@ -217,6 +218,7 @@ impl Node {
             history: store.replica_history(&limits),
             metrics: metrics::Metrics::default(),
             defaults: Mutex::default(),
+            query_settings: Default::default(),
             limits,
         };
         let mut worker = store.attach_worker()?;
@@ -241,6 +243,7 @@ impl Node {
             }
             let previous = previous.ok_or_else(invalid_state)?;
             node.restore_defaults(tx)?;
+            node.query_settings.restore(tx)?;
             let term = config
                 .get_i32("term")
                 .ok()
@@ -280,6 +283,10 @@ impl Node {
 
     pub(crate) fn initialized(&self) -> bool {
         self.applied.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn single_voter(&self) -> bool {
+        self.peers.is_none() && !self.config_server
     }
     // The commit path already holds the store gate. Never take the topology
     // lock there, as reconfiguration publishes the catalog under that lock.

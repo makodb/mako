@@ -717,6 +717,21 @@ impl DocumentTransaction<'_> {
     // The commit timestamp and the records it covers share a single STO
     // decision. Never advertise a reserved time until apply succeeds.
     const REPLICA_TIME: &'static [u8] = b"\x10opTime";
+    const QUERY_SETTINGS: &'static [u8] = b"\x10querySettings";
+
+    pub(crate) fn load_query_settings(&mut self) -> Result<Option<Document>> {
+        self.inner
+            .get(self.table, Self::QUERY_SETTINGS)?
+            .map(decode_document)
+            .transpose()
+    }
+
+    pub(crate) fn save_query_settings(&mut self, catalog: &[u8]) -> Result<()> {
+        self.advance_replica_time()?;
+        self.inner.put(self.table, Self::QUERY_SETTINGS, catalog)?;
+        Ok(())
+    }
+
     const ELECTION: &'static [u8] = b"\x10election";
     #[cfg(target_os = "linux")]
     const OUTPUT_KEY: &'static [u8] = b"\x10primaryOutput";

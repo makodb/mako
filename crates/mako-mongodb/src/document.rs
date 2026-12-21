@@ -165,6 +165,7 @@ enum DocumentInput {
     Single(Option<crate::expression_value::Value>),
     Statistics(crate::collection_stats::Stage),
     Sessions(crate::session_listing::Local),
+    QuerySettings(crate::query_settings::Listing),
 }
 
 enum CursorSource {
@@ -1063,8 +1064,15 @@ impl Context {
             name,
             "configureQueryAnalyzer" | "setQuerySettings" | "removeQuerySettings"
         ) {
-            return crate::query_controls::execute(command, raw, has_document_sequences, name)
-                .unwrap_or_else(|error| error.response());
+            return crate::query_controls::execute(
+                command,
+                raw,
+                has_document_sequences,
+                name,
+                &self.engine.store,
+                &mut self.worker,
+            )
+            .unwrap_or_else(|error| error.response());
         }
         if let Some((_, help)) = crate::storage::backup::COMMANDS
             .iter()
@@ -1590,6 +1598,7 @@ impl Context {
         }
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
+        crate::query_settings::lookup(&self.engine.store, command, false)?;
         let aggregation_context = self
             .engine
             .store
@@ -2529,6 +2538,7 @@ impl Context {
             deadline,
         });
         let explain = outer.or(inline.as_ref());
+        crate::query_settings::lookup(&self.engine.store, command, explain.is_some())?;
         let batch_size = match batch_size {
             Some(value) => value,
             None if command.contains_key("explain") => 101,
@@ -2811,7 +2821,17 @@ impl Context {
         let collection_stats =
             crate::collection_source::source(values, collection, &context, allow_disk)?;
         let document_source = if let Some(pipeline) = query_source {
-            Some(("$cmd.aggregate", pipeline, DocumentInput::Single(None)))
+            let input = match values
+                .first()
+                .and_then(Bson::as_document)
+                .and_then(|stage| stage.get_document(crate::query_source::SETTINGS).ok())
+            {
+                Some(options) => DocumentInput::QuerySettings(
+                    crate::query_settings::Listing::open(&self.engine.store, options)?,
+                ),
+                None => DocumentInput::Single(None),
+            };
+            Some(("$cmd.aggregate", pipeline, input))
         } else if let Some(users) = local {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
@@ -3226,6 +3246,11 @@ impl Context {
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
         views::validate_find_options(command)?;
+        let settings =
+            crate::query_settings::lookup(&self.engine.store, command, explain.is_some())?;
+        if settings.as_ref().is_some_and(|s| s.filter.is_some()) {
+            hint = Hint::None;
+        }
         // Envelope validation precedes binding; binding precedes parsing the
         // sort, filter and projection expressions, even for an empty source.
         let context = self
@@ -3352,14 +3377,19 @@ impl Context {
         let (cursor, explanation, batch, more) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 projection.bind_record_id(tx, database, collection, return_key)?;
-                let policy = tx.index_filter(
-                    database,
-                    collection,
-                    &query,
-                    sort.as_ref(),
-                    || projection.cache_fields(),
-                    &hint,
-                )?;
+                let policy = if let Some(filter) = settings.as_ref().and_then(|s| s.filter.clone())
+                {
+                    crate::plan_cache::filters::Policy::from_settings(filter)?
+                } else {
+                    tx.index_filter(
+                        database,
+                        collection,
+                        &query,
+                        sort.as_ref(),
+                        || projection.cache_fields(),
+                        &hint,
+                    )?
+                };
                 // Tailable cursors always scan the capped record store, even
                 // when a hint names an existing (or an absent) index.
                 let hint = if tailable {
@@ -3894,7 +3924,10 @@ impl Context {
                 })?;
                 Ok((cursor, explanation, batch, more))
             })?;
-        if let Some(explanation) = explanation {
+        if let Some(mut explanation) = explanation {
+            if let Some(setting) = settings {
+                setting.annotate(&mut explanation);
+            }
             return Ok(explanation);
         }
         self.first_batch(cursor, batch, more && !single_batch)

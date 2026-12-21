@@ -246,6 +246,8 @@ pub(crate) fn execute(
     raw: Option<&[u8]>,
     sequences: bool,
     name: &str,
+    store: &crate::storage::Store,
+    worker: &mut crate::storage::Worker,
 ) -> Result<Document> {
     let request = Request::parse(command, raw, name, sequences)?;
     if name == "configureQueryAnalyzer" {
@@ -257,6 +259,13 @@ pub(crate) fn execute(
         return Ok(doc! {"help":format!("help for: {name} {}",help(name)),"ok":1.0});
     }
     crate::operation::set_deadline(request.options(true)?);
+    if name != "configureQueryAnalyzer" {
+        if let Some(node) = store.replica.get() {
+            return node
+                .query_settings
+                .change(node, store, worker, name, command);
+        }
+    }
     let reason = if name == "configureQueryAnalyzer" {
         "configureQueryAnalyzer command is not supported on a standalone mongod".to_owned()
     } else {

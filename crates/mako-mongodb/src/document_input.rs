@@ -42,6 +42,7 @@ impl DocumentInput {
                 .map(Value::from_document)
                 .transpose(),
             Self::Single(value) => Ok(value.take()),
+            Self::QuerySettings(settings) => settings.next(),
             Self::Sessions(sessions) => sessions.next(),
             _ => unreachable!("diagnostic source opened before paging"),
         }
@@ -53,6 +54,7 @@ impl DocumentInput {
             .unwrap();
         Ok(match self {
             Self::Single(Some(_)) => doc! {"$queue":[{}]},
+            Self::QuerySettings(_) => first.clone(),
             Self::Single(None) => {
                 if let Ok(options) = first.get_document("$queryStats") {
                     let mut spec = Document::new();

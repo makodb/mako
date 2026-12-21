@@ -1,6 +1,5 @@
-//! Query diagnostics on the standalone Community Server configuration.
-//! No cluster query settings can be installed here. The 8.0 default query
-//! statistics sampling rate is zero, so both sources start with no rows.
+//! Query diagnostics and settings source validation. A replica can expose
+//! a snapshot of its query settings. Statistics sampling defaults to zero.
 use crate::{
     aggregate::Pipeline,
     command::bson_type_name,

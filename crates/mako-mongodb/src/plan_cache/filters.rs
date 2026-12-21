@@ -73,48 +73,13 @@ impl Filter {
         let indexes = indexes
             .as_array()
             .ok_or_else(|| Error::bad_value("required field indexes must be an array"))?;
-        if indexes.is_empty() {
-            return Err(Error::bad_value(
-                "required field indexes must contain at least one index",
-            ));
-        }
-        let mut patterns = Vec::new();
-        let mut names = Vec::new();
-        for value in indexes {
-            match value {
-                Bson::String(_) | Bson::RawString(_) => names.push(value.clone()),
-                Bson::Document(spec) if spec.is_empty() => {
-                    return Err(Error::bad_value("index specification cannot be empty"))
-                }
-                Bson::Document(_) => patterns.push(value.clone()),
-                _ => {
-                    return Err(Error::bad_value(
-                        "each item in indexes must be an object or string",
-                    ))
-                }
-            }
-        }
+        let (patterns, count) = Self::normalize(indexes)?;
         if !command.contains_key("query") {
             return Err(Error::bad_value("required field query missing"));
         }
         let Selection::Shape(key) = Selection::parse(command, context)? else {
             unreachable!()
         };
-        // Patterns use BSON comparison, including numeric equivalence, and
-        // precede the unordered set of index names in listFilters.
-        let mut comparison = Ok(());
-        patterns.sort_by(|a, b| {
-            crate::compare::compare(a, b).unwrap_or_else(|error| {
-                comparison = Err(error);
-                Ordering::Equal
-            })
-        });
-        comparison?;
-        patterns.dedup_by(|a, b| matches!(crate::compare::compare(a, b), Ok(Ordering::Equal)));
-        names.sort_by(|a, b| a.as_string_bytes().cmp(&b.as_string_bytes()));
-        names.dedup();
-        let count = patterns.len();
-        patterns.extend(names);
         let mut sort = object(command, "sort")?;
         if sort.contains_key("$natural") {
             sort.clear();
@@ -137,6 +102,57 @@ impl Filter {
                 patterns: count,
             },
         ))
+    }
+
+    pub(crate) fn from_settings(indexes: &[Bson]) -> Result<Self> {
+        let (values, patterns) = Self::normalize(indexes)?;
+        let row = doc! {"indexes":values};
+        let bytes = crate::codec::encode(&row)?.len();
+        Ok(Self {
+            row,
+            patterns,
+            bytes,
+        })
+    }
+
+    fn normalize(indexes: &[Bson]) -> Result<(Vec<Bson>, usize)> {
+        if indexes.is_empty() {
+            return Err(Error::bad_value(
+                "required field indexes must contain at least one index",
+            ));
+        }
+        let mut patterns = Vec::new();
+        let mut names = Vec::new();
+        for value in indexes {
+            match value {
+                Bson::String(_) | Bson::RawString(_) => names.push(value.clone()),
+                Bson::Document(spec) if spec.is_empty() => {
+                    return Err(Error::bad_value("index specification cannot be empty"))
+                }
+                Bson::Document(_) => patterns.push(value.clone()),
+                _ => {
+                    return Err(Error::bad_value(
+                        "each item in indexes must be an object or string",
+                    ))
+                }
+            }
+        }
+        // Patterns use BSON comparison, including numeric equivalence, and
+        // precede the unordered set of index names in listFilters.
+        let mut comparison = Ok(());
+        patterns.sort_by(|a, b| {
+            crate::compare::compare(a, b).unwrap_or_else(|error| {
+                comparison = Err(error);
+                Ordering::Equal
+            })
+        });
+        comparison?;
+        patterns.dedup_by(|a, b| matches!(crate::compare::compare(a, b), Ok(Ordering::Equal)));
+        names.sort_by(|a, b| a.as_string_bytes().cmp(&b.as_string_bytes()));
+        names.dedup();
+        let count = patterns.len();
+        patterns.extend(names);
+        Ok((patterns, count))
     }
 
     fn allows(&self, name: &[u8], key: &Bson) -> Result<bool> {
@@ -186,6 +202,14 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
+    pub(crate) fn from_settings(filter: Arc<Filter>) -> Result<Self> {
+        Ok(Self {
+            exclude_id: !filter.identifier()?,
+            filter: Some(filter),
+            ..Self::default()
+        })
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.filter.is_some()
     }
