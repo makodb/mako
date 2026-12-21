@@ -370,6 +370,17 @@ def option_rows(root):
                "recognizedKeys": options}
 
 
+def source_lines(docs, driver, rules):
+    """Carry source bounds into the offline checker without shipping upstream text."""
+    for path, body in sorted(docs.items()):
+        yield {"source": path, "lines": len(body.splitlines())}
+    files = {ref.split("#")[0] for rule in rules.values() for ref in rule["evidence"]
+             if ref.startswith("libmongoc/")}
+    for path in sorted(files):
+        body = (driver / path.split("/", 1)[1]).read_text()
+        yield {"source": path, "lines": len(body.splitlines())}
+
+
 def case_rows(root):
     tests = root / "src/libmongoc/tests/json"
     for path in sorted(tests.rglob("*.json")):
@@ -565,7 +576,7 @@ def inventory(offline, write):
         from contract import rulebook
         import decimal_corpus
         import examples
-        rulebook(docs, root)
+        rules = rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
         table = docs["drivers/wireversion-featurelist/wireversion-featurelist.md"]
@@ -573,6 +584,7 @@ def inventory(offline, write):
             raise ValueError("wire version sources disagree")
         operators = list(operator_rows(docs))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
+                   "source_lines": source_lines(docs, root, rules),
                    "commands": command_rows(docs), "operators": operators,
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),

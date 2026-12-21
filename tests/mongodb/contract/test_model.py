@@ -27,6 +27,17 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing"):
             contract.check_evidence("manual/x#L9", {"manual/x": ""}, {"manual/x": "one"})
 
+    def test_offline_evidence_bounds_cover_driver_and_manual(self):
+        manual = "manual/reference/command/insert.txt"
+        driver = "libmongoc/src/libmongoc/src/mongoc/mongoc-collection.c"
+        for path, last in ((manual, 376), (driver, 123)):
+            bounds = {path: last}
+            contract.check_evidence(f"{path}#L1-L{last}", {manual: ""}, limits=bounds)
+            with self.assertRaisesRegex(ValueError, "source lines missing"):
+                contract.check_evidence(f"{path}#L1-L{last + 1}", {manual: ""}, limits=bounds)
+            with self.assertRaisesRegex(ValueError, "bounds missing"):
+                contract.check_evidence(f"{path}#L1", {manual: ""}, limits={})
+
     def test_distinguish_value_types(self):
         for expected, bad in ((Number(1), True), (Number(1, True), 1.0), (True, 1),
                               (Long(0), 0), (2, Long(2)), (Kind.LIVE_CURSOR, Long(0)),

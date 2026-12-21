@@ -154,7 +154,7 @@ def handles(pattern, *, allow_agreement=False):
             yield from handles(getattr(pattern, field.name))
 
 
-def check_evidence(citation, files, docs=None, driver=None):
+def check_evidence(citation, files, docs=None, driver=None, limits=None):
     match = re.fullmatch(r"([\w./-]+)#L([1-9]\d*)(?:-L([1-9]\d*))?", citation)
     if not match or ".." in Path(match[1]).parts:
         raise ValueError(f"bad evidence location {citation}")
@@ -162,6 +162,11 @@ def check_evidence(citation, files, docs=None, driver=None):
     start, end = int(start), int(end or start)
     if end < start:
         raise ValueError(f"backward evidence range {citation}")
+    if limits is not None:
+        if path not in limits:
+            raise ValueError(f"source bounds missing for {path}, regenerate the inventory")
+        if end > limits[path]:
+            raise ValueError(f"source lines missing {citation}")
     if path.startswith(("libmongoc/src/libmongoc/", "libmongoc/src/libbson/")):
         if driver is None:
             return
@@ -179,9 +184,12 @@ def check_evidence(citation, files, docs=None, driver=None):
 
 def rulebook(docs=None, driver=None):
     files = sources.manifest()
+    limits = None
+    if docs is None and driver is None:
+        limits = {r["source"]: r["lines"] for r in sources.rows("source_lines")}
     for (name, _, _, _), (_, _, _, *lines) in ledger.fields.ROW_REVIEWS.items():
         for span in lines:
-            check_evidence(f"manual/reference/command/{name}.txt#{span}", files, docs, driver)
+            check_evidence(f"manual/reference/command/{name}.txt#{span}", files, docs, driver, limits)
     names = {row["command"] for row in sources.rows("commands") if row["removed"] is None}
     rules = {}
     for rule in json.loads((sources.SPEC / "rules.json").read_text()):
@@ -198,7 +206,7 @@ def rulebook(docs=None, driver=None):
         if required[rule["layer"]] not in domains:
             raise ValueError(f"missing authority for {key}")
         for citation in rule["evidence"]:
-            check_evidence(citation, files, docs, driver)
+            check_evidence(citation, files, docs, driver, limits)
         rules[key] = rule
     return rules
 

@@ -61,6 +61,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | File | Extracted evidence | Limits |
 | --- | --- | --- |
 | `versions` | Server family, driver release and wire version | No promise about minimum supported versions |
+| `source_lines` | Line counts of pinned documents and cited C driver files | Offline checks reject out-of-range citations. Regenerate for a newly cited driver file. Only source verification checks the text. |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |
