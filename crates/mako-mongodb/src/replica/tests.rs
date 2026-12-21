@@ -74,6 +74,29 @@ fn initialize_exactly_once_in_memory() {
 }
 
 #[test]
+fn cluster_parameter_time_matches_commit_on_repeated_updates() {
+    let store = Store::in_memory().unwrap();
+    let mut ctx = Context::new(open(store.clone(), 27018).unwrap()).unwrap();
+    run(&mut ctx, doc! {"replSetInitiate":1});
+    let node = store.replica.get().unwrap();
+    for limit in [5000, 12000, 0] {
+        let previous = node.last();
+        run(
+            &mut ctx,
+            doc! {"setClusterParameter":{"defaultMaxTimeMS":{"readOperations":limit}}},
+        );
+        let current = node.last();
+        assert!(current > previous);
+        let response = run(&mut ctx, doc! {"getClusterParameter":"defaultMaxTimeMS"});
+        let setting = response.get_array("clusterParameters").unwrap()[0]
+            .as_document()
+            .unwrap();
+        assert_eq!(setting.get_timestamp("clusterParameterTime"), Ok(current));
+        assert_eq!(setting.get_i64("readOperations"), Ok(i64::from(limit)));
+    }
+}
+
+#[test]
 fn user_write_block_fences_pending_batch_and_survives_restart() {
     let path = tempfile::tempdir().unwrap();
     let insert = doc! {"insert":"reports","documents":[{"_id":1}],"$db":"work"};

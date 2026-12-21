@@ -348,7 +348,7 @@ impl Store {
     }
 
     pub(crate) fn expression_context(&self) -> crate::expression::Context {
-        crate::expression::Context::with_cluster_time(self.clock.current())
+        crate::expression::Context::with_cluster_time(self.cluster_time())
     }
 
     pub(crate) fn cluster_time(&self) -> Option<bson::Timestamp> {

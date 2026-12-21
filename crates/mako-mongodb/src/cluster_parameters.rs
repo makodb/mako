@@ -1,5 +1,5 @@
-//! Standalone cluster parameters use ordinary config records. Keep the stored
-//! BSON unchanged and normalize it on read, including after a restart.
+//! Cluster parameters use ordinary config records. A primary changes
+//! one parameter per request. Normalize stored BSON on each read.
 use crate::{
     administrative::Request,
     ddl_request::{missing, wrong_type, wrong_types},
@@ -24,7 +24,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         GET,
         "Get in-memory cluster parameter value(s) from this node",
     ),
-    (SET, "Set cluster parameter on replica set or node"),
+    (SET, "Set one cluster parameter on a replica set primary"),
 ];
 
 fn unknown(name: &[u8]) -> Error {
@@ -146,8 +146,11 @@ fn get(names: &[&str], mut read: impl FnMut(&str) -> Result<Option<Document>>) -
 }
 
 fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Document> {
-    // The reference consumes the first element of the setter object.
-    let first = fields.0.first().ok_or_else(|| unknown(b""))?;
+    let [first] = fields.0.as_slice() else {
+        return Err(Error::bad_value(
+            "setClusterParameter requires exactly one parameter",
+        ));
+    };
     let name = first
         .name
         .as_str()
@@ -165,18 +168,28 @@ fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Do
     let (store, worker) = backend.ok_or_else(|| {
         Error::unsupported("setClusterParameter requires a configured server engine")
     })?;
+    let node = store.replica.get().ok_or_else(|| {
+        Error::new(
+            20,
+            "IllegalOperation",
+            "setClusterParameter requires a replica set primary",
+        )
+    })?;
     let id = Bson::String(name.into());
-    let time = store.cluster_time().unwrap_or(Timestamp {
-        time: 0,
-        increment: 1,
-    });
-    let mut record = doc! {"_id":id.clone(), TIME: time};
-    for field in values.0 {
-        record.insert(field.name, field.value.into_owned());
-    }
     store.transaction(worker, |tx| {
-        if let Some(old) = tx.get(DB, COLLECTION, &id)? {
-            let reference = tx.document_reference(DB, COLLECTION, &old)?;
+        node.check_writable_term()?;
+        // Resolve the document generation from the read snapshot before
+        // reserving the timestamp, which stages a write in this transaction.
+        let previous = if let Some(old) = tx.get(DB, COLLECTION, &id)? {
+            Some((tx.document_reference(DB, COLLECTION, &old)?, old))
+        } else {
+            None
+        };
+        let mut record = doc! {"_id":id.clone(), TIME: tx.advance_replica_time()?};
+        for field in values.0 {
+            record.insert(field.name, field.value.into_owned());
+        }
+        if let Some((reference, old)) = previous {
             let encoded = crate::codec::encode(&record)?;
             if encoded.len() > crate::MAX_BSON_BYTES {
                 return Err(Error::new(
@@ -257,5 +270,41 @@ pub(crate) fn execute(
         })
     } else {
         get(&names, |_| Ok(None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cluster_parameter_rejection_cannot_create_a_configuration_record() -> Result<()> {
+        let store = Store::in_memory()?;
+        let mut worker = store.attach_worker()?;
+        for (changes, code) in [
+            (doc! {"defaultMaxTimeMS":{"readOperations":5000}}, 20),
+            (
+                doc! {"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":100}}},
+                20,
+            ),
+            (
+                doc! {"defaultMaxTimeMS":{"readOperations":5000},"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":100}}},
+                2,
+            ),
+        ] {
+            let reply = execute(
+                &doc! {SET:changes, "$db":"admin"},
+                None,
+                SET,
+                "",
+                Some((&store, &mut worker)),
+            );
+            assert_eq!(reply.unwrap_err().code, code);
+            store.read_transaction(&mut worker, |tx| {
+                assert!(tx.scan(DB, COLLECTION, None, 1)?.is_empty());
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 }
