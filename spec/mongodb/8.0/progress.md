@@ -2497,6 +2497,20 @@ this rule outside the replica profile. All 18 applicable implicit
 session calls remain in that profile. Use the revised programs above
 for the client bulk cases.
 
+### Upstream collection bulk histories
+
+The 16 programs in `e14568e0e` use contract `f293186003eba943`.
+All 1,002 offline checks passed. Source verification covered
+1,270 documents and the pinned C driver. The audit reached 170
+published 8.0 candidates. The `published-bulk` suite passed 16
+histories and 327 steps separately on Mako memory, Mako durable
+and MongoDB 8.0.38. The unsorted single-update example requires
+a consistent modification count and readback in the same run.
+These checks cover the indicated primary index hints, comment,
+variables, two sorted single writes and filtered array changes.
+The other eight examples in the selected files have version
+guards excluding 8.0.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
