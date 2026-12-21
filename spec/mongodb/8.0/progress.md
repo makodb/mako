@@ -773,6 +773,14 @@ The original rejection probe `profile.level` failed. Keep it under
 review with a required check that this request cannot change settings.
 Before implementation the Mako memory check failed six note assertions.
 
+After `b16ee9eba`, both Mako backends passed all 72 profiler steps
+in twelve histories, with status 3 for the reviews. The Rust guard
+checks the first change, the other database, clearing an existing
+filter and clearing it again. Formatting and Clippy passed.
+Both backends also passed all 252 diagnostic steps in 39 histories.
+The independent diagnostic run passed 243 of 252 steps. The earlier
+three mandatory explain failures and six skipped steps remain.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and
