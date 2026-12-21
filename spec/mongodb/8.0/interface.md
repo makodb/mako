@@ -571,9 +571,19 @@ ordinary collections in this database, apply the document transition
 only when (collection, action) belongs to G. Otherwise require code 13,
 a false C return and a populated error. Re-read the allowed collection
 after every denied insert. A grant followed by revocation tests both
-directions of membership change across new connections. Existing
-connections, other mechanisms, TLS rejection, certificate rotation,
-and multi-member authentication remain open.
+directions of membership change across new connections. Revocation
+on existing connections, TLS rejection and multi-member authentication
+remain open. Certificate replacement has a separate schedule.
+
+The [logout histories](mongo80/logout.py) cover the
+[deprecated command](https://www.mongodb.com/docs/v8.0/reference/command/logout/).
+On an anonymous TLS connection require no change of identity. On an
+authenticated C connection first verify the user's read privilege.
+Issue logout against the authentication database. Before opening any
+new client, require empty user and role lists and denial of the same
+read, then repeat. A fresh client may still log in as the reader.
+This case checks the documented example and no-op behavior. Use
+connection closure in new applications.
 
 ## Session ownership
 
