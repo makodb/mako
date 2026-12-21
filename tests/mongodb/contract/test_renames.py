@@ -47,6 +47,19 @@ class RenameTests(TestCase):
                 check(attempt.expect, {"ok": 1}, {})
             self.assertIn("find", [s.command for s in plan.steps[plan.steps.index(attempt) + 1:]])
 
+    def test_local_boundary_histories_own_disjoint_namespaces(self):
+        namespaces = set()
+        for plan in mv.boundaries():
+            if plan.profile != "replica":
+                continue
+            source, destination = (plan.steps[3].request[key] for key in ("renameCollection", "to"))
+            self.assertFalse(namespaces.intersection((source, destination)))
+            namespaces.update((source, destination))
+            for step in (plan.steps[2], plan.steps[4]):
+                self.assertEqual(step.request["$db"] + "." + step.request["filter"]["name"], destination)
+                self.assertEqual(step.expect.fields["cursor"].fields["firstBatch"], [])
+        self.assertEqual(len(namespaces), 4)
+
     def test_driver_local_and_remote_failures_keep_the_old_handle(self):
         free, conflict, cross = mv.clients()
         invalid = free.steps[1]

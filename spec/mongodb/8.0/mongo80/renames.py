@@ -92,12 +92,12 @@ def across():
 
 def boundaries():
     for direction in ("incoming", "outgoing"):
-        old, new = "orders.sales", "local.renamed"
+        old, new = "rename_" + direction + ".sales", "local.renamed_" + direction
         if direction == "outgoing":
             new, old = old, new
         cmd = {"renameCollection": old, "to": new, "writeConcern": WC}
         yield History("rename_local_" + direction, (
-            seed(old, ROWS), listing(old, Bind("protected", Kind.UUID)),
+            seed(old, ROWS), listing(old, Bind("protected", Kind.UUID)), listing(new),
             admin("rename.boundary", cmd, fail()), listing(new),
             listing(old, Ref("protected", Kind.UUID)), read(old, ROWS)), "replica")
     s = Series("rename")
