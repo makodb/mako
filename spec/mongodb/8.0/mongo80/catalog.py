@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import collation, fulltext, index_conditions
+from . import collation, fulltext, geo, index_conditions
 from .predicate import predicate
 from .query import fields, simple
 from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, fail, ok, require
@@ -112,7 +112,7 @@ class Catalog:
         for definition in definitions:
             fields(definition, ["name", "key"], ["unique", "hidden", "sparse", "collation",
                                                   "partialFilterExpression", "expireAfterSeconds",
-                                                  *fulltext.INDEX_OPTIONS])
+                                                  *fulltext.INDEX_OPTIONS, *geo.PLANAR, *geo.SPHERICAL])
             if "partialFilterExpression" in definition or "expireAfterSeconds" in definition:
                 require(len(definitions) == 1 and not self.default_collation and "collation" not in definition,
                         "one filtered or expiring index with simple collation")
@@ -125,7 +125,11 @@ class Catalog:
             require(type(key) is dict and len(key) == 1, "one key per index")
             path, direction = next(iter(key.items()))
             simple(path)
-            if direction == "text":
+            if direction in ("2d", "2dsphere"):
+                require(len(definitions) == 1 and not mode, "one simple geospatial index")
+                if error := geo.definition(definition, data.values(), rules):
+                    return error
+            elif direction == "text":
                 fulltext.definition(definition, rules)
                 if any(other != name and "text" in idx["key"].values() for other, idx in self.indexes.items()):
                     require(len(definitions) == 1, "one additional text index")
@@ -134,7 +138,8 @@ class Catalog:
                 if set(definition) == {"name", "key"}:
                     rules.add("catalog.text")
             else:
-                require(not fulltext.INDEX_OPTIONS.intersection(definition), "text options require text index")
+                require(not (fulltext.INDEX_OPTIONS | geo.PLANAR | geo.SPHERICAL).intersection(definition),
+                        "special options require a corresponding index")
                 require(type(direction) is int and direction in (1, -1), "ordinary index direction")
             for option in ("unique", "hidden", "sparse"):
                 require(option not in definition or definition[option] is True,

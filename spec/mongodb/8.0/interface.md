@@ -2002,6 +2002,31 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Point membership in geospatial regions
+
+For a legacy coordinate pair, compute planar distances in coordinate units.
+For a spherical point at longitude and latitude (λ, φ), use radians in
+`p = (cos φ cos λ, cos φ sin λ, sin φ)`. The short angle between unit
+vectors is `atan2(|p × q|, p · q)`. This includes a short arc across the
+antimeridian. A cap compares that angle to its radius. The flat circle,
+box and polygon operate only on legacy pairs. Missing locations, null
+and empty arrays never select a point in these histories.
+
+For strictly convex polygons, orient each edge normal toward the other
+vertices. Use homogeneous coordinates (x, y, 1) on the plane and unit
+vectors for minor GeoJSON rings. A point must lie on the positive side of
+every edge, outside any interior ring. A MultiPolygon accepts membership
+in either of two disjoint parts. For the point domain, intersection and
+containment agree away from edges. Refuse predictions within 1e-9 of a
+tested distance threshold or limiting signed edge product. Nonconvex,
+degenerate, large-hemisphere and boundary cases remain open.
+
+Region membership must survive creating a single index and, in the sphere
+recovery case, a restart. Require valid scalar precision for the planar
+index and ordered cell levels for the sphere index. Check failed builds
+with a catalog read. The cases exercise the selection result and leave the
+choice of query plan open.
+
 ### Full-text queries
 
 For a version 3 text index on one field, the

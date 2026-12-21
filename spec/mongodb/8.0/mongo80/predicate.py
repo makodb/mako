@@ -155,6 +155,9 @@ def condition(spec, rules):
 
 
 def clause(key, value, rules):
+    if type(value) is dict and ("$geoWithin" in value or "$geoIntersects" in value):
+        from .geo import clause as geo_clause
+        return geo_clause(key, value, rules)
     if key == "$jsonSchema":
         from .schema import compile_schema
         return compile_schema(value, rules)
