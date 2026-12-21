@@ -1968,6 +1968,17 @@ journal request was visible after restart. These checks establish
 neither the wire reply shape on every termination nor the time allowed
 to drain active requests.
 
+### Audit prerequisites
+
+Commit `c288b740e` checks three [audit rejection paths](interface.md#audit-prerequisites)
+using contract `e4e39de89aa3f364`, harness `72680a6311ecff1`.
+All 748 offline tests passed with 1,175 documents and the pinned
+C driver. Each applicable run passed 3 histories and 11 steps.
+Independent 8.0 validation took 2.939 s. Memory took 0.614 s and
+durable took 0.418 s. No server change was required. These profiles
+establish the rejection and subsequent availability of the server.
+No enabled-auditing or authorized event delivery claim follows.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
