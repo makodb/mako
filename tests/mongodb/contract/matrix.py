@@ -140,7 +140,9 @@ def markdown(report):
     yield "## Deployment profiles"
     yield ""
     yield ("Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting "
-           "member. Router adds a query router and one config shard. Secure requires TLS and access "
+           "member. Session-store shortens the logical session refresh period. Sampling uses a private "
+           "replica with shorter sample refresh, write and retention intervals. Router adds a query "
+           "router and one config shard. Secure requires TLS and access "
            "control. Recovery histories require persistent "
            "storage and are included in the totals.")
     yield ""

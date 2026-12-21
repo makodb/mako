@@ -304,7 +304,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb
 
 The `fast` suite runs the production listener, command engine and C
 adapter. It keeps the full plan in order, excluding only recovery,
-the read-limits suite, the timed query sampling suite, the wait for background pre-image deletion,
+the read-limits suite, the timed query sampling suite,
+the wait for background pre-image deletion,
 the automatic resharding clock and the two successful key removals.
 It still checks cleanup metrics and the `reshard-control` cases.
 `reshard-clock` budgets ten minutes to observe automatic completion.
@@ -390,6 +391,14 @@ verified 8.0 archive. The report includes the router binary digest.
 Only this profile enables discovery on a single router seed in libmongoc.
 The profile tests the 8.0 [config shard](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-config-servers/#config-shards)
 role with one local member. No remote placement is implied.
+
+The [query-analyzer suite](mongo80/query_analyzer.py) checks configuration,
+empty listings, catalog changes and role boundaries. The separate
+[query-samples suite](interface.md#query-sampling) runs two timed workloads.
+Only the latter uses one-second sampling intervals and a 16-second
+sample lifetime. Allow a TTL monitor pass for expiry. Sampled filters
+and write bodies can contain application data. All workloads use fresh
+synthetic records and disposable storage.
 
 User catalog histories have separate temporary servers. Requests carry
 an empty password marker. Only the local adapters generate disposable

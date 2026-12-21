@@ -1,26 +1,28 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `76cc5e3c358eb424`. Regenerate with `coverage --matrix`.
+Snapshot `a8055f07a07606ea`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
-Of 161 command pages, 118 have a required successful reply, 28 lack a raw example and 3 were removed.
-Rejection cases alone cover 11 pages. Other checks without a required success cover 1.
+Of 161 command pages, 119 have a required successful reply, 24 lack a raw example and 3 were removed.
+Rejection cases alone cover 14 pages. Other checks without a required success cover 1.
 No command is certified complete.
 
 The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
 
 ## Deployment profiles
 
-Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting member. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals.
+Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting member. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals.
 
 | Profile | Histories | With recovery | OP_MSG steps | C calls | Required C events | Optional C events |
 |---|---|---|---|---|---|---|
 | configured | 2 | 1 | 30 | 0 | 0 | 0 |
-| replica | 168 | 4 | 1196 | 584 | 315 | 2 |
-| router | 78 | 0 | 705 | 123 | 125 | 0 |
+| replica | 204 | 4 | 1303 | 613 | 344 | 2 |
+| router | 83 | 0 | 728 | 137 | 139 | 0 |
+| sampling | 3 | 0 | 33 | 0 | 0 | 0 |
 | secure | 2 | 0 | 1 | 31 | 24 | 0 |
-| secure-replica | 23 | 0 | 2 | 588 | 395 | 0 |
-| standalone | 827 | 18 | 4112 | 836 | 792 | 0 |
+| secure-replica | 25 | 0 | 2 | 669 | 456 | 0 |
+| session-store | 3 | 1 | 24 | 0 | 0 | 0 |
+| standalone | 839 | 18 | 4149 | 842 | 802 | 0 |
 
 ### Source questions
 
@@ -37,6 +39,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `profile.level` has 1 check under review. The manual lists only levels 0, 1 and 2 but does not define the result of requesting level 3. Check the original rejection separately pending clarification. The state must remain unchanged.
 - `read_limit.default` has 4 checks under review. Access control is disabled by default. The manual describes unrestricted access without specifying how an unnamed caller receives bypassDefaultMaxTimeMS. Keep the configured limit prediction, which failed independent 8.0.38 validation, separate from authenticated reader and bypass checks.
 - `read_limit.wait` has 7 checks under review. The snapshot reference describes a lagging member. It does not establish that a solitary primary must accept an unissued logical time. The original expiration prediction failed independent 8.0.38 validation. Check rejection without data and retain the prediction separately from actual budget enforcement.
+- `sampler.ns_example` has 1 check under review. The configuration example uses ns. The stage reference specifies namespace and does not list ns. Keep the example as a separate question pending clarification of alias support.
 - `text.negative_error` has 1 check under review. The negative-start example returns -1 while the behavior section prescribes an error. Check the prose separately and limit the alternative to that exact input.
 - `text.trim_characters` has 1 check under review. The 8.0.22 length note specifies characters while its error example uses bytes. Preserve both readings only for the isolated multibyte probe.
 - `view.natural` has 1 check under review. The prohibition in the views extract is not included in the published list of view restrictions. Its rejection claim did not validate independently. Retain that predicate pending confirmation of its applicability.
@@ -49,6 +52,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `chunk.clear_hashed` remains mandatory during review. The manual forbids using find on a hashed key and directs the caller to use bounds. Interpreting this prohibition as mandatory command rejection did not validate independently on 8.0.38. Retain the predicate pending clarification of server enforcement.
 - `client.block_release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `client.chunk_size` remains mandatory during review. The field definition explicitly requires an integer and the examples use BSON Long. This type failed the independent 8.0.38 check. Retain the integer requirement pending authoritative clarification.
+- `client.fusion` remains mandatory during review. The 8.0 reference permits explicitly sorted local input pipelines. Independent 8.0.38 validation encountered a feature gate. Keep the local success requirement pending clarification of deployment availability.
 - `client.occupied` remains mandatory during review. The manual specifies generation of missing positions. Independent 8.0.38 validation failed preservation of occupied positions one step after the global minimum. Keep the uniqueness requirement pending clarification.
 - `client.oid_unsigned` remains mandatory during review. The C source tests explicitly include the 2038 and 2106 dates. The high-bit calendar conversion did not validate independently on 8.0.38. Keep the aggregate cursor check under the same review as calendar.unsigned.
 - `client.pattern_survives` remains mandatory during review. The documented user and role selectors restrict owners. At the first continuation of an unrelated session this rule failed the independent 8.0.38 check. Keep the restriction pending clarification.
@@ -60,11 +64,13 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `client.single_deviation` remains mandatory during review. The window result-type include specifies double and the single-value paragraph specifies zero. The independent 8.0.38 check failed the double-type requirement for a bounded frame. Preserve the explicit type for review.
 - `cluster.single` remains mandatory during review. The setter reference limits a request to one parameter. The two-setting rejection failed independent 8.0.38 validation. Keep it mandatory pending source clarification.
 - `cluster.standalone` remains mandatory during review. The 8.0 setter reference explicitly excludes standalone deployments. Rejection did not validate independently on 8.0.38. Keep the restriction and verify deployment identity first.
+- `cluster_catalog.balance` remains mandatory during review. The 8.0.10+ field table specifies an integer chunkSize in MiB. The independent 8.0.38 check failed this type requirement. Keep the integer check pending source clarification.
 - `convert.binary_identity` remains mandatory during review. The 8.0-specific note states that the original value and subtype are retained. This qualifies the earlier strings-only constraint. The generic-to-UUID probe failed independent 8.0.38 validation. Preserve the versioned rule pending clarification.
 - `convert.double_edge` remains mandatory during review. The toInt and convert pages both state that the truncated double must fit in int32. The two boundary fractions and the guarded conversion did not validate independently on 8.0.38. Retain range checks after truncation pending clarification.
 - `date.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
 - `explain.output` remains mandatory during review. The explicit 8.0 manual prohibition of execution statistics for a pipeline containing $out did not validate in an independent 8.0.38 check. Keep the documented restriction mandatory pending authoritative clarification.
 - `fulltext.aggregation_or` remains mandatory during review. The aggregation restriction explicitly forbids text inside an or. Independent 8.0.38 validation accepted a disjunction with an indexed alternate clause. Keep the aggregation rejection separate from indexed find.
+- `fusion.stage` remains mandatory during review. The 8.0 reference permits explicitly sorted local input pipelines. Independent 8.0.38 validation encountered a feature gate. Keep the local success requirement pending clarification of deployment availability.
 - `gaps.carry_order` remains mandatory during review. Both the sortBy table and the locf paragraph explicitly require sortBy. The independent 8.0.38 check did not validate rejection of an unordered locf request. Keep the requirement under review.
 - `gaps.empty_target` remains mandatory during review. The field instruction is required and specifies two allowed names. Independent 8.0.38 validation did not confirm rejection of an empty object. Preserve the documented requirement for review.
 - `gaps.occupied` remains mandatory during review. The manual specifies generation of missing positions. Independent 8.0.38 validation failed preservation of occupied positions one step after the global minimum. Keep the uniqueness requirement pending clarification.
@@ -82,6 +88,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 - `route.map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
 - `sample.fraction` remains mandatory during review. The size must be an integer according to the 8.0 manual. The independent 8.0.38 check did not reject 1.5. Keep the integer requirement pending clarification.
 - `sample.zero` remains mandatory during review. The 8.0 manual sets the minimum size at one. The 8.0.38 validation did not reject zero. Enforce the published lower bound while seeking clarification.
+- `sampler.ignored` remains mandatory during review. The command field table says to ignore samplesPerSecond when disabling sampling. Independent 8.0.38 validation rejected this combination. Retain the documented behavior pending clarification.
 - `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `text.legacy_start` remains mandatory during review. The deprecated alias explicitly specifies a negative start while the byte operator requires a nonnegative index. Independent 8.0.38 validation failed the combined legacy projection. Keep the ASCII requirement and evaluate it separately.
@@ -92,19 +99,19 @@ Standalone uses defaults. Configured uses explicit startup settings. Replica use
 
 ### Wire rules
 
-| Rule | configured | replica | router | secure | secure-replica | standalone |
-|---|---|---|---|---|---|---|
-| `wire.body` | 30 | 1196 | 705 | 1 | 2 | 4112 |
-| `wire.bson` | 3 | 315 | 144 | 0 | 0 | 1961 |
-| `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 8 |
-| `wire.frame` | 30 | 1196 | 705 | 1 | 2 | 4112 |
-| `wire.optional` | 0 | 0 | 0 | 0 | 0 | 1 |
-| `wire.regex` | 0 | 0 | 0 | 0 | 0 | 13 |
-| `wire.secure_init` | 0 | 0 | 0 | 0 | 2 | 0 |
-| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 350 |
-| `wire.silence` | 0 | 0 | 0 | 0 | 0 | 8 |
-| `wire.tls` | 0 | 0 | 0 | 1 | 1 | 0 |
+| Rule | configured | replica | router | sampling | secure | secure-replica | session-store | standalone |
+|---|---|---|---|---|---|---|---|---|
+| `wire.body` | 30 | 1303 | 728 | 33 | 1 | 2 | 24 | 4149 |
+| `wire.bson` | 3 | 333 | 144 | 4 | 0 | 0 | 0 | 1979 |
+| `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 |
+| `wire.frame` | 30 | 1303 | 728 | 33 | 1 | 2 | 24 | 4149 |
+| `wire.optional` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 |
+| `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| `wire.sequence` | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 359 |
+| `wire.silence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 |
+| `wire.tls` | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 |
 
 ## Command obligations
 
@@ -114,234 +121,234 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 ### Administration Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `cloneCollectionAsCapped` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
-| `collMod` | partial | 0 | 11 | 3 | 0 | 0 | 33 | 35 | 12 | 13 | — |
-| `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 17 | 54 | 0 | 0 | 57 | 119 | 9 | 13 | 12/22 |
-| `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 112 | 141 | 21 | 19 | 22/24 |
-| `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
-| `drop` | partial | 0 | 8 | 0 | 0 | 0 | 6 | 14 | 0 | 1 | 2/2 |
-| `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `dropDatabase` | partial | 0 | 2 | 0 | 0 | 0 | 2 | 4 | 0 | 0 | 2/2 |
-| `dropIndexes` | partial | 0 | 4 | 18 | 0 | 0 | 9 | 19 | 12 | 3 | 3/3 |
-| `filemd5` | open, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `fsync` | partial | 0 | 4 | 0 | 0 | 0 | 23 | 27 | 0 | 2 | 3/3 |
-| `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 2 | — |
-| `getAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getClusterParameter` | partial | 0 | 35 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
-| `getDefaultRWConcern` | partial | 0 | 27 | 0 | 0 | 0 | 0 | 27 | 0 | 3 | 2/2 |
-| `getParameter` | partial | 20 | 0 | 1 | 0 | 0 | 37 | 57 | 1 | 0 | 2/2 |
-| `killCursors` | partial | 0 | 32 | 0 | 0 | 0 | 5 | 37 | 0 | 18 | 2/2 |
-| `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 20 | 0 | 0 | 0 | 69 | 89 | 0 | 9 | 4/4 |
-| `listDatabases` | partial | 0 | 1 | 4 | 0 | 0 | 5 | 10 | 0 | 4 | 4/4 |
-| `listIndexes` | partial | 0 | 6 | 65 | 0 | 0 | 77 | 148 | 0 | 14 | 2/2 |
-| `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `reIndex` | open, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `removeQuerySettings` | partial | 0 | 8 | 0 | 0 | 0 | 1 | 8 | 1 | 1 | — |
-| `renameCollection` | partial | 0 | 1 | 0 | 0 | 0 | 2 | 2 | 1 | 0 | 2/4 |
-| `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
-| `setAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `setClusterParameter` | partial | 0 | 44 | 0 | 0 | 0 | 2 | 41 | 5 | 12 | — |
-| `setDefaultRWConcern` | partial | 0 | 14 | 0 | 0 | 0 | 0 | 9 | 5 | 2 | 4/4 |
-| `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
-| `setParameter` | partial | 6 | 0 | 0 | 0 | 0 | 20 | 22 | 4 | 0 | — |
-| `setQuerySettings` | partial | 0 | 10 | 0 | 0 | 0 | 1 | 9 | 2 | 1 | 7/7 |
-| `setUserWriteBlockMode` | partial | 0 | 19 | 0 | 0 | 0 | 0 | 16 | 3 | 15 | 2/2 |
-| `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `autoCompact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `cloneCollectionAsCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 4/4 |
+| `collMod` | partial | 0 | 12 | 3 | 0 | 0 | 0 | 0 | 33 | 36 | 12 | 13 | — |
+| `compact` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
+| `compactStructuredEncryptionData` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3/3 |
+| `create` | partial | 0 | 34 | 57 | 4 | 0 | 0 | 0 | 58 | 144 | 9 | 16 | 12/22 |
+| `createIndexes` | partial | 0 | 17 | 34 | 0 | 0 | 0 | 0 | 112 | 141 | 21 | 19 | 22/24 |
+| `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 10 | 1 | 0 | 4/4 |
+| `drop` | partial | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 6 | 17 | 0 | 1 | 2/2 |
+| `dropConnections` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `dropDatabase` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 0 | 0 | 2/2 |
+| `dropIndexes` | partial | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 9 | 19 | 12 | 3 | 3/3 |
+| `filemd5` | open, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `fsync` | partial | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 23 | 28 | 0 | 2 | 3/3 |
+| `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 2 | — |
+| `getAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getClusterParameter` | partial | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
+| `getDefaultRWConcern` | partial | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 3 | 2/2 |
+| `getParameter` | partial | 20 | 0 | 1 | 0 | 0 | 0 | 0 | 37 | 57 | 1 | 0 | 2/2 |
+| `killCursors` | partial | 0 | 32 | 0 | 0 | 0 | 0 | 0 | 5 | 37 | 0 | 18 | 2/2 |
+| `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 0 | 2/2 |
+| `listCollections` | partial | 0 | 24 | 2 | 2 | 0 | 0 | 0 | 69 | 97 | 0 | 10 | 4/4 |
+| `listDatabases` | partial | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 10 | 0 | 4 | 4/4 |
+| `listIndexes` | partial | 0 | 15 | 65 | 0 | 0 | 0 | 0 | 77 | 157 | 0 | 14 | 2/2 |
+| `logRotate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `reIndex` | open, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `removeQuerySettings` | partial | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 8 | 1 | 1 | — |
+| `renameCollection` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 3 | 1 | 0 | 2/4 |
+| `rotateCertificates` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/1 |
+| `setAuditConfig` | open, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
+| `setClusterParameter` | partial | 0 | 44 | 0 | 0 | 0 | 0 | 0 | 2 | 41 | 5 | 12 | — |
+| `setDefaultRWConcern` | partial | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 5 | 2 | 4/4 |
+| `setFeatureCompatibilityVersion` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `setIndexCommitQuorum` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| `setParameter` | partial | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 22 | 4 | 0 | — |
+| `setQuerySettings` | partial | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 1 | 9 | 2 | 1 | 7/7 |
+| `setUserWriteBlockMode` | partial | 0 | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 3 | 15 | 2/2 |
+| `shutdown` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
 
 ### Aggregation Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 94 | 60 | 0 | 0 | 820 | 639 | 330 | 184 | 12/12 |
-| `count` | partial | 0 | 4 | 0 | 0 | 0 | 20 | 22 | 1 | 6 | 8/8 |
-| `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
-| `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `aggregate` | partial | 0 | 113 | 70 | 11 | 0 | 0 | 9 | 837 | 687 | 347 | 225 | 12/12 |
+| `count` | partial | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 22 | 1 | 6 | 8/8 |
+| `distinct` | partial | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 37 | 4 | 6 | 7/7 |
+| `mapReduce` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/15 |
 
 ### Atlas Search
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createSearchIndexes` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/4 |
-| `dropSearchIndex` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `updateSearchIndex` | open, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/3 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `createSearchIndexes` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1/4 |
+| `dropSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/2 |
+| `updateSearchIndex` | rejection only, [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 2/3 |
 
 ### Auditing Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `logApplicationMessage` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `logApplicationMessage` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Authentication Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `authenticate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `logout` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/logout.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `authenticate` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `logout` | open, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/logout.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Diagnostic Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `buildInfo` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 16 | 0 | 0 | 0 | 18 | 34 | 0 | 0 | 1/1 |
-| `connPoolStats` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `connectionStatus` | partial | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 94 | 1/1 |
-| `dataSize` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
-| `dbHash` | partial | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
-| `dbStats` | partial | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
-| `explain` | partial | 0 | 3 | 0 | 0 | 0 | 67 | 66 | 4 | 6 | 2/2 |
-| `getCmdLineOpts` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `getLog` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 7 | 1 | 0 | — |
-| `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 1 | — |
-| `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
-| `lockInfo` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `ping` | partial | 0 | 0 | 0 | 0 | 0 | 9 | 6 | 3 | 0 | — |
-| `profile` | partial | 0 | 12 | 0 | 0 | 0 | 32 | 41 | 2 | 15 | 3/3 |
-| `serverStatus` | partial | 0 | 15 | 0 | 0 | 0 | 0 | 15 | 0 | 1 | — |
-| `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `top` | partial | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | 0 | — |
-| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 1/5 |
-| `validateDBMetadata` | partial | 0 | 0 | 0 | 0 | 0 | 11 | 11 | 0 | 2 | 3/3 |
-| `whatsmyuri` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/whatsmyuri.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `buildInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 18 | 34 | 0 | 0 | 1/1 |
+| `connPoolStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `connectionStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 104 | 1/1 |
+| `dataSize` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 6 | 2 | 0 | 4/4 |
+| `dbHash` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | 0 | 2/2 |
+| `dbStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 2/2 |
+| `explain` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 67 | 66 | 4 | 6 | 2/2 |
+| `getCmdLineOpts` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `getLog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 7 | 1 | 0 | — |
+| `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 1 | — |
+| `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | — |
+| `lockInfo` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ping` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 6 | 3 | 0 | — |
+| `profile` | partial | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 41 | 2 | 15 | 3/3 |
+| `serverStatus` | partial | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 1 | — |
+| `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `top` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | 0 | — |
+| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 1/5 |
+| `validateDBMetadata` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 11 | 0 | 2 | 3/3 |
+| `whatsmyuri` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/whatsmyuri.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ### Outside the command index
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 51 | 168 | 22 | 251 | 4/4 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `getMore` | partial | 0 | 137 | 2 | 0 | 0 | 0 | 0 | 51 | 168 | 22 | 257 | 4/4 |
 
 ### Query Plan Cache Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `planCacheClear` | partial | 0 | 0 | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
-| `planCacheClearFilters` | partial | 0 | 0 | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
-| `planCacheListFilters` | partial | 0 | 0 | 0 | 0 | 0 | 24 | 24 | 0 | 8 | 1/1 |
-| `planCacheSetFilter` | partial | 0 | 0 | 0 | 0 | 0 | 15 | 15 | 0 | 4 | 6/6 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `planCacheClear` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
+| `planCacheClearFilters` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 9 | 0 | 2 | 5/5 |
+| `planCacheListFilters` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 24 | 0 | 8 | 1/1 |
+| `planCacheSetFilter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 15 | 0 | 4 | 6/6 |
 
 ### Query and Write Operation Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
-| `delete` | partial | 0 | 22 | 5 | 0 | 0 | 72 | 96 | 0 | 40 | 10/10 |
-| `find` | partial | 3 | 189 | 69 | 0 | 0 | 1259 | 1445 | 72 | 281 | 21/22 |
-| `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 40 | 34 | 16 | 15 | 15/15 |
-| `insert` | partial | 1 | 154 | 75 | 0 | 0 | 745 | 963 | 4 | 246 | 6/6 |
-| `update` | partial | 0 | 45 | 2 | 0 | 0 | 178 | 221 | 1 | 63 | 16/16 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `bulkWrite` | partial | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 18 | 19 | 0 | 24 | 20/21 |
+| `delete` | partial | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 72 | 96 | 0 | 40 | 10/10 |
+| `find` | partial | 3 | 198 | 69 | 2 | 0 | 0 | 3 | 1268 | 1468 | 72 | 294 | 21/22 |
+| `findAndModify` | partial | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 34 | 16 | 15 | 15/15 |
+| `insert` | partial | 1 | 163 | 75 | 2 | 0 | 0 | 0 | 754 | 983 | 4 | 258 | 6/6 |
+| `update` | partial | 0 | 45 | 2 | 1 | 0 | 0 | 0 | 178 | 222 | 1 | 63 | 16/16 |
 
 ### Replication Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `appendOplogNote` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
-| `applyOps` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `hello` | partial | 0 | 16 | 7 | 1 | 1 | 12 | 37 | 0 | 0 | — |
-| `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `replSetGetConfig` | partial | 0 | 13 | 1 | 0 | 0 | 0 | 14 | 0 | 2 | 2/2 |
-| `replSetGetStatus` | partial | 0 | 9 | 0 | 0 | 0 | 0 | 9 | 0 | 1 | — |
-| `replSetInitiate` | partial | 0 | 1 | 1 | 0 | 1 | 0 | 3 | 0 | 0 | — |
-| `replSetMaintenance` | rejection only | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
-| `replSetReconfig` | partial | 0 | 4 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 2/2 |
-| `replSetResizeOplog` | partial | 0 | 11 | 0 | 0 | 0 | 0 | 7 | 3 | 1 | 2/2 |
-| `replSetStepDown` | rejection only | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2/2 |
-| `replSetSyncFrom` | rejection only | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `appendOplogNote` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
+| `applyOps` | open, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `hello` | partial | 0 | 16 | 7 | 4 | 1 | 1 | 2 | 12 | 43 | 0 | 0 | — |
+| `replSetAbortPrimaryCatchUp` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `replSetFreeze` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `replSetGetConfig` | partial | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 16 | 0 | 2 | 2/2 |
+| `replSetGetStatus` | partial | 0 | 9 | 0 | 1 | 0 | 0 | 1 | 0 | 11 | 0 | 1 | — |
+| `replSetInitiate` | partial | 0 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 5 | 0 | 0 | — |
+| `replSetMaintenance` | rejection only | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
+| `replSetReconfig` | partial | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 2/2 |
+| `replSetResizeOplog` | partial | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 3 | 1 | 2/2 |
+| `replSetStepDown` | rejection only | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2/2 |
+| `replSetSyncFrom` | rejection only | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
 
 ### Role Management Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 16 | 12 | 4 | 59 | 5/5 |
-| `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
-| `dropRole` | partial | 0 | 0 | 0 | 0 | 0 | 3 | 3 | 0 | 0 | 2/2 |
-| `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 3/3 |
-| `grantRolesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
-| `invalidateUserCache` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | — |
-| `revokePrivilegesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 3/3 |
-| `revokeRolesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
-| `rolesInfo` | partial | 0 | 0 | 0 | 0 | 0 | 31 | 31 | 0 | 6 | 4/4 |
-| `updateRole` | partial | 0 | 0 | 0 | 0 | 0 | 6 | 5 | 1 | 2 | 5/5 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 12 | 4 | 62 | 5/5 |
+| `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
+| `dropRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3 | 0 | 0 | 2/2 |
+| `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 3/3 |
+| `grantRolesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `invalidateUserCache` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | — |
+| `revokePrivilegesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 0 | 0 | 3/3 |
+| `revokeRolesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `rolesInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 31 | 31 | 0 | 6 | 4/4 |
+| `updateRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 5 | 1 | 2 | 5/5 |
 
 ### Session Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `abortTransaction` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 1 | — |
-| `commitTransaction` | partial | 0 | 19 | 0 | 0 | 0 | 0 | 17 | 2 | 7 | — |
-| `endSessions` | partial | 0 | 43 | 0 | 0 | 0 | 0 | 43 | 0 | 0 | — |
-| `killAllSessions` | partial | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 2 | — |
-| `killAllSessionsByPattern` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 12 | — |
-| `killSessions` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | — |
-| `refreshSessions` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | — |
-| `startSession` | partial | 0 | 60 | 0 | 0 | 0 | 0 | 60 | 0 | 0 | — |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `abortTransaction` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 1 | — |
+| `commitTransaction` | partial | 0 | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 2 | 7 | — |
+| `endSessions` | partial | 0 | 44 | 0 | 0 | 0 | 0 | 2 | 0 | 46 | 0 | 0 | — |
+| `killAllSessions` | partial | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2 | — |
+| `killAllSessionsByPattern` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 12 | — |
+| `killSessions` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | — |
+| `refreshSessions` | partial | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 4 | 0 | 0 | — |
+| `startSession` | partial | 0 | 61 | 0 | 0 | 0 | 0 | 2 | 0 | 63 | 0 | 0 | — |
 
 ### Sharding Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `abortMoveCollection` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `abortReshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | — |
-| `abortUnshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 1 | 0 | — |
-| `addShard` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
-| `addShardToZone` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 6 | 1 | 2 | 1/1 |
-| `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `balancerCollectionStatus` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 5 | — |
-| `balancerStart` | partial | 0 | 0 | 15 | 0 | 0 | 0 | 14 | 1 | 2 | 1/1 |
-| `balancerStatus` | partial | 0 | 0 | 5 | 0 | 0 | 0 | 4 | 1 | 0 | — |
-| `balancerStop` | partial | 0 | 0 | 20 | 0 | 0 | 0 | 19 | 1 | 3 | 1/1 |
-| `checkMetadataConsistency` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 1 | 4/4 |
-| `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 5 | 0 | 0 | 0 | 3 | 2 | 0 | — |
-| `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `clearJumboFlag` | rejection only | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 2/2 |
-| `commitReshardCollection` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | — |
-| `configureCollectionBalancing` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 4 | 4/4 |
-| `configureQueryAnalyzer` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/2 |
-| `enableSharding` | partial | 0 | 0 | 4 | 0 | 0 | 1 | 2 | 3 | 1 | 1/1 |
-| `flushRouterConfig` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 3 | — |
-| `getShardMap` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 1 | 1 | — |
-| `isdbgrid` | partial | 0 | 0 | 1 | 0 | 0 | 1 | 1 | 1 | 1 | — |
-| `listShards` | partial | 0 | 0 | 35 | 0 | 0 | 1 | 34 | 2 | 7 | — |
-| `mergeAllChunksOnShard` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 2/2 |
-| `mergeChunks` | partial | 0 | 0 | 14 | 0 | 0 | 0 | 8 | 6 | 2 | 1/1 |
-| `moveChunk` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 3/7 |
-| `moveCollection` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
-| `movePrimary` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `moveRange` | rejection only | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 3/6 |
-| `refineCollectionShardKey` | partial | 0 | 0 | 11 | 0 | 0 | 0 | 6 | 5 | 1 | 1/1 |
-| `removeShard` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `removeShardFromZone` | partial | 0 | 0 | 9 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
-| `reshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 2 | 4 | 0 | 7/7 |
-| `setAllowMigrations` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 2 | 1/1 |
-| `shardCollection` | partial | 0 | 0 | 59 | 0 | 0 | 0 | 51 | 8 | 8 | 4/8 |
-| `shardingState` | partial | 0 | 0 | 2 | 0 | 0 | 2 | 3 | 1 | 0 | — |
-| `split` | partial | 0 | 0 | 29 | 0 | 0 | 0 | 23 | 6 | 5 | 3/3 |
-| `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | — |
-| `transitionToDedicatedConfigServer` | no required success | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | — |
-| `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `unshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 1 | 5 | 1 | 1/1 |
-| `updateZoneKeyRange` | partial | 0 | 0 | 17 | 0 | 0 | 0 | 10 | 5 | 6 | 3/3 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `abortMoveCollection` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
+| `abortReshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | — |
+| `abortUnshardCollection` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | — |
+| `addShard` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
+| `addShardToZone` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 2 | 1/1 |
+| `analyzeShardKey` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `balancerCollectionStatus` | partial | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 5 | — |
+| `balancerStart` | partial | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 2 | 1/1 |
+| `balancerStatus` | partial | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 0 | — |
+| `balancerStop` | partial | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 19 | 1 | 3 | 1/1 |
+| `checkMetadataConsistency` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 1 | 4/4 |
+| `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | — |
+| `cleanupReshardCollection` | open | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `clearJumboFlag` | rejection only | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2/2 |
+| `commitReshardCollection` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | — |
+| `configureCollectionBalancing` | partial | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 4 | 4/4 |
+| `configureQueryAnalyzer` | partial | 0 | 27 | 4 | 4 | 0 | 0 | 0 | 1 | 30 | 6 | 9 | 2/2 |
+| `enableSharding` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 2 | 3 | 1 | 1/1 |
+| `flushRouterConfig` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | — |
+| `getShardMap` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |
+| `isdbgrid` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 1 | — |
+| `listShards` | partial | 0 | 0 | 35 | 0 | 0 | 0 | 0 | 1 | 34 | 2 | 7 | — |
+| `mergeAllChunksOnShard` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2/2 |
+| `mergeChunks` | partial | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 8 | 6 | 2 | 1/1 |
+| `moveChunk` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 3/7 |
+| `moveCollection` | rejection only | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 1/1 |
+| `movePrimary` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
+| `moveRange` | rejection only | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 3/6 |
+| `refineCollectionShardKey` | partial | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 6 | 5 | 1 | 1/1 |
+| `removeShard` | rejection only | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
+| `removeShardFromZone` | partial | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
+| `reshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 0 | 7/7 |
+| `setAllowMigrations` | partial | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 2 | 1/1 |
+| `shardCollection` | partial | 0 | 0 | 61 | 0 | 0 | 0 | 0 | 0 | 53 | 8 | 9 | 4/8 |
+| `shardingState` | partial | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 3 | 1 | 0 | — |
+| `split` | partial | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 23 | 6 | 5 | 3/3 |
+| `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | — |
+| `transitionToDedicatedConfigServer` | no required success | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | — |
+| `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `unshardCollection` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 1 | 5 | 1 | 1/1 |
+| `updateZoneKeyRange` | partial | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 10 | 5 | 6 | 3/3 |
 
 ### User Management Commands
 
-| Command | Status | configured | replica | router | secure | secure-replica | standalone | OK | Error | C events | Options |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 12 | 11 | 1 | 88 | 9/9 |
-| `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 6 | 6 | 0 | 1 | 2/2 |
-| `dropUser` | partial | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
-| `grantRolesToUser` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
-| `revokeRolesFromUser` | partial | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
-| `updateUser` | partial | 0 | 0 | 0 | 0 | 0 | 10 | 8 | 2 | 2 | 8/8 |
-| `usersInfo` | partial | 0 | 0 | 0 | 0 | 0 | 40 | 38 | 2 | 6 | 6/6 |
+| Command | Status | configured | replica | router | sampling | secure | secure-replica | session-store | standalone | OK | Error | C events | Options |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 11 | 1 | 97 | 9/9 |
+| `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 6 | 0 | 1 | 2/2 |
+| `dropUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 1 | 2/2 |
+| `grantRolesToUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `revokeRolesFromUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 3/3 |
+| `updateUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 8 | 2 | 2 | 8/8 |
+| `usersInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 40 | 38 | 2 | 6 | 6/6 |
 
 ## Operator pages
 
@@ -355,7 +362,7 @@ The manual has 317 role-specific declarations. The MQL indexes and shared tables
 
 | Family | Cited | Without a citation |
 |---|---|---|
-| aggregation | 194 | 14 |
+| aggregation | 199 | 9 |
 | expression | 17 | 0 |
 | projection | 3 | 0 |
 | query | 37 | 1 |
@@ -372,12 +379,8 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `aggregation/changeStreamSplitLargeEvent.txt` | — | 0 |
 | `aggregation/function.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 0 |
 | `aggregation/interface.txt` | [command index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/interface.txt#L2) | 0 |
-| `aggregation/listClusterCatalog.txt` | — | 0 |
-| `aggregation/listSampledQueries.txt` | — | 0 |
-| `aggregation/listSearchIndexes.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 0 |
-| `aggregation/listSessions.txt` | — | 0 |
+| `aggregation/listSearchIndexes.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 1 |
 | `aggregation/queryStats/toggle-logging.txt` | [Atlas procedure](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/queryStats/toggle-logging.txt#L8) | 0 |
-| `aggregation/rankFusion.txt` | — | 0 |
 | `aggregation/search.txt` | [Atlas Search index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/search.txt#L10) | 0 |
 | `aggregation/searchMeta.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/searchMeta.txt#L25) | 0 |
 | `aggregation/shardedDataDistribution.txt` | [mongos only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/shardedDataDistribution.txt#L27) | 3 |
