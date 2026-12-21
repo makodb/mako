@@ -2688,6 +2688,25 @@ and 230 steps in 1.041 s. These results cover one declaration at a
 time on a single client. They leave pooled use and other API options
 open.
 
+### Initial Stable API handshakes
+
+Tree `84281ab63626` used contract `abb23fea251c9d2a`, the verified
+source inventory and 1,048 passing offline tests. The [API peer](mongo80/api_peer.py)
+passed six initial handshake declarations and four guarded helper
+cases. The 41 versioned source links now identify 37 ordinary
+deployment histories and four synthetic cases. Test commands,
+version 2 and the two injected ping failures make no server claim.
+
+- MongoDB 8.0.38 passed six ping histories (11 steps, 0.945 s)
+  and six compression histories (93 steps, 1.107 s).
+- Memory passed six ping histories (11 steps, 0.171 s) and six
+  compression histories (93 steps, 0.249 s).
+- Durable passed six ping histories (11 steps, 0.123 s) and six
+  compression histories (93 steps, 0.222 s).
+- The local suite passed 714 calls. The driver peers passed 71 of
+  75 cases. The outstanding flags and ordered split obligations
+  remain mandatory. Pooled handshakes still require their own model.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
