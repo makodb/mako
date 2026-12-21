@@ -693,6 +693,27 @@ aggregation disjunction with an indexed alternate. Retain the
 documented restriction as `fulltext.aggregation_or` pending review.
 The error code is a local choice.
 
+### Planar and spherical regions
+
+Rules `a688d4c5d`, `1c21448a6` and `2bf075795` cover single points in
+flat shapes, spherical caps and convex polygonal regions. Verify membership
+before and after index creation, a hole, a disjoint union, longitude
+wrapping, failed builds, option listings and recovery. The mixed tests
+isolate each documented exclusion of a GeoJSON point. Mako `3394dd415`
+respects planar exclusions, carries granularity through catalog, S2
+coverage and ancestor scans, and bounds expansion during refinement.
+
+Contract `1cf250d655cbc92f` passed 603 offline tests. The source check
+verified 1,091 documents and libmongoc 2.6.1. Three focused Rust tests,
+formatting and Clippy passed. Memory completed 12/12 histories and 81/81
+steps. Durable completed 13/13 and 104/104. Both return status 3 for source
+review. Independent 8.0.38 completed 10/13 and 101/104. Each of
+`geo.exclude_box`, `geo.exclude_center` and `geo.exclude_polygon` saw an
+extra point. Keep all three manual exclusions mandatory. The region model
+leaves boundaries, large and nonconvex shapes, stored lines and areas,
+compound indexes and mixed coordinate representations inside one object
+open.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
