@@ -1,6 +1,6 @@
 """Finite options on a standalone, single-key integer find."""
 
-from . import bitwise, collation, expressions, fulltext, projection, query
+from . import bitwise, collation, expressions, fulltext, geo_near, projection, query
 from .terms import Bind, Kind, Ref, require
 
 
@@ -31,6 +31,13 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         rules.add("find.unbounded")
 
     selector = request.get("filter", {})
+    if geo_near.applies(selector):
+        require(not mode, "simple proximity collation")
+        try:
+            return geo_near.find(rows, indexes, request, rules)
+        except expressions.ExpressionFailure as error:
+            rules.add(str(error))
+            return None
     if (fulltext.has_text(selector) or fulltext.has_score(request.get("projection"))
             or fulltext.has_score(request.get("sort"))):
         require(not mode, "text search with simple collation")

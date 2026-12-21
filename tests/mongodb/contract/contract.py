@@ -21,6 +21,7 @@ from mongo80 import redistribution
 from mongo80 import routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
+from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
@@ -432,6 +433,9 @@ def _suites():
     text_wire = list(fulltext_cases.histories())
     text_restart = fulltext_cases.lifecycle(reopen=True)
     catalog.extend(text_wire)
+    proximity_wire = list(geo_near_cases.histories())
+    proximity_restart = geo_near_cases.recovery()
+    catalog.extend(proximity_wire)
     regions_wire = list(geo_cases.histories())
     regions_restart = geo_cases.sphere(True)
     catalog.extend(regions_wire)
@@ -570,6 +574,7 @@ def _suites():
     storage.append(index_reopen)
     storage.append(schema_restart)
     storage.append(text_restart)
+    storage.append(proximity_restart)
     storage.append(regions_restart)
     storage.extend(index_restarts)
     storage.append(view_reopen)
@@ -658,6 +663,8 @@ def _suites():
     clients.extend(schema_clients)
     text_clients = list(stable_client.ordinary(fulltext_cases.clients()))
     clients.extend(text_clients)
+    proximity_clients = list(stable_client.ordinary(geo_near_cases.clients()))
+    clients.extend(proximity_clients)
     regions_clients = list(stable_client.ordinary(geo_cases.clients()))
     clients.extend(regions_clients)
     filtered_clients = list(stable_client.ordinary(index_conditions.clients()))
@@ -708,6 +715,7 @@ def _suites():
             "fast": fast,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
+            "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
             "router": routed + route_clients,
             "routing-admin": routing_admin_wire + routing_admin_clients,

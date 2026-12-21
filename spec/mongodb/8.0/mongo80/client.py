@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .histories import seed
 from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, Sample, require
-from . import aggregation, catalog, collation, query, reads, writes
+from . import aggregation, catalog, collation, geo_near, query, reads, writes
 
 
 @dataclass(frozen=True)
@@ -157,7 +157,7 @@ class Client:
                   absent=("collation", "hint"), reply=Contains({"deletedCount": result["n"].value}))
 
     def find(self, selector, **opts):
-        if "sort" not in opts and "batchSize" in opts:
+        if "sort" not in opts and "batchSize" in opts and not geo_near.applies(selector):
             require(set(opts) == {"batchSize"}, "unordered full reads only")
             match = query.predicate(selector, set())
             rows = [row for row in self.data.values() if match(row)]

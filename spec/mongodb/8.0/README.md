@@ -199,6 +199,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite schema
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-search
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite regions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite proximity
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite capped
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite tail
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite reads

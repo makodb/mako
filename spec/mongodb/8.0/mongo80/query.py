@@ -77,12 +77,12 @@ def project(rows, spec, rules):
              if spec.get(key, key == "_id" or not include)} for row in rows]
 
 
-def select(rows, request, rules, mode=None):
+def select(rows, request, rules, mode=None, *, ordered=False):
     match = collation.matcher(request.get("filter", {}), rules, mode)
     rows = [row for row in rows if match(row)]
     if "sort" in request:
         rows = order(rows, request["sort"], rules, mode)
-    else:
+    elif not ordered:
         require(len(rows) <= 1, "multi-row find requires deterministic order")
     skip = nat(request.get("skip", 0))
     limit = nat(request.get("limit", 0))

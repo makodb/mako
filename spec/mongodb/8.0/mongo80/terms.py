@@ -240,6 +240,16 @@ class Number:
 
 
 @dataclass(frozen=True)
+class Distance:
+    """A finite nonnegative measurement in the declared unit interval."""
+    low: float
+    high: float
+
+    def __post_init__(self):
+        require(0 <= self.low <= self.high and isfinite(self.high), "finite distance interval")
+
+
+@dataclass(frozen=True)
 class TextIncludes:
     """Require named values without prescribing the rest of the message."""
     fragments: tuple[str, ...]
@@ -548,6 +558,9 @@ def _match(pattern, value, env, path):
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)
         if type(value) in types and value == pattern.value:
+            return
+    elif type(pattern) is Distance:
+        if type(value) in (int, Long, float) and pattern.low <= value <= pattern.high:
             return
     elif type(pattern) in (dict, Contains) and type(value) is dict:
         if type(pattern) is Contains:

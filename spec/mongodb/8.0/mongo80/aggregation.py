@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import buckets, collation, fulltext, gaps, graph, joins, redaction, sampling, text_transform, windows
+from . import buckets, collation, fulltext, gaps, geo_near, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
@@ -94,6 +94,13 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
     require(type(stages) is list, "pipeline must be an array")
     require(not prohibited_facet(stages), "prohibited facet branch")
     require(not joins.violation(stages), "unsupported source or subpipeline")
+    if geo_near.has_stage(stages):
+        require(not (mode or let or scope), "simple proximity pipeline")
+        rows = geo_near.pipeline(rows, indexes, stages, rules)
+        require(all(type(s) is dict and set(s) <= {"$limit", "$skip"} for s in stages[1:]),
+                "only skip or limit after proximity")
+        ordered = True
+        stages = stages[1:]
     if fulltext.applies(stages):
         require(not (mode or let or scope), "simple text pipeline")
         return fulltext.pipeline(rows, indexes, stages, rules)

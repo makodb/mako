@@ -48,6 +48,7 @@ def main():
                                           "routing-admin",
                                           "transactions", "retry", "snapshot", "causal", "streams",
                                           "bson-decimal", "schema", "text-search",
+                                          "proximity",
                                           "regions",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

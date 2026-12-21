@@ -2002,6 +2002,34 @@ identifier and details for invalid post-images. Test both through the
 [C options API](mongo80/atomic_client.py). Failure of a missing index hint
 has a command-level status check. The code is unspecified in that case.
 
+### Proximity and measured distances
+
+For each document with one indexed point satisfying the residual predicate,
+compute an interval [a, b] for its distance to the specified center. Keep a
+document when the whole interval lies in the inclusive distance window.
+Discard it when those intervals are disjoint. Otherwise decline to predict.
+Order the retained rows by distance only if consecutive intervals are
+strictly separated. An explicit find sort then reorders the result before
+skip and limit. Check that order across cursor batches.
+
+Use exact integer Euclidean lengths in the planar stage examples. For
+spherical calculations use the short angle defined below, with an absolute
+numerical allowance of 1e-12 radians and exact zero for identical input
+coordinates. A spherical legacy center uses radians. A GeoJSON center uses
+meters. For this bounded profile, interpret the documented approximate
+radius of 6378.1 km at its displayed precision, giving [6378050, 6378150]
+meters. The allowance and rounding interpretation are test choices. They
+do not prescribe an internal Earth constant. Apply a positive multiplier to
+the output interval after filtering. Require the reported location to equal
+the selected indexed value when requested.
+
+Reject missing indexes, non-Point GeoJSON centers in the LineString
+examples, negative query limits, misplaced proximity stages and a missing
+distance field. Require the indexed field name with two sphere indexes.
+The model leaves ties, multivalued locations, nonpoint distances and time
+series open. It avoids bounds on flat legacy near searches while the
+near and maxDistance pages describe their units differently.
+
 ### Point membership in geospatial regions
 
 For a legacy coordinate pair, compute planar distances in coordinate units.
