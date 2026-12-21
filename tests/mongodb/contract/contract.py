@@ -461,7 +461,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "client" and (plan.name.startswith("driver-overload_") or any(
-                overload.RULES.intersection(s.rules) or {"overloadFaults", "observeAttempts"}.intersection(s.request)
+                overload.RULES.intersection(s.rules)
+                or {"overloadFaults", "observeAttempts", "observeAttemptCursor"}.intersection(s.request)
                 or {"attemptEvents", "overloadApplied"}.intersection(s.expect.fields) for s in plan.steps)):
             if overload_plans is None:
                 overload_plans = {p.name: p for p in overload_cases()}

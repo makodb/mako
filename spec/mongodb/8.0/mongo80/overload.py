@@ -6,12 +6,13 @@ from dataclasses import replace
 from . import api_programs, estimated, retry_writes
 from .atomic_client import AtomicClient
 from .client import Call, event
-from .terms import Bind, Contains, Kind, Long, Ref, ok, require
+from .terms import Bind, Contains, Kind, Long, Number, Ref, Sample, ok, require
 
 
 PREFIX = "backpressure/"
 LOOP = "backpressure-retry-loop"
 MAX = "backpressure-retry-max-attempts"
+MORE = "getMore-retried"
 LABELS = ("RetryableError", "SystemOverloadedError")
 WRITES = (*retry_writes.SINGLE, *retry_writes.MULTI)
 READS = ("find", "findOne", "estimatedDocumentCount", "countDocuments", "aggregate", "distinct")
@@ -21,7 +22,8 @@ READ = "client.overload_read"
 WRITE = "client.overload_write"
 RUN = "client.overload_run"
 ONE = "client.overload_one"
-RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE))
+CONTINUE = "client.overload_more"
+RULES = frozenset((RETRY, EVENTS, READ, WRITE, RUN, ONE, CONTINUE))
 
 
 def schedule(fault, name, enabled):
@@ -139,8 +141,50 @@ def operation(c, row):
     return READ
 
 
+def continuation(row):
+    c = AtomicClient(f"overload_more_{row['testIndex']}")
+    args = row["arguments"]
+    require(row["operation"] == "find" and row["documents"] == [{"a": 1}, {"a": 2}, {"a": 3}]
+            and args in ({"batchSize": 2, "filter": {}}, {"batchSize": 2, "filter": {}, "sort": {"a": 1}}),
+            "three distinct rows and one continuation")
+    docs = [{"_id": i, **doc} for i, doc in enumerate(row["documents"], 1)]
+    c.insert(docs, many=True)
+    actions, success = schedule(row["fault"], "getMore", True)
+    require(success == ("sort" in args), "ordered success or arbitrary interrupted prefix")
+    opts = {k: v for k, v in args.items() if k != "filter"}
+    query = {"find": c.collection, **args, "batchSize": Number(2, True),
+             "lsid": {"id": Bind("overloadSession", Kind.UUID4)}}
+    session = {"id": Ref("overloadSession", Kind.UUID4)}
+    cursor = Ref("overloadCursor", Kind.LIVE_CURSOR)
+    more = event({"getMore": cursor, "collection": c.collection, "batchSize": Long(2), "lsid": session})
+    events = [event(query)] + [more] * (len(actions) + int(success))
+    if not success:
+        events.append(event({"killCursors": c.collection, "cursors": [cursor], "lsid": session}))
+    attempts = notifications(events, actions, offset=1)
+    ns = "contract." + c.collection
+    attempts[1].update(id=Bind(cursor.name, cursor.kind), ns=ns, count=2)
+    # Bind the server's cursor ID before checking getMore and cleanup.
+    fields = {"success": success, "attemptEvents": attempts, "events": events,
+              "overloadApplied": ["send", *actions]}
+    if success:
+        attempts[-1].update(id=Long(0), ns=ns, count=1)
+        fields.update(rows=sorted(docs, key=lambda doc: doc["a"]))
+    else:
+        fields.update(rows=Sample(docs, 2), error=Contains({"domain": "server", "code": 2,
+                                                          "message": Kind.NONEMPTY}),
+                      errorReply=Contains(actions[-1]["error"]))
+    request = {"api": "mongoc_collection_find_with_opts", "collection": c.collection, "filter": {}, "opts": opts,
+               "observeAttempts": True, "observeAttemptCursor": True, "overloadFaults": ["send", *actions]}
+    rules = ("client.monitor", "client.find", "client.more", CONTINUE, EVENTS, RETRY)
+    c.calls.append(Call(rules, "find", request, Contains(fields, ("error",) if success else ())))
+    c.find({}, sort={"_id": 1})
+    return replace(c.finish(), profile="replica", retry_reads=True, retry_writes=True)
+
+
 def compile_program(row):
     suite = row["suite"]
+    if suite == MORE:
+        return continuation(row)
     require(suite in (LOOP, MAX) and (row["fault"]["mode"] == "alwaysOn") == (suite == MAX),
             "bounded overload fixture")
     opts = row["options"]

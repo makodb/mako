@@ -37,14 +37,17 @@ static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
     BSON_APPEND_DOCUMENT(array, key, doc);
 }
 
+static void cursor_metadata(const bson_t *reply, bson_t *fields);
+
 static void attempt(monitor_t *monitor, const char *phase, const char *name, int64_t request_id,
-                    const bson_t *failure) {
+                    const bson_t *reply) {
     if (!monitor->attempts || !monitor->metadata) return;
     bson_t row = BSON_INITIALIZER;
     BSON_APPEND_UTF8(&row, "phase", phase);
     BSON_APPEND_UTF8(&row, "commandName", name);
     BSON_APPEND_INT64(&row, "requestId", request_id);
-    if (failure) BSON_APPEND_DOCUMENT(&row, "failure", failure);
+    if (reply && !strcmp(phase, "failed")) BSON_APPEND_DOCUMENT(&row, "failure", reply);
+    else if (reply && monitor->cursor) cursor_metadata(reply, &row);
     append_doc(monitor->metadata, monitor->metadata_count++, &row);
     bson_destroy(&row);
 }
@@ -97,7 +100,7 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     monitor_t *monitor = mongoc_apm_command_succeeded_get_context(event);
     if (monitor->attempts) {
         attempt(monitor, "succeeded", mongoc_apm_command_succeeded_get_command_name(event),
-                mongoc_apm_command_succeeded_get_request_id(event), NULL);
+                mongoc_apm_command_succeeded_get_request_id(event), mongoc_apm_command_succeeded_get_reply(event));
         return;
     }
     if (!monitor->metadata) {
@@ -698,7 +701,8 @@ int main(int argc, char **argv) {
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
-        monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor");
+        monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor") ||
+                         bson_has_field(req, "observeAttemptCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
         monitor.attempts = bson_has_field(req, "observeAttempts");

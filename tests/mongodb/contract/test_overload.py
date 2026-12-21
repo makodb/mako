@@ -19,6 +19,8 @@ class Overload(unittest.TestCase):
 
     def test_eligibility_and_limits(self):
         for key, plan in self.plans.items():
+            if key[0] == model.MORE:
+                continue
             step, = (s for s in plan.steps if model.RETRY in s.rules)
             control = self.inputs[key]["options"]
             fields = step.expect.fields
@@ -30,6 +32,30 @@ class Overload(unittest.TestCase):
             plan = self.plans[model.LOOP, i]
             self.assertFalse(plan.retry_reads and plan.retry_writes)
             self.assertTrue(plan.retry_reads or plan.retry_writes)
+
+    def test_continuation_owns_the_cursor_and_no_repeated_rows(self):
+        for index in (0, 1):
+            plan = self.plans[model.MORE, index]
+            step = plan.steps[-2]
+            result = step.expect.fields
+            first = result["attemptEvents"][1]
+            self.assertEqual(first["count"], 2)
+            self.assertEqual(len(result["attemptEvents"]), 8 + 2 * index)
+            self.assertEqual(result["success"], index == 0)
+            for event in result["events"][1:4]:
+                cmd = event["command"].fields
+                self.assertEqual(cmd["getMore"].name, first["id"].name)
+            _, relay = driver.attempt_position(plan, "overloadFaults")
+            self.assertEqual(relay.next_action("find"), "send")
+            self.assertEqual(relay.next_action("getMore")["error"]["code"], 2)
+            if index:
+                close = result["events"][-1]["command"].fields
+                self.assertEqual(close["cursors"][0].name, first["id"].name)
+                with self.assertRaises(Violation):
+                    check(result["rows"], [{"_id": 1, "a": 1}] * 2, {})
+            else:
+                self.assertEqual(result["attemptEvents"][-1]["id"], Long(0))
+                self.assertEqual([doc["a"] for doc in result["rows"]], [1, 2, 3])
 
     def test_adaptive_policy_not_write_numbering(self):
         for index in (43, 49):

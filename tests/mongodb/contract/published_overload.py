@@ -38,17 +38,33 @@ def inputs(data, suite, index):
     if gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]:
         raise ValueError("unexpected overload profile")
     fault, op = test["operations"]
-    scope, client = actor(data, op)
+    if suite == model.MORE:
+        if data["createEntities"] != [
+                {"client": {"id": "client0", "useMultipleMongoses": False, "observeEvents": [
+                    "commandStartedEvent", "commandFailedEvent", "commandSucceededEvent"]}},
+                {"client": {"id": "failPointClient", "useMultipleMongoses": False}},
+                {"database": {"id": "db", "client": "client0", "databaseName": "default"}},
+                {"collection": {"id": "coll", "database": "db", "collectionName": "default"}}]:
+            raise ValueError("unknown continuation setup")
+        scope, client = "collection", {"id": "client0"}
+        if op["object"] != "coll" or ("expectResult" in op and "expectError" in op):
+            raise ValueError("unknown continuation call")
+    else:
+        scope, client = actor(data, op)
     setup = "internal_client" if suite == model.LOOP else "fail_point_client"
+    if suite == model.MORE:
+        setup = "failPointClient"
     command = fault["arguments"]["failPoint"]
     if ({"client": {"id": setup, "useMultipleMongoses": False}} not in data["createEntities"]
             or fault != {"name": "failPoint", "object": "testRunner",
                          "arguments": {"client": setup, "failPoint": command}}
-            or set(op) - {"name", "object", "arguments", "expectError"}
+            or set(op) - {"name", "object", "arguments", "expectError"} - (
+                {"expectResult"} if suite == model.MORE else set())
             or set(test) != {"description", "operations", "expectEvents"}):
         raise ValueError("unexpected overload setup")
     initial, = data["initialData"]
-    if initial != {"collectionName": "coll", "databaseName": "retryable-writes-tests",
+    collection, db = ("default", "default") if suite == model.MORE else ("coll", "retryable-writes-tests")
+    if initial != {"collectionName": collection, "databaseName": db,
                    "documents": initial["documents"]}:
         raise ValueError("unknown overload data")
     return {"suite": suite, "testIndex": index, "scope": scope, "client": client["id"],
@@ -73,6 +89,10 @@ def audit(row, plan, test):
     else:
         require_success(call)
         assertions.append("operationSuccess")
+        if "expectResult" in op:
+            rows = [{"a": d["a"]} for d in result["rows"]]
+            check(rows, op["expectResult"], {}, "continued rows")
+            assertions.append("continuedRows")
     events = []
     for item in result["attemptEvents"]:
         phase = item["phase"]
@@ -83,13 +103,13 @@ def audit(row, plan, test):
 
 
 def extract(root):
-    for suite in (model.LOOP, model.MAX):
+    for suite in (model.LOOP, model.MAX, model.MORE):
         name = model.PREFIX + suite
         data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
         for index, test in enumerate(data["tests"]):
             op = test["operations"][-1]
             if not (op["object"].startswith("collection") and op["name"] in (*model.READS, *model.WRITES)
-                    or op["name"] == "runCommand"):
+                    or op["name"] == "runCommand" or suite == model.MORE):
                 continue
             row = inputs(data, suite, index)
             plan = model.compile_program(row)

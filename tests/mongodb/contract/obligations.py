@@ -41,6 +41,8 @@ def disposition(row, site):
     if family == "backpressure":
         if event:
             return evidence("commandEvents")
+        if kind == "result" and subject == "find":
+            return evidence("continuedRows")
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)
         if kind in ("success", "error"):

@@ -1656,6 +1656,13 @@ name. The observer copies a failed reply before the callback returns.
 Check the [published event groups](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/backpressure)
 after compiling the input program.
 
+For `getMore`, a three-document fixture assigns unique integer IDs to
+the anonymous documents in input order. The first successful find binds
+a live cursor, its namespace and a two-row batch. Keep that cursor and
+session fixed on every continuation. A sorted success returns all three
+documents once and closes with ID zero. Failure leaves an unordered prefix
+of two distinct documents and requires a matching `killCursors` pair.
+
 The relay consumes only the specified command attempts, after setup.
 It leaves the server's failpoint configuration untouched. The ledger
 marks the failpoint operation partial. For the optional `findOne` helper,
