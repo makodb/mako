@@ -8,7 +8,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import loss
-from mongo80 import replica
+from mongo80 import certificate_users, replica
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -50,11 +50,16 @@ def observe(binary, port, plan):
 
 def inputs(plan):
     """Resolve accounts made by this plan only. Never put credentials in argv."""
+    if plan.profile == replica.X509 and plan not in certificate_users.clients():
+        raise ValueError("unexpected certificate account")
     passwords = {}
     for step in plan.steps:
         request = bsoncodec.prepare_request(step.request)
         if plan.profile in replica.TLS:
-            if step.command == "createUser":
+            if plan.profile == replica.X509 and {"client.x509_seed", "client.x509_open"}.intersection(step.rules):
+                # The registered external account has no password to generate or remember.
+                pass
+            elif step.command == "createUser":
                 cmd = request["command"]
                 if type(step.request["command"].get("pwd")) is not FreshPassword:
                     raise ValueError("account must use a runtime input")
@@ -91,6 +96,8 @@ def connection_string(port, plan, trust):
         raise ValueError("TLS configuration does not match the requested profile")
     if trust is not None:
         uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")
+        if plan.profile == replica.X509 and plan.name != certificate_users.SETUP:
+            uri += "&tlsCertificateKeyFile=" + quote(str(Path(trust).with_name("client.pem")), safe="")
     return uri
 
 

@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "x509",
                                           "logout",
                                           "encrypted-metadata",
                                           "router-options",

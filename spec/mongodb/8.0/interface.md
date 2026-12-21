@@ -591,6 +591,35 @@ case. A fresh client may still log in as the reader.
 This case checks the documented example and no-op behavior. Use
 connection closure in new applications.
 
+### Certificate users
+
+The [certificate login model](mongo80/certificate_users.py) uses a
+temporary authority and separate server and client leaves. The client
+has the digital signature usage, client authentication purpose and a
+different organization from the server. Follow the
+[client certificate requirements](https://www.mongodb.com/docs/v8.0/core/security-x.509/).
+The private keys stay in the deployment's temporary directory.
+
+Register the RFC2253 client subject as a [user of
+`$external`](https://www.mongodb.com/docs/v8.0/tutorial/configure-x509-client-authentication/)
+through a disposable administrator on a separate TLS connection.
+Assign just the read role on the test database. All subsequent
+histories use fresh connections. Check anonymous identity before
+the [authenticate command](https://www.mongodb.com/docs/v8.0/reference/command/authenticate/).
+Use the [driver conversation](https://specifications.readthedocs.io/en/latest/auth/auth/#mongodb-x509)
+with the username omitted or equal to the subject. Supply no password.
+The command must report the external database and subject. The same
+request without the certificate must fail and leave identity empty.
+
+Require exactly that user and role in connectionStatus. Read an empty
+collection, require an insert denial, then read again. Check the loss
+of access after logout on the external database. Independently exercise
+both login forms with libmongoc. Confirm identity on the first
+application request and check the read and insert outcomes. The C
+monitor cannot establish the contents of an internal login exchange.
+Complex subject escaping, certificate revocation, renewal during a
+session and membership authentication remain open.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)

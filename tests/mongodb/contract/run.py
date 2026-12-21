@@ -14,7 +14,7 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import lifecycle, replica, rotation
+from mongo80 import certificate_users, lifecycle, replica, rotation
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -39,6 +39,9 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
+    if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
+        setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)
+        plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
             setup, = (p for p in contract.compile_plans("wire") if p.name == name)
@@ -107,7 +110,11 @@ def execute(target, plans, deployment, report, adapter):
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
                         if port not in connections:
-                            stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
+                            if plan.profile == replica.X509:
+                                present = plan.name != certificate_users.WITHOUT_LEAF
+                                stream = transport.connect(port, deployment.trust, client=present)
+                            else:
+                                stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
                             connections[port] = sockets.enter_context(stream)
                         connection = connections[port]
                         if multi and inflight and not step.start_before:
@@ -156,7 +163,8 @@ def execute(target, plans, deployment, report, adapter):
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
-            if plan.name in replica.SETUPS.values() or isinstance(error, targets.StartupError):
+            if (plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
+                    or isinstance(error, targets.StartupError)):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
     report["passingWitnesses"] = dict(passed)
@@ -197,6 +205,12 @@ def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile == replica.X509:
+            setup = [p for p in group if p.name == certificate_users.SETUP]
+            if setup != [certificate_users.registration()]:
+                raise ValueError("certificate account registration required")
+            yield profile, [*setup, *(p for p in group if p.name != certificate_users.SETUP)]
+            continue
         if profile == replica.VOTERS:
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")

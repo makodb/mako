@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 
-def issue(directory, *, replacement=False):
+def issue(directory, *, replacement=False, client=False):
     directory = Path(directory)
     directory.mkdir(mode=0o700)
     ca = directory / "ca.pem"
@@ -19,31 +19,40 @@ def issue(directory, *, replacement=False):
         def openssl(*args):
             subprocess.run(["openssl", *args], cwd=root, check=True, capture_output=True, timeout=20)
 
-        def request(name, *opts):
+        def request(name, *opts, org="Contract"):
             openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-noenc", "-keyout", f"{name}.key", "-subj", f"/O=Contract/CN={name}", *opts)
+                    "-noenc", "-keyout", f"{name}.key", "-subj", f"/O={org}/CN={name}", *opts)
 
         request("authority", "-x509", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
                 "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", ca)
         (root / "extensions").write_text(
             "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
             "extendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n")
-        for serial, stem in enumerate(("server", "next") if replacement else ("server",), 2):
-            request("localhost", "-out", "server.csr")
-            openssl("x509", "-req", "-in", "server.csr", "-CA", ca, "-CAkey", "authority.key",
+        def sign(name, stem, serial):
+            openssl("x509", "-req", "-in", "leaf.csr", "-CA", ca, "-CAkey", "authority.key",
                     "-set_serial", str(serial), "-days", "1", "-extfile", "extensions", "-out", "cert.pem")
             bundle = directory / (stem + ".pem")
             bundle.touch(mode=0o600, exist_ok=False)
-            bundle.write_bytes((root / "cert.pem").read_bytes() + (root / "localhost.key").read_bytes())
+            bundle.write_bytes((root / "cert.pem").read_bytes() + (root / (name + ".key")).read_bytes())
+
+        for serial, stem in enumerate(("server", "next") if replacement else ("server",), 2):
+            request("localhost", "-out", "leaf.csr")
+            sign("localhost", stem, serial)
             if replacement:
                 openssl("x509", "-in", "cert.pem", "-outform", "DER", "-out", directory / (stem + ".der"))
+        if client:
+            (root / "extensions").write_text(
+                "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                "extendedKeyUsage=clientAuth\n")
+            request("reader", "-out", "leaf.csr", org="ContractClients")
+            sign("reader", "client", 4)
     return ca, server
 
 
-def arguments(data, *, member_key=False, replacement=False):
+def arguments(data, *, member_key=False, replacement=False, client=False):
     if member_key and replacement:
         raise ValueError("certificate file tests require an isolated standalone")
-    ca, server = issue(data / "transport", replacement=replacement)
+    ca, server = issue(data / "transport", replacement=replacement, client=client)
     args = ["--noauth" if replacement else "--auth",
             "--tlsMode", "requireTLS", "--tlsCAFile", ca, "--tlsCertificateKeyFile", server,
             "--tlsAllowConnectionsWithoutCertificates"]
@@ -55,8 +64,10 @@ def arguments(data, *, member_key=False, replacement=False):
     return args
 
 
-def connect(port, ca):
+def connect(port, ca, *, client=False):
     context = ssl.create_default_context(cafile=ca)
+    if client:
+        context.load_cert_chain(Path(ca).with_name("client.pem"))
     address = "127.0.0.1"
     raw = socket.create_connection((address, port), timeout=10)
     try:

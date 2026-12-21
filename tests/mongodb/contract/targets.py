@@ -278,8 +278,8 @@ def server(target, binary, data, profile, replica_port=None):
         args.extend(configured.arguments())
     elif profile == "no-scripting":
         args.append("--noscripting")
-    elif profile == "secure":
-        args.extend(transport.arguments(data))
+    elif profile in ("secure", replica.X509):
+        args.extend(transport.arguments(data, client=profile == replica.X509))
     elif profile not in ("standalone", lifecycle.PROFILE):
         raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(

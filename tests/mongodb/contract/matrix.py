@@ -145,6 +145,7 @@ def markdown(report):
     yield ("Standalone uses defaults. Configured uses explicit startup settings. "
            "Log-rename and log-reopen observe distinct private file destinations. "
            "TLS-files checks private loopback certificate replacement with no users or data. "
+           "Certificate-users checks a local X.509 identity and read-only grants. "
            "Private-shutdown owns one process and its storage directory. "
            "Historical-series disables the TTL worker only for the published historical driver inputs. "
            "No-scripting disables server-side JavaScript. Replica uses one voting "

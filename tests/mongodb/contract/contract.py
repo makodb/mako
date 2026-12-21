@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import certificate_users
 from mongo80 import logout
 from mongo80 import encrypted_metadata
 from mongo80 import router_options
@@ -317,9 +318,16 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
-                                 *replica.SETUPS, *rotation.MODES, replica.CERTS, lifecycle.PROFILE,
+                                 *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == replica.X509 or any(
+                s.command == "authenticate" or s.request.get("authMechanism") == certificate_users.MECHANISM
+                or s.command == "createUser" and s.request.get("database") == certificate_users.EXTERNAL
+                for s in plan.steps):
+            allowed = certificate_users.histories() if layer == "wire" else certificate_users.clients()
+            if plan not in allowed:
+                raise ValueError("unexpected certificate identity or deployment")
         if plan.profile == measurements.DRIVER or any("client.series_write" in s.rules for s in plan.steps):
             expected = stable_client.ordinary(measurements.clients(sources.rows("time_series")))
             if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
@@ -409,19 +417,21 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("secure requests require a fresh TLS connection")
             if layer == "client" and step.request["api"] == secure.OPEN:
                 req = step.request
-                if (plan.profile not in replica.TLS or step.command is not None
+                certificate = plan.profile == replica.X509 and "client.x509_open" in step.rules
+                if not certificate and (plan.profile not in replica.TLS or step.command is not None
                         or set(req) - {"api", "authSource", "username", "authMechanism", "clientSlot"}
                         or req.get("authMechanism", secure.SHA256) != secure.SHA256
                         or (req.get("authSource"), req.get("username")) not in accounts):
                     raise ValueError("unregistered account or invalid client configuration")
-                identity = (req["authSource"], req["username"])
+                identity = (req["authSource"], certificate_users.SUBJECT if certificate else req["username"])
                 slot = req.get("clientSlot", 0)
                 if any(k != slot and identity == v for k, v in logins.items()):
                     raise ValueError(f"duplicate client identity in {plan.name}")
                 logins[slot] = identity
             if step.command in ("createUser", "updateUser", "usersInfo"):
                 setup = step.request if layer == "wire" else step.request["command"]
-                if layer == "client" and plan.profile in replica.TLS:
+                external = plan.profile == replica.X509 and "client.x509_seed" in step.rules
+                if layer == "client" and plan.profile in replica.TLS and not external:
                     if (step.command != "createUser" or type(setup.get("pwd")) is not FreshPassword
                             or setup.get("mechanisms") != [secure.SHA256]):
                         raise ValueError("secure credentials must use a fresh disposable input")
@@ -784,6 +794,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    x509_wire = list(certificate_users.histories())
+    plans.extend(x509_wire)
     logout_wire = [logout.empty()]
     plans.extend(logout_wire)
     encrypted_metadata_wire = list(encrypted_metadata.histories())
@@ -879,6 +891,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    x509_clients = list(certificate_users.clients())
+    clients.extend(x509_clients)
     logout_clients = [logout.reader()]
     clients.extend(logout_clients)
     encrypted_metadata_clients = [*stable_client.ordinary([encrypted_metadata.declare()]), encrypted_metadata.restricted()]
@@ -1047,6 +1061,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "x509": [*x509_wire, *x509_clients],
             "logout": [*logout_wire, *logout_clients],
             "encrypted-metadata": [*encrypted_metadata_wire, *encrypted_metadata_clients],
             "router-options": [*router_options_wire, *router_options_clients],

@@ -383,9 +383,13 @@ static mongoc_client_t *new_account_client(const char *base, const bson_t *req) 
         return NULL;
     }
     mongoc_client_t *next = NULL;
-    if (mongoc_uri_get_tls(uri) && mongoc_uri_set_username(uri, text(req, "username")) &&
+    const bool x509 = bson_has_field(req, "authMechanism") &&
+                      !strcmp(text(req, "authMechanism"), "MONGODB-X509");
+    const bool username = bson_has_field(req, "username");
+    if (mongoc_uri_get_tls(uri) && (x509 || username) &&
+        (!username || mongoc_uri_set_username(uri, text(req, "username"))) &&
         mongoc_uri_set_auth_source(uri, text(req, "authSource")) &&
-        mongoc_uri_set_password(uri, text(req, "password")) &&
+        (x509 ? !bson_has_field(req, "password") : mongoc_uri_set_password(uri, text(req, "password"))) &&
         (!bson_has_field(req, "authMechanism") ||
          mongoc_uri_set_auth_mechanism(uri, text(req, "authMechanism")))) {
         next = mongoc_client_new_from_uri_with_error(uri, &error);
