@@ -716,6 +716,32 @@ frame, unit and bound combinations and a batched C cursor. More
 window functions, calendar units, compound partitions, collation,
 resource limits and snapshot isolation remain open.
 
+### Selecting values from arrays, groups and windows
+
+The [selection model](mongo80/selections.py) chooses the operator role
+before evaluating operands. An array expression acts on one row. A
+group accumulator reduces all matching rows. A window function first
+restricts the partition to the current frame. In that scope take the
+first or last n in order, retaining nulls. For minimum and maximum n,
+filter nulls and missing values, then select the smallest or largest
+elements, preserving multiplicity. Require positive counts. For
+expressions the count may come from another field in the same row.
+
+For top and bottom, order the selected rows by the function's own
+`sortBy`, then evaluate `output` for the winning rows. Require a unique
+sort tuple, with no assumed tie breaker. Check membership and
+multiplicity of ranked and extrema arrays, leaving their presentation
+order open. Restrict these cases to integral keys and nonempty frames.
+Ambiguous ties, mixed types, computed group counts and empty N
+windows remain open.
+
+The array [first](https://www.mongodb.com/docs/v8.0/reference/expression/first/#behavior)
+and [last](https://www.mongodb.com/docs/v8.0/reference/expression/last/#behavior)
+rules require an explicit null on empty input. Keep that distinct from
+an out-of-range [arrayElemAt](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayElemAt/#behavior),
+which returns no result. The empty cases have independent witnesses
+and a mandatory source review.
+
 ### Interval partitions
 
 For [`$bucket`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/),

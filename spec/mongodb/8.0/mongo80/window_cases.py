@@ -1,6 +1,7 @@
 """Independent, bounded partitions and explicit post-window ordering."""
 
 from .aggregate_cases import run
+from .array_cases import project
 from .client import Client
 from .terms import Millis
 
@@ -55,6 +56,48 @@ def ranks(direction):
     return ordered(stage({"r": {"$rank": {}}, "dense": {"$denseRank": {}}}, {"k": direction}))
 
 
+def ends(n, path):
+    return {name: {"$" + name: {"n": n, "input": path}}
+            for name in ("firstN", "lastN", "minN", "maxN")}
+
+
+def ranked(direction):
+    return {name: {"$" + name: {"sortBy": {"v": direction, "_id": 1}, "output": "$_id",
+                                  **({"n": 2} if name.endswith("N") else {})}}
+            for name in ("top", "bottom", "topN", "bottomN")}
+
+
+def leaders(direction):
+    output = {**ends(2, "$v"), **ranked(direction)}
+    for fn in output.values():
+        fn["window"] = {"documents": [-2, "current"]}
+    return ordered(stage(output, {"k": 1}))
+
+
+def selections():
+    vectors = [{"_id": 1, "a": [8, None, -1, 4, 8, -1], "n": 2},
+               {"_id": 2, "a": [None, 1, 4], "n": 5},
+               {"_id": 3, "a": [5, 2, 3, None], "n": 1}]
+    scalar = project(head={"$first": "$a"}, tail={"$last": "$a"})
+    yield run("array_selections", vectors, [scalar, project(**ends("$n", "$a")), project(**ends(3, "$a"))])
+    yield run("absent_array_ends", [{"_id": 1, "a": None}, {"_id": 2}], [scalar])
+    for end in ("first", "last"):
+        yield run("empty_array_" + end, [{"_id": 1, "a": []}], [project(result={"$" + end: "$a"})])
+    bad = [project(result=op) for n, operand in [(0, "$a"), (-1, "$a"), (2, "$n")]
+           for op in ends(n, operand).values()]
+    yield run("bad_array_selections", vectors, bad)
+    yield run("group_selections", samples(), [
+        [{"$group": {"_id": "$part", **ranked(d), "low": {"$minN": {"n": 2, "input": "$v"}},
+                     "high": {"$maxN": {"n": 2, "input": "$v"}}}}] for d in (1, -1)
+    ])
+    yield run("window_selections", samples(), [leaders(1), leaders(-1)])
+    gaps = [{"_id": 1, "v": 3}, {"_id": 2, "v": None}, {"_id": 3}, {"_id": 4, "v": 2}]
+    yield run("selection_gaps", gaps, [
+        [{"$sort": {"_id": -1}}, {"$group": {"_id": None, **ends(3, "$v")}}],
+        ordered(stage(ends(3, "$v"), {"_id": -1}, partition=False)),
+    ])
+
+
 def histories():
     yield run("window_documents", samples(), [
         rolling(), shifts(),
@@ -90,6 +133,7 @@ def histories():
                stage({"x": {"$shift": {"output": "$v", "by": 1, "default": "$k"}}}, {"k": 1}),
                stage({"x": {"$sum": "$v", "window": {"range": [-1.5, 0], "unit": "hour"}}}, {"at": 1})]
     yield run("invalid_windows", samples(), [[s] for s in invalid])
+    yield from selections()
 
 
 def clients():
@@ -97,5 +141,6 @@ def clients():
     c.insert(samples(), many=True)
     c.aggregate(rolling(), batchSize=3)
     c.aggregate(shifts(), wrapped=True)
+    c.aggregate(leaders(-1), batchSize=3)
     c.find({}, sort={"_id": 1})
     yield c.finish()

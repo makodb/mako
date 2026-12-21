@@ -355,6 +355,22 @@ six window histories and 40 steps. Offline checks now reconcile each
 focused suite with the full plan and verify exact membership of seven
 aggregation families. No Mako change was needed.
 
+### Ordered and ranked selections
+
+Spec `795d10d70b79e503` separates six array expressions, eight window
+functions and six additional group accumulators. It includes independent
+selection and frame orders, tied values with a unique secondary key,
+duplicate extrema, nulls, missing values and twelve invalid operands.
+All 366 offline tests passed. The source gate verified 883 documents.
+
+The independent MongoDB 8.0.38 run passed 12 of 14 histories and
+77 of 81 steps. Two `selection.empty` assertions failed, with two later
+steps skipped. Both expression manuals explicitly require null in the
+[empty array case](interface.md#selecting-values-from-arrays-groups-and-windows).
+Keep this rule mandatory and under review. Mako memory failed this
+rule before implementation. Checks on null inputs, missing operands
+and nonempty arrays passed.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135

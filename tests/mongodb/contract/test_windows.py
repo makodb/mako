@@ -70,3 +70,50 @@ class WindowTests(unittest.TestCase):
             check(step.expect, {"ok": 0, "code": 2, "errmsg": "bad window"}, {})
             with self.assertRaises(Violation):
                 check(step.expect, {"ok": 1}, {})
+
+    def test_selection_roles_have_separate_evidence(self):
+        rules = set()
+        rows = pipeline([{"_id": 1, "v": [3, None, 8, 8, 2, 1]}],
+                        cases.project(**cases.ends(2, "$v")), rules)
+        self.assertTrue({"expr.firstn", "expr.lastn", "expr.minn", "expr.maxn"} <= rules)
+        self.assertEqual(rows[0]["firstN"], [3, None])
+        self.assertEqual(rows[0]["lastN"], [2, 1])
+        check(rows[0]["minN"], [2, 1], {})
+        check(rows[0]["maxN"], [8, 8], {})
+        with self.assertRaises(Violation):
+            check(rows[0]["maxN"], [8, 3], {})
+        with self.assertRaises(Violation):
+            check(rows[0]["firstN"], [None, 3], {})
+        self.assertFalse(any(r.startswith(("acc.", "window.")) for r in rules))
+
+    def test_ranked_output_uses_inner_sort_after_frame_and_only_within_partition(self):
+        rules = set()
+        row = pipeline(cases.samples(), cases.leaders(-1), rules)[5]
+        self.assertEqual((row["_id"], row["top"], row["bottom"]), (6, 2, 4))
+        self.assertEqual(row["firstN"], [6, 4])
+        self.assertEqual(row["lastN"], [4, 6])
+        check(row["topN"], [6, 2], {})
+        check(row["bottomN"], [4, 6], {})
+        for bad in ([5, 6], [4, 6], [2, 2]):
+            with self.assertRaises(Violation):
+                check(row["topN"], bad, {})
+        self.assertIn("window.topn", rules)
+        self.assertNotIn("acc.topn", rules)
+        self.assertNotIn("expr.firstn", rules)
+        with self.assertRaises(Unsupported):
+            pipeline(cases.samples(), [{"$group": {"_id": None, "t": {
+                "$top": {"sortBy": {"v": -1}, "output": "$_id"}}}}], set())
+
+    def test_selection_errors_are_mandatory_and_empty_results_require_present_fields(self):
+        plans = {h.name: h for h in cases.selections()}
+        for name in ("first", "last"):
+            self.assertIn("selection.empty", plans["aggregate-empty_array_" + name].steps[1].rules)
+        self.assertNotIn("selection.empty", plans["aggregate-absent_array_ends"].steps[1].rules)
+        for step in plans["aggregate-bad_array_selections"].steps[1:-1]:
+            self.assertTrue({"selection.count", "selection.input"}.intersection(step.rules))
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1}, {})
+        result = pipeline([{"_id": 1, "a": []}], cases.project(head={"$first": "$a"}), set())
+        self.assertEqual(result, [{"_id": 1, "head": None}])
+        with self.assertRaises(Violation):
+            check(result, [{"_id": 1}], {})

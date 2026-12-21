@@ -1,5 +1,6 @@
 """Finite integral, exactly representable mixed numeric and ordered group folds."""
 
+from . import selections
 from .expressions import MISSING, value
 from .object_expressions import merge
 from .predicate import NUMBERS
@@ -28,17 +29,20 @@ def total(numbers):
 def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
     require(type(accumulator) is dict and len(accumulator) == 1, "one accumulator per field")
     name, arg = next(iter(accumulator.items()))
+    rules.add(role + "." + name[1:].lower())
     if name == "$count":
         fields(arg, [])
-        rules.add(role + ".count")
         return len(rows)
-    if name in ("$firstN", "$lastN"):
+    if name in selections.RANKED:
+        return selections.ranked(name, arg, rows, rules, scope)
+    if name in selections.SLICES | selections.EXTREMA:
         fields(arg, ["input", "n"])
         n = nat(arg["n"])
         require(n > 0, "positive n required")
-        arg = arg["input"]
+        require(name in selections.EXTREMA or ordered or len(rows) == 1,
+                "firstN and lastN require stable input order")
+        return selections.take(name, [value(arg["input"], row, rules, scope) for row in rows], n)
     values = [value(arg, row, rules, scope) for row in rows]
-    rules.add(role + "." + name[1:].lower())
     if name in ("$sum", "$avg"):
         numbers = [x for x in values if type(x) in NUMBERS]
         result = total(numbers)
@@ -66,10 +70,6 @@ def fold(rows, accumulator, ordered, rules, scope, *, role="acc"):
         return values[0]
     if name == "$last":
         return values[-1]
-    if name == "$firstN":
-        return values[:n]
-    if name == "$lastN":
-        return values[-n:]
     require(False, f"unknown accumulator {name}")
 
 

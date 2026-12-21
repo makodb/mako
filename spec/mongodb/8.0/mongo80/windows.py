@@ -1,5 +1,6 @@
 """One input snapshot per partition. Window order does not order the result."""
 
+from . import selections
 from .accumulators import fold
 from .expressions import MISSING, value
 from .query import fields, simple
@@ -7,7 +8,8 @@ from .terms import Long, Millis, require
 
 RANKS = {"$rank", "$denseRank", "$documentNumber"}
 IMPLICIT = RANKS | {"$shift"}
-FOLDS = {"$count", "$sum", "$avg", "$min", "$max", "$first", "$last", "$push", "$addToSet"}
+SELECTIONS = selections.SLICES | selections.EXTREMA | selections.RANKED
+FOLDS = {"$count", "$sum", "$avg", "$min", "$max", "$first", "$last", "$push", "$addToSet"} | SELECTIONS
 UNITS = {"millisecond": 1, "second": 1000, "minute": 60000, "hour": 3600000}
 
 
@@ -33,6 +35,7 @@ def validate(output, sort):
             raise InvalidWindow("window.both")
         if not sort and (op in IMPLICIT or window or op in ("$first", "$last")):
             raise InvalidWindow("window.order")
+        require(sort or op not in selections.SLICES, "ordered N selection")
         if op == "$rank" and len(sort) > 1:
             raise InvalidWindow("window.rank_key")
         if "range" in window:
@@ -111,6 +114,7 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         return result
     members = frame(rows, pos, window, sort, rules)
     if not members:
+        require(op not in SELECTIONS, "empty selection window outside this domain")
         rules.add("window.empty")
         if op in ("$count", "$sum"):
             return 0
