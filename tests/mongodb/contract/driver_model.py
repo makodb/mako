@@ -1,6 +1,8 @@
 """Run one pinned C driver against a closed, precompiled protocol script."""
 
 from datetime import datetime, timezone
+import select
+import socket
 import socketserver
 import struct
 import tempfile
@@ -117,29 +119,66 @@ def exercise(binary, case, plan, replies):
     return peer.received
 
 
+def local_plans():
+    # No application commands alone does not imply no network activity.
+    # Server discovery and session creation can issue a handshake.
+    plans = []
+    for plan in contract.compile_plans("driver-settings"):
+        if (plan.profile == "standalone" and all(
+                "settingsSlot" in step.request and step.command is None
+                and step.expect.fields["events"] == [] for step in plan.steps)):
+            plans.append(plan)
+    return plans
+
+
+def exercise_local(binary, plan):
+    if plan not in local_plans():
+        raise ValueError("expected a registered local settings plan")
+    # No accept or reply. An attempted connection stays visible to select
+    # even if the driver closes its socket before returning.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        try:
+            values = driver.invoke(binary, listener.getsockname()[1], plan)
+        finally:
+            if select.select([listener], [], [], 0)[0]:
+                raise Violation("local driver call attempted to connect")
+    bindings = {}
+    for index, (step, value) in enumerate(zip(plan.steps, values, strict=True), 1):
+        check(step.expect, value, bindings, f"{step.request['api']}[{index}]")
+
+
 def run(args):
     start = time.monotonic()
     version, harness = contract.contract_id(), contract.harness_id()
     contract.compile_plans("all")
-    cases = [c for c in model.CASES if not args.case or c.name == args.case]
-    if not cases:
+    if args.suite == "local":
+        compiled = [(None, p, ()) for p in local_plans() if not args.case or p.name == args.case]
+    else:
+        compiled = [(c, *c.compile()) for c in model.CASES if not args.case or c.name == args.case]
+    if not compiled:
         raise ValueError("unknown driver-model case")
-    compiled = [(case, *case.compile()) for case in cases]
     reviews = contract.mandatory_reviews([plan for _, plan, _ in compiled], contract.rulebook())
-    report = {"target": "driver-model", "suite": "insert_many", "specSHA256": version,
+    report = {"target": "driver-model", "suite": args.suite, "specSHA256": version,
               "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
               "mandatoryReviews": reviews, "cases": {}, "failures": []}
     with tempfile.TemporaryDirectory() as directory:
         binary = driver.compile_adapter(directory, args.offline)
         report["driverSHA256"] = targets.binary_id(binary)
         for case, plan, replies in compiled:
+            rules = sorted({r for step in plan.steps for r in step.rules})
             try:
-                batches = exercise(binary, case, plan, replies)
-                report["cases"][case.name] = {"batches": batches, "inputs": case.count, "rules": case.rules}
-                print(f"{case.name} passed, batches={batches}")
+                if case is None:
+                    exercise_local(binary, plan)
+                    result = {"calls": len(plan.steps)}
+                else:
+                    result = {"batches": exercise(binary, case, plan, replies), "inputs": case.count}
+                report["cases"][plan.name] = {**result, "rules": rules}
+                print(plan.name, "passed,", ", ".join(f"{k}={v}" for k, v in result.items()))
             except (Violation, OSError, ValueError) as error:
-                report["failures"].append({"case": case.name, "rules": case.rules, "reason": str(error)[:256]})
-                print(f"{case.name} failed, {str(error)[:256]}")
+                report["failures"].append({"case": plan.name, "rules": rules, "reason": str(error)[:256]})
+                print(f"{plan.name} failed, {str(error)[:256]}")
     if (version, harness) != (contract.contract_id(), contract.harness_id()):
         raise RuntimeError("specification or harness changed during the driver-model run")
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)

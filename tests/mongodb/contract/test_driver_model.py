@@ -1,11 +1,13 @@
 import struct
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 import bsoncodec
 import contract
 import driver_model
 from mongo80 import client_batches as model
+from mongo80 import client_settings
 from mongo80.terms import Unsupported, Violation, check
 import wire
 
@@ -26,6 +28,31 @@ def observed(plan, *, count, indices=()):
 
 
 class DriverModelTests(unittest.TestCase):
+    def test_local_profile_excludes_discovery_and_application_commands(self):
+        plans = driver_model.local_plans()
+        self.assertTrue(all(p in contract.compile_plans("client") for p in plans))
+        self.assertIn(client_settings.preferences(), plans)
+        self.assertNotIn(client_settings.declaration(), plans)
+        with patch("driver_model.driver.invoke") as invoke:
+            for plan in (client_settings.declaration(), contract.compile_plans("descriptions")[-1]):
+                with self.assertRaisesRegex(ValueError, "registered local"):
+                    driver_model.exercise_local(None, plan)
+            invoke.assert_not_called()
+
+    def test_local_profile_detects_a_connection_even_if_no_events_were_emitted(self):
+        plan = client_settings.optional()
+        values = [step.expect.fields for step in plan.steps]
+        with (patch("driver_model.socket.socket") as sock, patch("driver_model.select.select") as select,
+              patch("driver_model.driver.invoke", return_value=values)):
+            listener = sock.return_value.__enter__.return_value
+            listener.getsockname.return_value = ("127.0.0.1", 4321)
+            select.return_value = ([], [], [])
+            driver_model.exercise_local(None, plan)
+            select.return_value = ([listener], [], [])
+            with self.assertRaisesRegex(Violation, "attempted to connect"):
+                driver_model.exercise_local(None, plan)
+            listener.accept.assert_not_called()
+
     def test_synthetic_witnesses_are_separate_and_mandatory(self):
         rules = contract.rulebook()
         data = contract.driver_cases(rules)

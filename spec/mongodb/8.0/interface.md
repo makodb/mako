@@ -1170,6 +1170,23 @@ local operations. Reject a changed lifetime schedule before dispatch.
   insert and find must still send the declared version and both
   original flags, including the explicit false value.
 
+* A read concern without a level leaves existing command options
+  untouched. After a setter the next append must reflect the
+  current string, including a locally stored unknown level. Server
+  acceptance of that level is a separate obligation.
+* Read preferences preserve tag order and the empty fallback. Check
+  all five modes. For primary, any tags, a staleness constraint or a
+  nonempty hedge invalidate local consistency. The local check of a
+  non-primary mode accepts positive staleness values and the disabled
+  sentinel. It gives no assurance about a particular topology. The
+  two deprecated hedge accessors are exercised only as local metadata.
+* A write concern has separate validity and acknowledgment
+  predicates. Numeric zero with journaling requires an acknowledgment
+  but fails validation. A failed append leaves the original options
+  intact. Check numeric, tag and majority forms, explicit false
+  journaling, omitted zero timeout and a timeout above 32 bits. Keep
+  nonzero timeouts as BSON int64 through copies and serialization.
+
 ### C driver batch splitting
 
 The [client-only model](mongo80/client_batches.py) fixes the input

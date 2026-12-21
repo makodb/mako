@@ -7,11 +7,16 @@ typedef struct {
     mongoc_optional_t flag;
     bool initialized;
     mongoc_server_api_t *server_api;
+    mongoc_read_concern_t *read;
+    mongoc_read_prefs_t *prefs;
+    mongoc_write_concern_t *write;
 } settings_slot_t;
 
 bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2],
                      const bson_t *req, bson_t *output);
 void destroy_settings(settings_slot_t slots[2]);
+bool observe_policy(const char *api, settings_slot_t *slot, settings_slot_t *copy,
+                    const bson_t *req, bson_t *out);
 
 typedef struct {
     mongoc_server_description_t *current;

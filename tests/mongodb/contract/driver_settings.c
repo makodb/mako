@@ -101,8 +101,11 @@ bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2], const bs
     bool ok;
     if (!strncmp(api, "mongoc_optional_", strlen("mongoc_optional_"))) {
         ok = optional(api, slot, &slots[1], req, out);
-    } else {
+    } else if (!strncmp(api, "mongoc_server_api_", strlen("mongoc_server_api_")) ||
+               !strcmp(api, "mongoc_client_set_server_api")) {
         ok = server_options(api, slot, &slots[1], client, req, out);
+    } else {
+        ok = observe_policy(api, slot, &slots[1], req, out);
     }
     BSON_APPEND_BOOL(out, "success", ok);
     return true;
@@ -111,5 +114,8 @@ bool invoke_settings(mongoc_client_t *client, settings_slot_t slots[2], const bs
 void destroy_settings(settings_slot_t slots[2]) {
     for (int i = 0; i < 2; i++) {
         mongoc_server_api_destroy(slots[i].server_api);
+        mongoc_read_prefs_destroy(slots[i].prefs);
+        mongoc_read_concern_destroy(slots[i].read);
+        mongoc_write_concern_destroy(slots[i].write);
     }
 }

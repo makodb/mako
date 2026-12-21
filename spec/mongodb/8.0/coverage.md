@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b5a0b29bcd46bf88`. Regenerate with `coverage --matrix`.
+Snapshot `a601b4268aa40aeb`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 137 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 456 | 0 |
 | session-store | 3 | 1 | 24 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 1111 | 27 | 5209 | 6 | 1 | 1675 | 1355 | 0 |
+| standalone | 1114 | 27 | 5209 | 6 | 1 | 1901 | 1355 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 |
 | voters | 10 | 1 | 116 | 0 | 0 | 3 | 3 | 0 |
 
@@ -478,8 +478,8 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-oidc-callback.h` | 0 | 16 |
 | `mongoc-optional.h` | 5 | 0 |
 | `mongoc-rand.h` | 0 | 3 |
-| `mongoc-read-concern.h` | 0 | 7 |
-| `mongoc-read-prefs.h` | 0 | 13 |
+| `mongoc-read-concern.h` | 7 | 0 |
+| `mongoc-read-prefs.h` | 13 | 0 |
 | `mongoc-server-api.h` | 10 | 0 |
 | `mongoc-server-description.h` | 9 | 0 |
 | `mongoc-sleep.h` | 0 | 2 |
@@ -495,4 +495,4 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-topology-description.h` | 0 | 6 |
 | `mongoc-uri.h` | 3 | 48 |
 | `mongoc-version-functions.h` | 0 | 5 |
-| `mongoc-write-concern.h` | 1 | 19 |
+| `mongoc-write-concern.h` | 20 | 0 |

@@ -154,6 +154,14 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
 
 ### Driver tests without a database
 
+For quick iteration on C option handling, run
+`scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
+It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
+that only inspect caller-owned objects. An unused loopback listener
+detects attempted connections, even when there is no application
+command event. Exclude discovery and session setup. There is no
+database startup. This focused run grants no additional coverage.
+
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
 one passing count boundary. The full command also exercises the

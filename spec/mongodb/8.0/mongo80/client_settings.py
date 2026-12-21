@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .client import Call, Client, ClientHistory
 from .stable_client import annotate
-from .terms import Contains, require
+from .terms import Contains, Long, require
 
 
 @dataclass(frozen=True)
@@ -96,4 +96,143 @@ def declaration():
 
 
 def histories():
-    return [optional(), versions(), declaration()]
+    return [optional(), versions(), declaration(), read_levels(), preferences(), write_options()]
+
+class Schedule:
+    def __init__(self, kind, prefix):
+        self.kind = kind
+        self.prefix = prefix
+        self.calls = []
+
+    def add(self, action, rule, args=None, **values):
+        self.calls.append(local(self.kind + "_" + action, self.prefix + "_" + rule, args, **values))
+
+    def append(self, slot, key=None, value=None, *, valid=True):
+        seed = {"comment": "settings"}
+        options = {**seed, key: value} if key and valid else seed
+        self.add("append", "append", {"options": seed}, slot=slot, success=valid, options=options)
+
+    def finish(self):
+        return Settings("driver-settings-" + self.kind, tuple(self.calls))
+
+
+def read_levels():
+    schedule = Schedule("read_concern", "rc")
+    add = schedule.add
+
+    def inspect(level, slot=0):
+        add("is_default", "handle", slot=slot, value=level is None)
+        add("get_level", "handle", slot=slot, value=level)
+        schedule.append(slot, "readConcern" if level is not None else None, {"level": level})
+
+    add("new", "handle")
+    inspect(None)
+    add("set_level", "handle", {"value": "local"})
+    inspect("local")
+    add("copy", "handle")
+    for level in ("majority", "linearizable", "available", "snapshot", "foo"):
+        add("set_level", "handle", {"value": level})
+        inspect(level)
+    add("destroy", "handle")
+    inspect("local", slot=1)
+    add("destroy", "handle", slot=1)
+    return schedule.finish()
+
+
+def preferences():
+    schedule = Schedule("read_prefs", "prefs")
+    add = schedule.add
+
+    def inspect(mode, tags=(), limit=-1, hedge=None, *, slot=0):
+        add("get_mode", "mode", slot=slot, value=mode)
+        add("get_tags", "tags", slot=slot, value=list(tags))
+        add("get_max_staleness_seconds", "valid", slot=slot, value=Long(limit))
+        add("get_hedge", "hedge", slot=slot, value=hedge or {})
+        primary_ok = mode != "primary" or not (tags or hedge or limit != -1)
+        add("is_valid", "valid", slot=slot, value=primary_ok and (limit == -1 or limit > 0))
+
+    add("new", "mode", {"mode": "primary"})
+    inspect("primary")
+    tags = [{"region": "east"}, {"region": "west"}]
+    add("set_tags", "tags", {"value": tags})
+    inspect("primary", tags)
+    add("add_tag", "tags", {"value": {"tier": "cold"}})
+    add("add_tag", "tags")
+    tags = [*tags, {"tier": "cold"}, {}]
+    add("set_mode", "mode", {"mode": "secondary"})
+    inspect("secondary", tags)
+    add("set_max_staleness_seconds", "valid", {"value": Long(120)})
+    add("set_hedge", "hedge", {"value": {"enabled": True}})
+    inspect("secondary", tags, 120, {"enabled": True})
+    add("copy", "mode")
+    add("set_tags", "tags")
+    add("set_hedge", "hedge")
+    add("set_mode", "mode", {"mode": "primary"})
+    inspect("primary", limit=120)
+    add("set_max_staleness_seconds", "valid", {"value": Long(-1)})
+    add("set_hedge", "hedge", {"value": {"enabled": False}})
+    inspect("primary", hedge={"enabled": False})
+    add("set_hedge", "hedge")
+    for mode in ("primaryPreferred", "secondaryPreferred", "nearest"):
+        add("set_mode", "mode", {"mode": mode})
+        inspect(mode)
+    for limit in (0, 1, 90, -1):
+        add("set_max_staleness_seconds", "valid", {"value": Long(limit)})
+        inspect("nearest", limit=limit)
+    add("destroy", "mode")
+    inspect("secondary", tags, 120, {"enabled": True}, slot=1)
+    add("destroy", "mode", slot=1)
+    return schedule.finish()
+
+
+def write_options():
+    schedule = Schedule("write_concern", "wc")
+    add = schedule.add
+
+    def inspect(w=None, journal=None, timeout=0, *, slot=0):
+        tag = w if type(w) is str and w != "majority" else None
+        code = -4 if tag else -3 if w == "majority" else -2 if w is None else w
+        valid = not (w == 0 and journal is True)
+        add("is_default", "handle", slot=slot, value=w is None and journal is None and timeout == 0)
+        add("get_w", "handle", slot=slot, value=code)
+        add("get_wtag", "handle", slot=slot, value=tag)
+        add("get_wmajority", "handle", slot=slot, value=w == "majority")
+        add("journal_is_set", "journal", slot=slot, value=journal is not None)
+        add("get_journal", "journal", slot=slot, value=journal is True)
+        add("is_valid", "journal", slot=slot, value=valid)
+        add("is_acknowledged", "journal", slot=slot, value=w != 0 or journal is True)
+        if timeout < 2**31:
+            add("get_wtimeout", "timeout", slot=slot, value=timeout)
+        add("get_wtimeout_int64", "timeout", slot=slot, value=Long(timeout))
+        fields = {}
+        if w is not None:
+            fields["w"] = w
+        if journal is not None:
+            fields["j"] = journal
+        if timeout:
+            fields["wtimeout"] = Long(timeout)
+        schedule.append(slot, "writeConcern", fields, valid=valid)
+
+    add("new", "handle")
+    inspect()
+    add("set_w", "handle", {"value": 0})
+    inspect(0)
+    add("set_journal", "journal", {"value": True})
+    inspect(0, True)
+    add("set_w", "handle", {"value": 2})
+    add("set_wtimeout", "timeout", {"value": 350})
+    inspect(2, True, 350)
+    add("set_wtag", "handle", {"value": "zone_east"})
+    wide = 2**33 + 17
+    add("set_wtimeout_int64", "timeout", {"value": Long(wide)})
+    inspect("zone_east", True, wide)
+    add("copy", "handle")
+    add("set_wmajority", "handle", {"value": 900})
+    add("set_journal", "journal", {"value": False})
+    inspect("majority", False, 900)
+    add("set_wtimeout", "timeout", {"value": 0})
+    inspect("majority", False)
+    add("destroy", "handle")
+    inspect("zone_east", True, wide, slot=1)
+    add("destroy", "handle", slot=1)
+    return schedule.finish()
