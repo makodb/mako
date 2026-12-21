@@ -496,6 +496,24 @@ about retaining the original binary subtype failed and two subsequent
 steps were skipped. Keep the version-specific rule under review. The
 question about null input to the UUID shorthand is separate.
 
+### Calendar fields and timestamp boundaries
+
+Spec `424d63e2627a6902` passed 536 offline tests. Re-extraction
+verified 1,018 documents and libmongoc, including all four libbson
+ObjectId timestamp examples. An independent calendar calculation
+checked all 146,097 days of 1800 through 2199 against the Python
+standard library. The component rules require exact integers. Only
+the logical timestamp operators specify a long. Mako `845cfc6a0`
+uses the unsigned BSON timestamp for conversion and extraction.
+The focused Rust test, formatting and Clippy passed.
+
+Memory passed 18 histories and 76 steps in 0.359 s. Durable passed
+them in 0.303 s. Both returned 3. Independent 8.0.38 validation
+passed 13 histories and 67 steps in 2.155 s and returned 1.
+Four raw assertions and one C cursor assertion failed for ObjectIds
+in 2038 and 2106. Four later steps were skipped. Both unsigned
+requirements remain under review.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
