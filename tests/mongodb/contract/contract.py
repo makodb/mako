@@ -15,6 +15,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
+from mongo80 import projection_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -425,6 +426,8 @@ def _suites():
     runtime.extend(profiler)
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
+    projections = list(projection_cases.histories())
+    find_wire.extend(projections)
     crud_wire = list(crud_cases.histories())
     collated = list(collation_cases.histories())
     collation_reopen = collation_cases.recovery()
@@ -513,6 +516,8 @@ def _suites():
     clients.extend(tail_clients)
     cursor_calls = list(stable_client.ordinary(cursor_client.histories()))
     find_clients = [*stable_client.ordinary(find_cases.clients()), *cursor_calls]
+    projection_clients = list(stable_client.ordinary(projection_cases.clients()))
+    find_clients.extend(projection_clients)
     clients.extend(find_clients)
     collated_clients = list(stable_client.ordinary(collation_cases.clients()))
     clients.extend(collated_clients)
@@ -582,6 +587,7 @@ def _suites():
             "capped": capped_wire + tail_clients + [capped_reopen],
             "tail": tail_wire + tail_clients,
             "reads": find_wire + find_clients,
+            "projection": projections + projection_clients,
             "cursors": cursor_calls + tail_clients,
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,

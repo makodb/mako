@@ -169,6 +169,8 @@ class Client:
             result = rows
         cmds = [{"find": self.collection, "filter": selector, **opts}]
         rules = ("client.find",)
+        if "projection" in opts:
+            rules += ("client.projection",)
         if "collation" in opts:
             rules += ("client.collated_read",)
         if set(opts).intersection(("allowDiskUse", "let", "min", "max", "hint", "returnKey")):

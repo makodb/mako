@@ -3,10 +3,10 @@
 from copy import deepcopy
 from math import isfinite
 
-from . import collation
+from . import collation, projection
 from .array_updates import ARRAY, compile_change
 from .expressions import bindings, truth, value
-from .query import fields, literal, order, project, simple
+from .query import fields, literal, order, simple
 from .reshape import transform
 from .terms import Binary, Contains, Kind, Long, Millis, Number, ObjectId, fail, ok, require
 
@@ -291,6 +291,9 @@ def find_and_modify(data, request, rules, reject=None, default=None):
             "choose one compatible modification")
     selector = request.get("query", {})
     mode = collation.operation(request, default, rules)
+    if "fields" in request and (reason := projection.violation(request["fields"])):
+        rules.add(reason)
+        return fail()
     require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
             and "arrayFilters" not in request, "collated remove or assignment only")
     selected = choose(data, selector, request.get("sort"), False, rules, scope, mode)
@@ -327,6 +330,6 @@ def find_and_modify(data, request, rules, reject=None, default=None):
             if after:
                 value = post
     if "fields" in request:
-        projected = project([value] if value is not None else [], request["fields"], rules)
+        projected = projection.apply([value] if value is not None else [], request["fields"], selector, rules, mode)
         value = projected[0] if projected else None
     return ok(value=value, lastErrorObject=Contains(status))

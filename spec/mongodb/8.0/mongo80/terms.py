@@ -226,6 +226,13 @@ class Contains:
 
 
 @dataclass(frozen=True)
+class LastField:
+    """An exact document with one field ordered after all its siblings."""
+    fields: dict
+    last: str
+
+
+@dataclass(frozen=True)
 class OneOf:
     """Exactly one of the complete alternatives must match."""
     choices: tuple[Contains, ...]
@@ -369,6 +376,10 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is LastField:
+        if type(value) is not dict or not value or next(reversed(value)) != pattern.last:
+            raise Violation(f"{path} must end with {pattern.last}")
+        return _match(pattern.fields, value, env, path)
     if type(pattern) is WallDelay:
         initial = resolve(pattern.initial, env)
         if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:

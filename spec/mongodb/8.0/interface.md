@@ -674,6 +674,31 @@ projects fields. Zero find limit means unbounded. Aggregation uses
 left-to-right composition of the modeled stages. Distinct uses an
 unordered set and count uses cardinality after the requested window.
 
+For [array projections](mongo80/projection.py) use one existing array
+and ordinary scalar inclusions or exclusions. The selector and sort
+operate on the original row. Given one array condition `q`, let `i`
+be the least index for which replacing that array by the singleton
+at `i` still satisfies `q`. A terminal positional projection on `a`
+returns `[a[i]]`. A different target array must have the same length.
+Multiple array conditions and unequal lengths stay outside this profile.
+An explicit element projection instead takes the first member satisfying
+its own predicate. Omit the field on a miss. On a hit, return the
+singleton after all other existing inclusions. The predicate orders only
+that field. Slice a prefix or suffix by signed size. For the pair form,
+clamp the signed offset to the array and take the requested positive
+count. A nested slice keeps siblings in exclusion mode, including
+slice alone. In inclusion mode it drops unselected siblings.
+
+The [histories](mongo80/projection_cases.py) read the full stored state
+after projecting original, modified and removed images. Reject conflicting
+paths, an empty field name and mixed modes before changing a record.
+Other rejections include two positional fields, a nonterminal position,
+a positional slice and a text search in an element projection. The C
+history checks the forwarded projection and the concatenated rows.
+View restrictions have [separate witnesses](mongo80/views.py). Further
+work includes computed fields, non-array inputs, compound projections,
+positional writes returning images and precise server error codes.
+
 [Write transitions](mongo80/writes.py) retain the invariant
 `∀k ∈ dom(D). D[k]._id = k`.
 

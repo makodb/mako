@@ -1,6 +1,6 @@
 """Finite options on a standalone, single-key integer find."""
 
-from . import collation, expressions, query
+from . import collation, expressions, projection, query
 from .terms import Bind, Kind, Ref, require
 
 
@@ -80,7 +80,12 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
                 and (upper is None or r[index] < upper)]
         rules.add("find.bounds")
 
-    selected = query.select(rows, request, rules, mode)
+    selection = {k: v for k, v in request.items() if k != "projection"}
+    selected = query.select(rows, selection, rules, mode)
+    if "projection" in request:
+        selected = projection.apply(selected, request["projection"], selection.get("filter", {}), rules, mode)
+        if selected is None:
+            return None
     if "returnKey" in request:
         rules.add("find.keys")
         if request["returnKey"]:
