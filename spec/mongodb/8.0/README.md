@@ -224,7 +224,9 @@ For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
 that only inspect caller-owned objects and the
-[cursor reply cases](interface.md#buffered-client-cursors).
+[cursor reply cases](interface.md#buffered-client-cursors). It also runs
+the two [bulk programs](interface.md#client-bulk-handle-lifetime)
+that must fail before server selection.
 An unused loopback listener
 detects attempted connections, even when there is no application
 command event. Exclude discovery and session setup. There is no
@@ -464,6 +466,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite cur
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collation
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bulk-handles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite output
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite merge
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite crud-options

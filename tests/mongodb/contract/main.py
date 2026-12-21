@@ -48,7 +48,7 @@ def command_line():
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
-                                          "cursor-replies", "collation",
+                                          "cursor-replies", "collation", "bulk-handles",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

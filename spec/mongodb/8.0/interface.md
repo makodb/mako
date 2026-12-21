@@ -4134,6 +4134,33 @@ Write errors populate an independent exception map. A partial success
 produces both a result and an exception. The [C adapter](../../../tests/mongodb/contract/driver_bulk.c)
 observes the return structure using public getters.
 
+#### Client bulk handle lifetime
+
+The [handle model](mongo80/bulk_handles.py) expands a bulk into
+individual C calls. Initialize the builder with a client or attach
+one before submitting. Option setters retain their own copy. Bind
+per-model options on append. Releasing those options leaves the
+queued write intact. A nonoperator update or an operator replacement
+fails at append and consumes no operation index. Missing client and
+empty list fail locally at execution. These failures precede server
+selection and leave acknowledgement and server identity unavailable.
+
+On a live client, select one endpoint and bind its opaque ID. Supply
+that ID to the command options. For the replica group bind the explicit
+session ID independently. Use the existing bulk transition to derive
+the submitted command and post-state. On the original builder,
+[after execution](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_bulkwrite_execute.rst#L17-L19)
+allow acknowledgement and server queries followed by destruction.
+Destroy the options and builder before reading the
+[independent return handles](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_bulkwritereturn_t.rst#L19-L29).
+For summary results the three map accessors return null. Verbose
+results preserve the original indexes, including after a rejected
+append. A duplicate write surfaces in the write error map. A local
+argument error surfaces at the top level. Neither case supplies a
+command failure reply in this profile. Destroy each returned handle
+once, then check collection contents. These histories cover small
+acknowledged calls, with no retry or batch split.
+
 #### Bulk options
 
 Apply each item's array filters, collation and primary index hint to

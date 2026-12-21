@@ -452,6 +452,7 @@ typedef struct {
     mongoc_client_session_t *session;
     mongoc_change_stream_t *stream;
     cursor_pair_t cursors;
+    bulk_handles_t bulk;
     grid_state_t grid;
 } actor_t;
 
@@ -490,7 +491,7 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
         }
     } else if (!strcmp(api, "mongoc_client_new_from_uri")) {
         if (actor->copy && !actor->session && !actor->stream && !actor->cursors.original &&
-            !actor->cursors.copy && !actor->grid.bucket &&
+            !actor->cursors.copy && !actor->grid.bucket && !bulk_handles_open(&actor->bulk) &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
             if (next && monitor_client(next, monitor)) {
@@ -543,7 +544,7 @@ int main(int argc, char **argv) {
         monitor.count = 0;
         if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->stream || actor->cursors.original || actor->cursors.copy ||
-                actor->grid.bucket ||
+                actor->grid.bucket || bulk_handles_open(&actor->bulk) ||
                 owns_namespaces(actor->settings)) {
                 return 2;
             }
@@ -560,6 +561,8 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!actor->client) {
             return 2;
+        } else if (bson_has_field(req, "bulkHandle")) {
+            invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
         } else if (!uri_operation(actor, req, &result, &monitor) &&
                    !invoke_owner(actor->client, &actor->copy, actor->settings, req, &result) &&
                    !invoke_settings(actor->client, actor->settings, req, &result) &&
@@ -586,6 +589,9 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof actors / sizeof *actors; i++) {
         actor_t *actor = &actors[i];
         mongoc_uri_destroy(actor->copy);
+        if (bulk_handles_open(&actor->bulk)) {
+            return 2;
+        }
         destroy_descriptions(&actor->descriptions);
         destroy_settings(actor->settings);
         if (actor->client) {

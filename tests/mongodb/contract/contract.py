@@ -79,7 +79,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
+from mongo80 import bulk as bulk_model, bulk_client, bulk_handles, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
@@ -381,8 +381,14 @@ def validate(plans, rules, layer="wire"):
                                      for s in plan.steps):
             if plan != cursor_client.replies():
                 raise ValueError(f"invalid cursor reply in {plan.name}")
-        if layer == "client" and (type(plan) is descriptions.View
-                                  or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
+        if layer == "client" and any(
+                "bulkHandle" in s.request or s.request["api"] == "mongoc_client_bulkwrite_new" or
+                (s.request["api"].startswith(bulk_handles.PREFIX) and s.request["api"] != "mongoc_bulkwrite_execute")
+                for s in plan.steps):
+            if plan not in bulk_handles.histories():
+                raise ValueError(f"invalid bulk handle lifetime in {plan.name}")
+        elif layer == "client" and (type(plan) is descriptions.View
+                                    or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
         if layer == "client" and any(s.request["api"] == callback_client.API for s in plan.steps):
@@ -1210,6 +1216,8 @@ def _suites():
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)
+    handle_calls = list(bulk_handles.histories())
+    clients.extend(handle_calls)
     output_clients = list(stable_client.ordinary(output_client.histories()))
     merge_clients = list(stable_client.ordinary(merge_cases.clients()))
     output_clients.extend(merge_clients)
@@ -1413,6 +1421,7 @@ def _suites():
             "cursor-replies": [cursor_reply],
             "collation": collated + collated_clients + [collation_reopen],
             "bulk-options": bulk_options + bulk_option_calls,
+            "bulk-handles": handle_calls,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,

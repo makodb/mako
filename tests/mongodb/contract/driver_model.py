@@ -15,7 +15,7 @@ import contract
 import contract_export
 import driver
 import loss
-from mongo80 import client_batches, client_commit, client_exhaust
+from mongo80 import bulk_handles, client_batches, client_commit, client_exhaust
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -208,6 +208,8 @@ def local_plans():
                 and step.expect.fields["events"] == [] for step in plan.steps)):
             plans.append(plan)
     plans.extend(contract.compile_plans("cursor-replies"))
+    local = bulk_handles.local()
+    plans.extend(plan for plan in contract.compile_plans("bulk-handles") if plan in local)
     return plans
 
 

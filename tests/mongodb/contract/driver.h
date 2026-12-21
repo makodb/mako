@@ -64,6 +64,22 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
                     const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok);
 void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output);
+
+typedef struct {
+    mongoc_bulkwrite_t *bulk;
+    mongoc_bulkwriteopts_t *opts;
+    mongoc_bulkwrite_insertoneopts_t *insertone;
+    mongoc_bulkwrite_updateoneopts_t *updateone;
+    mongoc_bulkwrite_updatemanyopts_t *updatemany;
+    mongoc_bulkwrite_replaceoneopts_t *replaceone;
+    mongoc_bulkwrite_deleteoneopts_t *deleteone;
+    mongoc_bulkwrite_deletemanyopts_t *deletemany;
+    mongoc_bulkwritereturn_t reply;
+} bulk_handles_t;
+
+bool bulk_handles_open(const bulk_handles_t *handles);
+void invoke_bulk_handle(mongoc_client_t *client, mongoc_client_session_t *session, uint32_t selected,
+                        bulk_handles_t *handles, const bson_t *req, bson_t *output);
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
                     settings_slot_t slots[2], const bson_t *req, bson_t *output);
 bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
