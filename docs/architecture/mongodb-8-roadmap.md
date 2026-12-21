@@ -101,10 +101,10 @@ The [checkpoint log](../../spec/mongodb/8.0/progress.md#5-release-audit)
 identifies each tested contract by digest. The source inventory is
 reproducible. The selected standalone core has passed in its applicable
 profiles. Document semantics and deployment work continue in parallel
-with the release audit. The [administration checkpoint](../../spec/mongodb/8.0/progress.md#authenticated-replica-and-administration-checkpoint)
-includes authenticated clients on a private single-member replica,
-permission changes, user write blocking, operation interruption and
-process recovery. A row with a successful case still needs
+with the release audit. The [clock and projection checkpoint](../../spec/mongodb/8.0/progress.md#clocks-and-projections-checkpoint)
+includes process recovery, authenticated clients on a private single-member
+replica, user write blocking, read time budgets, pre-image expiration,
+array projections and generated write times. A row with a successful case still needs
 option, failure, state and deployment review. No whole command or
 deployment has cleared the release gate.
 

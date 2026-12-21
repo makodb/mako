@@ -376,6 +376,19 @@ and 81 steps, with status 3 for the open source review. The focused
 Rust test also checks the difference between empty end selection and
 an out-of-bounds indexed read. Formatting and Clippy passed.
 
+### Generated write times and empty updates
+
+Spec `4deb28478c140f26` models default, explicit and nested time
+assignments over matched documents and upserts. Seven new offline
+tests include reversed time bounds, changed postimages, type errors,
+extra oplog entries and independent names for generated fields.
+The one-voter case checks all 15 empty update operands documented by
+the [shared rules](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/extracts-update-operations.yaml).
+Memory passed 63 steps in 10 scheduled histories in 0.279 s. Independent
+MongoDB 8.0.38 validation passed 63 steps in 2.951 s. Both returned 0.
+Durable passed this family in the full checkpoint. Every indexed update
+operator page now has a citation. None is considered exhausted.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
@@ -1230,6 +1243,32 @@ skipped 73 subsequent steps. Four of the failures concern unrelated
 cursors, six concern profiler replies and three concern unblocking.
 The previous 17 failures remain. Eleven additional source questions
 cover 26 separate checks on persistent targets.
+
+### Clocks and projections checkpoint
+
+Spec `4deb28478c140f26` has 653 unique histories, 5,703 steps and
+913 mandatory rules. All 424 offline tests passed. Source verification
+covered 913 documents and libmongoc 2.6.1. The [matrix](coverage.md)
+shows 90 command pages with a required success, three with only rejection
+examples, 65 without a raw example and three removed. Of the 65, 40
+belong to the sharding category. Witnesses cover 305 of 437 candidate
+option paths and 64 C entry points. The rules cite 180 of 320 operator
+pages. These are counts of examples and sources.
+
+| Target | Histories passed | Mandatory steps passed | Time including startup | Status |
+|---|---:|---:|---:|---|
+| Mako memory | 711/711 | 5,762/5,762 | 150.0 s | source review |
+| Mako durable | 733/733 | 5,981/5,981 | 145.9 s | source review |
+| MongoDB 8.0.38 source check | 700/733 | 5,874/5,981 | 261.6 s | failed 16 mandatory rules |
+
+Memory excluded 18 restart histories and included 76 extra setups.
+Persistent runs included 80 extra setups. The durations exclude compilation
+and the offline gate. The independent check failed 33 assertions and
+skipped 74 subsequent steps. Each failure maps to a registered mandatory
+review. Three failures concern cluster parameter changes. The other 30
+remain in the previous checkpoint's categories. Thirteen additional
+source questions account for 37 checks on persistent targets. Neither
+kind of open question permits a clean verdict.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
