@@ -19,7 +19,7 @@ class GapTests(unittest.TestCase):
                 check(rows, rows + [{"p": 2, "x": 2}], {})
 
     def test_carry_requires_a_sort_and_a_target_needs_one_instruction(self):
-        for spec, rule in ((cases.CARRY, "carry_order"), (cases.LINEAR, "order"), ({}, "target")):
+        for spec, rule in ((cases.CARRY, "carry_order"), (cases.LINEAR, "order"), ({}, "empty_target")):
             with self.assertRaisesRegex(ExpressionFailure, "gaps." + rule):
                 pipeline(cases.gaps(), [cases.fill({"v": spec})], set())
 

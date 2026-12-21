@@ -110,6 +110,6 @@ def clients():
         yield c.finish()
     c = Client("dense_occupied")
     c.insert(readings(), many=True)
-    c.aggregate(full(), batchSize=3)
+    c.aggregate(full(), batchSize=5)
     h = c.finish()
     yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.occupied"))))

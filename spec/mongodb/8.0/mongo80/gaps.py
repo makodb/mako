@@ -50,6 +50,8 @@ def fill(rows, arg, rules, scope):
         simple(name)
         require(name not in keys and name not in sort, "stable sort and partition fields")
         fields(spec, [], ["value", "method"])
+        if not spec:
+            raise ExpressionFailure("gaps.empty_target")
         if len(spec) != 1 or "method" in spec and spec["method"] not in ("linear", "locf"):
             raise ExpressionFailure("gaps.target")
         if "method" in spec:
