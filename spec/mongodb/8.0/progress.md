@@ -4053,6 +4053,30 @@ candidates, 15 conditional and two for other versions. Five have
 contract histories. Source verification and 1,102 offline tests
 passed. All 2,087 history digests remained unchanged.
 
+### Snapshot rejections
+
+At `aef7a62bf` the [server error programs](interface.md#snapshot-rejections)
+cover all 12 published rejections. The contract checks that a
+session-bound command reaches the server, that its failed callback
+and API error agree on the code, and that a read outside the session
+returns the seed data. All 48 source assertions have model checks.
+
+The source audit and 1,106 offline tests passed. Two seeds produced
+the same 2,099-entry manifest for snapshot `5b2dba081a91f087`.
+Restoring the three expanded rule scopes and removing the 12
+programs reproduced every prior digest.
+
+The independent checks on tree `6a28ea487c3e` each included one
+replica bootstrap, three standalone examples and nine single-voter
+examples.
+
+- MongoDB 8.0.38 passed 13 histories and 160 steps in 2.881 s.
+- Memory passed 13 histories and 160 steps in 0.370 s.
+- Durable passed 13 histories and 160 steps in 0.323 s.
+
+These cases do not establish a universal error code for every invalid
+combination of command and read concern.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
