@@ -2435,6 +2435,19 @@ bootstraps. Clippy and 25 Rust checks passed. The earlier
 storage after the scan change. Its fast memory run passed 1,690
 histories and 13,246 steps, with source review still open.
 
+### Results from both owners
+
+Contract `884ebe5e844c44b1` in `28dd593f1` adds separate owner
+counts with a global window, distinct keys and seven read stages.
+All 978 offline checks passed. MongoDB 8.0.38 passed six histories
+and 192 steps of `partition-results`. Mako commit `bf0d389df`
+passed four histories and 98 steps in memory and six histories
+and 192 steps on durable storage, including reopening both stores.
+Clippy and 26 Rust checks passed. Each run included separate
+placement setups. The pipeline takes a disk snapshot of input rows.
+Plan controls, joins, write stages and concurrent changes during
+collection of that snapshot remain outside this profile.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
