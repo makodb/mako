@@ -28,7 +28,7 @@ def manifest():
     for row in (SPEC / "sources.sha256").read_text().splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
-                or not re.fullmatch(r"(manual|drivers)/[\w._/-]+", path)
+                or not re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path)
                 or ".." in Path(path).parts):
             raise ValueError(f"bad source lock entry {row!r}")
         files[path] = checksum
@@ -62,9 +62,21 @@ def obtain(path, url, sha, offline=False):
 def fetch(item, offline):
     name, sha = item
     group, path = name.split("/", 1)
-    source = ORIGINS[group]
+    # The versioned manual links to examples in the same docs revision.
+    source = {**ORIGINS["manual"], "root": "content"} if group == "examples" else ORIGINS[group]
     url = "https://raw.githubusercontent.com/{repository}/{revision}/{root}/".format(**source)
     return obtain(CACHE / "source" / name, url + path, sha, offline).read_text()
+
+
+def check_manual_examples(docs):
+    link = "manual/code-examples/tested"
+    if docs.get(link) != "../../../../code-examples/tested":
+        raise ValueError("review the example link in this manual revision")
+    includes = {p for name, text in docs.items() if name.startswith("manual/")
+                for p in re.findall(r"^\s*\.\. (?:input|output|literalinclude):: /([\w./-]+)", text, re.M)}
+    for name in docs:
+        if name.startswith("examples/") and name.removeprefix("examples/") not in includes:
+            raise ValueError(f"manual no longer includes {name}")
 
 
 def driver_source(tmp, offline=False):
@@ -336,6 +348,7 @@ def inventory(offline, write):
     files = manifest()
     with ThreadPoolExecutor(max_workers=6) as pool:
         docs = dict(zip(files, pool.map(lambda pair: fetch(pair, offline), files.items()), strict=True))
+    check_manual_examples(docs)
     with tempfile.TemporaryDirectory() as tmp:
         root = driver_source(tmp, offline)
         from contract import rulebook

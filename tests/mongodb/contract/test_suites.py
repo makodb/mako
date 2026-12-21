@@ -4,6 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
+from mongo80 import date_form_cases
 from mongo80 import calendar_cases
 from mongo80 import binary_cases
 from mongo80 import conversion_cases
@@ -41,6 +42,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_selected_aggregation_families_have_exact_raw_and_driver_membership(self):
         families = {"facet": facet_cases, "buckets": bucket_cases, "joins": join_cases,
+                    "date-forms": date_form_cases,
                     "calendar": calendar_cases,
                     "binary": binary_cases,
                     "conversions": conversion_cases,

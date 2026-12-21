@@ -1138,6 +1138,34 @@ and a subset of ISO dates with explicit time offsets or UTC. Calendar
 parts reject bare strings. The UTC string representation has three
 fractional digits. Leap seconds and broader input grammars remain open.
 
+### Date construction, parts and text
+
+The [date forms model](mongo80/date_forms.py) accepts exactly one of
+two field families. Require a year in 1 through 9999. For calendar
+dates, normalize month minus one by Euclidean division by twelve and
+take the first day of that month as the origin. For ISO dates take
+the Monday of week one plus seven times week minus one. Add the day
+minus one and the clock components in milliseconds. Subtract the
+local offset to obtain UTC. This permits carries in both directions.
+Bound each non-year component to magnitude 10,000. Extraction returns
+exactly three fields of the selected family and four clock fields.
+
+The [format table](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateToString/)
+defines the substitutions. Follow the manual's linked example for
+capitalized English month names and decimal offset minutes without a
+leading plus. The standard layout includes milliseconds and a final
+`Z` in UTC. For the New York example months of January 1975, January
+2017 and February 2017 apply an offset of minus five hours.
+
+The [parser](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/)
+accepts fixed ISO layouts, day or month first with dashes and a
+four-digit year, and lowercase three-letter English month names
+followed by a day and year. Reject a second zone with a Zulu time.
+A malformed five-digit year exercises the parse fallback. Missing and
+null inputs use a separate fallback. Keep unmodeled layouts outside
+the grammar even when a fallback is provided. Other named zones and
+historical transitions need independent rules.
+
 ### UTF-8 strings and BSON lengths
 
 The [text model](mongo80/text_units.py) treats a valid string as a

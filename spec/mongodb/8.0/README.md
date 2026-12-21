@@ -40,7 +40,11 @@ revision to review it.
   other deployment profiles require explicit gating. Client return values
   and command replies have different obligations.
 
-[`sources.sha256`](sources.sha256) locks documentation bytes. The release
+[`sources.sha256`](sources.sha256) locks documentation bytes. For
+examples referenced through the manual's `code-examples/tested` link,
+lock the link itself and the selected files under `content/code-examples/tested`
+at the same docs revision. Re-extraction checks the link and each
+referencing directive without executing any of these files. The release
 archive has its own digest in `origins.json`. [`inventory.sha256`](inventory.sha256)
 covers the locks and generated files. Regeneration reads only these sources.
 No server, recorded response, Mako code or legacy compatibility inventory
@@ -213,6 +217,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bso
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite conversions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite binary
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite calendar
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite date-forms
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite bson-decimal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins

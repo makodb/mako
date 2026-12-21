@@ -8,6 +8,16 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_manual_examples_require_the_versioned_link_and_include(self):
+        path = "code-examples/tested/sample.js"
+        docs = {"manual/code-examples/tested": "../../../../code-examples/tested",
+                "examples/" + path: "example", "manual/x.txt": f"  .. input:: /{path}"}
+        sources.check_manual_examples(docs)
+        with self.assertRaisesRegex(ValueError, "example link"):
+            sources.check_manual_examples({**docs, "manual/code-examples/tested": "elsewhere"})
+        with self.assertRaisesRegex(ValueError, "no longer includes"):
+            sources.check_manual_examples({**docs, "manual/x.txt": "no example"})
+
     def test_inventory(self):
         stats = sources.summary()
         self.assertEqual(stats["commandPages"], len(set(
