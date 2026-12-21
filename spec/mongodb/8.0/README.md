@@ -124,6 +124,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `causal_programs` | 18 [causal write examples](interface.md#published-causal-writes) covering all ten write commands | Check operation time, session identity and the scope of the wildcard helper |
 | `snapshot_programs` | 13 [snapshot examples](interface.md#published-snapshot-reads) on a single voter | Check two views, reply time, getter, saved time, reads, writes and transaction rejection |
 | `snapshot_errors` | 12 [snapshot rejections](interface.md#snapshot-rejections) | Verify server error origin, callback pairing and data after rejection |
+| `commit_programs` | Ten [commit schedules](interface.md#published-commit-sequences) | Check public transaction states, causal bounds, command order, error labels and final data |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `syntax` | Command templates, selected nested inputs, flags and pattern cells for pages without standard tables | The manual supplies the positions and names. Reviewed forms describe positive inputs to the checker. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
@@ -713,6 +714,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ret
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite snapshot-errors --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite commit-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams

@@ -261,6 +261,16 @@
 {"suite": "sessions/unified/implicit-sessions-default-causal-consistency", "testIndex": 2, "status": "checked", "history": "implicit_retry_linearizable", "assertions": ["peerError", "commandEvents", "rows"]}
 {"suite": "retryable_reads/unified/exceededTimeLimit", "testIndex": 0, "status": "checked", "history": "implicit_retry_262", "assertions": ["peerError", "commandEvents", "rows"]}
 {"suite": "retryable_reads/unified/readConcernMajorityNotAvailableYet", "testIndex": 0, "status": "checked", "history": "implicit_retry_134", "assertions": ["peerError", "commandEvents", "rows"]}
+{"suite": "transactions/unified/commit", "testIndex": 0, "status": "checked", "history": "driver-txn_commit_program_0", "assertions": ["operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 1, "status": "checked", "history": "driver-txn_commit_program_1", "assertions": ["operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 2, "status": "checked", "history": "driver-txn_commit_program_2", "assertions": ["operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 3, "status": "checked", "history": "driver-txn_commit_program_3", "assertions": ["operationStatus", "insertResult", "labelOmissions", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 4, "status": "checked", "history": "driver-txn_commit_program_4", "assertions": ["invalidState", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 5, "status": "checked", "history": "driver-txn_commit_program_5", "assertions": ["operationStatus", "invalidState", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 6, "status": "checked", "history": "driver-txn_commit_program_6", "assertions": ["operationStatus", "insertResult", "invalidState", "commandEvents"]}
+{"suite": "transactions/unified/commit", "testIndex": 7, "status": "checked", "history": "driver-txn_commit_program_7", "assertions": ["operationStatus", "insertResult", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 8, "status": "checked", "history": "driver-txn_commit_program_8", "assertions": ["operationStatus", "insertResult", "invalidState", "commandEvents", "finalDocuments"]}
+{"suite": "transactions/unified/commit", "testIndex": 9, "status": "checked", "history": "driver-txn_commit_program_9", "assertions": ["operationStatus", "insertResult", "invalidState", "commandEvents", "finalDocuments"]}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}

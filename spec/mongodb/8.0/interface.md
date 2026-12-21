@@ -1408,6 +1408,25 @@ timeout or 10 seconds if omitted. The commit time limit is distinct
 from the write timeout. The next ordinary operation resets the public
 state. Automatic retry under transport failure remains open.
 
+### Published commit sequences
+
+The [commit model](mongo80/commit_programs.py) reads the ten
+[published sequences](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/transactions/unified/commit.json).
+It queries both public state getters after each operation. Empty
+attempts advance the transaction number without a terminal command.
+Invalid terminal calls preserve the state and have no command events.
+An ordinary write after completion clears the state. The variants
+with retries disabled check the absence of transaction control fields.
+For a later first statement or the ordinary write, bind the previous
+terminal operation time and require it as the causal bound.
+
+With one voter, a commit requesting ten acknowledgements applies the
+insert but cannot meet the write concern. Require a failed C call,
+code 100 in the write concern error, committed session state and
+the inserted document in an independent read. The [transaction rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L768-L775)
+exclude the unknown-result label for an impossible acknowledgement.
+The published test also excludes the transient transaction label.
+
 ## Retryable writes
 
 On the replica profile, the [retry transition](mongo80/retry.py) assigns

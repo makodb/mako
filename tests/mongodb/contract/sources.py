@@ -881,6 +881,7 @@ def inventory(offline, write):
         import published_snapshot
         import published_snapshot_errors
         import published_implicit
+        import published_commits
         import published_search
         import published_keys
         import published_hints
@@ -914,6 +915,7 @@ def inventory(offline, write):
         snapshot_inputs = list(vectors(published_snapshot))
         snapshot_errors = list(vectors(published_snapshot_errors))
         audited.extend(published_implicit.extract(root))
+        commit_programs = list(vectors(published_commits))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
         audited.append(published_monitor.metadata(root))
@@ -963,6 +965,7 @@ def inventory(offline, write):
                    "causal_programs": causal_inputs,
                    "snapshot_programs": snapshot_inputs,
                    "snapshot_errors": snapshot_errors,
+                   "commit_programs": commit_programs,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),

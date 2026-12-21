@@ -98,6 +98,15 @@ static bool transaction(mongoc_client_session_t *session, const char *api, setti
         bson_t reply;
         success = mongoc_client_session_commit_transaction(session, &reply, &error);
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
+        if (bson_has_field(req, "inspectCommitLabels")) {
+            bson_t labels = BSON_INITIALIZER;
+            const char *names[] = {"TransientTransactionError", "UnknownTransactionCommitResult"};
+            for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+                BSON_APPEND_BOOL(&labels, names[i], mongoc_error_has_label(&reply, names[i]));
+            }
+            BSON_APPEND_DOCUMENT(output, "commitLabels", &labels);
+            bson_destroy(&labels);
+        }
         bson_destroy(&reply);
     } else if (!strcmp(api, "mongoc_client_session_abort_transaction")) {
         success = mongoc_client_session_abort_transaction(session, &error);

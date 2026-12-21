@@ -38,6 +38,13 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "transactions/unified/commit.json":
+        if event:
+            return evidence("commandEvents")
+        if kind == "error":
+            return evidence("labelOmissions" if "labelOmissions" in audited else "invalidState")
+        if kind in ("success", "result", "outcome"):
+            return evidence({"success": "operationStatus", "result": "insertResult", "outcome": "finalDocuments"}[kind])
     if row["suite"] in ("sessions/unified/implicit-sessions-default-causal-consistency.json",
                         "retryable_reads/unified/exceededTimeLimit.json",
                         "retryable_reads/unified/readConcernMajorityNotAvailableYet.json"):
