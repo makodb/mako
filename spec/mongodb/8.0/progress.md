@@ -4294,6 +4294,16 @@ offline run passed 1,169 tests. The focused `sessions-uid` run passed
 both histories and 24 steps on each of MongoDB 8.0.38, Mako memory
 and Mako durable. A new full run is still required.
 
+**Compaction transition review.** In `23f0cfa912f7d607`, separate
+mandatory checks now cover the immediate stop and subsequent restart.
+Neither permits an error or a retry. The offline gate passed 1,170
+tests. In `maintenance`, Mako memory passed 11 histories and 129 steps,
+excluding recovery. Mako durable passed 12 histories and 147 steps.
+MongoDB 8.0.38 passed 11 of 12 histories and 145 of 147 steps.
+The repeated enable in `indexes_maintenance_same_options` did not
+satisfy the required rejection. Both immediate transitions succeeded
+in the focused run. All three questions remain under mandatory review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
