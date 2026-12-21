@@ -536,6 +536,12 @@ pub(crate) fn execute(
                 ));
             }
             store.read_transaction(worker, |tx| tx.database_version(db))?;
+            if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
+                let to = string(cmd, name, "to")?;
+                peer.check_empty_database(&address, db)?;
+                store.transaction(worker, |tx| tx.move_empty_primary(db, to, &peer.address))?;
+                return Ok(doc! {"ok":1.0});
+            }
             return Err(Error::new(20,"IllegalOperation","Cannot migrate data in a cluster before a second shard has been successfully added"));
         }
         "balancerStatus" => {

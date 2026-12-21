@@ -8,6 +8,7 @@ mod chunks;
 mod consistency;
 mod distribution;
 mod history;
+mod owners;
 mod refine;
 pub(crate) mod replacement;
 mod reshard;
@@ -275,6 +276,9 @@ impl DocumentTransaction<'_> {
             for shard in self.registered_shards()? {
                 let address = shard.get_str("host").map_err(|_| invalid())?;
                 let id = shard.get_str("_id").map_err(|_| invalid())?;
+                if shard.get_bool("draining") == Ok(true) {
+                    continue;
+                }
                 if s == id
                     || s == address
                     || address.split_once('/').is_some_and(|(_, host)| host == s)

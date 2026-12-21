@@ -25,6 +25,10 @@ impl Context {
             }
         }
         let _member = crate::replica::Scope::enter(node);
+        let _admission = match crate::router::peer::admit(node, name) {
+            Ok(guard) => guard,
+            Err(error) => return error.response(),
+        };
         let forwarded = crate::router::metadata::forward(name, command, raw);
         let (command, raw) = match &forwarded {
             Ok(Some(body)) => (&body.command, body.raw.as_deref()),

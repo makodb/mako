@@ -181,6 +181,20 @@ impl<'a> Placement<'a> {
     ) -> Result<Document> {
         let start = Instant::now();
         let _binary = crate::collation::Collation::default().enter();
+        if let Self::Remove { shard } = *self {
+            if let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) {
+                let data = store.read_transaction(worker, |tx| {
+                    Ok(tx
+                        .get("config", "shards", &Bson::String(shard.into()))?
+                        .is_some_and(|s| s.get_str("host") == Ok(&peer.address)))
+                })?;
+                if data {
+                    peer.check_empty(&node.config_address()?.0)?;
+                    return store
+                        .transaction(worker, |tx| tx.drain_empty_shard(shard, &peer.address));
+                }
+            }
+        }
         store.read_transaction(worker, |tx| self.resolve(tx, node, cmd, start))
     }
 

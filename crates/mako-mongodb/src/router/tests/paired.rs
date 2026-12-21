@@ -206,3 +206,72 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
     router.routed = false;
     assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
 }
+
+#[test]
+fn primary_changes_and_draining_commit_as_catalog_operations() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    std::thread::spawn(move || {
+        let peer = "data/localhost:20364";
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.register_data_shard(peer, "east")?;
+                tx.assign_database("sample", Some("east"))?;
+                tx.set_balancing(false)
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.move_empty_primary("sample", "config", peer)?;
+            assert!(tx.remote_database("sample")?.is_none());
+            Err(Error::bad_value("rolled back"))
+        });
+        assert!(aborted.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                let started = tx.drain_empty_shard("east", peer)?;
+                assert_eq!(started.get_str("state"), Ok("started"));
+                assert_eq!(started["dbsToMove"], Bson::Array(vec!["sample".into()]));
+                Ok(())
+            })
+            .unwrap();
+        assert!(store
+            .transaction(&mut worker, |tx| tx.assign_database("second", Some("east")))
+            .is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                tx.set_balancing(true)?;
+                let ongoing = tx.drain_empty_shard("east", peer)?;
+                assert_eq!(ongoing.get_str("state"), Ok("ongoing"));
+                assert_eq!(ongoing["remaining"]["dbs"].as_i64(), Some(1));
+                tx.move_empty_primary("sample", "config", peer)?;
+                tx.set_balancing(false)?;
+                let paused = tx.drain_empty_shard("east", peer)?;
+                assert_eq!(paused.get_str("state"), Ok("ongoing"));
+                assert_eq!(paused["remaining"]["dbs"].as_i64(), Some(0));
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.set_balancing(true)?;
+                assert_eq!(
+                    tx.drain_empty_shard("east", peer)?.get_str("state"),
+                    Ok("completed")
+                );
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        first_batch(&mut router, "config", "shards", doc! {}).len(),
+        1
+    );
+    let dbs = first_batch(&mut router, "config", "databases", doc! {});
+    assert_eq!(dbs.len(), 1);
+    assert_eq!(dbs[0]["primary"].as_str(), Some("config"));
+    assert_eq!(dbs[0]["version"]["lastMod"].as_i32(), Some(2));
+}

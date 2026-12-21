@@ -4,12 +4,48 @@ use super::*;
 use crate::{codec, operation, wire};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Peer {
     pub(crate) config: bool,
     pub(crate) address: String,
     socket: SocketAddr,
+    changes: RwLock<()>,
+}
+
+pub(crate) enum Admission<'a> {
+    Command { _guard: RwLockReadGuard<'a, ()> },
+    Change { _guard: RwLockWriteGuard<'a, ()> },
+}
+
+/// Do not let a routed write start between the emptiness probe and
+/// the local catalog commit. No storage lock is held across the network.
+pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'a>>> {
+    let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config && active()) else {
+        return Ok(None);
+    };
+    let conflict = || {
+        Error::new(
+            117,
+            "ConflictingOperationInProgress",
+            "Shard placement is busy",
+        )
+    };
+    Ok(Some(
+        if matches!(
+            canonical(name),
+            "movePrimary" | "changePrimary" | "addShard" | "removeShard"
+        ) {
+            Admission::Change {
+                _guard: peer.changes.try_write().map_err(|_| conflict())?,
+            }
+        } else {
+            Admission::Command {
+                _guard: peer.changes.try_read().map_err(|_| conflict())?,
+            }
+        },
+    ))
 }
 
 fn failed(message: &'static str) -> Error {
@@ -48,6 +84,7 @@ impl Peer {
             config,
             address: address.to_owned(),
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            changes: RwLock::new(()),
         })
     }
 
@@ -119,6 +156,18 @@ impl Peer {
             if !matches!(db, "admin" | "config" | "local") {
                 return Err(failed("The new shard must be empty"));
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_empty_database(&self, local: &str, db: &str) -> Result<()> {
+        let mut session = self.connect(local)?;
+        let result = session.checked(&doc! {"listCollections":1, "nameOnly":true,
+        "cursor":{"batchSize":1}, "$db":db})?;
+        let cursor = result.get_document("cursor").map_err(|_| invalid())?;
+        if cursor.get_i64("id") != Ok(0) || !cursor.get_array("firstBatch").is_ok_and(Vec::is_empty)
+        {
+            return Err(failed("Move collections before changing the primary"));
         }
         Ok(())
     }
