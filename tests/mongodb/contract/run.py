@@ -162,7 +162,38 @@ def execute(target, plans, deployment, report, adapter):
     report["passingWitnesses"] = dict(passed)
 
 
+def private_catalogs(plan):
+    """Direct requests and rename endpoints in the model's reserved database prefix."""
+    for step in plan.steps:
+        request = step.request
+        if "api" in request:
+            candidates = [request.get("database"), request.get("newDatabase")]
+            command = request.get("command", {})
+        else:
+            candidates = [request.get("$db")]
+            command = request
+        if step.command == "renameCollection" and isinstance(command, dict):
+            for field in ("renameCollection", "to"):
+                value = command.get(field)
+                if isinstance(value, str):
+                    candidates.append(value.partition(".")[0])
+        for name in candidates:
+            if isinstance(name, str) and name.startswith("catalog_"):
+                yield name
+
+
 def deployments(plans):
+    for profile, group in deployment_groups(plans):
+        owners = {}
+        for plan in group:
+            for name in set(private_catalogs(plan)):
+                if name in owners:
+                    raise ValueError(f"shared private database {name} in {owners[name]} and {plan.name}")
+                owners[name] = plan.name
+        yield profile, group
+
+
+def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]

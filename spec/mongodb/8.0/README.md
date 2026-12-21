@@ -571,6 +571,12 @@ and retention controls and interrupts the owned process with and
 without an explicit flush. The resize changes a logical limit. The
 histories write only small test documents.
 
+The scheduler checks the model's private `catalog_` database names
+within each deployment before startup. Raw requests and driver calls
+must use separate private databases across histories. Direct database
+fields and both ends of a rename count. The check does not infer
+all namespaces embedded in pipelines or arbitrary command bodies.
+
 Each standalone history containing setParameter or validateDBMetadata
 runs in its own process and temporary directory. This keeps runtime
 changes and cross-database catalog checks isolated. The [configured standalone profile](mongo80/configured.py)
