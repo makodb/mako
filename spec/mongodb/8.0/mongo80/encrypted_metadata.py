@@ -18,8 +18,9 @@ def missing(required):
     return {"fields": [{k: v for k, v in FIELD.items() if k != required}]}
 
 
-def declaration(required):
-    m = Model("field_without_" + required, "records", "catalog_missing_" + required.lower())
+def declaration(required, *, driver=False):
+    database = ("catalog_driver_missing_" if driver else "catalog_missing_") + required.lower()
+    m = Model("field_without_" + required, "records", database)
     catalog = {"listCollections": 1, "filter": {"name": m.collection}, "nameOnly": True}
     m.issue(catalog)
     malformed = {"create": m.collection, "encryptedFields": missing(required), "$db": m.database}
@@ -53,7 +54,7 @@ def histories():
 
 def declare():
     calls = Access()
-    for step in declaration("keyId").steps:
+    for step in declaration("keyId", driver=True).steps:
         command = dict(step.request)
         database = command.pop("$db")
         calls.send("client.declaration", database, command, step.expect,

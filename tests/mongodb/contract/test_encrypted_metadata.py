@@ -5,6 +5,12 @@ from mongo80.terms import Violation, check
 
 
 class MetadataBoundaryTests(unittest.TestCase):
+    def test_generic_command_uses_a_fresh_catalog(self):
+        raw = {meta.declaration(name).steps[0].request["$db"] for name in ("path", "keyId")}
+        driver = {step.request["database"] for step in meta.declare().steps}
+        self.assertEqual((len(raw), len(driver)), (2, 1))
+        self.assertTrue(raw.isdisjoint(driver))
+
     def test_required_fields_are_removed_independently(self):
         for name in ("keyId", "path"):
             before, create, after, ordinary, final = meta.declaration(name).steps
