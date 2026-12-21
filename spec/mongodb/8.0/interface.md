@@ -2462,7 +2462,9 @@ the original file acquires a UTC suffix of the form
 the owner first moves the file and the server reopens the original
 name. Both modes require a distinct active file, preservation of the
 original bytes on the original file, and the supplied comment among
-new log entries. A fresh connection must add activity only to the
+new log entries. The comment obligation remains mandatory and under
+review. Both modes also run in separate deployments with the optional
+comment omitted. A fresh connection must add activity only to the
 active file. No log content leaves the adapter. Audit destinations,
 signals, concurrent rotation, startup collisions and file errors are
 outside these histories.

@@ -285,7 +285,7 @@ def validate(plans, rules, layer="wire"):
                                  *replica.SETUPS, *rotation.MODES):
             raise ValueError(f"unknown deployment {plan.profile}")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
-            allowed = (tuple(rotation.schedule(p) for p in rotation.MODES) if layer == "wire" else
+            allowed = (rotation.histories() if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
             if plan not in allowed:
                 raise ValueError("unexpected private log rotation")
@@ -710,7 +710,7 @@ def _suites():
     plans.append(legacy_file)
     admin_actions = list(node_admin.histories())
     plans.extend(admin_actions)
-    rotations = [rotation.schedule(p) for p in rotation.MODES]
+    rotations = rotation.histories()
     plans.extend(rotations)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]

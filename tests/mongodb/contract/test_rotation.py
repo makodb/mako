@@ -74,7 +74,11 @@ class RotationTests(unittest.TestCase):
 
     def test_isolated_and_fixed_plans(self):
         groups = list(run.deployments(run.selected("log-rotation", None)))
-        self.assertEqual(len(groups), 3)
+        self.assertEqual(len(groups), 5)
+        for profile in logs.MODES:
+            plain = logs.schedule(profile, False).steps[0]
+            self.assertNotIn("comment", plain.request)
+            self.assertIn("log.comment", logs.schedule(profile).steps[-2].rules)
         self.assertTrue(all(len(group) == 1 for _, group in groups))
         with self.assertRaisesRegex(ValueError, "private log"):
             contract.validate([replace(logs.schedule(logs.REOPEN), profile=logs.RENAME)], contract.rulebook())

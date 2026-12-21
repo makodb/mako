@@ -75,15 +75,22 @@ def verify(step, before, after):
             raise Violation("rotation comment missing from server logs")
 
 
-def schedule(profile):
-    rotate = admin("log." + MODES[profile], {"logRotate": "server", "comment": COMMENT}, ok())
+def schedule(profile, comment=True):
+    rotate = admin("log." + MODES[profile], {"logRotate": "server"}, ok())
+    if comment:
+        rotate = replace(rotate, rules=(*rotate.rules, "log.comment"),
+                         request={"logRotate": "server", "comment": COMMENT, "$db": "admin"})
     steps = []
-    if profile == RENAME:
+    if profile == RENAME and comment:
         wrong = admin("log.isolate", {"logRotate": "server"}, fail())
         steps += [replace(wrong, request={**wrong.request, "$db": "logging"}),
                   admin("log.isolate", {"logRotate": "unknown"}, fail())]
     steps.extend((rotate, admin("log.activity", {"ping": 1}, ok())))
-    return History(profile, tuple(steps), profile)
+    return History(profile if comment else profile + "-plain", tuple(steps), profile)
+
+
+def histories():
+    return tuple(schedule(profile, comment) for profile in MODES for comment in (False, True))
 
 
 def client():
