@@ -169,10 +169,10 @@ impl Digest {
             finite: 0,
             negative: 0,
             positive: 0,
-            // These initial extrema are observable at p=0/1 in the reference,
-            // including groups containing only infinities or negative values.
-            low: f64::MAX,
-            high: f64::MIN_POSITIVE,
+            // Empty partials must be neutral for both extrema, even when
+            // every finite sample is nonpositive.
+            low: f64::INFINITY,
+            high: f64::NEG_INFINITY,
         }
     }
 
@@ -336,6 +336,25 @@ fn count(left: u64, right: u64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_percentiles_survive_empty_and_nonpositive_partials() {
+        for value in [-3.0, 0.0, 2.5] {
+            let mut merged = Quantiles::new(&[0.0, 0.5, 1.0], false);
+            let mut part = Quantiles::new(&merged.probabilities, false);
+            let empty = part.partial().unwrap();
+            merged.merge(&empty).unwrap();
+            let sample = Value::from_bson(Bson::Double(value)).unwrap();
+            for _ in 0..BUFFER + 1 {
+                part.add(Some(&sample)).unwrap();
+            }
+            merged.merge(&part.partial().unwrap()).unwrap();
+            merged.merge(&empty).unwrap();
+            for p in merged.probabilities {
+                assert_eq!(merged.digest.quantile(p), Some(value));
+            }
+        }
+    }
 
     #[test]
     fn numeric_summary_stays_bounded_and_preserves_weight() {
