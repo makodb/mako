@@ -1,0 +1,111 @@
+"""Literal transformations in projections, writes and client cursors."""
+
+from dataclasses import replace
+
+from .aggregate_cases import run
+from .array_cases import project
+from .client import Client
+from .collation_cases import base, french
+from .histories import read_all
+from .model import Model
+from .terms import OneOf, SourceReview, fail
+from .text_transform import WHITESPACE
+
+
+def ascii_words():
+    return [{"_id": i, "v": value, "w": other} for i, (value, other) in enumerate(
+        (("Ab", "ab"), ("Zoo", "apple"), ("", "a"), ("B", "bee"), ("AA", "a")), 1)]
+
+
+def case():
+    return project(order={"$strcasecmp": ["$v", "$w"]}, lower={"$toLower": "$v"},
+                   upper={"$toUpper": "$w"}, label={"$concat": ["$v", "/", "$w"]},
+                   both={"$toUpper": {"$concat": ["$v", "-", "$w", " 123"]}})
+
+
+def tokens():
+    return [{"_id": i, "v": value, "sep": delim} for i, (value, delim) in enumerate(
+        (("🚀a🚀b🚀", "🚀"), ("aa--bb----c", "--"), ("abc", "xy"), ("", "!"), ("a\0b", "\0")), 1)]
+
+
+def parts():
+    return project(parts={"$split": ["$v", "$sep"]},
+                   pair={"$split": [{"$concat": ["$v", "|", "$sep"]}, "|"]})
+
+
+def edges(**options):
+    return project(**{op: {"$" + op: {"input": "$v", **options}} for op in ("ltrim", "rtrim", "trim")})
+
+
+def patterns():
+    return [{"_id": i, "v": text}
+            for i, text in enumerate(("cafe", "Cafe", "café", "cafe\u0301", "caféCafecafécafé"), 1)]
+
+
+def substitutions(**changes):
+    arg = {"input": "$v", "find": "café", "replacement": "☕", **changes}
+    return project(first={"$replaceOne": arg}, every={"$replaceAll": arg})
+
+
+def trim_probe():
+    h = run("trim_units", [{"_id": 1, "v": "éaé", "chars": "é" * 2049}],
+            [project(result={"$trim": {"input": "$v", "chars": "$chars"}})])
+    setup, attempt, read = h.steps
+    review = SourceReview("text.trim_characters", attempt.expect)
+    return replace(h, steps=(setup, replace(attempt, expect=OneOf((attempt.expect, fail())), review=review), read))
+
+
+def histories():
+    yield run("case", ascii_words(), [case()])
+    yield run("tokens", tokens(), [parts()])
+    yield run("no_text", [{"_id": 1, "v": None}], [
+        project(lower={"$toLower": "$v"}, upper={"$toUpper": "$v"},
+                joined={"$concat": ["b", "$v"]}, missing={"$concat": ["$missing", "end"]}),
+        edges()])
+    yield run("default_edges", [{"_id": i, "v": c + "a" + c + "b" + c}
+                                for i, c in enumerate(WHITESPACE, 1)], [edges()])
+    yield run("other_edges", [{"_id": 1, "v": "\u2028a\u2029"}, {"_id": 2, "v": "\u3000 b\u205f"}],
+              [edges()])
+    yield run("custom_edges", [{"_id": i, "v": s, "extra": "é🚀 "}
+                               for i, s in enumerate(("🚀 ée\u0301 🚀", "ébé", "  ", "", "\t a\t"), 1)],
+              [edges(chars="$extra"), edges(chars=""), edges(chars="é🚀")])
+    for size in (4096, 4097):
+        for op in ("$ltrim", "$rtrim", "$trim"):
+            yield run(f"chars_{op[1:]}_{size}", [{"_id": 1, "v": "xax", "chars": "x" * size}],
+                      [project(result={op: {"input": "$v", "chars": "$chars"}})])
+    yield trim_probe()
+    for i, args in enumerate((["$n", "."], ["word", "$n"], ["$nil", "."], ["word", "$nil"])):
+        yield run(f"bad_split_{i}", [{"_id": 1, "n": 7, "nil": None}], [project(bad={"$split": args})])
+    m = base("literal_replace", french(), patterns())
+    for pipeline in (substitutions(), substitutions(find="Cafe"), substitutions(find="cafe\u0301", replacement="")):
+        m.issue({"aggregate": m.collection, "pipeline": pipeline, "cursor": {}})
+    read_all(m)
+    yield m.finish()
+    args = [{"input": "$absent"}, {"find": "$absent"}]
+    keys = ("input", "find", "replacement")
+    yield run("null_replace", [{"_id": 1, "v": "café", "n": None}],
+              [substitutions(**opts) for opts in args + [{k: "$n"} for k in keys]])
+    arg = {"input": "blue", "find": "b", "replacement": "B"}
+    for op in ("$replaceOne", "$replaceAll"):
+        yield run("numeric_" + op[1:], [{"_id": 1, "n": 2}],
+                  [project(bad={op: {**arg, key: "$n"}}) for key in keys])
+    m = Model("transform-write", "tags")
+    m.issue({"insert": m.collection, "documents": [{"_id": 1, "v": "  p:q  "}, {"_id": 2, "v": "r:s:t\n"}]})
+    label = {"$replaceAll": {"input": {"$trim": {"input": "$v"}}, "find": ":", "replacement": "-"}}
+    stages = [{"$set": {"tag": {"$concat": ["id/", {"$toUpper": label}]}}}]
+    m.issue({"update": m.collection, "updates": [{"q": {}, "u": stages, "multi": True}]})
+    read_all(m)
+    yield m.finish()
+
+
+def clients():
+    for name, rows, pipeline in (("ascii", ascii_words(), case()), ("tokens", tokens(), parts())):
+        c = Client("transform_" + name)
+        c.insert(rows, many=True)
+        c.aggregate(pipeline, batchSize=2)
+        yield c.finish()
+    c = Client("literal_replace")
+    c.insert(patterns(), many=True)
+    c.aggregate(substitutions(), wrapped=True, collation=french(), batchSize=3)
+    c.aggregate(edges(chars="café"), batchSize=2)
+    yield c.finish()

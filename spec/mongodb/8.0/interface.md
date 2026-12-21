@@ -1077,6 +1077,28 @@ Both operators propagate explicit null. The [length calculation](mongo80/statist
 is independent of the adapter's encoder. Storage statistics retain
 their flat-document restriction.
 
+### String transformations
+
+In [this domain](mongo80/text_transform.py) concatenation propagates
+null and absence. [Split](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/split/)
+requires two strings. Cut at every nonoverlapping occurrence of a
+nonempty delimiter, preserving empty parts. Case conversion accepts
+ASCII strings and maps null to the empty string. Case-insensitive
+ordering covers ASCII words. Literal replacement consumes the first
+or all exact occurrences of a nonempty search string, without case
+folding, accent removal or normalization. Keep this rule under a French
+strength-one collation. Null operands and missing input or search
+fields return null. A missing replacement remains open.
+
+For [trim](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trim/)
+use the listed 20 Unicode scalar values. Supplying a character set
+replaces that list. Strip the maximal prefix, suffix or both while
+preserving the interior. From 8.0.22 the limit on the supplied set is
+4,096 in ASCII. Prose counts characters and its diagnostic counts bytes.
+For 2,049 repetitions of U+00E9 trimming `éaé`, accept only `a` or a
+command error and report the character reading separately. Other
+multibyte cases straddling the two limits remain outside the profile.
+
 ### Array expressions
 
 The [array evaluator](mongo80/array_expressions.py) extends the lexical

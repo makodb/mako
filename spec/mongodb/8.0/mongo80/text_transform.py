@@ -1,0 +1,116 @@
+"""String operations with explicit boundaries on case, units and matching."""
+
+from .query import fields
+from .terms import require
+
+
+TRIM = {"$ltrim", "$rtrim", "$trim"}
+CASE = {"$toLower", "$toUpper"}
+REPLACE = {"$replaceOne", "$replaceAll"}
+OPS = TRIM | CASE | REPLACE | {"$concat", "$split", "$strcasecmp"}
+WHITESPACE = "\0 \t\n\v\f\r\u00a0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b))
+
+
+def trim(op, arg, evaluate, rules):
+    from .expressions import ExpressionFailure
+
+    fields(arg, ["input"], ["chars"])
+    text = evaluate(arg["input"])
+    if text is None and "chars" not in arg:
+        return None
+    require(type(text) is str, "string to trim")
+    if "chars" not in arg:
+        rules.add("text.whitespace")
+        chars = WHITESPACE
+    else:
+        chars = evaluate(arg["chars"])
+        require(type(chars) is str, "trim set")
+        width = len(chars.encode("utf-8"))
+        if width > 4096 and len(chars) <= 4096:
+            require((op, text, chars) == ("$trim", "éaé", "é" * 2049), "disputed trim length unit")
+            rules.add("text.trim_unit")
+        elif width >= 4096:
+            require(chars.isascii() and width <= 4097, "ASCII limit and successor")
+            rules.add("text.trim_length")
+            if width > 4096:
+                raise ExpressionFailure("text.trim_length")
+    if not chars:
+        return text
+    if op != "$rtrim":
+        text = text.lstrip(chars)
+    if op != "$ltrim":
+        text = text.rstrip(chars)
+    return text
+
+
+def literal_projection(spec):
+    # A nested expression could introduce a collation-sensitive comparison.
+    if type(spec) is not dict or not spec:
+        return False
+    for expr in spec.values():
+        if type(expr) is not dict or len(expr) != 1:
+            return False
+        op, arg = next(iter(expr.items()))
+        if op not in REPLACE or type(arg) is not dict or any(type(x) is not str for x in arg.values()):
+            return False
+    return True
+
+
+def replace(op, arg, evaluate, rules):
+    from .expressions import ExpressionFailure, MISSING
+
+    keys = ("input", "find", "replacement")
+    fields(arg, keys)
+    text, pattern, replacement = values = tuple(evaluate(arg[k]) for k in keys)
+    require(replacement is not MISSING, "explicit replacement")
+    if any(item is None or item is MISSING for item in values):
+        require(all(item is None or item is MISSING or type(item) is str for item in values),
+                "no competing type errors")
+        return None
+    require(all(type(v) in (str, int) for v in values), "literal string replacement or numeric errors")
+    if any(type(v) is int for v in values):
+        raise ExpressionFailure("text.replace_type")
+    require(pattern, "nonempty literal pattern")
+    rules.add("text.literal_replace")
+    return text.replace(pattern, replacement, 1 if op == "$replaceOne" else -1)
+
+
+def calculate(op, arg, evaluate, rules):
+    from .expressions import ExpressionFailure, MISSING
+
+    require(op in OPS, "string transformation")
+    if op in TRIM:
+        return trim(op, arg, evaluate, rules)
+    if op in REPLACE:
+        return replace(op, arg, evaluate, rules)
+    if op in CASE:
+        if type(arg) is list:
+            require(len(arg) == 1, "one case conversion argument")
+            arg = arg[0]
+        text = evaluate(arg)
+        if text is None:
+            return ""
+        require(type(text) is str and text.isascii(), "ASCII case conversion")
+        return text.lower() if op == "$toLower" else text.upper()
+    require(type(arg) is list and len(arg) >= 2, "at least two operands")
+    args = [evaluate(x) for x in arg]
+    if op == "$concat":
+        require(all(x is None or x is MISSING or type(x) is str for x in args), "nullable strings")
+        if any(x is None or x is MISSING for x in args):
+            return None
+        return "".join(args)
+    require(len(args) == 2, "two string operands")
+    left, right = args
+    if op == "$split":
+        require(all(x is None or type(x) in (str, int) for x in args)
+                and sum(type(x) is not str for x in args) <= 1, "isolated split operands")
+        if None in args:
+            raise ExpressionFailure("text.split_null")
+        if any(type(x) is int for x in args):
+            raise ExpressionFailure("text.split_type")
+        require(right, "nonempty split delimiter")
+        return left.split(right)
+    require(all(type(x) is str and x.isascii() and (not x or x.isalpha()) for x in args),
+            "ASCII word comparison")
+    a, b = left.upper(), right.upper()
+    return (a > b) - (a < b)
