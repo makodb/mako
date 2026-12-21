@@ -730,6 +730,26 @@ with restart. Independent 8.0.38 completed 19/19 and 102/102. No new
 source review was needed for these cases. Flat legacy distance bounds,
 ties, time series and nonpoint distance calculations remain open.
 
+### Reciprocal rank fusion
+
+Contract `670fcb8d40caa79a` from `5341fd84c` and `5ef7460d4`
+evaluates a bounded set of sorted local selections with overlapping
+identifiers, default and explicit weights, pagination, score projection
+and optional metadata. Exact fractions implement the manual's example.
+All 619 offline tests and source verification of 1,095 documents and
+libmongoc 2.6.1 passed. Mako `ad45d8165` reuses the independent branch
+executor and preserves metadata in cursor storage. Three targeted Rust
+tests, formatting and Clippy passed.
+
+Memory and durable each passed 11/11 histories and 40/40 steps with
+status 3. The independent 8.0.38 check completed 1/11 and 20/40.
+A deployment feature gate prevented validation of eight wire and two
+C success cases and skipped ten subsequent steps. Keep `fusion.stage`
+and `client.fusion` under mandatory review. Rejections on malformed
+pipelines do not prove the gate allowed parsing. The local stage does
+not cover hosted search, full explain expansion, tied input ranks
+or external storage for the combination step.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
