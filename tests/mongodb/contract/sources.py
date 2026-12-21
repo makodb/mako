@@ -862,6 +862,7 @@ def inventory(offline, write):
         import decimal_corpus
         import examples
         import published_bulk
+        import published_bulk_failures
         import published_reads
         import published_keys
         import published_updates
@@ -883,6 +884,7 @@ def inventory(offline, write):
                     yield vector
 
         batch_inputs = list(vectors(published_bulk))
+        bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
         key_inputs = list(vectors(published_keys))
         update_inputs = list(vectors(published_updates))
@@ -897,6 +899,7 @@ def inventory(offline, write):
                    "options": option_rows(root), "suites": case_rows(root),
                    "examples": audited, "unified": unified.extract(root, docs, audited),
                    "collection_batches": batch_inputs,
+                   "bulk_failures": bulk_error_inputs,
                    "published_reads": read_inputs,
                    "stored_keys": key_inputs,
                    "update_programs": update_inputs,

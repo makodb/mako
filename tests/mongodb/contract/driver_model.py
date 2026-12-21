@@ -15,7 +15,7 @@ import contract
 import contract_export
 import driver
 import loss
-from mongo80 import bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
+from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -68,6 +68,41 @@ def verify_batch(message, event, limits, bindings=None):
         raise Violation("unexpected documents after batch")
     if bindings is not None:
         bindings.update(pending)
+
+
+def verify_bulk(message, event, limits, bindings):
+    """Verify two independent Kind 1 sequences before projecting the command event."""
+    if not message or len(message) < 26 or len(message) > limits["maxMessageSizeBytes"]:
+        raise Violation("invalid bulkWrite request size")
+    reader = bsoncodec.Reader(message)
+    size, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
+    if size != len(message) or previous or opcode != 2013 or flags:
+        raise Violation("invalid bulkWrite OP_MSG header")
+    body, sequences = None, {}
+    while reader.pos < reader.end:
+        kind = reader.number("B")
+        if kind == 0 and body is None:
+            body = reader.document()
+        elif kind == 1:
+            length = reader.number("i")
+            section = bsoncodec.Reader(reader.take(length - 4))
+            name = section.cstring("sequence")
+            if name not in ("ops", "nsInfo") or name in sequences:
+                raise Violation("unexpected bulkWrite sequence")
+            rows = sequences[name] = []
+            while section.pos < section.end:
+                start = section.pos
+                rows.append(section.document())
+                if section.pos - start > limits["maxBsonObjectSize"] or len(rows) > limits["maxWriteBatchSize"]:
+                    raise Violation("bulkWrite document or batch too large")
+        else:
+            raise Violation("expected one bulkWrite body and two sequences")
+    if (not body or next(iter(body)) != "bulkWrite" or event["name"] != "bulkWrite"
+            or set(sequences) != {"ops", "nsInfo"} or set(body).intersection(sequences)):
+        raise Violation("invalid bulkWrite section names")
+    expected = event["command"]
+    check(Contains({**expected.fields, "$db": event["database"]}, expected.absent),
+          {**body, **sequences}, bindings, "bulkWrite")
 
 
 def verify_command(message, event, limits, bindings, names):
@@ -158,6 +193,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_transaction(message, event, peer.limits, peer.bindings)
                     elif peer.estimate:
                         verify_command(message, event, peer.limits, peer.bindings, ("count",))
+                    elif peer.bulk:
+                        verify_bulk(message, event, peer.limits, peer.bindings)
                     else:
                         verify_batch(message, event, peer.limits)
                     peer.received += 1
@@ -178,6 +215,7 @@ def exercise(binary, case, plan, replies):
         peer.exhaust = isinstance(case, client_exhaust.Case)
         peer.transaction = isinstance(case, client_commit.Case)
         peer.estimate = isinstance(case, estimated.Case)
+        peer.bulk = isinstance(case, bulk_failures.Case)
         peer.bindings = {}
         peer.script = replies if peer.exhaust or peer.transaction else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
@@ -206,6 +244,10 @@ def exercise(binary, case, plan, replies):
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}
+    if peer.bulk:
+        if bindings != peer.bindings:
+            raise Violation("generated identifier in event differs from sent operation")
+        return {"requests": peer.received, "generatedIds": len(bindings)}
     return {"batches": peer.received, "inputs": case.count}
 
 

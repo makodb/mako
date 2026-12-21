@@ -204,6 +204,16 @@
 {"suite": "bulkWrite-updateOne-let", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "successReplyCounts", "finalDocuments"], "history": "driver-cb_published_bulkWrite-updateOne-sort_0"}
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 1, "status": "other-version"}
+{"suite": "client-bulkWrite-errors", "testIndex": 0, "history": "driver-bulk_failure_0", "status": "checked", "assertions": ["writeErrors", "partialResult", "finalDocuments"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 1, "history": "driver-bulk_failure_1", "status": "checked", "assertions": ["writeErrors", "partialResult", "finalDocuments"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 2, "history": "driver-bulk_failure_2", "status": "checked", "assertions": ["writeErrors", "partialResult"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 3, "history": "bulk_peer_command", "status": "checked", "assertions": ["errorCode"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 4, "history": "driver-bulk_failure_4", "status": "checked", "assertions": ["writeErrors", "partialResult"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 5, "history": "bulk_peer_concern", "status": "checked", "assertions": ["insertedResult", "writeConcernError"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 6, "history": "driver-bulk_failure_6", "status": "checked", "assertions": ["clientFailure", "noEvents"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 7, "history": "driver-bulk_failure_7", "status": "checked", "assertions": ["clientFailure", "noEvents"]}
+{"suite": "client-bulkWrite-errors", "testIndex": 8, "history": "driver-bulk_failure_8", "status": "checked", "assertions": ["clientFailure", "noEvents"]}
+{"suite": "client-bulkWrite-errorResponse", "testIndex": 0, "history": "bulk_peer_response", "status": "checked", "assertions": ["errorCode", "errorReply"]}
 {"suite": "estimatedDocumentCount", "testIndex": 0, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_0"}
 {"suite": "estimatedDocumentCount", "testIndex": 1, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_1"}
 {"suite": "estimatedDocumentCount", "testIndex": 2, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_2"}

@@ -2899,6 +2899,31 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Client bulk error programs
+
+The [published errors](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-errors.json)
+exercise three kinds of failure. In the [executable model](mongo80/bulk_failures.py),
+the caller's original zero-based operation index is stable throughout.
+
+1. Before submission, reject an empty list and incompatible combinations
+   of unacknowledged writes with verbose results or ordered execution.
+   The default is ordered. No command event or partial result is allowed.
+2. In the published delete predicate, an unbound `$$id2` produces
+   item error 17276 without changing the selected data. In an ordered
+   list end processing there. Unordered point deletes of distinct
+   integer identifiers continue. For these single-batch cases,
+   return a partial result exactly when at least one item succeeded.
+   Verbose results include the successful operations under their
+   original indexes. The summary remains available with verbosity off.
+3. In separate [driver-only scripts](https://specifications.readthedocs.io/en/latest/crud/bulk-write/),
+   check one admin request with one body and both `ops` and `nsInfo`
+   document sequences. A generated ObjectId must be the same on the
+   socket and in the monitored event. A rejected command carries the
+   command error and its reply with no successful operation. A successful
+   insertion with a concern error retains its verbose result alongside
+   that error. The peer supplies protocol inputs directly. It has no
+   database, failpoint or imported trace.
+
 ### Published update programs
 
 In an [update pipeline](https://www.mongodb.com/docs/v8.0/reference/command/update/#update-with-an-aggregation-pipeline)

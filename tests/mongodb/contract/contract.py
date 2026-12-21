@@ -79,7 +79,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import bulk as bulk_model, bulk_client, bulk_handles, collection_bulk
+from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
@@ -736,6 +736,7 @@ def validate(plans, rules, layer="wire"):
 
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
                  "count": (estimated, {"count"}),
+                 "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
@@ -849,6 +850,8 @@ def _suites():
     bulk = list(bulk_histories())
     bulk_options = list(bulk_model.option_histories())
     bulk.extend(bulk_options)
+    failed_bulks = list(bulk_failures.wire())
+    bulk.extend(failed_bulks)
     aggregate = list(aggregate_histories())
     facets = list(facet_cases.histories())
     aggregate.extend(facets)
@@ -1274,6 +1277,8 @@ def _suites():
     clients.extend(key_cases)
     published_updates = update_cases()
     clients.extend(published_updates)
+    failed_clients = list(stable_client.ordinary(bulk_failures.histories(sources.rows("bulk_failures"))))
+    clients.extend(failed_clients)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -1485,6 +1490,7 @@ def _suites():
             "published-reads": published_reads,
             "stored-keys": key_cases,
             "published-updates": published_updates,
+            "bulk-errors": failed_bulks + failed_clients,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

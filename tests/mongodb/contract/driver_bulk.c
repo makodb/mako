@@ -116,11 +116,18 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
         bson_t args, wc;
         subdoc(req, "opts", &args);
         subdoc(bson_has_field(req, "writeConcern") ? req : &args, "writeConcern", &wc);
-        if (strcmp(text(&wc, "w"), "majority") || bson_count_keys(&wc) != 1) {
+        bson_iter_t level;
+        if (bson_count_keys(&wc) != 1 || !bson_iter_init_find(&level, &wc, "w")) {
             exit(2);
         }
         mongoc_write_concern_t *concern = mongoc_write_concern_new();
-        mongoc_write_concern_set_wmajority(concern, 0);
+        if (BSON_ITER_HOLDS_UTF8(&level) && !strcmp(bson_iter_utf8(&level, NULL), "majority")) {
+            mongoc_write_concern_set_wmajority(concern, 0);
+        } else if (BSON_ITER_HOLDS_INT32(&level) && bson_iter_int32(&level) == 0) {
+            mongoc_write_concern_set_w(concern, 0);
+        } else {
+            exit(2);
+        }
         mongoc_bulkwriteopts_set_writeconcern(opts, concern);
         mongoc_write_concern_destroy(concern);
         bson_destroy(&wc);
@@ -164,7 +171,18 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
     if (ret.exc) {
         bson_t exc = BSON_INITIALIZER;
         bson_error_t error = {0};
-        BSON_APPEND_BOOL(&exc, "topLevelError", mongoc_bulkwriteexception_error(ret.exc, &error));
+        bool failed = mongoc_bulkwriteexception_error(ret.exc, &error);
+        BSON_APPEND_BOOL(&exc, "topLevelError", failed);
+        if (failed) {
+            const char *domain = error.domain == MONGOC_ERROR_SERVER ? "server" :
+                                 error.domain == MONGOC_ERROR_COMMAND ? "command" : "other";
+            BSON_APPEND_UTF8(&exc, "domain", domain);
+            BSON_APPEND_INT32(&exc, "code", (int32_t) error.code);
+            BSON_APPEND_UTF8(&exc, "message", error.message);
+            BSON_APPEND_BOOL(&exc, "invalidArgument", error.domain == MONGOC_ERROR_COMMAND &&
+                                                       error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+            BSON_APPEND_DOCUMENT(&exc, "errorReply", mongoc_bulkwriteexception_errorreply(ret.exc));
+        }
         BSON_APPEND_DOCUMENT(&exc, "writeErrors", mongoc_bulkwriteexception_writeerrors(ret.exc));
         BSON_APPEND_DOCUMENT(&exc, "writeConcernErrors", mongoc_bulkwriteexception_writeconcernerrors(ret.exc));
         BSON_APPEND_DOCUMENT(output, "exception", &exc);

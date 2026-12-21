@@ -41,6 +41,12 @@ def validation_failure(reply, index, counts, rules):
     return Contains({"ok": Number(0), "idx": index, "n": 0, "code": 121, "errmsg": Kind.NONEMPTY})
 
 
+def unbound_delete(op, scope):
+    """The published unbound variable in a single-document delete."""
+    return (op.get("multi", False) is False and "id2" not in scope.get("let", {})
+            and op.get("filter") == {"$expr": {"$eq": ["$_id", "$$id2"]}})
+
+
 def item(data, op, index, counts, rules, scope, reject):
     kind = next(iter(op))
     result = {"ok": Number(1), "idx": index}
@@ -107,6 +113,11 @@ def item(data, op, index, counts, rules, scope, reject):
         fields(op, ["delete", "filter"], ["multi", "hint", "collation"])
         multi = op.get("multi", False)
         require(type(multi) is bool, "expected boolean multi")
+        if unbound_delete(op, scope):
+            require(set(op) <= {"delete", "filter", "multi"}, "isolated variable error")
+            rules.add("bulk.unbound")
+            counts["nErrors"] += 1
+            return Contains({"ok": Number(0), "idx": index, "code": 17276, "errmsg": Kind.NONEMPTY})
         change = {"q": op["filter"], "limit": int(not multi)}
         if "collation" in op:
             change["collation"] = op["collation"]
@@ -130,9 +141,20 @@ def transition(states, namespace_count, operations, ordered, rules, opts=None, c
         require(ns < namespace_count, "unbound namespace index")
         used.add(ns)
         if ordered is False:
-            require(kind == "insert", "only independent unordered inserts")
-            key = (ns, op["document"]["_id"])
-            require(key not in independent or key[1] in states.get(ns, {}), "unordered conflict")
+            if kind == "delete":
+                require(next(iter(operations[0])) == "delete", "unordered operation families cannot mix")
+                if unbound_delete(op, scope):
+                    continue
+                query = op["filter"]
+                require(type(query) is dict and set(query) == {"_id"} and type(query["_id"]) is int
+                        and op.get("multi", False) is False, "independent point deletes only")
+                key = (ns, query["_id"])
+                require(key not in independent, "unordered delete conflict")
+            else:
+                require(kind == "insert" and next(iter(operations[0])) == "insert",
+                        "independent unordered inserts or deletes")
+                key = (ns, op["document"]["_id"])
+                require(key not in independent or key[1] in states.get(ns, {}), "unordered conflict")
             independent.add(key)
     require(used == set(range(namespace_count)), "use every declared namespace")
     data = deepcopy(states)

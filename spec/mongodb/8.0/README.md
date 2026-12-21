@@ -280,6 +280,11 @@ Use `run memory --suite callbacks` for [application-controlled
 transaction callbacks](interface.md#application-transaction-callbacks).
 This is a replica profile with the real C driver.
 
+Use `driver-model --offline --suite bulk-errors` for the three
+[client bulk error scripts](interface.md#client-bulk-error-programs).
+Run `run memory --suite bulk-errors` for the independent deployment
+cases. The scripts are isolated from every database.
+
 Use `driver-model --offline --suite count` for the [estimated count
 error cases](interface.md#estimated-counts-and-session-projections).
 The peer expects exactly one request. It sends a command error or
