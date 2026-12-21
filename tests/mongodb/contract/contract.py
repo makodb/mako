@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import internal_info
 from mongo80 import certificate_users
 from mongo80 import logout
 from mongo80 import encrypted_metadata
@@ -794,6 +795,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    internal_info_wire = list(internal_info.histories())
+    plans.extend(internal_info_wire)
     x509_wire = list(certificate_users.histories())
     plans.extend(x509_wire)
     logout_wire = [logout.empty()]
@@ -891,6 +894,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    internal_info_clients = list(stable_client.ordinary([internal_info.client()]))
+    clients.extend(internal_info_clients)
     x509_clients = list(certificate_users.clients())
     clients.extend(x509_clients)
     logout_clients = [logout.reader()]
@@ -1061,6 +1066,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "internal-info": [*internal_info_wire, *internal_info_clients],
             "x509": [*x509_wire, *x509_clients],
             "logout": [*logout_wire, *logout_clients],
             "encrypted-metadata": [*encrypted_metadata_wire, *encrypted_metadata_clients],

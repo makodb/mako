@@ -300,6 +300,7 @@ class Contains:
     """An open document with required fields and explicit forbidden fields."""
     fields: dict
     absent: tuple = ()
+    payload_beyond: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -342,6 +343,7 @@ class Elements:
     member: Any
     minimum: int = 0
     first: Any = None
+    some: Any = None
 
 
 @dataclass(frozen=True)
@@ -647,6 +649,9 @@ def _match(pattern, value, env, path):
             for key in pattern.absent:
                 if key in value:
                     raise Violation(f"{path}.{key} must be absent")
+            if pattern.payload_beyond and not any(
+                    key not in pattern.payload_beyond and val not in (None, "", {}, []) for key, val in value.items()):
+                raise Violation(f"{path} missing diagnostic information")
             fields = pattern.fields
         else:
             fields = pattern
@@ -683,13 +688,26 @@ def _match(pattern, value, env, path):
         return
     elif type(pattern) is Elements:
         if type(value) is list and len(value) >= pattern.minimum and (pattern.first is None or value):
+            witnessed = pattern.some is None
             for i, item in enumerate(value):
                 trial = dict(env)
                 _match(pattern.member, item, trial, f"{path}[{i}]")
                 if i == 0 and pattern.first is not None:
                     _match(pattern.first, item, trial, f"{path}[0]")
+                if not witnessed:
+                    candidate = dict(trial)
+                    try:
+                        _match(pattern.some, item, candidate, f"{path}[{i}]")
+                    except Violation:
+                        pass
+                    else:
+                        if candidate != trial:
+                            raise Violation(f"{path} cannot bind values in a variable-length array")
+                        witnessed = True
                 if trial != env:
                     raise Violation(f"{path} cannot bind values in a variable-length array")
+            if not witnessed:
+                raise Violation(f"{path} missing required member")
             return
     elif type(pattern) is Total:
         parts = [resolve(ref, env) for ref in pattern.parts]

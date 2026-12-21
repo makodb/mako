@@ -73,6 +73,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "internal-info",
                                           "x509",
                                           "logout",
                                           "encrypted-metadata",

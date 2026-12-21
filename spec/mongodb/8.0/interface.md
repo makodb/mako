@@ -3407,6 +3407,21 @@ mandatory. Clustered and complex plans remain open.
 
 ## Backup locks and visibility
 
+The [internal diagnostics](mongo80/internal_info.py) check
+[`lockInfo`](https://www.mongodb.com/docs/v8.0/reference/command/lockInfo/)
+on admin. Require the array of resources with both granted and
+pending arrays, and validate every lock record. During the backup
+lock interval require at least one grant on some resource. After
+release, unrelated grants may still exist. On a router require
+rejection followed by a successful router identity check.
+
+The [command index](https://www.mongodb.com/docs/v8.0/reference/command/)
+defines `whatsmyuri` as an internal client diagnostic. Use the
+conventional value one, require success and a nonempty payload beyond
+status and clock metadata. No field name, address encoding or port
+semantics are specified here. These checks include generic C calls.
+Keep both commands classified as internal.
+
 In a private [backup history](mongo80/locks.py) the lock depth starts
 at zero. [`fsync` with lock enabled](https://www.mongodb.com/docs/v8.0/reference/command/fsync/)
 increments it. [`fsyncUnlock`](https://www.mongodb.com/docs/v8.0/reference/command/fsyncUnlock/)

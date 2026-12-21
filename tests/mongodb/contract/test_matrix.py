@@ -58,7 +58,9 @@ class MatrixTests(unittest.TestCase):
         for name, status, label in (("unsetSharding", "removed", "internal"),
                                     ("currentOp", "partial", "deprecated 6.2"),
                                     ("dropSearchIndex", "rejection only", "Atlas only"),
-                                    ("lockInfo", "open", "internal")):
+                                    ("lockInfo", "partial", "internal"),
+                                    ("whatsmyuri", "partial", "internal"),
+                                    ("applyOps", "open", "internal")):
             entry = self.data["commands"][name]
             self.assertEqual(entry["status"], status)
             self.assertIn(label, entry["notices"])
