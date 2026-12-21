@@ -9,6 +9,9 @@ use crate::{
 };
 use bson::Bson;
 
+// The documented interval for both $round and $trunc is -20 < place < 100.
+const PRECISIONS: std::ops::RangeInclusive<i64> = -19..=99;
+
 #[derive(Clone)]
 pub(crate) struct Function {
     truncate: bool,
@@ -129,9 +132,9 @@ impl Function {
                 .map(key::numeric_integer)
                 .transpose()?
                 .flatten()
-                .filter(|n| (-20..=100).contains(n))
+                .filter(|n| PRECISIONS.contains(n))
                 .map(|n| n as i32)
-                .ok_or_else(|| error(5155301, "precision must be an integer between -20 and 100"));
+                .ok_or_else(|| error(5155301, "precision must be an integer from -19 through 99"));
         }
         let coerced = match scalar {
             Some(value @ Bson::Double(_)) => key::numeric_truncated_integer(value)?
@@ -155,8 +158,8 @@ impl Function {
         {
             return Err(error(51082, "precision must be integral"));
         }
-        if !(-20..=100).contains(&coerced) {
-            return Err(error(51083, "precision must be between -20 and 100"));
+        if !PRECISIONS.contains(&coerced) {
+            return Err(error(51083, "precision must be from -19 through 99"));
         }
         Ok(coerced as i32)
     }
@@ -182,4 +185,34 @@ fn error(code: i32, message: &str) -> Error {
         _ => unreachable!(),
     };
     Error::new(code, name, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn precision_is_exclusive_in_both_execution_paths() {
+        for operator in ["$round", "$trunc"] {
+            let mut function =
+                Function::parse(operator, &Bson::Int32(7), &Context::default()).unwrap();
+            for classic in [true, false] {
+                function.classic = classic;
+                for place in [-21, -20, -19, 0, 99, 100, 101] {
+                    for input in [
+                        Bson::Int32(place),
+                        Bson::Int64(i64::from(place)),
+                        Bson::Double(f64::from(place)),
+                    ] {
+                        let actual = function.precision(&Value::from_bson(input).unwrap());
+                        if -20 < place && place < 100 {
+                            assert_eq!(actual.unwrap(), place);
+                        } else {
+                            assert!(actual.is_err());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
