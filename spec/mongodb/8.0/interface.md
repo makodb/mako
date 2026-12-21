@@ -150,6 +150,34 @@ requires a completely empty started-event body for `createUser` and
 `updateUser`, including metadata-only updates. Check the public caller
 reply independently. These histories do not test transport protection.
 
+## Access control over TLS
+
+The [secure profile](mongo80/secure.py) enables authorization and
+[requires TLS](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--tlsMode).
+A client can validate the loopback endpoint using its private authority
+and run `hello` without presenting a client certificate. Use the
+[localhost exception](https://www.mongodb.com/docs/v8.0/core/localhost-exception/)
+only to create the first administrator in an empty installation.
+
+Every subsequent connection is a new C client. The application checks
+the selected account and authentication source with
+[`connectionStatus`](https://www.mongodb.com/docs/v8.0/reference/command/connectionStatus/).
+Exercise explicit and [negotiated authentication](https://specifications.readthedocs.io/en/latest/auth/auth/)
+on accounts configured only for SCRAM-SHA-256. The check observes
+identity and permissions after authentication. It does not inspect
+the handshake transcript or infer successful login from construction.
+
+For a local user, let G be the union of collection and action pairs
+reachable through its assigned roles. On a new connection require
+`showPrivileges` to represent G exactly. For `insert` and `find` on
+ordinary collections in this database, apply the document transition
+only when (collection, action) belongs to G. Otherwise require code 13,
+a false C return and a populated error. Re-read the allowed collection
+after every denied insert. A grant followed by revocation tests both
+directions of membership change across new connections. Existing
+connections, other mechanisms, TLS rejection, certificate rotation,
+and multi-member authentication remain open.
+
 ## Session ownership
 
 Use the [server session profile](https://www.mongodb.com/docs/v8.0/reference/server-sessions/)

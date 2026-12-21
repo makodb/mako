@@ -528,6 +528,17 @@ The contract checks UUID recovery, local role membership, mechanism
 selection and metadata redaction. No authentication or transport
 verdict follows from these cases.
 
+### TLS and access control
+
+At `2a3511c5a7f38afe` all 291 offline tests passed, including private
+trust, input handling and redaction. The source check verified 727
+documents and libmongoc. Memory, durable Mako and independent 8.0.38
+each passed two secure histories and 32 steps. The 31 C calls cover
+first-user setup, identity, collection permissions and fresh connections
+after role grants and revocation. The raw case exercises a verified
+TLS connection. The contract has 620 mandatory rules and 63 partially
+covered public C functions.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and

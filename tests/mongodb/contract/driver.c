@@ -361,6 +361,34 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     mongoc_collection_destroy(coll);
 }
 
+static bool monitor_client(mongoc_client_t *client, monitor_t *monitor) {
+    mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
+    mongoc_apm_set_command_started_cb(callbacks, started);
+    mongoc_apm_set_command_succeeded_cb(callbacks, succeeded);
+    bool ok = client && mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2) &&
+              mongoc_client_set_apm_callbacks(client, callbacks, monitor);
+    mongoc_apm_callbacks_destroy(callbacks);
+    return ok;
+}
+
+static mongoc_client_t *new_account_client(const char *base, const bson_t *req) {
+    bson_error_t error = {0};
+    mongoc_uri_t *uri = mongoc_uri_new_with_error(base, &error);
+    if (!uri) {
+        return NULL;
+    }
+    mongoc_client_t *next = NULL;
+    if (mongoc_uri_get_tls(uri) && mongoc_uri_set_username(uri, text(req, "username")) &&
+        mongoc_uri_set_auth_source(uri, text(req, "authSource")) &&
+        mongoc_uri_set_password(uri, text(req, "password")) &&
+        (!bson_has_field(req, "authMechanism") ||
+         mongoc_uri_set_auth_mechanism(uri, text(req, "authMechanism")))) {
+        next = mongoc_client_new_from_uri_with_error(uri, &error);
+    }
+    mongoc_uri_destroy(uri);
+    return next;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         return 2;
@@ -369,14 +397,9 @@ int main(int argc, char **argv) {
     mongoc_log_set_handler(driver_log, NULL);
     mongoc_client_t *client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
-    mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
-    mongoc_apm_set_command_started_cb(callbacks, started);
-    mongoc_apm_set_command_succeeded_cb(callbacks, succeeded);
-    if (!client || !mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2) ||
-        !mongoc_client_set_apm_callbacks(client, callbacks, &monitor)) {
+    if (!monitor_client(client, &monitor)) {
         return 2;
     }
-    mongoc_apm_callbacks_destroy(callbacks);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     mongoc_client_session_t *session = NULL;
     mongoc_change_stream_t *stream = NULL;
@@ -391,7 +414,20 @@ int main(int argc, char **argv) {
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
-        if (!invoke_stream(client, &stream, req, &result) &&
+        if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
+            if (session || stream || cursor) {
+                return 2;
+            }
+            mongoc_client_t *next = new_account_client(argv[1], req);
+            if (!monitor_client(next, &monitor)) {
+                mongoc_client_destroy(next);
+                return 2;
+            }
+            monitor.events = NULL;
+            mongoc_client_destroy(client);
+            client = next;
+            BSON_APPEND_BOOL(&result, "success", true);
+        } else if (!invoke_stream(client, &stream, req, &result) &&
             !invoke_cursor(client, &cursor, req, &result)) {
             invoke(client, &session, req, &result);
         }

@@ -127,7 +127,8 @@ def markdown(report):
     yield "## Deployment profiles"
     yield ""
     yield ("Standalone uses defaults. Configured uses explicit startup settings. Replica uses one voting "
-           "member. Recovery histories require persistent storage and are included in the totals.")
+           "member. Secure requires TLS and access control. Recovery histories require persistent "
+           "storage and are included in the totals.")
     yield ""
     yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "C calls",
                       "Required C events", "Optional C events"],

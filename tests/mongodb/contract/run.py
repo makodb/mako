@@ -15,6 +15,7 @@ from mongo80 import replica
 from mongo80.terms import Violation, check
 from sources import CACHE
 import targets
+import transport
 import wire
 
 
@@ -45,18 +46,22 @@ def execute(target, plans, deployment, report, adapter):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
         env = {"member": f"localhost:{deployment.port}"} if plan.profile == "replica" else {}
+        secure = plan.profile == "secure"
         step = plan.steps[0]
         index = 0
         try:
             if "api" in step.request:
-                observations = driver.observe(adapter, deployment.port, plan)
+                observations = (driver.invoke(adapter, deployment.port, plan, trust=deployment.trust) if secure
+                                else driver.observe(adapter, deployment.port, plan))
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
                     passed.update(step.rules)
                     report["passedSteps"] += 1
             else:
                 with ExitStack() as sockets:
-                    connection = sockets.enter_context(wire.connect(deployment.port))
+                    stream = (transport.connect(deployment.port, deployment.trust) if secure
+                              else wire.connect(deployment.port))
+                    connection = sockets.enter_context(stream)
                     pending = []
                     for index, step in enumerate(plan.steps, 1):
                         if step.reopen_before:
@@ -79,7 +84,7 @@ def execute(target, plans, deployment, report, adapter):
         except (Violation, OSError, ValueError, targets.StartupError) as error:
             # Account setup can fail in an adapter, an event or the server.
             # Never print or persist those payloads, including malformed ones.
-            sensitive = any(s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
+            sensitive = secure or any(s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
             reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
             failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                        "obligations": list(step.rules), "reason": reason,
@@ -96,6 +101,10 @@ def deployments(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile == "secure":
+            for plan in group:
+                yield profile, [plan]
+            continue
         if profile == "replica":
             if group[0].name != replica.BOOTSTRAP:
                 raise ValueError("replica bootstrap missing or out of order")

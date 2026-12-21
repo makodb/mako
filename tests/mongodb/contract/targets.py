@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from sources import CACHE, HOME, obtain
+import transport
 from mongo80 import configured
 from mongo80.replica import SET_NAME
 
@@ -138,6 +139,12 @@ class Deployment:
     def port(self):
         return self.endpoint.port
 
+    @property
+    def trust(self):
+        if self.profile != "secure":
+            raise ValueError("no test CA in this profile")
+        return self.data / "transport" / "ca.pem"
+
     def reopen(self):
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")
@@ -171,6 +178,8 @@ def server(target, binary, data, profile):
         args.extend(["--replSet", SET_NAME, "--oplogSize", "64"])
     elif profile == "configured":
         args.extend(configured.arguments())
+    elif profile == "secure":
+        args.extend(transport.arguments(data))
     elif profile != "standalone":
         raise ValueError("unknown deployment profile")
     with log.open("wb") as stderr, subprocess.Popen(

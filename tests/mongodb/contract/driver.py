@@ -1,13 +1,14 @@
-"""Compile the C adapter and exercise a history through one libmongoc client."""
+"""Compile the C adapter and exercise a history through private libmongoc clients."""
 
 from pathlib import Path
 import shlex
 import subprocess
+from urllib.parse import quote
 
 import bsoncodec
 import build_driver
 import loss
-from mongo80.terms import Violation
+from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
 
@@ -37,20 +38,43 @@ def observe(binary, port, plan):
     return observations
 
 
-def invoke(binary, port, plan):
+def inputs(plan):
+    """Resolve accounts made by this plan only. Never put credentials in argv."""
+    passwords = {}
+    for step in plan.steps:
+        request = bsoncodec.prepare_request(step.request)
+        if plan.profile == "secure":
+            if step.command == "createUser":
+                cmd = request["command"]
+                if type(step.request["command"].get("pwd")) is not FreshPassword:
+                    raise ValueError("account must use a runtime input")
+                passwords[request["database"], cmd["createUser"]] = cmd["pwd"]
+            elif request["api"] == "mongoc_client_new_from_uri_with_error":
+                key = request["authSource"], request["username"]
+                if key not in passwords:
+                    raise ValueError("unregistered test account")
+                request = {**request, "password": passwords[key]}
+        yield bsoncodec.encode(request)
+
+
+def invoke(binary, port, plan, *, trust=None):
     steps = plan.steps
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
     uri = (f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
-    batch = b"".join(bsoncodec.encode(bsoncodec.prepare_request(step.request)) for step in steps)
+    if (plan.profile == "secure") != (trust is not None):
+        raise ValueError("TLS configuration does not match the requested profile")
+    if trust is not None:
+        uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")
+    batch = b"".join(inputs(plan))
     try:
         result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,
                                 capture_output=True, timeout=35)
     except subprocess.TimeoutExpired as error:
         raise ValueError("libmongoc adapter did not respond within 35 seconds") from error
     if result.returncode:
-        if any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
+        if trust or any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
             raise ValueError(f"account adapter exited {result.returncode}")
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")

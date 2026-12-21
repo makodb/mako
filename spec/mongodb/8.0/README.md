@@ -179,6 +179,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rep
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite topology
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite roles
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -237,6 +238,15 @@ input during setup. The offline codec check uses a fixed marker.
 These processes use loopback without TLS. They receive no real account
 data. The runner suppresses sensitive failure payloads. The user suite
 tests administration with access control disabled.
+
+The [secure suite](mongo80/secure.py) requires TLS and access control.
+Every history has a fresh local server and trust root. The harness uses
+OpenSSL 3 to create a one-day loopback certificate, deletes the signing
+key before startup and removes the directory after shutdown. Both
+clients verify the server certificate. The C adapter receives account
+inputs on its private pipe. Reports contain the failing step and rule
+identifiers and omit the account payloads. There is no external
+connection string or account input.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

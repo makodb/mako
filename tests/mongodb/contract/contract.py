@@ -27,7 +27,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults, role_cases, topology, user_cases
+from mongo80 import defaults, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -178,8 +178,9 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if plan.profile not in ("standalone", "configured", "replica"):
+        if plan.profile not in ("standalone", "configured", "replica", "secure"):
             raise ValueError(f"unknown deployment {plan.profile}")
+        accounts = set()
         bound = {"member"} if plan.profile == "replica" else set()
         identities = set()
         silent = False
@@ -187,8 +188,22 @@ def validate(plans, rules, layer="wire"):
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
+            if plan.profile == "secure" and layer == "wire" and step.reopen_before:
+                raise ValueError("secure requests require a fresh TLS connection")
+            if layer == "client" and step.request["api"] == secure.OPEN:
+                req = step.request
+                if (plan.profile != "secure" or step.command is not None
+                        or set(req) - {"api", "authSource", "username", "authMechanism"}
+                        or req.get("authMechanism", secure.SHA256) != secure.SHA256
+                        or (req.get("authSource"), req.get("username")) not in accounts):
+                    raise ValueError("unregistered account or invalid client configuration")
             if step.command in ("createUser", "updateUser", "usersInfo"):
                 setup = step.request if layer == "wire" else step.request["command"]
+                if layer == "client" and plan.profile == "secure":
+                    if (step.command != "createUser" or type(setup.get("pwd")) is not FreshPassword
+                            or setup.get("mechanisms") != [secure.SHA256]):
+                        raise ValueError("secure credentials must use a fresh disposable input")
+                    accounts.add((step.request["database"], setup["createUser"]))
                 if ("pwd" in setup and type(setup["pwd"]) is not FreshPassword
                         or setup.get("showCredentials", False) is not False):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
@@ -357,6 +372,8 @@ def _suites():
     role_restart = role_cases.permissions(reopen=True)
     users = list(user_cases.histories())
     plans.extend(users)
+    encrypted = [secure.handshake()]
+    plans.extend(encrypted)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -380,6 +397,8 @@ def _suites():
     clients.extend(role_clients)
     user_clients = list(user_cases.clients())
     clients.extend(user_clients)
+    secure_clients = list(secure.clients())
+    clients.extend(secure_clients)
     session_clients = list(stable_client.ordinary(session_client.histories()))
     clients.extend(session_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -429,6 +448,7 @@ def _suites():
             "topology": members + topology_clients,
             "roles": roles + role_clients + [role_restart],
             "users": users + user_clients + [user_restart],
+            "secure": encrypted + secure_clients,
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,
