@@ -1866,6 +1866,33 @@ concurrent duplicate aborted the whole build while preserving both
 documents. Tag-based thresholds, election during the build and
 resumption of replicated pending builds remain open.
 
+### GridFS
+
+Commit `df5de2193` extracted seven upload vectors, including published
+legacy checksums. Its recovery schedule interrupted after ordinary
+writes. Independent validation could not establish the last bucket
+survived that interruption. Discard those recovery results. A review
+of every storage history found the two process-setting resets and
+the explicitly inconclusive unflushed oplog experiment as the only
+other schedules without an immediately preceding durability boundary.
+
+Commit `2353fd207` requests journal acknowledgment for each GridFS
+insert in the recovery case and validates every hand-written recovery
+schedule. The expected bytes are unchanged. Contract `1b584e26ad0b7346`
+passed 717 offline tests. Mako memory passed 2 histories and 72 steps
+in 0.248 s. Mako durable passed 3 and 108 in 0.647 s. Independent 8.0
+validation passed 3 and 108 in 2.241 s.
+
+Commits `60782eccb` and `4004617e1` added C stream calls, abort,
+deletion and four damaged-download cases. Contract `a2cd077c14eff25f`
+passed 721 offline tests. Source verification covered 1,164 documents
+and libmongoc 2.6.1. Mako memory passed 8 histories and 296 steps in
+0.671 s. Mako durable passed 9 and 332 in 0.876 s. Independent 8.0
+validation passed 9 and 332 in 2.639 s. Keep the explicit deprecated
+file command separate from ordinary uploads. Multi-batch file cursors,
+large streams, generated file IDs, revisions and sharded buckets
+remain open.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
