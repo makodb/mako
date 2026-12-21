@@ -181,6 +181,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite rol
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite users
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite secure
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite locks
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite interrupt
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite sessions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transactions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite retry
@@ -253,6 +254,11 @@ Every backup lock history runs on its own private standalone process.
 The `locks` suite checks administrative lock counts, bounded writes,
 visibility and the legacy `currentOp` command, including an open source
 question about filter precedence.
+
+The `interrupt` suite uses two connections to its own private standalone
+server. It issues `killOp` only against the blocked insert started by
+the same history. The operation ID has to pass two independent checks
+inside that history. The runner accepts no externally supplied ID.
 
 The storage suite checks journaled writes and explicit flushes across
 controlled process interruption and restart. It runs only on persistent

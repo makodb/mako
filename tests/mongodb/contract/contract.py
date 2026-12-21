@@ -27,7 +27,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import join_cases, view_cases
-from mongo80 import defaults, locks, role_cases, secure, topology, user_cases
+from mongo80 import defaults, interrupt, locks, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, snapshot, snapshot_client, stable_client, stream_catalog, stream_client, streams
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_client, sessions, transaction_client, transactions
@@ -180,8 +180,14 @@ def validate(plans, rules, layer="wire"):
         names.add(plan.name)
         if plan.profile not in ("standalone", "configured", "replica", "secure"):
             raise ValueError(f"unknown deployment {plan.profile}")
+        # Only interrupt the write started by this exact private schedule.
+        # No literal IDs, early handle references, or arbitrary kill requests.
+        if any(getattr(s, "start_before", 0) or s.command == "killOp"
+               or "interrupt.observe" in s.rules for s in plan.steps):
+            if layer != "wire" or plan != interrupt.interrupted():
+                raise ValueError("invalid private interruption schedule")
         accounts = set()
-        bound = {"member"} if plan.profile == "replica" else set()
+        bound = {"member": Kind.STRING} if plan.profile == "replica" else {}
         identities = set()
         silent = False
         seen_commands = set()
@@ -212,7 +218,7 @@ def validate(plans, rules, layer="wire"):
                                       or not set(step.preserve) <= identities):
                     raise ValueError(f"invalid persistent identity in {plan.name}")
                 if step.reopen_before:
-                    bound = set(step.preserve)
+                    bound = {name: bound[name] for name in step.preserve}
                     identities.intersection_update(bound)
                 if type(step.expect) is OneOf and step.expect.agreement is not None:
                     name = step.expect.agreement
@@ -220,7 +226,7 @@ def validate(plans, rules, layer="wire"):
                             or list(handles(step.expect, allow_agreement=True))):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
-                if step.pending or "stream.await" in step.rules:
+                if "interrupt.observe" not in step.rules and (step.pending or "stream.await" in step.rules):
                     wait = (plan.profile == "replica" and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if "stream.await" in step.rules:
@@ -260,10 +266,12 @@ def validate(plans, rules, layer="wire"):
                 if type(term) is Ref:
                     if term.name not in bound:
                         raise ValueError(f"{plan.name} uses unbound handles {term.name}")
+                    if term.kind is not None and bound[term.name] != term.kind:
+                        raise ValueError(f"{plan.name} uses incompatible type for {term.name}")
                 elif term.name in bound:
                     raise ValueError(f"{plan.name} rebinds {term.name}")
                 else:
-                    bound.add(term.name)
+                    bound[term.name] = term.kind
                     if step.command == "usersInfo" and term.kind is Kind.UUID:
                         identities.add(term.name)
         for positions in agreements.values():
@@ -376,6 +384,8 @@ def _suites():
     plans.extend(encrypted)
     barriers = list(locks.histories())
     plans.extend(barriers)
+    interruptions = [interrupt.interrupted()]
+    plans.extend(interruptions)
     user_restart = user_cases.lifecycle("restart", reopen=True)
     storage = [*storage_histories(), *resets, capped_reopen, collation_reopen, output_reopen]
     storage.append(index_reopen)
@@ -454,6 +464,7 @@ def _suites():
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
             "locks": barriers + barrier_clients,
+            "interrupt": interruptions,
             "sessions": session_wire + session_clients, "transactions": txn + txn_clients,
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients,

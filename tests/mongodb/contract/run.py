@@ -63,13 +63,24 @@ def execute(target, plans, deployment, report, adapter):
                               else wire.connect(deployment.port))
                     connection = sockets.enter_context(stream)
                     pending = []
+                    early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
+                    inflight = {}
                     for index, step in enumerate(plan.steps, 1):
                         if step.reopen_before:
                             sockets.close()
                             deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
                             connection = sockets.enter_context(wire.connect(deployment.port))
-                        matched = wire.exchange(connection, index, step, env)
+                        if index in early:
+                            number, write = early[index]
+                            peer = sockets.enter_context(wire.connect(deployment.port))
+                            wire.dispatch(peer, number, write, env)
+                            inflight[number] = peer
+                        if step.start_before:
+                            check(step.expect, wire.receive(inflight.pop(index), index), env)
+                            matched = None
+                        else:
+                            matched = wire.exchange(connection, index, step, env)
                         if step.expect is None:
                             pending.append(step)
                             continue

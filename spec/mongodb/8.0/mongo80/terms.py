@@ -57,6 +57,7 @@ class Timestamp:
 @dataclass(frozen=True)
 class Ref:
     name: str
+    kind: "Kind | None" = None
 
 
 class Kind(Enum):
@@ -310,6 +311,8 @@ def resolve(value, bindings):
     if type(value) is Ref:
         if value.name not in bindings:
             raise Violation(f"unbound handle {value.name}")
+        if value.kind is not None and not value.kind.accepts(bindings[value.name]):
+            raise Violation(f"invalid type for handle {value.name}")
         return bindings[value.name]
     if type(value) is dict:
         return {key: resolve(v, bindings) for key, v in value.items()}
@@ -528,6 +531,8 @@ class Step:
     review: SourceReview | None = None
     pending: Contains | None = None
     preserve: tuple[str, ...] = ()
+    # Send this command on a second socket before N earlier completions.
+    start_before: int = 0
 
     @property
     def command(self):

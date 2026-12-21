@@ -560,6 +560,16 @@ test covering active and idle clients passed, as did formatting and
 Clippy for the MongoDB crate. The vendored BSON dependency still
 emits six lifetime warnings.
 
+### Operation interruption
+
+At `3b39488dc7204599`, the private two-connection interruption
+history passed all 12 steps independently on memory, durable Mako
+and MongoDB 8.0.38. The source gate verified 732 documents and
+libmongoc. All 301 offline tests passed. The checker compiles
+histories before test discovery so a shared specification error
+is reported once. The ledger now covers 78 commands partially
+and 273 extracted option paths, with 637 mandatory rules.
+
 ### Diagnostics
 
 Spec `c199a223db2c155b` checks buildInfo, connectionStatus and

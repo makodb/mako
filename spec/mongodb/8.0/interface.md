@@ -1,8 +1,7 @@
 # Executable interface semantics
 
-Version 8.0, standalone and single-member replica profiles, operations
-on private ordinary collections with no competing writers. This is a
-**partial specification**.
+Version 8.0, private standalone and single-member replica profiles.
+Writers follow explicit schedules. This is a **partial specification**.
 [Rules](rules.json) identify the approved obligations and evidence.
 [The transition system](mongo80/model.py) and its pure subroutines define
 the executable part. Each [history](mongo80/histories.py) is a witness.
@@ -1264,6 +1263,32 @@ unfiltered control does. The source question remains mandatory.
 The access policy for operation ownership still applies. No coverage
 of backup snapshots, lock persistence, write fairness or sharded
 backup coordination follows.
+
+## Interrupting a blocked insert
+
+The [interruption schedule](mongo80/interrupt.py) orders steps by
+completion. A step with `start_before = n` starts on its own socket
+before the preceding n steps. The only permitted overlap begins
+after a successful lock and uses a ground request. Receive its
+reply exactly once on the same socket with the initiating request ID.
+
+1. Observe an insert through `currentOp`. Only a successful empty
+   inventory under the held lock may be retried. Require one active
+   row matching the namespace, operation and unique comment. Bind its
+   integer ID only after the entire row passed.
+2. Reject [`killOp`](https://www.mongodb.com/docs/v8.0/reference/command/killOp/)
+   outside admin. A collection-independent
+   [`$currentOp`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentOp/)
+   pipeline must still select the same operation and ID.
+3. Request termination on admin. Its acknowledgment establishes that
+   cancellation was requested. Wait separately for the insert to return
+   Interrupted, code 11601. Recheck the pipeline for an empty batch.
+4. Release the lock and read the original state. A new insert succeeds
+   and the canceled document is still absent.
+
+The offline compiler rejects an altered overlap or a literal operation
+ID. A polling timeout fails the test. The contract makes no claim
+about when an arbitrary operation reaches an interrupt point.
 
 ## Domain and obligations still open
 

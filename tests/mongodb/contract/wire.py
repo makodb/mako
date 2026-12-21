@@ -64,16 +64,22 @@ def read_exact(connection, n):
     return bytes(out)
 
 
-def observe(connection, number, step, env):
+def dispatch(connection, number, step, env):
     request = prepare_request(resolve(step.request, env))
     connection.sendall(frame(number, request, step.sequence, step.flags))
-    if step.expect is None:
-        return None
+
+
+def receive(connection, number):
     prefix = read_exact(connection, 4)
     length, = struct.unpack("<i", prefix)
     if not 26 <= length <= MAX_FRAME:
         raise Violation(f"wire.frame invalid declared length {length}")
     return reply(prefix + read_exact(connection, length - 4), number)
+
+
+def observe(connection, number, step, env):
+    dispatch(connection, number, step, env)
+    return None if step.expect is None else receive(connection, number)
 
 
 def exchange(connection, number, step, env):
@@ -97,6 +103,8 @@ def exchange(connection, number, step, env):
             if time.monotonic() >= deadline:
                 if step.command == "getMore":
                     raise TimeoutError("no matching change event within 30 seconds")
+                if step.command == "currentOp":
+                    raise TimeoutError("no active insert in the private namespace within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
             time.sleep(0.05)
     if step.review:

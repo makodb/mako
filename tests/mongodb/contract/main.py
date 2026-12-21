@@ -10,6 +10,9 @@ import contract
 
 
 def check():
+    # Invalid histories raise before the suite cache is populated. Compile
+    # once here so every dependent test need not repeat the same failure.
+    contract.compile_plans("all")
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
     if tests.countTestCases() == 0 or not unittest.TextTestRunner().run(tests).wasSuccessful():
         raise SystemExit(1)
@@ -36,7 +39,7 @@ def main():
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors", "collation",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "joins", "roles", "users", "secure", "locks",
-                                          "concern", "defaults", "replica", "topology", "sessions",
+                                          "interrupt", "concern", "defaults", "replica", "topology", "sessions",
                                           "transactions", "retry", "snapshot", "causal", "streams", "settings", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")
