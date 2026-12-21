@@ -482,6 +482,20 @@ fractions and the guarded double conversion failed. Three subsequent
 steps were skipped. Preserve the requirement to check the truncated
 value under mandatory review. Decimal boundary checks passed.
 
+### Binary formats and UUIDs
+
+Spec `7d1358aa59cb24f4` passed all 530 offline tests. Re-extraction
+verified 1,012 documents and libmongoc. Mako `b57190c41` validates
+the requested subtype before preserving an existing binary value.
+Two focused Rust tests, formatting and Clippy passed.
+
+Memory passed 26 histories and 86 steps in 0.251 s. Durable passed
+them in 0.308 s. Both returned 3. The independent 8.0.38 check passed
+24 histories and 82 steps in 1.113 s and returned 1. Two assertions
+about retaining the original binary subtype failed and two subsequent
+steps were skipped. Keep the version-specific rule under review. The
+question about null input to the UUID shorthand is separate.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
