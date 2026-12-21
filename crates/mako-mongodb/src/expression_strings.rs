@@ -254,25 +254,18 @@ impl Function {
     fn split(&self, root: &Scope<'_>) -> Result<Value> {
         let input = self.operands[0].eval(root, None)?;
         let separator = self.operands[1].eval(root, None)?;
-        if input.as_ref().is_none_or(Value::is_nullish)
-            || separator.as_ref().is_none_or(Value::is_nullish)
-        {
+        let (Some(input), Some(separator)) = (input, separator) else {
+            return Ok(Value::null());
+        };
+        // Explicit BSON null is a type error for either string operand.
+        let absent = |v: &Value| v.is_missing() || matches!(v.scalar(), Some(Bson::Undefined));
+        if absent(&input) || absent(&separator) {
             return Ok(Value::null());
         }
-        let Some(input) = input
-            .as_ref()
-            .unwrap()
-            .scalar()
-            .and_then(Bson::as_string_bytes)
-        else {
+        let Some(input) = input.scalar().and_then(Bson::as_string_bytes) else {
             return Err(error(40085, "$split requires a string input"));
         };
-        let Some(separator) = separator
-            .as_ref()
-            .unwrap()
-            .scalar()
-            .and_then(Bson::as_string_bytes)
-        else {
+        let Some(separator) = separator.scalar().and_then(Bson::as_string_bytes) else {
             return Err(error(40086, "$split requires a string separator"));
         };
         if separator.is_empty() {
@@ -355,6 +348,33 @@ fn error(code: i32, message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_requires_two_strings_for_constants_and_fields() -> Result<()> {
+        use bson::{bson, doc};
+
+        for constant in [true, false] {
+            let evaluate = |text: Bson, delimiter: Bson| -> Result<Bson> {
+                let expr = if constant {
+                    bson!({"$split": [text.clone(), delimiter.clone()]})
+                } else {
+                    bson!({"$split": ["$s", "$d"]})
+                };
+                let parsed = Expression::parse(&expr, &Context::default())?.optimize()?;
+                let row = Value::from_document(doc! {"s": text, "d": delimiter})?;
+                parsed.evaluate(&row, None)?.unwrap().materialize(1024)
+            };
+            for bad in [Bson::Null, Bson::Int32(7)] {
+                assert_eq!(evaluate(bad.clone(), ".".into()).unwrap_err().code, 40085);
+                assert_eq!(evaluate("abc".into(), bad).unwrap_err().code, 40086);
+            }
+            assert_eq!(
+                evaluate("🚀A🚀🚀b🚀".into(), "🚀".into())?,
+                bson!(["", "A", "", "b", ""])
+            );
+        }
+        Ok(())
+    }
 
     fn decode(hex: &str) -> bson::Document {
         let bytes: Vec<_> = hex
