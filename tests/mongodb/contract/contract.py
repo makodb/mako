@@ -654,6 +654,7 @@ def _suites():
     clients = list(stable_client.ordinary([
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
     operator_driver = list(stable_client.ordinary(operator_clients.pipelines(aggregate)))
+    operator_driver.extend(stable_client.ordinary(operator_clients.collections(plans)))
     clients.extend(operator_driver)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)

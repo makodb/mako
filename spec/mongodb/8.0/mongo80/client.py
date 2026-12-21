@@ -107,7 +107,7 @@ class Client:
                   success=not errors, **options)
 
     def update(self, selector, update, *, many=False, upsert=False, sort=None, replace=False, let=None,
-               compare=None, hint=None):
+               compare=None, hint=None, array_filters=None):
         op = {"q": selector, "u": update}
         args = {"filter": selector, "update": update}
         rules = ["client.update"]
@@ -123,6 +123,11 @@ class Client:
         if compare is not None:
             op["collation"] = args.setdefault("opts", {})["collation"] = compare
             rules.append("client.collated_write")
+        if array_filters is not None:
+            require(not replace and type(update) is dict and type(array_filters) is list and array_filters,
+                    "nonempty array filters on a modifier update")
+            op["arrayFilters"] = args.setdefault("opts", {})["arrayFilters"] = array_filters
+            rules.append("client.array_filters")
         if replace:
             rules.append("client.replace")
         cmd = {"update": self.collection, "updates": [op]}
@@ -130,6 +135,7 @@ class Client:
             rules.append("client.update_pipeline")
         extra = statement_options(cmd, args, rules, hint, let)
         result = writes.update(self.data, cmd, set()).fields
+        require("writeErrors" not in result, "successful driver update")
         inserted = result.get("upserted", [])
         reply = {"matchedCount": result["n"].value - len(inserted),
                  "modifiedCount": result["nModified"].value, "upsertedCount": len(inserted)}
@@ -138,7 +144,7 @@ class Client:
         sent = {"multi": IfPresent(False), "upsert": IfPresent(False), **op, **extra}
         cmd["updates"] = [Contains(sent, ("let",))]
         api = "replace_one" if replace else "update_many" if many else "update_one"
-        self.call(api, args, tuple(rules), [cmd], absent=("collation", "hint"),
+        self.call(api, args, tuple(rules), [cmd], absent=("collation", "hint", "arrayFilters"),
                   reply=Contains(reply, () if inserted else ("upsertedId",)))
 
     def delete(self, selector, many=False, *, compare=None, hint=None, let=None):

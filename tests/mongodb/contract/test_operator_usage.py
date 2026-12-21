@@ -68,6 +68,8 @@ class OperatorUsageTests(unittest.TestCase):
         self.assertGreater(rows["group $max"]["citedOnStep"]["acc.max"], 0)
         plans = {plan.name: plan for plan in contract.compile_plans("all")}
         for label, row in rows.items():
+            if label != "expression $vectorSearch":
+                self.assertGreater(row["occurrences"]["requiredC"], 0, label)
             self.assertEqual(sum(row["occurrences"].values()), sum(row["profiles"].values()))
             self.assertEqual(set(row["occurrences"]), set(row["examples"]))
             for category, item in row["examples"].items():
