@@ -206,9 +206,10 @@ def validate(plans, rules, layer="wire"):
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
             if layer != "wire" or plan != interrupt.interrupted():
                 raise ValueError("invalid private interruption schedule")
-        elif any(getattr(s, "start_before", 0) or "reshape.observe" in s.rules
-                 or s.command in ("commitReshardCollection", "abortReshardCollection") for s in plan.steps):
-            if layer != "wire" or plan not in redistribution.schedules():
+        elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
+                 or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
+                                  "abortUnshardCollection") for s in plan.steps):
+            if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard()):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
@@ -273,7 +274,8 @@ def validate(plans, rules, layer="wire"):
                             or list(handles(step.expect, allow_agreement=True))):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
-                if (not replica_restart and not {"interrupt.observe", "reshape.observe"}.intersection(step.rules)
+                if (not replica_restart and not {"interrupt.observe", "reshape.observe",
+                                                  "reshape.local"}.intersection(step.rules)
                         and (step.pending or {"stream.await", "expiry.await"}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)

@@ -81,7 +81,7 @@ def completion(connection, number, step):
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.
     if step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
-                             "abortReshardCollection", "moveCollection"):
+                             "abortReshardCollection", "moveCollection", "abortUnshardCollection"):
         return receive(connection, number)
     previous = connection.gettimeout()
     try:
@@ -120,6 +120,8 @@ def exchange(connection, number, step, env):
                     raise TimeoutError("no completed pre-image purge within the test window")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
+                if "reshape.local" in step.rules:
+                    raise TimeoutError("no private unshard request visible within 30 seconds")
                 if step.command == "getMore":
                     raise TimeoutError("no matching change event within 30 seconds")
                 if step.command == "currentOp":

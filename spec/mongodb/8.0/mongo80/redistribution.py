@@ -104,7 +104,12 @@ def unshard(label, explicit):
     request = {"unshardCollection": p.ns}
     if explicit:
         request["toShard"] = SHARD
+        before = Bind("beforeUnshard", Kind.WALL_TIME)
+        after = WallDelay(Ref(before.name, Kind.WALL_TIME), FIVE_MINUTES_MS)
+        p.m.steps.append(admin("reshape.single_clock", {"hello": 1}, ok(msg="isdbgrid", localTime=before)))
     p.m.steps.append(admin("reshape.single", request, ok()))
+    if explicit:
+        p.m.steps.append(admin("reshape.single_clock", {"hello": 1}, ok(msg="isdbgrid", localTime=after)))
     p.key = None
     p.m.steps.append(toggle(True))
     ordinary(p)
@@ -119,6 +124,36 @@ def unshard(label, explicit):
         p.m.issue({"insert": p.c, "documents": [{"_id": 5, "code": 30, "v": 10}]})
     ordinary(p)
     return p.finish()
+
+
+def local_request(ns):
+    active = {"type": "op", "active": True, "op": "command"}
+    query = {**active, "command.unshardCollection": ns, "secs_running": {"$gte": 1}}
+    stage = {"$currentOp": {"allUsers": True, "localOps": True, "idleConnections": False}}
+    pipeline = [stage, {"$match": query}]
+    row = Contains({**active, "command": Contains({"unshardCollection": ns, "$db": "admin"}),
+                    "secs_running": Kind.POSITIVE})
+    step = admin("reshape.local", {"aggregate": 1, "pipeline": pipeline, "cursor": {}}, cursor([row]))
+    return replace(step, pending=cursor([]))
+
+
+def stop_unshard():
+    p = Refinement("unshard_stop")
+    steps = p.m.steps
+    steps.append(toggle(False))
+    start = len(steps)
+    steps.append(local_request(p.ns))
+    for name in ("abortMoveCollection", "abortUnshardCollection"):
+        steps.append(Step((*WIRE, "reshape.stop_scope"), {name: p.ns, "$db": p.db}, fail()))
+    p.insert((4, 15))
+    steps.append(admin("reshape.stop", {"abortUnshardCollection": p.ns}, ok()))
+    original = admin("reshape.stopped", {"unshardCollection": p.ns, "toShard": SHARD}, fail())
+    steps.append(replace(original, start_before=len(steps) - start))
+    steps.append(toggle(True))
+    p.indexes()
+    p.protect("support")
+    p.insert((5, 20))
+    return finish(p)
 
 
 def invalid():
@@ -169,6 +204,7 @@ def histories():
     yield from invalid()
     yield unshard("explicit", True)
     yield from schedules()
+    yield stop_unshard()
     yield automatic()
 
 

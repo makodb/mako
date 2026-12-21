@@ -82,10 +82,12 @@ inferred from the number of passing examples.
 
 For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. The last command defers restart histories,
-read-limit workloads, automatic resharding and the background purge
-wait. Exercise those
-directly when touching the relevant rules. Keep the default full runs
-on each applicable target for checkpoints.
+read-limit workloads, automatic resharding, successful key removal
+and the background purge wait. Exercise those directly when touching
+the relevant rules. Keep the default full runs on each applicable
+target for checkpoints. Use the frozen Git index for long runs.
+Automatic resharding and each full key removal get independent
+deployments so the five-minute waits can overlap.
 
 Keep [the contract guide](../../spec/mongodb/8.0/README.md) current with
 runnable commands, covered domains, exclusions and the next open work.

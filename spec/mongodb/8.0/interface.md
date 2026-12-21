@@ -175,7 +175,7 @@ The transport budget is an adapter bound and contributes no success
 evidence. A completed operation preserves prior indexes, adds support
 for the new key and permits dropping the old single-field index.
 
-The three concurrent cases are fixed before dispatch. Send the
+The three concurrent resharding cases are fixed before dispatch. Send the
 initiating operation on its own connection before the
 [monitoring pipeline](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/steps-reshard-a-collection.yaml#L45-L96).
 Poll only on an empty, exhausted cursor. Check the namespace, shard,
@@ -186,12 +186,28 @@ index and key, including on a forced same-key redistribution. Both
 decisions preserve the concurrent insert. Only these schedules may
 address a live resharding operation.
 
-Unsharding requires a sharded namespace without active zone ranges.
+Unsharding requires a sharded namespace. The
+[command definition](https://www.mongodb.com/docs/v8.0/reference/command/unshardCollection/)
+requires removing active zone associations first. Its considerations
+also mention automatic zone removal. Retain the rejection case under
+mandatory review. Bracket the explicit-recipient command with two
+dates from the same router and require a minimum interval of five
+minutes. The clock bound applies only to ordinary completion.
 Verify absence from the distribution stage and eligibility for a
 unique secondary key unrelated to the old key. The driver case omits
 the recipient and runs on the sole available shard. Use the explicit
-recipient in the wire case. Move commands have rejection examples
-only. Actual movement between owners, metadata cleanup after a primary
+recipient in the wire case.
+
+For [cancellation](https://www.mongodb.com/docs/v8.0/tutorial/stop-unsharding-collection/),
+dispatch a separate unshard request. Observe its active command on
+the router through `$currentOp` with `localOps: true`. Require one
+identified request with a positive elapsed second count. This filter
+narrows the cancellation window and does not establish an admission
+latency bound. Reject cancellation on the application database. Write
+to the collection, then stop key removal on admin and collect the
+initiator's failure. Check the original index, its protection, shard
+distribution and all five documents. Move commands have rejection
+examples only. Actual movement between owners, metadata cleanup after a primary
 failure and multi-shard synchronization require other profiles.
 
 ## Single-member replica set

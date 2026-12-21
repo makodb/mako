@@ -80,6 +80,50 @@ class RedistributionTests(unittest.TestCase):
         for h in changes.schedules():
             self.assertFalse(any(s.command == "hello" for s in h.steps))
 
+    def test_completed_key_removal_has_an_independent_minimum(self):
+        a, b = (s for s in changes.unshard("explicit", True).steps if s.command == "hello")
+        env = {}
+        check(a.expect, {"ok": 1, "msg": "isdbgrid", "localTime": Millis(90)}, env)
+        for elapsed in (0, 299999):
+            with self.assertRaises(Violation):
+                check(b.expect, {"ok": 1, "msg": "isdbgrid", "localTime": Millis(90 + elapsed)}, env)
+        check(b.expect, {"ok": 1, "msg": "isdbgrid", "localTime": Millis(300090)}, env)
+        self.assertFalse(any(s.command == "hello" for s in changes.stop_unshard().steps))
+
+    def test_cancel_requires_an_active_local_unshard_request(self):
+        ns = "private.items"
+        local = changes.local_request(ns)
+        value = {"type": "op", "op": "command", "active": True, "secs_running": Long(1),
+                 "command": {"unshardCollection": ns, "$db": "admin"}}
+
+        def check_rows(rows):
+            check(local.expect, {"ok": 1, "cursor": {"id": Long(0), "ns": "admin.$cmd.aggregate",
+                                                    "firstBatch": rows}}, {})
+
+        check_rows([value])
+        for rows in ([], [value, value], [{**value, "active": False}], [{**value, "secs_running": 0}],
+                     [{**value, "command": {"unshardCollection": "other.items", "$db": "admin"}}]):
+            with self.assertRaises(Violation):
+                check_rows(rows)
+
+    def test_stop_unshard_only_targets_the_owned_namespace_with_the_key_intact(self):
+        h = changes.stop_unshard()
+        original, = (s for s in h.steps if s.start_before)
+        ns = original.request["unshardCollection"]
+        start = h.steps.index(original) - original.start_before
+        self.assertEqual(h.steps[start], changes.local_request(ns))
+        decision = h.steps[h.steps.index(original) - 1]
+        self.assertEqual(decision.request, {"abortUnshardCollection": ns, "$db": "admin"})
+        with self.assertRaises(Violation):
+            check(original.expect, {"ok": 1}, {})
+        self.assertIn("refine.last", next(s for s in h.steps if s.command == "dropIndexes").rules)
+        self.assertEqual([d["_id"] for d in h.steps[-1].expect.fields["cursor"].fields["firstBatch"]],
+                         [1, 2, 3, 4, 5])
+        forged = replace(decision, request={"abortUnshardCollection": "elsewhere.c", "$db": "admin"})
+        with self.assertRaisesRegex(ValueError, "private resharding"):
+            contract.validate([replace(h, steps=tuple(forged if s is decision else s for s in h.steps))],
+                              contract.rulebook())
+
     def test_wait_only_for_an_empty_result_on_the_private_namespace(self):
         ns = "db.local"
         observe = changes.observe(ns, changes.NEW)
