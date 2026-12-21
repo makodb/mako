@@ -458,6 +458,27 @@ separate rollback hypothesis failed three observations. No distribution
 between different owners, in-flight migration or anomalous metadata
 is established.
 
+### Zone and chunk ranges
+
+Spec `87b9667ec792df2b` introduced 12 routed histories. The field
+ledger preserves the `zone` string label and recognizes an explicit
+[null removal](https://www.mongodb.com/docs/v8.0/reference/command/updateZoneKeyRange/)
+from the syntax and description. Seven new offline tests cover interval
+membership, index bounds, retained cuts, command selection and isolation.
+Spec `19b686d02f45372a` adds an eighth and keeps `chunk.clear_hashed`
+under mandatory review. The [hashed selector instructions](https://www.mongodb.com/docs/v8.0/reference/command/clearJumboFlag/)
+forbid `find` but leave the server enforcement mechanism unspecified.
+Commit `82b67d913` rejects it with InvalidOptions before lookup. The
+specific code is a local choice.
+
+The source gate verified 943 documents and libmongoc. All 458 offline
+tests passed. Formatting and Clippy passed. With 12 isolated setups,
+memory passed all 24 histories and 261 steps in 1.72 s and durable
+passed all 24 and 261 in 1.401 s. Both returned 3. The independent
+8.0.38 check passed 23 histories and 258 steps in 32.596 s. The
+hashed prohibition failed and two later steps were skipped. Positive
+jumbo clearing, zone relocation and migration history remain open.
+
 ### Stable API and sessions
 
 The Stable API inventory includes 26 command rows, one method, 135
