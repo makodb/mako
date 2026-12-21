@@ -2836,6 +2836,24 @@ original row remains. A strict rejection of `distinct` requires a
 failed event, the server error and the failed reply. These schedules
 exclude connection replacement, pooling and load balancing.
 
+The [monitored read inputs](inventory/monitored_reads.jsonl) cover
+the five applicable [find examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/find.json)
+and the [connection-id example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/server-connection-id.json).
+The latter binds the generated ObjectId on insert and checks its
+presence after a rejected read. A boolean value for `$or` violates
+the array requirement. Require a server failure with no rows, and
+the same code on the event error, event reply and cursor error.
+The published example leaves the code unspecified.
+
+For a continuation, bind the initial cursor id, require it on
+`getMore` and check both batches against the ordered query result.
+The request ids pair individual commands. The operation id spans
+both commands. The bounded projection example first proves uniqueness
+of the sort keys and uses the published six-second time budget.
+The five-row `returnKey` and `showRecordId` example projects the
+primary index keys in ascending order. This case sends no hint and
+does not settle which access path other plans should choose.
+
 ## Stable API selection
 
 [API version 1](mongo80/stable.py) is independent of server version 8.0.

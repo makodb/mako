@@ -46,7 +46,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import apm
+from mongo80 import apm, monitored_reads
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -390,6 +390,10 @@ def published_api_cases():
     return programs + [api_programs.transaction(v) for v in sources.rows("api_transactions")]
 
 
+def monitored_cases():
+    return [monitored_reads.published(v) for v in sources.rows("monitored_reads")]
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -404,7 +408,7 @@ def validate(plans, rules, layer="wire"):
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps):
-            if plan not in apm.histories():
+            if plan not in apm.histories() and plan not in monitored_cases():
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
@@ -1195,6 +1199,8 @@ def _suites():
     clients.extend(api_pings)
     command_callbacks = apm.histories()
     clients.extend(command_callbacks)
+    observed_reads = monitored_cases()
+    clients.extend(observed_reads)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1566,6 +1572,7 @@ def _suites():
             "api-programs": api_published,
             "api-ping": api_pings,
             "apm": command_callbacks,
+            "monitored-reads": observed_reads,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

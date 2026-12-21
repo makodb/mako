@@ -19,9 +19,8 @@ def registration(api, **options):
                 Contains({"events": [], "success": True}, ("error",)))
 
 
-def observe(call, i, reply, *, failure=None, rules=()):
-    event, = call.expect.fields["events"]
-    request_id = f"request{i}"
+def pair(event, i, reply, failure, index=0):
+    request_id = f"request{i}" if not index else f"request{i}_{index}"
     operation = f"operation{i}"
     connection = Ref("connection", Kind.POSITIVE)
     server = Ref("server", Kind.POSITIVE)
@@ -31,7 +30,7 @@ def observe(call, i, reply, *, failure=None, rules=()):
         fields = {"context": True, "command_name": event["name"], "database_name": event["database"],
                   "host": True, "service_id": None,
                   "request_id": Bind(request_id, Kind.INT64) if first else Ref(request_id),
-                  "operation_id": Bind(operation, Kind.INT64) if first else Ref(operation),
+                  "operation_id": Bind(operation, Kind.INT64) if first and not index else Ref(operation),
                   "server_id": Bind(server.name, server.kind) if first and not i else server,
                   "server_connection_id_int64": Bind(connection.name, connection.kind) if first and not i else connection}
         if first:
@@ -43,8 +42,16 @@ def observe(call, i, reply, *, failure=None, rules=()):
         return {"phase": label, "calls": {"mongoc_apm_command_" + label + "_get_" + k: v
                                           for k, v in fields.items()}}
 
+    return [phase("started"), phase("failed" if failure else "succeeded")]
+
+
+def observe(call, i, reply, *, failure=None, rules=(), more=()):
+    events = call.expect.fields["events"]
+    require(not more or i and not failure, "continuation after a successful command")
     # Bind event ids before comparing the hello reply to the connection.
-    callbacks = [phase("started"), phase("failed" if failure else "succeeded")]
+    callbacks = []
+    for index, (event, response) in enumerate(zip(events, (reply, *more), strict=True)):
+        callbacks.extend(pair(event, i, response, failure, index))
     fields = {"callbacks": callbacks, **call.expect.fields}
     if not i:
         require(call.command == "hello", "first operation identifies the monitored connection")
@@ -54,13 +61,19 @@ def observe(call, i, reply, *, failure=None, rules=()):
                    expect=replace(call.expect, fields=fields))
 
 
-def history(strict):
-    config = {"version": "1", "strict": True} if strict else None
+def start(config=None):
     setup = [stable_client.configure(config)] if config else []
     setup.extend(registration(api) for api in (NEW, *HOOKS, INSTALL, FREE))
     version = "client.api_declared" if config else "client.api_omitted"
     greeting = api_peer.command({"hello": 1}, config, (version,))
     setup.append(observe(greeting, 0, ok(connectionId=SameInteger(Ref("connection", Kind.POSITIVE)))))
+    return setup
+
+
+def history(strict):
+    config = {"version": "1", "strict": True} if strict else None
+    setup = start(config)
+    version = "client.api_declared" if config else "client.api_omitted"
     ping = api_peer.command({"ping": 1}, config, ("client.api_ping", version))
     if strict:
         setup.append(observe(ping, 1, ok()))

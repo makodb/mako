@@ -206,6 +206,13 @@
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "versioned_api/transaction-handling", "testIndex": 0, "status": "checked", "assertions": ["apiFields", "started", "session", "result"], "history": "driver-txn_v1_commitTransaction", "events": 3}
 {"suite": "versioned_api/transaction-handling", "testIndex": 1, "status": "checked", "assertions": ["apiFields", "started", "session", "result"], "history": "driver-txn_v1_abortTransaction", "events": 3}
+{"suite": "command_monitoring/unified/find", "testIndex": 0, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_0"}
+{"suite": "command_monitoring/unified/find", "testIndex": 1, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_1"}
+{"suite": "command_monitoring/unified/find", "testIndex": 2, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_2"}
+{"suite": "command_monitoring/unified/find", "testIndex": 3, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 4, "history": "driver-observed_find_3"}
+{"suite": "command_monitoring/unified/find", "testIndex": 4, "status": "other-version"}
+{"suite": "command_monitoring/unified/find", "testIndex": 5, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_5"}
+{"suite": "command_monitoring/unified/server-connection-id", "testIndex": 0, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 4, "history": "driver-observed_server-connection-id_0"}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 0, "status": "checked", "history": "api_raw_unknown", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/runcommand-helper-no-api-version-declared", "testIndex": 1, "status": "checked", "history": "api_raw_missing", "events": 1, "assertions": ["apiFields", "started", "error"]}
 {"suite": "versioned_api/test-commands-strict-mode", "testIndex": 0, "status": "checked", "history": "api_test_strict", "events": 1, "assertions": ["apiFields", "started", "error"]}
