@@ -3,7 +3,6 @@
 from contextlib import ExitStack
 import os
 import secrets
-import selectors
 import subprocess
 import time
 
@@ -41,36 +40,55 @@ class Group:
             if fresh:
                 args.extend(["--makoRaftBootstrap", self.number])
                 env["MAKO_MONGODB_REPORT_RAFT_LEADER"] = "1"
-        with (path / "startup.log").open("ab") as log:
+        # The Raft runtime also logs to stdout. A pipe read only at startup
+        # would eventually block a live voter. Keep a fresh, private log
+        # per process incarnation so stale notifications cannot be reused.
+        with (path / "startup.log").open("wb") as log:
             self.nodes[i] = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
-                                             stdout=subprocess.PIPE, stderr=log, bufsize=0)
+                                             stdout=log, stderr=log)
+
+    def notification(self, role, members, timeout=30):
+        deadline = time.monotonic() + timeout
+        prefix = f"MAKO_MONGODB_{role}=".encode()
+        with ExitStack() as logs:
+            streams = {i: logs.enter_context((self.data / str(i) / "startup.log").open("rb")) for i in members}
+            while True:
+                for i, stream in streams.items():
+                    if self.nodes[i].poll() is not None:
+                        raise RuntimeError(f"voter {i} exited before {role}")
+                    for _ in range(256):
+                        offset = stream.tell()
+                        line = stream.readline(65536)
+                        if not line.endswith(b"\n"):
+                            if len(line) == 65536:
+                                raise RuntimeError("oversized startup log line")
+                            stream.seek(offset)
+                            break
+                        if line.startswith(prefix):
+                            if line.strip() != prefix + f"127.0.0.1:{self.ports[i]}".encode():
+                                raise RuntimeError(f"unexpected {role} listener on voter {i}")
+                            return i
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"no voter {role} notification within {timeout} seconds")
+                time.sleep(0.025)
 
     def ready(self, i):
         process = self.nodes[i]
         try:
             if self.target == "mongodb":
                 targets.wait_for_mongodb(process, self.ports[i])
-            elif targets.port_for_mako(process) != self.ports[i]:
-                raise RuntimeError("unexpected voter address")
+            else:
+                self.notification("LISTEN", [i])
         except RuntimeError as error:
             detail = (self.data / str(i) / "startup.log").read_text()[-700:]
-            raise RuntimeError(f"private voter {i} failed to start. {detail}") from error
+            raise RuntimeError(f"private voter {i} did not start ({error}, exit {process.poll()}). {detail}") from error
 
     def initializer(self):
         if self.target == "mongodb":
             return 0
         # The local Raft group must already have a leader. The startup
         # notification chooses a listener, never a MongoDB reply or role.
-        with selectors.DefaultSelector() as sel:
-            for i, proc in self.nodes.items():
-                sel.register(proc.stdout, selectors.EVENT_READ, i)
-            for key, _ in sel.select(30):
-                index = key.data
-                line = key.fileobj.readline().decode().strip()
-                if line == f"MAKO_MONGODB_RAFT_LEADER=127.0.0.1:{self.ports[index]}":
-                    return index
-                raise RuntimeError(f"unexpected voting group notification on member {index}")
-        raise RuntimeError("no Raft bootstrap notification within 30 seconds")
+        return self.notification("RAFT_LEADER", self.nodes)
 
     def __enter__(self):
         try:
@@ -99,7 +117,6 @@ class Group:
                 late.append(i)
                 proc.kill()
                 proc.wait()
-            proc.stdout.close()
         self.nodes.clear()
         if late:
             raise RuntimeError(f"voters failed to stop in time {late}")

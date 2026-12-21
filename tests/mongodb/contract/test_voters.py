@@ -112,4 +112,19 @@ class VoterTests(unittest.TestCase):
             for proc in procs:
                 proc.terminate.assert_called_once()
                 proc.wait.assert_called_once()
-                proc.stdout.close.assert_called_once()
+
+    def test_raft_diagnostics_are_neither_address_nor_readiness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            group = voter_target.Group("durable", "private", Path(tmp))
+            group.nodes[0] = Mock()
+            group.nodes[0].poll.return_value = None
+            directory = group.data / "0"
+            directory.mkdir()
+            log = directory / "startup.log"
+            signal = f"MAKO_MONGODB_LISTEN=127.0.0.1:{group.ports[0]}"
+            log.write_text("debug diagnostic\n" + signal + "\n")
+            self.assertEqual(group.notification("LISTEN", [0], timeout=0), 0)
+            for line in (signal, "debug " + signal + "\n", signal + "1\n"):
+                log.write_text(line)
+                with self.assertRaises(RuntimeError):
+                    group.notification("LISTEN", [0], timeout=0)
