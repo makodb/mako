@@ -267,6 +267,7 @@ impl Access {
             "setQuerySettings" | "removeQuerySettings" => self.cluster("querySettings"),
             "getLog"
             | "logRotate"
+            | "dropConnections"
             | "hostInfo"
             | "serverStatus"
             | "getCmdLineOpts"
