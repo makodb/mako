@@ -7,7 +7,7 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import Binary, FreshPassword, Long, Millis, ObjectId, Timestamp, Violation
+from mongo80.terms import Binary, FreshPassword, Long, Millis, ObjectId, Regex, Timestamp, Unsupported, Violation
 
 
 def i32(n):
@@ -44,6 +44,8 @@ def element(value):
         return 7, value.data
     if type(value) is Millis:
         return 9, struct.pack("<q", value.value)
+    if type(value) is Regex:
+        return 11, cstring(value.pattern) + cstring(value.options)
     if type(value) is Timestamp:
         return 17, struct.pack("<Q", value.value)
     raise ValueError(f"unsupported BSON value {value!r}")
@@ -85,6 +87,12 @@ class Reader:
     def number(self, fmt):
         return struct.unpack("<" + fmt, self.take(struct.calcsize("<" + fmt)))[0]
 
+    def cstring(self, name):
+        stop = self.data.find(b"\x00", self.pos, self.end - 1)
+        if stop < 0:
+            raise Violation("unterminated BSON " + name)
+        return self.take(stop - self.pos + 1)[:-1].decode()
+
     def value(self, tag, depth):
         if tag == 1:
             return self.number("d")
@@ -116,6 +124,11 @@ class Reader:
             return Millis(self.number("q"))
         if tag == 10:
             return None
+        if tag == 11:
+            try:
+                return Regex(self.cstring("regex pattern"), self.cstring("regex options"))
+            except Unsupported as error:
+                raise Violation(str(error)) from error
         if tag == 16:
             return self.number("i")
         if tag == 17:
@@ -135,10 +148,7 @@ class Reader:
         doc = {}
         while self.pos < self.end - 1:
             tag = self.number("B")
-            stop = self.data.find(b"\x00", self.pos, self.end - 1)
-            if stop < 0:
-                raise Violation("unterminated BSON key")
-            key = self.take(stop - self.pos + 1)[:-1].decode()
+            key = self.cstring("key")
             if key in doc:
                 raise Violation(f"duplicate BSON key {key!r}")
             doc[key] = self.value(tag, depth)

@@ -877,7 +877,9 @@ A present empty array is one candidate. Null equality includes absent
 paths. Comparisons apply BSON type bracketing with numeric equivalence.
 Whole-document equality respects field order. Multiple bounds can match
 different array elements unless an element predicate binds them together.
-The regular expression subset is literal ASCII text or a literal prefix.
+Query patterns include BSON regex objects, `$regex` with a string or
+pattern, and `$in` with a list of patterns. Each uses the bounded
+language below.
 A multi-row ordered result needs an explicit sort with a unique final key.
 A query window takes a suffix after skipping, then a bounded prefix, then
 projects fields. Zero find limit means unbounded. Aggregation uses
@@ -1098,6 +1100,32 @@ preserving the interior. From 8.0.22 the limit on the supplied set is
 For 2,049 repetitions of U+00E9 trimming `éaé`, accept only `a` or a
 command error and report the character reading separately. Other
 multibyte cases straddling the two limits remain outside the profile.
+
+### Regular expressions
+
+The [model](mongo80/patterns.py) has no regex engine dependency. Bound a
+pattern to 96 scalar values, an input to 256 and capture groups to eight.
+Support printable literals, dot, start and end anchors, captures and
+either one binary literal choice or one repeated alphanumeric group.
+Expand repetitions in descending length. Retain the last participation
+of a repeated group or null if absent. Require a nonempty match.
+Scan left to right, restarting at the end of each match.
+
+The first or all matching documents contain the exact matched text,
+the [code point index](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/regexFindAll/)
+and captures in opening-parenthesis order. On a miss the first-result
+operator returns null, the list operator returns an empty list and
+the test returns false. Match independently of collation. Options
+admit ASCII case folding, per-line anchors, dot matching newlines and
+ASCII extended patterns with whitespace and line comments. Reject
+simultaneous flags on a BSON pattern and in expression options.
+On the wire, preserve tag 11 and both terminated strings. The C
+histories require the same types in command-started events.
+
+The [whole-word replacement example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceOne/)
+has a separate rule for a BSON boundary pattern over space-separated
+ASCII words. More general regex replacements, zero-length matches,
+arbitrary PCRE2 patterns and Unicode case folding remain open.
 
 ### Array expressions
 

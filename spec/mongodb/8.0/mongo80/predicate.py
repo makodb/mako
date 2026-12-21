@@ -1,7 +1,7 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
-from . import bitwise
-from .terms import Binary, Long, Millis, ObjectId, require
+from . import bitwise, patterns
+from .terms import Binary, Long, Millis, ObjectId, Regex, require
 
 TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
          type(None): "null", list: "array", dict: "object", ObjectId: "objectId",
@@ -83,6 +83,11 @@ def operator(name, arg, rules, options):
 
         return lambda vs: any(bound(v) for v in members(vs))
     if name in ("$in", "$nin"):
+        if name == "$in" and type(arg) is list and any(type(v) is Regex for v in arg):
+            require(all(type(v) is Regex for v in arg), "regular expressions only")
+            rules.add("query.regex_in")
+            tests = [patterns.query(v, "", rules) for v in arg]
+            return lambda vs: any(test(v) for v in members(vs) for test in tests)
         require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
                 "membership requires scalar candidates")
         validate(arg)
@@ -132,26 +137,14 @@ def operator(name, arg, rules, options):
                               (abs(v) % arg[0]) * (-1 if v < 0 else 1) == arg[1]
                               for v in members(vs))
     if name == "$regex":
-        require(type(arg) is str and arg.isascii() and arg.removeprefix("^").isalnum()
-                and options in ("", "i"), "only literal ASCII regex and prefix")
-        rules.add("query.regex")
-        term = arg.removeprefix("^")
-        if options:
-            term = term.lower()
-
-        def matches(v):
-            if type(v) is not str:
-                return False
-            if options:
-                require(v.isascii(), "only ASCII case folding")
-                v = v.lower()
-            return v.startswith(term) if arg.startswith("^") else term in v
-
+        matches = patterns.query(arg, options, rules)
         return lambda vs: any(matches(v) for v in members(vs))
     require(False, f"unsupported predicate {name}")
 
 
 def condition(spec, rules):
+    if type(spec) is Regex:
+        return operator("$regex", spec, rules, "")
     if type(spec) is not dict or not any(k.startswith("$") for k in spec):
         return operator("$eq", spec, rules, "")
     require("$options" not in spec or "$regex" in spec, "$options requires $regex")

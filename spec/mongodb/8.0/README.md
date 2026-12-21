@@ -201,6 +201,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite obj
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite numeric
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite text-units
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite strings
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite patterns
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite windows
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite joins
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite aggregate

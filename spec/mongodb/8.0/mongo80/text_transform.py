@@ -1,7 +1,8 @@
 """String operations with explicit boundaries on case, units and matching."""
 
+from . import patterns
 from .query import fields
-from .terms import require
+from .terms import Regex, require
 
 
 TRIM = {"$ltrim", "$rtrim", "$trim"}
@@ -51,7 +52,7 @@ def literal_projection(spec):
         if type(expr) is not dict or len(expr) != 1:
             return False
         op, arg = next(iter(expr.items()))
-        if op not in REPLACE or type(arg) is not dict or any(type(x) is not str for x in arg.values()):
+        if op not in REPLACE | patterns.OPS or type(arg) is not dict or any(type(x) is not str for x in arg.values()):
             return False
     return True
 
@@ -63,6 +64,8 @@ def replace(op, arg, evaluate, rules):
     fields(arg, keys)
     text, pattern, replacement = values = tuple(evaluate(arg[k]) for k in keys)
     require(replacement is not MISSING, "explicit replacement")
+    if op == "$replaceOne" and type(pattern) is Regex:
+        return patterns.replace_word(text, pattern, replacement, rules)
     if any(item is None or item is MISSING for item in values):
         require(all(item is None or item is MISSING or type(item) is str for item in values),
                 "no competing type errors")

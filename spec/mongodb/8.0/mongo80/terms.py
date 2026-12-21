@@ -36,6 +36,17 @@ class Binary:
 
 
 @dataclass(frozen=True)
+class Regex:
+    pattern: str
+    options: str = ""
+
+    def __post_init__(self):
+        require(type(self.pattern) is str and "\0" not in self.pattern, "regex pattern cstring")
+        require(type(self.options) is str and self.options == "".join(c for c in "ilmsux" if c in self.options),
+                "canonical BSON regex flags")
+
+
+@dataclass(frozen=True)
 class FreshPassword:
     """Runtime-only input for a disposable account. No value is stored here."""
 

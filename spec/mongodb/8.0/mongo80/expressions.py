@@ -3,10 +3,10 @@
 from enum import Enum
 
 from . import bitwise, numeric, object_expressions as objects, selections, set_expressions as sets
-from . import text_transform, text_units
+from . import patterns, text_transform, text_units
 from .predicate import NUMBERS, equals
 from .query import fields, simple
-from .terms import Bag, Kind, Long, require
+from .terms import Bag, Kind, Long, Regex, require
 
 
 class Missing(Enum):
@@ -86,7 +86,7 @@ def value(expr, row, rules, scope=None):
     if type(expr) is list:
         return [None if v is MISSING else v for v in map(evaluate, expr)]
     if type(expr) is not dict:
-        require(expr is None or type(expr) in (int, str, bool, Long, float), "literal or field path")
+        require(expr is None or type(expr) in (int, str, bool, Long, float, Regex), "literal or field path")
         return expr
     if not any(k.startswith("$") for k in expr):
         return {simple(k): item for k, e in expr.items() if (item := evaluate(e)) is not MISSING}
@@ -101,6 +101,8 @@ def value(expr, row, rules, scope=None):
         return text_units.calculate(name, arg, evaluate, rules)
     if name in text_transform.OPS:
         return text_transform.calculate(name, arg, evaluate, rules)
+    if name in patterns.OPS:
+        return patterns.calculate(name, arg, evaluate, rules)
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:
