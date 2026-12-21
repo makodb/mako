@@ -339,6 +339,11 @@ Keep both endpoint rejections mandatory pending further evidence.
 The pre-change memory check failed the precision rule. Both evaluation
 paths in Mako used inclusive bounds.
 
+After `dcfd5bb89`, memory and durable each passed 16 histories
+and 56 steps. Both returned status 3 for the precision source review.
+A focused Rust check exercised both execution paths using integer,
+long and double precision arguments. Crate formatting and Clippy passed.
+
 ## 4. Sessions and deployments
 
 The Stable API inventory includes 26 command rows, one method, 135
