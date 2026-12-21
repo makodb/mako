@@ -214,6 +214,13 @@ use a deployment and nine use a synthetic peer to supply a fault or
 reply. The other 126 cases require a different server version. Links
 and source checks convey no deployment verdict.
 
+The `api-programs` suite covers 35 ordinary [versioned CRUD programs](inventory/api_programs.jsonl)
+and two [versioned transactions](inventory/api_transactions.jsonl).
+The four other cases in `versioned_api` require explicit startup
+parameters. Their gates remain recorded separately. See the
+[Stable API rules](interface.md#stable-api-selection) for the
+distinction between a server version and a declared API version.
+
 ### Public C declarations
 
 The [header extractor](../../../tests/mongodb/contract/c_headers.py)

@@ -410,6 +410,11 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             subdoc(req, "command", &command);
             ok = mongoc_collection_command_simple(coll, &command, NULL, &reply, &error);
             bson_destroy(&command);
+        } else if (!strcmp(api, "mongoc_collection_read_command_with_opts")) {
+            bson_t command;
+            subdoc(req, "command", &command);
+            ok = mongoc_collection_read_command_with_opts(coll, &command, NULL, &opts, &reply, &error);
+            bson_destroy(&command);
         } else if (!strcmp(api, "mongoc_collection_write_command_with_opts")) {
             bson_t command;
             subdoc(req, "command", &command);

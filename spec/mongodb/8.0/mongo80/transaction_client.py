@@ -7,7 +7,7 @@ from enum import Enum
 from .client import Client
 from .histories import seed
 from .session_client import SessionClient
-from .terms import Contains, Kind, Long, Number, ok, require
+from .terms import Contains, IfPresent, Kind, Long, Number, ok, require
 
 
 class State(Enum):
@@ -42,8 +42,9 @@ class TransactionClient(SessionClient):
     def begin(self, *, level=None, w=1, timeout=None, max_commit=None):
         require(self.active is not None, "active session required")
         require(level in (None, "local", "majority", "snapshot"), "unsupported read level")
-        require(type(w) is int and w in (0, 1), "unsupported acknowledgment level")
-        options = {"w": w}
+        require(w is None and timeout is None or type(w) is int and w in (0, 1),
+                "unsupported acknowledgment level")
+        options = {} if w is None else {"w": w}
         if level:
             options["level"] = level
         for name, value in (("wtimeout", timeout), ("maxCommitTimeMS", max_commit)):
@@ -54,7 +55,7 @@ class TransactionClient(SessionClient):
             self.invalid("start", options)
             return
         self.number += 1
-        if not w:
+        if w == 0:
             self.invalid("start", options)
             return
         self.options = options
@@ -112,10 +113,10 @@ class TransactionClient(SessionClient):
         else:
             repeated = self.state == State.COMMITTED
             key = action + "Transaction"
-            wc = {"w": "majority" if repeated else self.options["w"]}
+            wc = {"w": "majority" if repeated else self.options.get("w")}
             if "wtimeout" in self.options or repeated:
                 wc["wtimeout"] = Number(self.options.get("wtimeout", 10000), True)
-            fields = {key: 1, **self._fields(), "writeConcern": wc}
+            fields = {key: 1, **self._fields(), "writeConcern": IfPresent({}) if wc["w"] is None else wc}
             absent = ["startTransaction", "readConcern"]
             if commit and "maxCommitTimeMS" in self.options:
                 fields["maxTimeMS"] = Long(self.options["maxCommitTimeMS"])

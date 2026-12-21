@@ -45,7 +45,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
-from mongo80 import crud_programs, preferred_output, silent_hints, write_responses
+from mongo80 import api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -384,15 +384,28 @@ def collection_choice(step, index, agreements):
     return replace(step.expect, fields={**step.expect.fields, key: replace(choice, agreement=None)})
 
 
+def published_api_cases():
+    programs = api_programs.histories(sources.rows("api_programs"), sources.rows("stable"))
+    return programs + [api_programs.transaction(v) for v in sources.rows("api_transactions")]
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
     batches = None
+    api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        versioned_program = layer == "client" and any(
+            {"client.api_program", "client.api_transaction"}.intersection(s.rules) for s in plan.steps)
+        if versioned_program:
+            if api_cases is None:
+                api_cases = {p.name: p for p in published_api_cases()}
+            if plan != api_cases.get(plan.name):
+                raise ValueError(f"invalid versioned program in {plan.name}")
         if layer == "wire" and any(type(s) is exhaust.Turn or s.flags & exhaust.ALLOWED
                                    or "wire.exhaust" in s.rules or "exhaust.version" in s.rules
                                    or "exhaust.pair" in s.rules or "exhaust.await" in s.rules
@@ -438,7 +451,7 @@ def validate(plans, rules, layer="wire"):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases())}
-            if batches.get(plan.name) != plan:
+            if not versioned_program and batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
@@ -518,7 +531,8 @@ def validate(plans, rules, layer="wire"):
                 "client.preferred_output" in s.rules or "ownerPreference" in s.request for s in plan.steps):
             if layer != "client" or plan not in preferred_outputs():
                 raise ValueError("invalid aggregate preference program")
-        elif plan.profile == replica.STORE or any("client.session_source" in s.rules for s in plan.steps):
+        elif not versioned_program and (plan.profile == replica.STORE
+                                        or any("client.session_source" in s.rules for s in plan.steps)):
             allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True))
                        if layer == "wire" else stable_client.ordinary(
                            estimated.session_case(v) for v in sources.rows("published_reads")
@@ -1165,6 +1179,8 @@ def _suites():
     clients.extend(rotation_clients)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
+    api_published = published_api_cases()
+    clients.extend(api_published)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1531,6 +1547,7 @@ def _suites():
             "silent-hints": hinted_silent,
             "preferred-outputs": preferred,
             "crud-programs": promoted,
+            "api-programs": api_published,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

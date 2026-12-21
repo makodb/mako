@@ -2828,6 +2828,35 @@ absent on application commands, including every continuation. Command
 monitoring does not expose the initial handshake. Direct validation of
 the declared client's handshake remains open.
 
+The [published programs](mongo80/api_programs.py) use a fresh client
+for each declaration. The [source audit](../../../tests/mongodb/contract/published_api.py)
+checks all 47 command-start events in the [strict](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/versioned_api/crud-api-version-1-strict.json)
+and [deprecation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/versioned_api/crud-api-version-1.json)
+cases. The [input vectors](inventory/api_programs.jsonl) retain
+arguments, owner and initial records. The model computes each event,
+the caller's result and a sorted readback. An ordered collection
+batch emits six separate commands. A find with batch size three and
+five matches emits a find and one continuation. Every event must
+include exactly the configured versioning fields.
+
+Under strict v1, `distinct` and the excluded `$listLocalSessions`
+stage fail with code 323 and name `APIStrictError`. Require the
+published message fragment for the distinct read, and a cursor
+error without rows for the aggregate. With deprecation checking
+alone the read returns an unordered set of distinct values, and
+the pipeline yields one cached session. The latter check uses the
+isolated session store schedule. Session identity is unspecified.
+
+The [transaction inputs](inventory/api_transactions.jsonl) add
+the two [terminal actions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/versioned_api/transaction-handling.json).
+Bind the explicit session before the first statement. Send the
+same API version, session and transaction number on two inserts
+and the terminal operation. Only the first statement starts the
+transaction. With no custom concern, allow the inherited server
+default on completion, either omitted or an empty document.
+Read after releasing the session. Both extra rows are present
+after commit and absent after abort.
+
 For a disputed documentary obligation S, split the judgment into P and S.
 Require the ordinary predicate P before evaluating S. Retain the exact
 documented requirement in S. It must be ground and separately registered.

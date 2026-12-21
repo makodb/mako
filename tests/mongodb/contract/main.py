@@ -53,6 +53,7 @@ def command_line():
                                           "published-bulk", "published-reads", "stored-keys", "published-updates",
                                           "bulk-errors", "merge-collision", "silent-hints", "preferred-outputs",
                                           "crud-programs",
+                                          "api-programs",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

@@ -283,7 +283,9 @@ def programs(vector):
         selector = opts.pop("filter", None)
         key = {"insertOne": "document", "replaceOne": "replacement"}.get(name, "update")
         doc = opts.pop(key, None)
-        require(set(opts) <= {"hint", "arrayFilters", "sort"}, "unexpected per-operation field")
+        require(set(opts) <= {"hint", "arrayFilters", "sort", "upsert"}, "unexpected per-operation field")
+        if "upsert" in opts:
+            require(name == "replaceOne" and opts["upsert"] is True, "reviewed upsert option")
         b.append(ACTIONS[name], selector, doc, opts)
     if vector["suite"] == "bulkWrite-arrayFilters" and vector["testIndex"] == 0:
         require(len(b.data) == 2, "two possible first matches")

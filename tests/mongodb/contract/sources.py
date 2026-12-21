@@ -864,6 +864,7 @@ def inventory(offline, write):
         import published_bulk
         import published_bulk_failures
         import published_reads
+        import published_api
         import published_keys
         import published_hints
         import published_output
@@ -882,6 +883,7 @@ def inventory(offline, write):
         headers, functions = c_headers.inventory(root)
         audited = list(examples.extract(root))
         crud_inputs = list(published_crud.promote(root, audited))
+        api_inputs = list(published_api.promote(root, audited, list(stable_rows(docs))))
         def vectors(module):
             for vector, audit in module.extract(root):
                 audited.append(audit)
@@ -889,6 +891,7 @@ def inventory(offline, write):
                     yield vector
 
         batch_inputs = list(vectors(published_bulk))
+        api_transactions = list(vectors(published_api))
         bulk_error_inputs = list(vectors(published_bulk_failures))
         read_inputs = list(vectors(published_reads))
         key_inputs = list(vectors(published_keys))
@@ -913,6 +916,8 @@ def inventory(offline, write):
                    "silent_hints": hint_inputs,
                    "preferred_outputs": output_inputs,
                    "crud_programs": crud_inputs,
+                   "api_programs": api_inputs,
+                   "api_transactions": api_transactions,
                    "update_programs": update_inputs,
                    "merge_collision": merge_inputs,
                    "decimal": decimal_corpus.extract(root),
