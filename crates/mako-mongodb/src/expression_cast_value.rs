@@ -432,11 +432,9 @@ fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson>
         7 => return Err(error(12910300)),
         _ => (),
     }
-    if let Bson::Binary(value) = value {
-        return Ok(Bson::Binary(Binary {
-            subtype: BinarySubtype::from(subtype as u8),
-            bytes: binary_bytes(value).into_owned(),
-        }));
+    if matches!(value, Bson::Binary(_)) {
+        // In the 8.0 profile, an existing binary payload keeps its original subtype.
+        return Ok(value.clone());
     }
     let format = format.unwrap();
     let input = input.unwrap();
@@ -559,6 +557,37 @@ fn validate_utf8(mut bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_conversion_retains_existing_subtypes_after_target_validation() -> Result<()> {
+        let bytes = (0..16).collect::<Vec<u8>>();
+        for (source, target, format) in [
+            (BinarySubtype::Generic, 4, Format::Uuid),
+            (BinarySubtype::Uuid, 0, Format::Base64),
+        ] {
+            let input = Bson::Binary(Binary {
+                subtype: source,
+                bytes: bytes.clone(),
+            });
+            let subtype = Value::from_bson(Bson::Int32(target))?;
+            assert_eq!(binary(&input, &subtype, Some(format))?, input);
+            let invalid = Value::from_bson(Bson::Int32(256))?;
+            assert!(binary(&input, &invalid, Some(format)).is_err());
+        }
+        let uuid = binary(
+            &Bson::from("00010203-0405-0607-0809-0a0b0c0d0e0f"),
+            &Value::from_bson(Bson::Int32(4))?,
+            Some(Format::Uuid),
+        )?;
+        assert_eq!(
+            uuid,
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Uuid,
+                bytes
+            })
+        );
+        Ok(())
+    }
 
     #[test]
     fn int32_conversion_checks_the_truncated_double() -> Result<()> {
