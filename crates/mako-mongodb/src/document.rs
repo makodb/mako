@@ -3498,6 +3498,7 @@ impl Context {
                 database,
                 collection,
                 filter,
+                command.get_bool("allowPartialResults") == Ok(true),
             )? {
                 if text
                     || proximity
@@ -3554,7 +3555,14 @@ impl Context {
                     touched: Instant::now(),
                 };
                 let (batch, more) = self.page(&mut cursor, batch_size)?;
-                return self.first_batch(cursor, batch, more && !single_batch);
+                let mut result = self.first_batch(cursor, batch, more && !single_batch)?;
+                if rows.partial {
+                    result
+                        .get_document_mut("cursor")
+                        .map_err(|_| Error::bad_value("Missing find cursor"))?
+                        .insert("partialResultsReturned", true);
+                }
+                return Ok(result);
             }
         }
         let (cursor, explanation, batch, more) =

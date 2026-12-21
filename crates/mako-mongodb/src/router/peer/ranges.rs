@@ -121,6 +121,19 @@ impl Session {
 pub(crate) struct Gathered {
     pub generation: [u8; 12],
     pub docs: Vec<Document>,
+    pub partial: bool,
+}
+
+// A known member being unreachable can make a broadcast incomplete.
+// Catalog, identity, command and decoding failures are still errors.
+fn available(rows: Result<Vec<Document>>, allow_partial: bool) -> Result<Option<Vec<Document>>> {
+    match rows {
+        Err(error) if allow_partial && error.code == 6 => {
+            operation::check_wait()?;
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
 }
 
 pub(crate) fn gather(
@@ -129,6 +142,7 @@ pub(crate) fn gather(
     db: &str,
     coll: &str,
     filter: &Document,
+    allow_partial: bool,
 ) -> Result<Option<Gathered>> {
     let Some((map, target, mut rows)) = store.read_transaction(worker, |tx| {
         let Some(map) = tx.distributed(db, coll)? else {
@@ -145,7 +159,15 @@ pub(crate) fn gather(
             }
         }
         let (generation, _) = tx.collection_scan_identity(db, coll)?.ok_or_else(invalid)?;
-        Ok(Some((map, target, Gathered { generation, docs })))
+        Ok(Some((
+            map,
+            target,
+            Gathered {
+                generation,
+                docs,
+                partial: false,
+            },
+        )))
     })?
     else {
         return Ok(None);
@@ -157,9 +179,13 @@ pub(crate) fn gather(
             .as_ref()
             .filter(|p| !p.config && p.address == map.address)
             .ok_or_else(unavailable)?;
-        let remote = peer
-            .connect(&node.config_address()?.0)?
-            .range_rows(db, coll)?;
+        let result = peer
+            .connect(&node.config_address()?.0)
+            .and_then(|mut peer| peer.range_rows(db, coll));
+        let Some(remote) = available(result, allow_partial && target.is_none())? else {
+            rows.partial = true;
+            return Ok(Some(rows));
+        };
         for doc in remote {
             if map.remote(doc.get("_id").ok_or_else(invalid)?)? {
                 rows.docs.push(doc);
@@ -167,4 +193,28 @@ pub(crate) fn gather(
         }
     }
     Ok(Some(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_permission_and_unreachable_member_can_return_a_subset() {
+        for allowed in [false, true] {
+            let failure = network(std::io::ErrorKind::ConnectionRefused.into());
+            if allowed {
+                assert!(available(Err(failure), allowed).unwrap().is_none());
+            } else {
+                assert_eq!(available(Err(failure), allowed).unwrap_err().code, 6);
+            }
+            assert!(available(Err(invalid()), allowed).is_err());
+            assert!(available(Err(unavailable()), allowed).is_err());
+            assert!(available(Err(unsupported()), allowed).is_err());
+            assert_eq!(
+                available(Ok(Vec::new()), allowed).unwrap(),
+                Some(Vec::new())
+            );
+        }
+    }
 }
