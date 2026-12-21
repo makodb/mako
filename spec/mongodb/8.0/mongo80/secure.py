@@ -113,6 +113,24 @@ class Access:
         self.operation({"find": "reports", "filter": {}, "sort": {"_id": 1}})
 
 
+def reader_with_row():
+    """Prepare a read-only connection and witness the writer's one committed row."""
+    a = Access()
+    users = a.accounts
+    roles = users.roles
+    a.bootstrap()
+    for name, action in (("view", "find"), ("contribute", "insert")):
+        a.administer(roles.write, "createRole", name, roles=[], privileges=[roles.resource("reports", action)])
+    a.administer(users.create, "writer", roles=["contribute"])
+    a.administer(users.create, "reader", roles=["view"])
+    a.connect("writer")
+    a.insert(1)
+    a.connect("reader")
+    require(a.grants == {("reports", "find")}, "read on one collection only")
+    a.read()
+    return a
+
+
 def clients():
     access = Access()
     users = access.accounts

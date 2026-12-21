@@ -294,6 +294,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite x50
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite internal-info --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite address-rules --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-analysis
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite restricted-admin --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite ttl-removal --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite series-routing --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite query-samples

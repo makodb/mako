@@ -3086,6 +3086,25 @@ an integer or a single decimal digit. Track numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
 
+## Restricted administration
+
+The anonymous TLS principal and a principal limited to `find` on
+one collection cannot perform cluster recovery. Send
+[`cleanupReshardCollection`](https://www.mongodb.com/docs/v8.0/reference/command/cleanupReshardCollection/)
+on the admin database and require an error. Separately give a private
+router an incomplete namespace and verify both the original ownership
+counts and all records. The documented successful case requires a
+failed resharding operation involving primary failover. It remains open.
+
+The [internal command page](https://www.mongodb.com/docs/v8.0/reference/command/applyOps/)
+does not supply a request grammar for replaying oplog entries. The
+only `applyOps` input here uses the generic command sentinel `1` and
+has no entries. Require failure, a working connection for the anonymous
+caller and the original readable document for the authenticated caller.
+Neither probe distinguishes parser rejection from access control.
+The checker admits only the enumerated histories. No grant, oplog
+replay, UUID handling, write lock or successful recovery is asserted.
+
 ## Candidate shard key measurements
 
 The [collection method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/)

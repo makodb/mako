@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import restricted_admin
 from mongo80 import shard_analysis
 from mongo80 import address_rules
 from mongo80 import internal_info
@@ -346,6 +347,14 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
             if plan not in (certificates.histories() if layer == "wire" else (certificates.permissions(),)):
                 raise ValueError("unexpected private certificate operation")
+        restricted = (restricted_admin.APPLY, restricted_admin.CLEANUP)
+        if any(s.command in restricted or
+               "api" in s.request and type(s.request.get("command")) is dict and
+               next(iter(s.request["command"]), None) in restricted for s in plan.steps):
+            allowed = ((restricted_admin.anonymous(), restricted_admin.malformed()) if layer == "wire"
+                       else (restricted_admin.reader(),))
+            if plan not in allowed:
+                raise ValueError("unexpected restricted administration request")
         if any(s.command in ("getAuditConfig", "setAuditConfig", "logApplicationMessage") for s in plan.steps):
             allowed = (audit.configuration(), audit.no_role()) if layer == "wire" else (audit.denied(),)
             if plan not in allowed:
@@ -802,6 +811,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
+    plans.extend(restricted_admin_wire)
     shard_analysis_wire = list(shard_analysis.histories())
     plans.extend(shard_analysis_wire)
     address_rules_wire = list(address_rules.histories())
@@ -905,6 +916,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    restricted_admin_clients = [restricted_admin.reader()]
+    clients.extend(restricted_admin_clients)
     address_rules_clients = [address_rules.permitted()]
     clients.extend(address_rules_clients)
     internal_info_clients = list(stable_client.ordinary([internal_info.client()]))
@@ -1080,6 +1093,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             "shard-analysis": [*shard_analysis_wire],
             "address-rules": [*address_rules_wire, *address_rules_clients],
             "internal-info": [*internal_info_wire, *internal_info_clients],

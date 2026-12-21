@@ -135,7 +135,8 @@ def markdown(report):
     yield "These counts describe generated checks. A verdict for an individual target requires a separate run."
     yield ""
     yield (f"Of {len(rows)} command pages, {stats['partial']} have a required successful reply, "
-           f"{stats['open']} lack a raw example and {stats['removed']} were removed.")
+           f"{stats['open']} {'lacks' if stats['open'] == 1 else 'lack'} a raw example "
+           f"and {stats['removed']} were removed.")
     if stats['rejection only'] or stats['no required success']:
         yield (f"Rejection cases alone cover {stats['rejection only']} pages. "
                f"Other checks without a required success cover {stats['no required success']}.")

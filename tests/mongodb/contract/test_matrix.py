@@ -70,7 +70,7 @@ class MatrixTests(unittest.TestCase):
                                     ("dropSearchIndex", "rejection only", "Atlas only"),
                                     ("lockInfo", "partial", "internal"),
                                     ("whatsmyuri", "partial", "internal"),
-                                    ("applyOps", "open", "internal")):
+                                    ("applyOps", "rejection only", "internal")):
             entry = self.data["commands"][name]
             self.assertEqual(entry["status"], status)
             self.assertIn(label, entry["notices"])

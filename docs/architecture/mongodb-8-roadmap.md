@@ -82,7 +82,7 @@ inferred from the number of passing examples.
 
 For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. The last command defers restart histories,
-three-voter deployments,
+three-voter deployments, shell collection methods,
 read-limit workloads, active query sampling, automatic resharding, successful key removal
 and the background purge waits for pre-images and TTL data. Exercise those directly when touching
 the relevant rules. Keep the default full runs on each applicable
@@ -134,6 +134,11 @@ The [collection options and routing checkpoint](../../spec/mongodb/8.0/progress.
 precedes [certificate login](../../spec/mongodb/8.0/progress.md#certificate-login),
 the [restricted metadata checks](../../spec/mongodb/8.0/progress.md#encrypted-metadata-boundaries)
 and the [included field audit](../../spec/mongodb/8.0/progress.md#included-field-tables-and-address-restrictions).
+The [identity and shared field checkpoint](../../spec/mongodb/8.0/progress.md#identity-and-shared-field-checkpoint)
+precedes the [candidate key measurements](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
+and [restricted administration probes](../../spec/mongodb/8.0/interface.md#restricted-administration).
+An independently versioned shell invokes the method where the manual
+only gives helper syntax. Its traffic supplies no command grammar.
 Keep the option denominator tied to the extracted tables. A complete
 audit also needs syntax blocks, helper arguments, prose, conditional
 dependencies, defaults and failure effects.

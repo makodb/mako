@@ -2,7 +2,7 @@
 
 from .client import ClientHistory
 from .model import Model
-from .secure import Access, handshake
+from .secure import Access, handshake, reader_with_row
 from .terms import Binary, Contains, History, Kind, Number, Step, require
 
 # A synthetic UUID identifies no key. No key vault or KMS is involved.
@@ -63,20 +63,8 @@ def declare():
 
 
 def restricted():
-    a = Access()
-    users = a.accounts
-    roles = users.roles
-    a.bootstrap()
-    for name, action in (("view", "find"), ("contribute", "insert")):
-        a.administer(roles.write, "createRole", name, roles=[], privileges=[roles.resource("reports", action)])
-    a.administer(users.create, "writer", roles=["contribute"])
-    a.administer(users.create, "reader", roles=["view"])
-    a.connect("writer")
-    a.insert(1)
-    a.connect("reader")
-    a.read()
-    require(a.grants == {("reports", "find")}, "ordinary read access only")
-    for database, cmd, _ in requests(users.database, "reports"):
+    a = reader_with_row()
+    for database, cmd, _ in requests(a.accounts.database, "reports"):
         a.send("client.metadata_access", database, cmd, REJECTION, allowed=False)
         a.read()
     return ClientHistory("driver-metadata_denied", tuple(a.calls), profile="secure")
