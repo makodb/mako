@@ -830,7 +830,7 @@ class Step:
     flags: int = 0
     reopen_before: bool = False
     review: SourceReview | None = None
-    pending: Contains | None = None
+    pending: Contains | OneOf | None = None
     preserve: tuple[str, ...] = ()
     # Send this command on a second socket before N earlier completions.
     start_before: int = 0

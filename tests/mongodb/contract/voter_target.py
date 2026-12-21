@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 import os
 import secrets
+import signal
 import subprocess
 import time
 
@@ -130,6 +131,29 @@ class Group:
 
     def bindings(self):
         return voters.bindings(self.addresses, self.roles)
+
+    def transition(self, step):
+        if self.roles is None or step not in [s for s in voters.loss().steps if s.member_event]:
+            raise ValueError("unexpected voter transition")
+        # The topology keeps three configured voters throughout. Interrupt
+        # only the owned process in the original left secondary's slot.
+        i = self.roles["left"]
+        try:
+            if step.member_event == "stop-left":
+                proc = self.nodes.get(i)
+                if proc is None or proc.poll() is not None:
+                    raise ValueError("secondary already unavailable")
+                proc.kill()
+                if proc.wait(timeout=15) != -signal.SIGKILL:
+                    raise RuntimeError("secondary was not interrupted as requested")
+                del self.nodes[i]
+            elif step.member_event == "restart-left" and i not in self.nodes:
+                self.launch(i, False)
+                self.ready(i)
+            else:
+                raise ValueError("invalid voter restart")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            raise targets.StartupError(f"voter {i} failed during {step.member_event} ({error})") from error
 
     def elect(self, step):
         deadline = time.monotonic() + 60

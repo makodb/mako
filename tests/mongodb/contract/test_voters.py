@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+import signal
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -145,8 +146,59 @@ class VoterTests(unittest.TestCase):
             self.assertEqual(step.expect.fields["cursor"].fields["firstBatch"], rows)
             self.assertEqual("$readPreference" in step.request, step.via != "right")
         deployments = list(run.deployments(run.selected("voters", None)))
-        self.assertEqual(deployments[-1][1], [voters.bootstrap(), h])
+        self.assertIn((replica.VOTERS, [voters.bootstrap(), h]), deployments)
         self.assertNotIn(h, deployments[0][1])
+
+    def test_restart_preserves_identity_and_never_touches_other_members(self):
+        plan = voters.loss()
+        deployments = list(run.deployments(run.selected("voters", None)))
+        self.assertIn((replica.VOTERS, [voters.bootstrap(), plan]), deployments)
+        stop, start = [s for s in plan.steps if s.member_event]
+        with tempfile.TemporaryDirectory() as tmp:
+            group = voter_target.Group("durable", "unused", Path(tmp))
+            group.roles = {"primary": 2, "left": 0, "right": 1}
+            owned = {i: Mock() for i in range(3)}
+            group.nodes = dict(owned)
+            owned[0].poll.return_value = None
+            owned[0].wait.return_value = -signal.SIGKILL
+            for step in (start, replace(stop, via="right")):
+                with self.assertRaises(ValueError):
+                    group.transition(step)
+            group.transition(stop)
+            self.assertNotIn(0, group.nodes)
+            owned[0].kill.assert_called_once()
+            owned[0].wait.assert_called_once()
+            with self.assertRaises(ValueError):
+                group.transition(stop)
+            with patch.object(group, "launch") as launch, patch.object(group, "ready") as ready:
+                group.transition(start)
+                launch.assert_called_once_with(0, False)
+                ready.assert_called_once_with(0)
+            for i in (1, 2):
+                self.assertEqual(owned[i].mock_calls, [])
+
+    def test_timeout_is_distinct_from_write_failure_or_unsatisfiable_quorum(self):
+        step = next(s for s in voters.loss().steps if "voter.timeout" in s.rules)
+        error = {"code": 64, "errmsg": "timeout", "errInfo": {"writeConcern": step.request["writeConcern"]}}
+        reply = {"ok": 1, "n": 1, "writeConcernError": error}
+        check(step.expect, reply, {})
+        for wrong in ({"ok": 1, "n": 1}, {**reply, "n": 0}, {**reply, "writeErrors": []},
+                      {**reply, "writeConcernError": {**error, "code": 100}},
+                      {**reply, "writeConcernError": {**error, "errInfo": {}}}):
+            with self.assertRaises(Violation):
+                check(step.expect, wrong, {})
+
+    def test_returning_member_may_lag_but_must_keep_journaled_prefix(self):
+        step = next(s for s in voters.loss().steps if "voter.catchup" in s.rules)
+        def batch(*ids):
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": "voting.catchup",
+                                         "firstBatch": [{"_id": i} for i in ids]}}
+        for data in (batch(1), batch(1, 2)):
+            check(step.pending, data, {})
+        check(step.expect, batch(1, 2, 3), {})
+        for invalid in (batch(), batch(1, 3), batch(2, 3), batch(1, 2, 3)):
+            with self.assertRaises(Violation):
+                check(step.pending, invalid, {})
 
     def test_expired_freeze_cannot_earn_handoff_credit(self):
         with tempfile.TemporaryDirectory() as tmp:

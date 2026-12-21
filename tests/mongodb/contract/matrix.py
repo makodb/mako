@@ -68,7 +68,8 @@ def collect(plans, fields):
         profile = plan.profile
         counts = by_profile[profile]
         counts["histories"] += 1
-        recovery = any(getattr(s, "reopen_before", False) for s in plan.steps)
+        recovery = any(getattr(s, "reopen_before", False) or getattr(s, "member_event", "") == "restart-left"
+                       for s in plan.steps)
         counts["recoveryHistories"] += int(recovery)
         for step in plan.steps:
             for key in step.rules:

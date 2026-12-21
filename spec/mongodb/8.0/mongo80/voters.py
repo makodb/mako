@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from . import replica
 from .client import Client
 from .placement import cursor
-from .terms import Bag, Contains, History, Kind, Number, Ref, Step, Violation, check, fail, ok, require
+from .terms import Bag, Contains, History, IfPresent, Kind, Number, OneOf, Ref, Step, Violation, check, fail, ok, require
 
 
 HOSTS = tuple(Ref("host" + str(i), Kind.STRING) for i in range(3))
@@ -20,6 +20,7 @@ WIRE = ("wire.frame", "wire.body")
 @dataclass(frozen=True)
 class MemberStep(Step):
     via: str = "primary"
+    member_event: str = ""
 
 
 def assignment(samples):
@@ -164,3 +165,49 @@ def handoff():
         previous = None if member == "right" else first
         steps.append(read(member, first + second, previous, leader="right", collection=coll))
     return History("voter_handoff", tuple(steps), replica.VOTERS)
+
+
+def loss():
+    """Interrupt only the left follower after it has applied a journaled write."""
+    coll = "catchup"
+    rows = [{"_id": i} for i in range(1, 5)]
+    first = write(rows[:1], collection=coll)
+    steps = [replace(first, request={**first.request, "writeConcern": {**first.request["writeConcern"], "j": True}},
+                     rules=(*first.rules, "voter.journal"))]
+    steps.extend(read(member, rows[:1], [], collection=coll) for member in ROLES[1:])
+
+    majority = write(rows[1:2], collection=coll)
+    majority_request = {**majority.request, "writeConcern": {"w": "majority", "wtimeout": 8000}}
+    steps.append(replace(majority, rules=(*WIRE, "voter.majority"), request=majority_request,
+                         member_event="stop-left"))
+    steps.append(read("right", rows[:2], rows[:1], collection=coll))
+
+    # The quorum is satisfiable in the configured set, but the third
+    # acknowledgement cannot arrive before the caller's timeout.
+    timed = write(rows[2:3], collection=coll)
+    concern = {"w": 3, "wtimeout": 500}
+    info = Contains({"w": Number(3, True), "wtimeout": Number(500, True),
+                     "provenance": IfPresent("clientSupplied")})
+    error = Contains({"code": Number(64, True), "errmsg": Kind.NONEMPTY,
+                      "errInfo": Contains({"writeConcern": info})})
+    accepted = Contains({"ok": Number(1), "n": Number(1, True), "writeConcernError": error}, ("writeErrors",))
+    steps.append(replace(timed, request={**timed.request, "writeConcern": concern}, expect=accepted,
+                         rules=(*WIRE, "voter.timeout")))
+    steps.append(read("primary", rows[:3], collection=coll))
+    steps.append(read("right", rows[:3], rows[:2], collection=coll))
+
+    returning = hello("left")
+    steps.append(replace(returning, rules=(*returning.rules, "voter.rejoin"), member_event="restart-left",
+                         pending=ok(isWritablePrimary=False)))
+    ns = DB + "." + coll
+    prefix = OneOf((cursor(rows[:1], ns), cursor(rows[:2], ns)))
+    catchup = read("left", rows[:3], collection=coll)
+    steps.append(replace(catchup, rules=(*catchup.rules, "voter.catchup"), pending=prefix))
+    steps.append(write(rows[3:], collection=coll))
+    for member in ROLES:
+        steps.append(read(member, rows, rows[:3] if member != "primary" else None, collection=coll))
+    return History("voter_restart", tuple(steps), replica.VOTERS)
+
+
+def wire():
+    return [bootstrap(), replicated(), abort_idle(), handoff(), loss()]

@@ -82,6 +82,12 @@ def execute(target, plans, deployment, report, adapter):
                                 env["member"] = f"localhost:{deployment.port}"
                             connections.clear()
                         if multi:
+                            if step.member_event:
+                                if inflight or pending:
+                                    raise ValueError("cannot change voter membership with pending messages")
+                                sockets.close()
+                                connections.clear()
+                                deployment.transition(step)
                             port = deployment.select(step, env)
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
@@ -141,7 +147,8 @@ def deployments(plans):
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")
             first, *cases = group
-            shared = [p for p in cases if not any(s.command == "replSetStepDown" for s in p.steps)]
+            shared = [p for p in cases if not any(s.command == "replSetStepDown" or getattr(s, "member_event", "")
+                                                   for s in p.steps)]
             if shared or not cases:
                 yield profile, [first, *shared]
             for plan in cases:
