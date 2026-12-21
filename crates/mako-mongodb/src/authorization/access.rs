@@ -231,14 +231,10 @@ pub(super) fn permitted(check: impl FnOnce(&Access) -> bool) -> bool {
     ACTIVE.with_borrow(|active| active.as_deref().is_none_or(check))
 }
 
-// An unprivileged client also observes the barrier in development mode.
-// Only an explicit authorization grant exempts the current operation.
-pub(crate) fn bypass_write_block() -> bool {
-    ACTIVE.with_borrow(|active| {
-        active
-            .as_ref()
-            .is_some_and(|a| a.cluster("bypassWriteBlockingMode"))
-    })
+// Only an explicit cluster grant exempts a client from policy. An
+// unconfigured development listener has no such grant.
+pub(crate) fn has_cluster_grant(action: &str) -> bool {
+    ACTIVE.with_borrow(|active| active.as_ref().is_some_and(|a| a.cluster(action)))
 }
 
 pub(crate) fn check_restore(db: &str, action: &str, command: &Document) -> Result<()> {

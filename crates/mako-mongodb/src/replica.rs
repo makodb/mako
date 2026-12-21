@@ -107,6 +107,7 @@ pub(crate) struct Node {
     defaults: Mutex<defaults::Defaults>,
     pub(crate) query_settings: crate::query_settings::Catalog,
     pub(crate) user_writes_blocked: AtomicBool,
+    pub(crate) read_limit: crate::cluster_parameters::ReadLimit,
     pub(crate) limits: Arc<crate::parameters::Limits>,
 }
 
@@ -228,6 +229,7 @@ impl Node {
             defaults: Mutex::default(),
             query_settings: Default::default(),
             user_writes_blocked: AtomicBool::new(false),
+            read_limit: Default::default(),
             limits,
         };
         let mut worker = store.attach_worker()?;
@@ -253,6 +255,8 @@ impl Node {
             let previous = previous.ok_or_else(invalid_state)?;
             node.restore_defaults(tx)?;
             node.query_settings.restore(tx)?;
+            node.read_limit
+                .publish(crate::cluster_parameters::read_limit(tx)?);
             node.user_writes_blocked
                 .store(tx.user_write_block()?.is_some(), Ordering::Release);
             let term = config
@@ -302,7 +306,7 @@ impl Node {
 
     pub(crate) fn check_user_write(&self) -> Result<()> {
         if self.user_writes_blocked.load(Ordering::Acquire)
-            && !crate::authorization::access::bypass_write_block()
+            && !crate::authorization::access::has_cluster_grant("bypassWriteBlockingMode")
         {
             return Err(Error::new(371, "UserWritesBlocked", "User writes blocked"));
         }

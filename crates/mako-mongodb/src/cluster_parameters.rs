@@ -9,6 +9,8 @@ use crate::{
 };
 use bson::{doc, Bson, Document, Timestamp};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 mod value;
 use value::{defaults, normalize, NAMES};
@@ -18,6 +20,69 @@ const COLLECTION: &str = "clusterParameters";
 const GET: &str = "getClusterParameter";
 const SET: &str = "setClusterParameter";
 const TIME: &str = "clusterParameterTime";
+const LIMIT: &str = "defaultMaxTimeMS";
+
+#[derive(Default)]
+pub(crate) struct ReadLimit(AtomicU64);
+
+impl ReadLimit {
+    pub(crate) fn publish(&self, millis: u64) {
+        self.0.store(millis, Ordering::Release);
+    }
+
+    pub(crate) fn budget(&self, name: &str, command: &Document) -> Option<Duration> {
+        let millis = self.0.load(Ordering::Acquire);
+        if millis == 0
+            || !matches!(name, "find" | "count" | "distinct" | "dbHash" | "aggregate")
+            || command.contains_key("maxTimeMS")
+            || command.get_bool("help") == Ok(true)
+            || crate::authorization::access::has_cluster_grant("bypassDefaultMaxTimeMS")
+        {
+            return None;
+        }
+        if name == "aggregate"
+            && command
+                .get_array("pipeline")
+                .ok()
+                .and_then(|pipeline| pipeline.last()?.as_document())
+                .is_some_and(|stage| stage.contains_key("$merge") || stage.contains_key("$out"))
+        {
+            return None;
+        }
+        Some(Duration::from_millis(millis))
+    }
+
+    pub(crate) fn apply(&self, name: &str, command: &Document) {
+        if let Some(duration) = self.budget(name, command) {
+            crate::operation::set_deadline(Instant::now().checked_add(duration));
+        }
+    }
+}
+
+// Refresh from the transaction's final state, including direct config
+// writes, drops and renames. A rejected transaction never publishes.
+pub(crate) fn may_change(entries: &[Document]) -> bool {
+    entries.iter().any(|entry| {
+        matches!(
+            entry.get_str("ns"),
+            Ok("config.clusterParameters" | "config.$cmd" | "admin.$cmd")
+        )
+    })
+}
+
+pub(crate) fn read_limit(tx: &mut crate::storage::DocumentTransaction<'_>) -> Result<u64> {
+    let Some(row) = tx.get(DB, COLLECTION, &Bson::String(LIMIT.into()))? else {
+        return Ok(0);
+    };
+    if !matches!(row.get(TIME), Some(Bson::Timestamp(_) | Bson::DateTime(_))) {
+        return Ok(0);
+    }
+    normalize(LIMIT, &options(&row))?
+        .get_i64("readOperations")
+        .ok()
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| Error::new(1, "InternalError", "invalid stored read time limit"))
+}
 
 pub(crate) const COMMANDS: &[(&str, &str)] = &[
     (
@@ -276,6 +341,34 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cluster_read_limit_defaults_only_for_eligible_reads() {
+        let limit = ReadLimit::default();
+        assert_eq!(limit.budget("find", &doc! {}), None);
+        limit.publish(41);
+        for name in ["find", "count", "aggregate", "distinct", "dbHash"] {
+            assert_eq!(
+                limit.budget(name, &doc! {}),
+                Some(Duration::from_millis(41))
+            );
+            for value in [0, 1, 5000] {
+                assert_eq!(limit.budget(name, &doc! {"maxTimeMS":value}), None);
+            }
+        }
+        for name in ["insert", "delete", "update", "findAndModify", "getMore"] {
+            assert_eq!(limit.budget(name, &doc! {}), None);
+        }
+        for op in ["$out", "$merge"] {
+            let cmd = doc! {"aggregate":"source","pipeline":[{"$match":{}},{op:"target"}]};
+            assert_eq!(limit.budget("aggregate", &cmd), None);
+        }
+        let cmd = doc! {"aggregate":"source","pipeline":[{"$match":{}},{"$count":"n"}]};
+        assert_eq!(
+            limit.budget("aggregate", &cmd),
+            Some(Duration::from_millis(41))
+        );
+    }
 
     #[test]
     fn cluster_parameter_rejection_cannot_create_a_configuration_record() -> Result<()> {

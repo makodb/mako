@@ -482,6 +482,13 @@ impl Store {
             } else {
                 None
             };
+            let limit = if progress.is_some()
+                && crate::cluster_parameters::may_change(&transaction.journal.entries)
+            {
+                Some(crate::cluster_parameters::read_limit(&mut transaction)?)
+            } else {
+                None
+            };
             if let Some((_, at)) = progress {
                 transaction.publish_log(at)?;
             }
@@ -502,6 +509,9 @@ impl Store {
                 inner.commit()?;
             }
             if let Some(node) = self.replica.get() {
+                if let Some(limit) = limit {
+                    node.read_limit.publish(limit);
+                }
                 oplog.commit(&node.oplog);
             }
             (

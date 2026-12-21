@@ -59,6 +59,8 @@ impl Node {
             let member = Member::new(self, rows.into_iter().next().unwrap().1, election, previous)?;
             self.check_host(&member.host, member.version, member.term)?;
             self.restore_defaults(tx)?;
+            self.read_limit
+                .publish(crate::cluster_parameters::read_limit(tx)?);
             self.committed(at.ok_or_else(invalid_state)?);
             Ok(Some(member))
         })

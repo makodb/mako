@@ -66,6 +66,7 @@ impl Context {
             .and_then(|_| crate::router::admit(store, &mut self.worker, name, command))
             .and_then(|_| node.check_secondary(name, command))
             .and_then(|_| {
+                node.read_limit.apply(name, command);
                 if !local
                     && command.get_bool("help") != Ok(true)
                     && (mutation || matches!(name, "dropDatabase" | "renameCollection"))

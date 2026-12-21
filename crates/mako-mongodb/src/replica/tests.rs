@@ -74,6 +74,36 @@ fn initialize_exactly_once_in_memory() {
 }
 
 #[test]
+fn cluster_read_limit_restores_and_rejects_partial_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    for start in [true, false] {
+        let store = Store::open(dir.path()).unwrap();
+        let mut ctx = Context::new(open(store.clone(), 27018).unwrap()).unwrap();
+        if start {
+            run(&mut ctx, doc! {"replSetInitiate":1});
+            run(
+                &mut ctx,
+                doc! {"setClusterParameter":{"defaultMaxTimeMS":{"readOperations":5000}}},
+            );
+        }
+        let node = store.replica.get().unwrap();
+        let limit = || node.read_limit.budget("find", &doc! {});
+        assert_eq!(limit(), Some(Duration::from_secs(5)));
+        let invalid = doc! {"setClusterParameter":{"defaultMaxTimeMS":{"readOperations":0},
+        "changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":100}}},"$db":"admin"};
+        assert_eq!(ctx.execute(&invalid, 1).get_f64("ok"), Ok(0.0));
+        assert_eq!(limit(), Some(Duration::from_secs(5)));
+        if !start {
+            run(
+                &mut ctx,
+                doc! {"setClusterParameter":{"defaultMaxTimeMS":{"readOperations":0}}},
+            );
+            assert_eq!(limit(), None);
+        }
+    }
+}
+
+#[test]
 fn cluster_parameter_time_matches_commit_on_repeated_updates() {
     let store = Store::in_memory().unwrap();
     let mut ctx = Context::new(open(store.clone(), 27018).unwrap()).unwrap();
