@@ -3959,6 +3959,19 @@ This checkpoint precedes the 18 published causal programs. Keep
 its independent reports tied to their original history digests.
 Source questions and missing coverage still block release.
 
+### Published assertion baseline
+
+At `0683fe062`, the pinned test definitions yield 8,705 assertion
+sites in 1,629 cases. Six suite groups have a first review at this
+level. Of the sites, 287 have a modeled witness, six have a narrower
+check and 4,566 are open. Another 3,844 are gated and two explicitly
+ignore the operation result and error. The index preserves 76
+empty event groups that require silence.
+
+The source audit verified 1,271 documents and libmongoc 2.6.1.
+All 1,089 offline checks passed. The two seeded exports reproduced
+the 2,074 existing history digests. This review adds no target verdicts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
