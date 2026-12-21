@@ -3492,47 +3492,47 @@ impl Context {
             ));
         }
         if crate::router::active() {
+            let remaining = (limit > 0).then_some(limit);
             if let Some(rows) = crate::router::peer::gather(
                 &self.engine.store,
                 &mut self.worker,
-                database,
-                collection,
+                (database, collection),
                 filter,
                 command.get_bool("allowPartialResults") == Ok(true),
-            )? {
-                if text
-                    || proximity
-                    || tailable
-                    || hint.explicit()
-                    || range.is_some()
-                    || explain.is_some()
-                    || natural_sort.is_some()
-                    || return_key
-                    || command.get_bool("showRecordId") == Ok(true)
-                {
-                    return Err(Error::unsupported(
-                        "Distributed find requires an ordinary document query",
-                    ));
-                }
-                // Apply the query once to the combined owner-filtered rows.
-                // Pagination, projection and cursor ownership stay at the router.
-                let sort = match sort {
-                    Some(sort) => sort,
-                    None => Sort::parse(&doc! {"_id":1})?
-                        .ok_or_else(|| Error::bad_value("Invalid sort"))?,
-                };
-                let remaining = (limit > 0).then_some(limit);
-                let mut sorter = Sorter::new(
-                    sort,
-                    allow_disk,
-                    remaining.and_then(|n| n.checked_add(skip)),
-                );
-                for row in rows.docs {
-                    crate::operation::check_wait()?;
+                || {
+                    if text
+                        || proximity
+                        || tailable
+                        || hint.explicit()
+                        || range.is_some()
+                        || explain.is_some()
+                        || natural_sort.is_some()
+                        || return_key
+                        || command.get_bool("showRecordId") == Ok(true)
+                    {
+                        return Err(Error::unsupported(
+                            "Distributed find requires an ordinary document query",
+                        ));
+                    }
+                    let sort = match &sort {
+                        Some(sort) => sort.clone(),
+                        None => Sort::parse(&doc! {"_id":1})?
+                            .ok_or_else(|| Error::bad_value("Invalid sort"))?,
+                    };
+                    Ok(Sorter::new(
+                        sort,
+                        allow_disk,
+                        remaining.and_then(|n| n.checked_add(skip)),
+                    ))
+                },
+                |sorter, row| {
                     if query.matches(&row)? {
                         sorter.push(row, &projection)?;
                     }
-                }
+                    Ok(())
+                },
+            )? {
+                // Apply skip, limit and projection once on the merged order.
                 let mut cursor = Cursor {
                     diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
                     database: database.into(),
@@ -3543,7 +3543,7 @@ impl Context {
                     generation: Some(rows.generation),
                     identifier: None,
                     source: CursorSource::Sorted {
-                        rows: sorter.finish()?,
+                        rows: rows.output.finish()?,
                         projection: Box::new(projection),
                         query,
                         filter: false,

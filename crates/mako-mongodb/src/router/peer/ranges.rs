@@ -57,9 +57,7 @@ impl Peer {
 }
 
 fn unsupported() -> Error {
-    Error::unsupported(
-        "This operation requires a single targeted _id write or a bounded distributed find",
-    )
+    Error::unsupported("This operation requires a single targeted _id write or a distributed find")
 }
 
 fn point(filter: &Document) -> Option<&Bson> {
@@ -116,73 +114,140 @@ pub(super) fn destinations(map: &Distributed, name: &str, items: &[Bson]) -> Res
         .collect()
 }
 
+// This is a fetch size. The sender's migration copy budget is unrelated to
+// the number or size of rows a collection can accumulate after publication.
+const PAGE: i32 = 128;
+
+fn page(mut reply: Document, ns: &str, previous: i64) -> Result<(i64, Vec<Bson>)> {
+    let Some(Bson::Document(mut cursor)) = reply.remove("cursor") else {
+        return Err(invalid());
+    };
+    let id = cursor.get_i64("id").map_err(|_| invalid())?;
+    let field = if previous == 0 {
+        "firstBatch"
+    } else {
+        "nextBatch"
+    };
+    let Some(Bson::Array(batch)) = cursor.remove(field) else {
+        return Err(invalid());
+    };
+    if cursor.get_str("ns") != Ok(ns)
+        || (previous != 0 && id != 0 && id != previous)
+        || (id != 0 && batch.is_empty())
+        || batch.len() > PAGE as usize
+    {
+        return Err(invalid());
+    }
+    Ok((id, batch))
+}
+
 impl Session {
-    fn range_rows(&mut self, db: &str, coll: &str) -> Result<Vec<Document>> {
-        let reply = self.checked(&doc! {"find":coll,"batchSize":257,"$db":db})?;
-        let cursor = reply.get_document("cursor").map_err(|_| invalid())?;
-        if cursor.get_i64("id") != Ok(0)
-            || cursor.get_str("ns") != Ok(format!("{db}.{coll}").as_str())
-        {
-            return Err(invalid());
+    fn range_rows(
+        &mut self,
+        db: &str,
+        coll: &str,
+        key: Option<&Bson>,
+        mut visit: impl FnMut(Document) -> Result<()>,
+    ) -> Result<()> {
+        let ns = format!("{db}.{coll}");
+        let mut request = doc! {"find":coll,"batchSize":PAGE,"$db":db};
+        if let Some(id) = key {
+            request.insert("filter", doc! {"_id":id});
         }
-        let batch = cursor.get_array("firstBatch").map_err(|_| invalid())?;
-        if batch.len() > 256 || codec::encode(&reply)?.len() > 4 * 1024 * 1024 + 8192 {
-            return Err(unsupported());
+        let mut cursor = 0;
+        loop {
+            let (next, batch) = page(self.checked(&request)?, &ns, cursor)?;
+            let result = batch.into_iter().try_for_each(|row| {
+                operation::check_wait()?;
+                match row {
+                    Bson::Document(doc) => visit(doc),
+                    _ => Err(invalid()),
+                }
+            });
+            if next == 0 {
+                return result;
+            }
+            if let Err(error) = result {
+                // A local predicate, projection or sort may fail while the
+                // shard still holds records for the next batch.
+                let _ = self.exchange(&doc! {"killCursors":coll,"cursors":[next],"$db":db});
+                return Err(error);
+            }
+            cursor = next;
+            request = doc! {"getMore":cursor,"collection":coll,"batchSize":PAGE,"$db":db};
         }
-        batch
-            .iter()
-            .map(|d| d.as_document().cloned().ok_or_else(invalid))
-            .collect()
     }
 }
 
-pub(crate) struct Gathered {
+pub(crate) struct Gathered<T> {
     pub generation: [u8; 12],
-    pub docs: Vec<Document>,
+    pub output: T,
     pub partial: bool,
 }
 
 // A known member being unreachable can make a broadcast incomplete.
 // Catalog, identity, command and decoding failures are still errors.
-fn available(rows: Result<Vec<Document>>, allow_partial: bool) -> Result<Option<Vec<Document>>> {
-    match rows {
+fn partial(result: Result<()>, allow_partial: bool) -> Result<bool> {
+    match result {
         Err(error) if allow_partial && error.code == 6 => {
             operation::check_wait()?;
-            Ok(None)
+            Ok(true)
         }
-        result => result.map(Some),
+        result => result.map(|_| false),
     }
 }
 
-pub(crate) fn gather(
+/// Produce one owned row at a time for the caller's bounded accumulator.
+/// Finish the local read transaction before opening a socket to the peer.
+pub(crate) fn gather<T>(
     store: &Store,
     worker: &mut Worker,
-    db: &str,
-    coll: &str,
+    namespace: (&str, &str),
     filter: &Document,
     allow_partial: bool,
-) -> Result<Option<Gathered>> {
+    start: impl FnOnce() -> Result<T>,
+    mut visit: impl FnMut(&mut T, Document) -> Result<()>,
+) -> Result<Option<Gathered<T>>> {
+    let (db, coll) = namespace;
+    let key = point(filter);
     let Some((map, target, mut rows)) = store.read_transaction(worker, |tx| {
         let Some(map) = tx.distributed(db, coll)? else {
             return Ok(None);
         };
-        let target = point(filter).map(|id| map.remote(id)).transpose()?;
-        let mut docs = Vec::new();
-        if target != Some(true) {
-            for bytes in tx.bounded_rows(db, coll)? {
-                let doc = codec::decode(&bytes)?;
-                if !map.remote(doc.get("_id").ok_or_else(invalid)?)? {
-                    docs.push(doc);
+        let target = key.map(|id| map.remote(id)).transpose()?;
+        let (generation, _) = tx.collection_scan_identity(db, coll)?.ok_or_else(invalid)?;
+        let mut output = start()?;
+        if let Some(id) = key {
+            if target == Some(false) {
+                if let Some(row) = tx.get(db, coll, id)? {
+                    visit(&mut output, row)?;
+                }
+            }
+        } else {
+            let mut after = None;
+            loop {
+                let batch = tx.scan_batch(db, coll, after.as_deref(), PAGE as usize)?;
+                after = batch.rows.last().map(|(key, _)| key.clone());
+                for (_, doc) in batch.rows {
+                    operation::check_wait()?;
+                    if !map.remote(doc.get("_id").ok_or_else(invalid)?)? {
+                        visit(&mut output, doc)?;
+                    }
+                }
+                if !batch.has_more {
+                    break;
+                }
+                if after.is_none() {
+                    return Err(invalid());
                 }
             }
         }
-        let (generation, _) = tx.collection_scan_identity(db, coll)?.ok_or_else(invalid)?;
         Ok(Some((
             map,
             target,
             Gathered {
                 generation,
-                docs,
+                output,
                 partial: false,
             },
         )))
@@ -199,16 +264,15 @@ pub(crate) fn gather(
             .ok_or_else(unavailable)?;
         let result = peer
             .connect(&node.config_address()?.0)
-            .and_then(|mut peer| peer.range_rows(db, coll));
-        let Some(remote) = available(result, allow_partial && target.is_none())? else {
-            rows.partial = true;
-            return Ok(Some(rows));
-        };
-        for doc in remote {
-            if map.remote(doc.get("_id").ok_or_else(invalid)?)? {
-                rows.docs.push(doc);
-            }
-        }
+            .and_then(|mut peer| {
+                peer.range_rows(db, coll, key, |doc| {
+                    if map.remote(doc.get("_id").ok_or_else(invalid)?)? {
+                        visit(&mut rows.output, doc)?;
+                    }
+                    Ok(())
+                })
+            });
+        rows.partial = partial(result, allow_partial && target.is_none())?;
     }
     Ok(Some(rows))
 }
@@ -222,17 +286,32 @@ mod tests {
         for allowed in [false, true] {
             let failure = network(std::io::ErrorKind::ConnectionRefused.into());
             if allowed {
-                assert!(available(Err(failure), allowed).unwrap().is_none());
+                assert!(partial(Err(failure), allowed).unwrap());
             } else {
-                assert_eq!(available(Err(failure), allowed).unwrap_err().code, 6);
+                assert_eq!(partial(Err(failure), allowed).unwrap_err().code, 6);
             }
-            assert!(available(Err(invalid()), allowed).is_err());
-            assert!(available(Err(unavailable()), allowed).is_err());
-            assert!(available(Err(unsupported()), allowed).is_err());
-            assert_eq!(
-                available(Ok(Vec::new()), allowed).unwrap(),
-                Some(Vec::new())
-            );
+            assert!(partial(Err(invalid()), allowed).is_err());
+            assert!(partial(Err(unavailable()), allowed).is_err());
+            assert!(partial(Err(unsupported()), allowed).is_err());
+            assert!(!partial(Ok(()), allowed).unwrap());
+        }
+    }
+
+    #[test]
+    fn continuation_belongs_to_the_original_namespace_and_handle() {
+        let first = doc! {"cursor":{"id":9_i64,"ns":"db.items","firstBatch":[{"_id":1}]}};
+        let last = doc! {"cursor":{"id":0_i64,"ns":"db.items","nextBatch":[]}};
+        assert_eq!(page(first.clone(), "db.items", 0).unwrap().0, 9);
+        assert_eq!(page(last.clone(), "db.items", 9).unwrap().0, 0);
+        assert!(page(first.clone(), "db.items", 9).is_err());
+        assert!(page(first, "db.other", 0).is_err());
+        assert!(page(last, "db.items", 0).is_err());
+        for cursor in [
+            doc! {"id":8_i64,"ns":"db.items","nextBatch":[{"_id":1}]},
+            doc! {"id":9_i64,"ns":"db.items","nextBatch":[]},
+            doc! {"id":0_i64,"ns":"db.items","nextBatch":vec![doc!{}; PAGE as usize + 1]},
+        ] {
+            assert!(page(doc! {"cursor":cursor}, "db.items", 9).is_err());
         }
     }
 }
