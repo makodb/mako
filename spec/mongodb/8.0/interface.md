@@ -2021,10 +2021,17 @@ containment agree away from edges. Refuse predictions within 1e-9 of a
 tested distance threshold or limiting signed edge product. Nonconvex,
 degenerate, large-hemisphere and boundary cases remain open.
 
+The three exclusions of GeoJSON from planar predicates are under separate
+mandatory review. Each mixed example adds one GeoJSON Point with the same
+coordinates as a legacy pair, then checks the complete set of identifiers.
+
 Region membership must survive creating a single index and, in the sphere
 recovery case, a restart. Require valid scalar precision for the planar
 index and ordered cell levels for the sphere index. Check failed builds
-with a catalog read. The cases exercise the selection result and leave the
+with a catalog read. Preserve supplied options in the listing. Version 3
+always indexes points at leaf resolution. Use the configured level range
+for nonpoint coverings, with both endpoints in [0, 30]. The wire cases
+exercise the selection result for points and leave the
 choice of query plan open.
 
 ### Full-text queries

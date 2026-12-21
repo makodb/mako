@@ -19,6 +19,8 @@ class RegionTests(unittest.TestCase):
         for query, answer in zip(cases.plane_tests(), [[1, 2, 3], [1, 2, 3, 5], [1, 2, 3, 8]], strict=True):
             self.assertEqual(ids(query, points), answer)
         self.assertEqual(ids(cases.world_tests()[1], points), [1, 2, 3, 5, 20])
+        reviews = contract.mandatory_reviews(contract.compile_plans("regions"), contract.rulebook())
+        self.assertEqual(set(reviews), {"geo.exclude_box", "geo.exclude_center", "geo.exclude_polygon"})
 
     def test_short_arc_crosses_antimeridian(self):
         self.assertAlmostEqual(geo.separation((179, 0), (-179, 0)), radians(2))
