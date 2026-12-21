@@ -1209,6 +1209,49 @@ default. An override lasts for exactly one call. Read the complete
 destination in identifier order after each pipeline. Each command
 requires one matching monitoring event and its own successful reply.
 
+### OP_MSG response streams
+
+The [stream model](mongo80/exhaust.py) follows
+[OP_MSG turn taking](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#L134-L165)
+and [awaitable server monitoring](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L326-L357).
+Use a dedicated socket on an otherwise idle standalone, primary or
+router. Initially the client owns the turn. Only a getMore or an
+awaitable hello may offer the server additional turns with bit 16.
+For each logical reply apply the following transition.
+
+1. When the client owns the turn, send the request with a fresh id.
+   Otherwise send nothing. In either case the reply's responseTo must
+   equal the id of the preceding message in that chain. Require unique
+   reply ids within a chain.
+2. Check the envelope, optional checksum, body, result and local bindings.
+   Bit 1 in the reply requires permission from the originating request.
+   A zero cursor id or an error ends the chain with bit 1 clear.
+3. If bit 1 is set the server retains the turn. Otherwise a remaining
+   logical step requires a fresh request with the latest bound handle.
+   Closing the socket cancels a bounded observation of a continuous stream.
+
+For nine ordered rows take two in the first batch and require successive
+sizes 2, 2, 2 and 1. Exercise ascending find and descending aggregate,
+the latter with checksummed getMore. Any of the eight choices of turn
+after the three nonterminal refreshes is legal. Require error 43 when
+reusing the closed handle and a successful ping on the same socket.
+
+Bind the topologyVersion pair to a process ObjectId and a nonnegative
+int64 counter. Reject a request with only one of topologyVersion and
+maxAwaitTimeMS. On an unchanged topology require the same pair after
+one ordinary await and three further awaits with permission to stream.
+Each interval is 100 ms. For the k-th reply since the last explicit
+await, require at least k times 95 ms of elapsed monotonic time. This
+test allowance of 5 ms per interval accounts for timer resolution and
+the cumulative check allows queued replies. It grants no latency
+guarantee. Topology changes during that observation are outside this case.
+
+For the C driver check an incompatible limit locally, then drain a
+valid exhaust cursor and reuse the client. Count monitoring events per
+logical refresh, including those satisfied with pushed replies. Keep
+the driver option out of the BSON command. A monitoring event alone
+cannot establish which flags were on the wire.
+
 ### C driver batch splitting
 
 The [client-only model](mongo80/client_batches.py) fixes the input

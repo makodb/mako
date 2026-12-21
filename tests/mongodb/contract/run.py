@@ -15,7 +15,7 @@ import contract
 import certificate_target
 import driver
 import log_target
-from mongo80 import certificate_users, descriptions, lifecycle, replica, rotation, shard_analysis
+from mongo80 import certificate_users, descriptions, exhaust, lifecycle, replica, rotation, shard_analysis
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -93,6 +93,7 @@ def execute(target, plans, deployment, report, adapter):
             else:
                 with ExitStack() as sockets:
                     connections = {}
+                    responses = wire.ResponseStream()
                     pending = []
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
@@ -139,6 +140,9 @@ def execute(target, plans, deployment, report, adapter):
                         if step.start_before:
                             check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
+                        elif type(step) is exhaust.Turn:
+                            responses.exchange(connection, index, step, env)
+                            matched = None
                         elif plan.profile == replica.CERTS:
                             matched = certificate_target.perform(deployment, connection, index, step, env)
                         elif type(step.expect) is ProcessExit:
@@ -164,6 +168,9 @@ def execute(target, plans, deployment, report, adapter):
                             passed.update(confirmed.rules)
                             report["passedSteps"] += 1
                         pending.clear()
+                    if responses.sent:
+                        report["responseStreams"].append({"history": plan.name, "requests": responses.sent,
+                                                          "pushedReplies": responses.pushed})
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
             if isinstance(error, driver.MalformedReply):
@@ -336,7 +343,7 @@ def run_group(target, binary, profile, group, report, adapter):
 
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
-            "failures": [], "sourceReviews": [], "blocked": []}
+            "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": []}
 
 
 def private_replacement(plan):
@@ -392,7 +399,7 @@ def evaluate_groups(target, binary, groups, adapter):
     summary = empty_counts()
     witnesses = Counter()
     for result in results:
-        for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked"):
+        for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

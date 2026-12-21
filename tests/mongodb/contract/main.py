@@ -80,6 +80,7 @@ def main():
                                           "time-series",
                                           "clustered",
                                           "wildcards",
+                                          "exhaust",
                                           "boundaries",
                                           "descriptions",
                                           "driver-settings",

@@ -6,7 +6,7 @@ import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
-from mongo80 import boundaries, retention
+from mongo80 import boundaries, exhaust, retention
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -42,14 +42,18 @@ def frame(request_id, request, sequence=None, flags=0, *, copies=0):
 
 
 def reply(msg, request_id, negotiated=()):
+    return message(msg, request_id, negotiated, allow_more=False)[0]
+
+
+def message(msg, request_id, negotiated, *, allow_more):
     if not 26 <= len(msg) <= MAX_FRAME:
         raise Violation("wire.frame invalid frame size")
     if struct.unpack_from("<i", msg, 12)[0] == OP_COMPRESSED:
         msg = unwrap(msg, negotiated)
-    length, _, response_to, opcode, flags = struct.unpack_from("<iiiiI", msg)
+    length, ident, response_to, opcode, flags = struct.unpack_from("<iiiiI", msg)
     if length != len(msg) or response_to != request_id or opcode != OP_MSG:
         raise Violation(f"wire.frame invalid header {length=}, {response_to=}, {opcode=}")
-    if flags & 0xfffe or flags & (1 << 16):
+    if flags & 0xfffc or flags & exhaust.ALLOWED or (flags & 2 and not allow_more):
         raise Violation(f"wire.frame invalid reply flags {flags:#x}")
     if flags & 1:
         if crc32c(msg[:-4]) != struct.unpack("<I", msg[-4:])[0]:
@@ -58,7 +62,7 @@ def reply(msg, request_id, negotiated=()):
     # None of the modeled replies has a document sequence.
     if msg[20] != 0:
         raise Violation("wire.body expected a single kind-0 command reply")
-    return decode(msg[21:])
+    return decode(msg[21:]), ident, bool(flags & 2)
 
 
 def read_exact(connection, n):
@@ -103,12 +107,58 @@ def dispatch(connection, number, step, env):
     connection.sendall(msg)
 
 
-def receive(connection, number, negotiated=()):
+def read_message(connection):
     prefix = read_exact(connection, 4)
     length, = struct.unpack("<i", prefix)
     if not 26 <= length <= MAX_FRAME:
         raise Violation(f"wire.frame invalid declared length {length}")
-    return reply(prefix + read_exact(connection, length - 4), number, negotiated)
+    return prefix + read_exact(connection, length - 4)
+
+
+def receive(connection, number, negotiated=()):
+    return reply(read_message(connection), number, negotiated)
+
+
+class ResponseStream:
+    """A continued message retains the server's turn on this socket."""
+
+    def __init__(self):
+        self.previous = None
+        self.seen = set()
+        self.sent = 0
+        self.pushed = 0
+        self.started = None
+        self.wait_ms = 0
+
+    def exchange(self, connection, number, step, env):
+        if self.previous is None:
+            self.seen.clear()
+            self.started = time.monotonic()
+            self.wait_ms = 0
+            dispatch(connection, number, step, env)
+            self.sent += 1
+            correlation = number
+        else:
+            correlation = self.previous
+            self.pushed += 1
+        body, ident, more = message(read_message(connection), correlation, (),
+                                    allow_more=bool(step.flags & exhaust.ALLOWED))
+        if ident in self.seen:
+            raise Violation("wire.exhaust repeated reply identifier")
+        if more and (step.terminal or body.get("ok") == 0):
+            raise Violation("wire.exhaust continued beyond termination")
+        if step.wait_ms:
+            # Measure cumulative time from the last explicit request.
+            # A queued message can arrive immediately after its predecessor.
+            self.wait_ms += step.minimum_wait_ms()
+            if (time.monotonic() - self.started) * 1000 < self.wait_ms:
+                raise Violation("awaitable hello returned early for an unchanged topology")
+        check(step.expect, body, env)
+        self.seen.add(ident)
+        self.previous = ident if more else None
+        if step.close:
+            connection.close()
+            self.previous = None
 
 
 def completion(connection, number, step):

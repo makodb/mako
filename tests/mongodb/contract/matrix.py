@@ -174,7 +174,9 @@ def markdown(report):
            "control. Recovery histories require persistent "
            "storage and are included in the totals. Shell calls exercise a published collection "
            "method. They receive no raw command, option or C event credit. "
-           "The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations.")
+           "The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations. "
+           "OP_MSG steps and C events count logical refreshes even when a server pushes a batch. "
+           "See responseStreams in a target report for actual stream request and reply counts.")
     yield ""
     yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "OP_QUERY handshakes", "Shell calls", "C calls",
                       "Required C events", "Optional C events"],

@@ -152,6 +152,15 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver
 ```
 
+### Response streams
+
+The [exhaust suite](interface.md#op_msg-response-streams) checks cursor
+batches, awaitable hello and C cursor iteration. OP_MSG step counts are
+logical. The per-run `responseStreams` entries distinguish explicit
+requests from server-pushed replies for completed stream histories.
+Either participant can return control early as allowed by the protocol.
+The check does not require a particular number of pushed messages.
+
 ### Driver tests without a database
 
 For quick iteration on C option handling, run

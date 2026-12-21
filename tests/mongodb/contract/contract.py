@@ -38,6 +38,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
+from mongo80 import exhaust
 from mongo80 import boundaries, client_batches
 from mongo80 import descriptions, client_settings, client_owners
 from mongo80 import legacy_hello
@@ -331,6 +332,16 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "wire" and any(type(s) is exhaust.Turn or s.flags & exhaust.ALLOWED
+                                   or "wire.exhaust" in s.rules or "exhaust.version" in s.rules
+                                   or "exhaust.pair" in s.rules or "exhaust.await" in s.rules
+                                   or "exhaust.cursor" in s.rules for s in plan.steps):
+            if plan not in exhaust.histories():
+                raise ValueError(f"invalid exhaust sequence in {plan.name}")
+        if layer == "client" and any("client.exhaust" in s.rules or "client.exhaust_limit" in s.rules
+                                     or "exhaust" in s.request.get("opts", {}) for s in plan.steps):
+            if plan not in exhaust.clients():
+                raise ValueError(f"invalid C exhaust sequence in {plan.name}")
         if layer == "wire" and any(type(s) is boundaries.Batch
                                    or "wire.batch_size" in s.rules
                                    or any(key.startswith("capacity.") for key in s.rules)
@@ -883,6 +894,8 @@ def _suites():
     product_example, = sources.rows("wildcard_products")
     wildcard_wire = list(wildcards.histories(product_example))
     plans.extend(wildcard_wire)
+    exhaust_wire = exhaust.histories()
+    plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
     plans.extend(boundaries_wire)
     descriptions_wire = list(descriptions.histories())
@@ -1004,6 +1017,8 @@ def _suites():
     clients.extend(clustered_clients)
     wildcard_clients = list(stable_client.ordinary([wildcards.client()]))
     clients.extend(wildcard_clients)
+    exhaust_clients = list(exhaust.clients())
+    clients.extend(exhaust_clients)
     descriptions_clients = list(descriptions.clients())
     clients.extend(descriptions_clients)
     settings_clients = client_settings.histories() + client_owners.histories()
@@ -1195,6 +1210,7 @@ def _suites():
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
+            "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],
             "driver-settings": settings_clients,
