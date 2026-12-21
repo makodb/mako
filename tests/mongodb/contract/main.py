@@ -44,7 +44,7 @@ def main():
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits",
                                           "transactions", "retry", "snapshot", "causal", "streams",
-                                          "image-expiry", "projection", "date-updates", "settings", "fast", "all"],
+                                          "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")

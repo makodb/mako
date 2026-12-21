@@ -1,5 +1,6 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
+from . import bitwise
 from .terms import Binary, Long, Millis, ObjectId, require
 
 TYPES = {int: "int", Long: "long", float: "double", bool: "bool", str: "string",
@@ -61,6 +62,8 @@ def equal_candidate(values, arg):
 
 
 def operator(name, arg, rules, options):
+    if name in bitwise.TESTS:
+        return bitwise.test(name, arg, rules)
     if name in ("$eq", "$ne"):
         validate(arg)
         rules.add("query." + name[1:])

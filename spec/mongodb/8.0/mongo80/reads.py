@@ -1,6 +1,6 @@
 """Finite options on a standalone, single-key integer find."""
 
-from . import collation, expressions, projection, query
+from . import bitwise, collation, expressions, projection, query
 from .terms import Bind, Kind, Ref, require
 
 
@@ -31,6 +31,9 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         rules.add("find.unbounded")
 
     selector = request.get("filter", {})
+    if bitwise.invalid(selector):
+        rules.add("bits.reject")
+        return None
     if any("partialFilterExpression" in spec for spec in indexes.values()) and "hint" not in request:
         rules.add("partial.read")
     if "let" in request:

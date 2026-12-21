@@ -674,6 +674,23 @@ projects fields. Zero find limit means unbounded. Aggregation uses
 left-to-right composition of the modeled stages. Distinct uses an
 unordered set and count uses cardinality after the requested window.
 
+The [bit-test predicates](mongo80/bitwise.py) interpret an integer mask,
+little-endian generic binary mask or explicit position list as a finite
+set of bit positions. Use a nonempty set with positions 0 through 1023.
+Apply universal or existential quantification over the requested bit
+value. Signed integers and exactly integral, in-range doubles use sign
+extension. Binary values use zero extension. Missing, nonnumeric
+nonbinary scalars, fractional doubles and out-of-range doubles miss.
+Reject a negative integer mask or position. The [cases](mongo80/bit_cases.py)
+include selectors on writes, negative inputs and binary values extending
+beyond 64 bits. Arrays, empty masks, other subtypes and Decimal128 are open.
+
+Bitwise aggregation uses signed integers only. Preserve width, promoting
+mixed widths to int64. Complement one operand. Fold AND from int32
+negative one and OR or XOR from int32 zero. An explicit null with
+otherwise valid operands propagates. Reject doubles and strings. Leave
+missing operands and competing error precedence open.
+
 For [array projections](mongo80/projection.py) use one existing array
 and ordinary scalar inclusions or exclusions. The selector and sort
 operate on the original row. Given one array condition `q`, let `i`

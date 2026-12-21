@@ -15,7 +15,7 @@ import sources
 sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
-from mongo80 import date_cases, projection_cases
+from mongo80 import bit_cases, date_cases, projection_cases
 from mongo80.client import histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
@@ -372,6 +372,8 @@ def _suites():
     aggregate.extend(object_exprs)
     arithmetic = list(numeric_cases.histories())
     aggregate.extend(arithmetic)
+    bit_expressions = list(bit_cases.expressions())
+    aggregate.extend(bit_expressions)
     window_stages = list(window_cases.histories())
     aggregate.extend(window_stages)
     joins = list(join_cases.histories())
@@ -430,6 +432,8 @@ def _suites():
     find_wire = list(find_cases.histories())
     projections = list(projection_cases.histories())
     find_wire.extend(projections)
+    bit_filters = list(bit_cases.queries())
+    find_wire.extend(bit_filters)
     crud_wire = list(crud_cases.histories())
     dated = list(date_cases.histories())
     crud_wire.extend(dated)
@@ -551,6 +555,8 @@ def _suites():
     clients.extend(object_clients)
     arithmetic_clients = list(stable_client.ordinary(numeric_cases.clients()))
     clients.extend(arithmetic_clients)
+    bit_clients = list(stable_client.ordinary(bit_cases.clients()))
+    clients.extend(bit_clients)
     window_clients = list(stable_client.ordinary(window_cases.clients()))
     clients.extend(window_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
@@ -609,6 +615,7 @@ def _suites():
             "array-expressions": array_exprs + array_clients,
             "object-expressions": object_exprs + object_clients,
             "numeric": arithmetic + arithmetic_clients,
+            "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             "joins": joins + join_clients,
             "settings": runtime + resets,
