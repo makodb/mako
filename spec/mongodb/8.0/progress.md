@@ -1776,6 +1776,26 @@ a user with only queryStatsReadTransformed stay open. The stage page
 requires both actions while the privilege reference describes the
 transformed action as sufficient for either form.
 
+### Foreground and background maintenance
+
+The [maintenance suite](mongo80/maintenance.py) uses a private process
+per automatic configuration and a four-principal permission matrix.
+The first Mako run exposed a replica that accepted `reIndex` and a
+missing grant for `autoCompact`. Inspection found that the primary
+ignored the `force` gate. Commit `22a5d011d` applies the written rules
+before member-local dispatch, separates cluster and collection
+permissions and rejects re-enabling a running worker. Five focused
+Rust tests, formatting, Clippy and 691 offline tests passed.
+
+Contract `ca032ec4c0314506` passed 11 histories with 129 steps in
+memory. Durable storage passed 12 histories with 147 steps including
+the restart. Both verdicts remain open for review. Independent
+MongoDB 8.0.38 validation passed 11 of 12 histories and 145 of 147
+steps. Only `maint.same` failed and one later step was skipped.
+The manual says calls while active fail. Whether an identical
+enable is covered during continuous operation needs clarification.
+Keep the changed-settings, stop and restart checks independent.
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
