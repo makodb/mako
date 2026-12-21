@@ -53,10 +53,12 @@ impl Executor {
                 self.cache_key.as_ref().unwrap(),
             );
         }
-        self.run_trials(tx, indexes, database, collection, skip, limit)
-            .map_err(|error| {
-                error.with_context("error while multiplanner was selecting best plan")
-            })?;
+        let started = std::time::Instant::now();
+        let result = self.run_trials(tx, indexes, database, collection, skip, limit);
+        crate::server_admin::Metrics::plan_trial(started, self.candidates.iter().map(|c| c.works));
+        result.map_err(|error| {
+            error.with_context("error while multiplanner was selecting best plan")
+        })?;
         let best = self.best_candidate();
         if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
             let ranked = self.ranked_candidates();

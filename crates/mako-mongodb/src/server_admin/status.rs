@@ -52,6 +52,11 @@ pub(super) fn describe(
     "uptime":uptime.as_secs_f64(),"uptimeMillis":micros/1000,"uptimeEstimate":micros/1_000_000,
     "localTime":bson::DateTime::now()};
     let engine = if let Some((engine, worker)) = backend {
+        if enabled("repl")? {
+            if let Some(member) = engine.replica_status()? {
+                result.insert("repl", member);
+            }
+        }
         if enabled("catalogStats")? {
             result.insert("catalogStats", engine.catalog_counts(worker)?);
         }

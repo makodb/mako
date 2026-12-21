@@ -732,6 +732,40 @@ impl Engine {
         self.store.replica.get().map(|node| node.metrics.snapshot())
     }
 
+    pub(crate) fn replica_status(&self) -> Result<Option<Document>> {
+        let Some(node) = self
+            .store
+            .replica
+            .get()
+            .filter(|_| !crate::router::active())
+        else {
+            return Ok(None);
+        };
+        // Read membership and the current role under the same discovery
+        // lock. Exclude handshake metadata and never wait for a new term.
+        let mut discovery = Document::new();
+        node.hello(&Document::new(), "hello", &mut discovery, false)?;
+        if !discovery.contains_key("setName") {
+            return Ok(None);
+        }
+        let mut repl = Document::new();
+        for key in [
+            "hosts",
+            "setName",
+            "setVersion",
+            "isWritablePrimary",
+            "secondary",
+            "primary",
+            "me",
+            "electionId",
+        ] {
+            if let Some(value) = discovery.remove(key) {
+                repl.insert(key, value);
+            }
+        }
+        Ok(Some(repl))
+    }
+
     pub(crate) fn oplog_stats(
         &self,
         worker: &mut Worker,

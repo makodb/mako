@@ -1,6 +1,7 @@
 //! Per-listener counters. The hot path uses the already decoded command,
 //! existing reply and actual wire sizes. No client values are retained.
 mod collection;
+mod planner;
 use super::*;
 use crate::wire::FrameSize;
 pub(crate) use collection::WriteTimer;
@@ -46,6 +47,7 @@ pub(super) struct Data {
     // deleted, inserted, returned, updated
     documents: [i64; 4],
     commands: BTreeMap<&'static str, CommandCounts>,
+    planner: planner::Trials,
     read_locks: i64,
     write_locks: i64,
     waits: i64,
@@ -339,6 +341,7 @@ impl Data {
         }
         let [deleted, inserted, returned, updated] = self.documents;
         doc! {"commands":commands,
+        "query":{"multiPlanner":self.planner.document()},
         "cursor":cursor,
         "document":{"deleted":deleted,"inserted":inserted,"returned":returned,"updated":updated}}
     }

@@ -348,10 +348,15 @@ impl Executor {
         let best = if let Some(index) = selected {
             index
         } else {
-            self.work_candidates(tx, database, collection)
-                .map_err(|error| {
-                    error.with_context("error while multiplanner was selecting best plan")
-                })?;
+            let started = std::time::Instant::now();
+            let result = self.work_candidates(tx, database, collection);
+            crate::server_admin::Metrics::plan_trial(
+                started,
+                self.candidates.iter().map(|c| c.works),
+            );
+            result.map_err(|error| {
+                error.with_context("error while multiplanner was selecting best plan")
+            })?;
             let index = self.best_candidate();
             if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
                 let top = &self.candidates[index];
