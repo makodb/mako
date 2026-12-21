@@ -623,6 +623,15 @@ durable and independent 8.0.38 runs each passed 5/5 histories and 37/37
 steps. Traversal order is unconstrained. Dotted paths, spills, sharded
 transactions and collation remain open.
 
+### Recursive redaction
+
+Spec `d207e589b32a74aa` checks fixed root context, local relative
+paths, tag membership, arrays, invalid decisions and the effect of
+skipping descendants. All 579 offline tests passed. The memory,
+durable and independent 8.0.38 runs each passed 7/7 histories and
+29/29 steps, including monitored aggregate calls with command
+variables and a batched cursor.
+
 ## 4. Sessions and deployments
 
 ### Single config shard
