@@ -4367,6 +4367,12 @@ passed 89/89 and 284/284. MongoDB 8.0.38 passed 89/89 and 284/284.
 The 88 mapped cases include 581 modeled, 94 partial and seven open
 assertion sites. All seven open sites require pool monitoring.
 
+`d7dce65d7` covers the six one-insert client and collection bulk cases.
+On `40e393b0f27ee163` the offline suite passed 1,184 checks. The
+`backpressure` suite passed 95/95 histories and 347/347 steps in
+memory, 95/95 and 347/347 on durable Mako and 95/95 and 347/347 on
+MongoDB 8.0.38. All include replica setup.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
