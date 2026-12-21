@@ -61,10 +61,15 @@ def group(rows, spec, ordered, rules, scope):
     buckets = {}
     for row in rows:
         key = value(spec["_id"], row, rules, scope)
-        require(key is None or type(key) in (int, str), "group key must be present and scalar")
-        buckets.setdefault(key, []).append(row)
+        if type(key) is dict:
+            require(len(key) == 1 and type(next(iter(key.values()))) in (int, str), "one scalar key field")
+            token = tuple(key.items())
+        else:
+            require(key is None or type(key) in (int, str), "present scalar key")
+            token = key
+        buckets.setdefault(token, (key, []))[1].append(row)
     output = []
-    for key, members in buckets.items():
+    for key, members in buckets.values():
         item = {"_id": key}
         for field, expression in spec.items():
             if field != "_id":

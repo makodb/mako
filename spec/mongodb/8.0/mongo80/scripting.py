@@ -77,8 +77,14 @@ def accumulator(options, rows, evaluate, group_key, rules):
             and len(initial) == 2 and type(initial[1]) is int, "weighted group reduction")
     key, preferred = initial
     if type(key) is str:
-        require(key == group_key and key.startswith("$") and "." not in key, "group key for initArgs")
-        rules.add("script.group_init")
+        require(key.startswith("$") and "." not in key, "field reference")
+        if group_key == {key[1:]: key}:
+            rules.add("script.group_init")
+        else:
+            require(key == group_key, "unrelated field for initArgs")
+            # The manual's example exposes a named field of a document key.
+            # Retain the scalar-key extrapolation as a separate question.
+            rules.add("script.scalar_weight")
         key = evaluate(key, rows[0])
     weight = 2 if scalar(key) == scalar(preferred) else 1
     return Number(weight * sum(numbers))

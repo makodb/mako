@@ -1,11 +1,13 @@
 """Deprecated script operators remain part of the 8.0 interface."""
 
+from dataclasses import replace
+
 from . import scripting as js
 from .array_cases import project
 from .client import Client
 from .histories import read_all
 from .model import Model
-from .terms import Code, Long, Step, fail
+from .terms import Code, Long, OneOf, SourceReview, Step, fail
 
 
 def rows():
@@ -102,6 +104,7 @@ def clients():
     c = Client("script_means")
     c.insert(ratings(), many=True)
     c.aggregate(group(), wrapped=True)
+    c.aggregate(named_group())
     c.aggregate(bucket(automatic=False))
     yield c.finish()
 
@@ -129,6 +132,26 @@ def group(*, dynamic=False):
     return [{"$group": {"_id": "$g", **outputs}}, {"$sort": {"_id": 1}}]
 
 
+def named_group():
+    return [{"$group": {"_id": {"g": "$g"}, "value": weighted("$g")}}]
+
+
+def scalar_group():
+    m = seed("dynamic", ratings())
+    for prefix in ([], [{"$sort": {"_id": -1}}]):
+        stages = group(dynamic=True)
+        m.issue(aggregate(m.collection, prefix + stages))
+        step = m.steps[-1]
+        # If a scalar group key supplies no named fields, the strict equality
+        # inside WEIGHT fails. Model that branch with a distinct constant.
+        alternate = seed("dynamic", ratings())
+        stages[0]["$group"]["value"] = weighted(0)
+        alternate.issue(aggregate(m.collection, prefix + stages))
+        choices = OneOf((step.expect, alternate.steps[-1].expect), agreement="scalar_group_key")
+        m.steps[-1] = replace(step, expect=choices, review=SourceReview("script.scalar_init", step.expect))
+    return m.finish()
+
+
 def bucket(*, automatic, key=1):
     output = {"weighted": weighted(key), "mean": mean()}
     if automatic:
@@ -137,7 +160,8 @@ def bucket(*, automatic, key=1):
 
 
 def reductions():
-    for label, stages in (("means", group()), ("dynamic", group(dynamic=True)),
+    yield scalar_group()
+    for label, stages in (("means", group()), ("named", named_group()),
                           ("bucket", bucket(automatic=False)), ("automatic", bucket(automatic=True))):
         m = seed(label, ratings())
         m.issue(aggregate(m.collection, stages))

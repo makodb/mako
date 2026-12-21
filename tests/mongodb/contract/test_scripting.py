@@ -105,3 +105,29 @@ class AccumulatorTests(unittest.TestCase):
             stages[0]["$group"]["mean"]["$accumulator"][key] = Code("unknown")
             with self.assertRaises(Unsupported):
                 aggregation.pipeline(cases.ratings(), stages, set())
+
+    def test_named_key_and_scalar_review_stay_separate(self):
+        from mongo80 import aggregation
+        rules = set()
+        result = aggregation.pipeline(cases.ratings(), cases.named_group(), rules)
+        self.assertIn("script.group_init", rules)
+        self.assertNotIn("script.scalar_weight", rules)
+        check(result, [{"_id": {"g": 2}, "value": 14}, {"_id": {"g": 1}, "value": 10}], {})
+        with self.assertRaises(Violation):
+            check(result, [{"_id": {"g": 2}, "value": 14}, {"_id": {"g": 1}, "value": 5}], {})
+        _, first, second = cases.scalar_group().steps
+        self.assertEqual(first.review.rule, "script.scalar_init")
+        def reply(first_value):
+            rows = [{"_id": 1, "value": first_value}, {"_id": 2, "value": 14}]
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.script_dynamic", "firstBatch": rows}}
+
+        for a, b in ((5, 10), (10, 5)):
+            env = {}
+            check(first.expect, reply(a), env)
+            check(second.expect, reply(a), env)
+            with self.assertRaises(Violation):
+                check(second.expect, reply(b), env)
+        with self.assertRaises(Violation):
+            check(first.expect, reply(9), {})
+        with self.assertRaises(Violation):
+            check(first.review.expect, reply(5), {})
