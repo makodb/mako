@@ -2,9 +2,40 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import fields, shard_analysis
+from mongo80 import fields, shard_analysis, syntax
 from mongo80.terms import Contains, Number
 import sources
+
+
+def templates(requests, commands, totals, pages):
+    reviewed = set()
+    for source in sources.rows("syntax"):
+        name = source["command"]
+        if name in reviewed:
+            raise ValueError(f"duplicate syntax page {name}")
+        reviewed.add(name)
+        expected = [(name, syntax.ARGUMENTS[name])] if name in syntax.ARGUMENTS else []
+        expected += [item for slots in syntax.SUPPLEMENT.get(name, {}).values() for item in slots.items()]
+        if [(f["path"], f["form"]) for f in source["inputs"]] != expected:
+            raise ValueError(f"stale syntax inventory for {name}")
+        items = []
+        for slot in source["inputs"]:
+            path, label = slot["path"], slot["form"]
+            totals["syntaxInput"] += 1
+            if label is None:
+                items.append({**slot, "status": "unresolved", "occurrences": 0})
+                totals["syntaxUnresolved"] += 1
+                continue
+            values = [v for s in requests[name] for v in syntax.values(s.request, path)]
+            if not all(syntax.accepts(label, v) is True for v in values):
+                raise ValueError(f"{name}.{path} expected {label} at syntax line {slot['line']}")
+            totals["syntaxWitnessed" if values else "syntaxOpen"] += 1
+            items.append({**slot, "status": "witnessed" if values else "open", "occurrences": len(values)})
+        totals["syntaxReviewed" if items else "syntaxMissing"] += 1
+        if name in commands:
+            commands[name]["syntax"] = {**source, "inputs": items}
+    if reviewed != pages:
+        raise ValueError("missing or stale syntax page")
 
 
 def options(plans, only=None):
@@ -25,6 +56,7 @@ def options(plans, only=None):
     included = set()
     reviewed = set()
     bindings = set()
+    nonstandard = set()
     for command in sources.rows("commands"):
         name = command["command"]
         records = []
@@ -90,10 +122,13 @@ def options(plans, only=None):
                 records.append(item)
         if not records:
             totals["withoutFieldTable"] += 1
+            if not command["removed"]:
+                nonstandard.add(name)
         if only is None or name == only:
             commands[name] = {"removed": command["removed"], "notices": command.get("notices", {}),
                               "rawOperations": len(requests[name]),
                               "fields": records}
+    templates(requests, commands, totals, nonstandard)
     if negatives:
         raise ValueError(f"unmatched invalid_type path {sorted(negatives)[0]}")
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:

@@ -57,6 +57,7 @@ def collect(plans, fields):
             "wire": Counter(), "events": Counter(), "optionalEvents": Counter(), "helperCalls": Counter(),
             "outcomes": Counter(), "recoverySteps": 0, "sourceReviews": Counter(),
             "tableCount": len(row["tables"]),
+            "syntax": fields[name].get("syntax"),
             "helperParameters": [f["path"] for f in items if f["role"] == "helper"],
             "openOptions": [f["path"] for f in options if f["status"] == "open"],
             "suppliedOptions": [f["path"] for f in options if f["status"] == "witnessed"],
@@ -208,6 +209,26 @@ def markdown(report):
                    f"The model schedules {sum(row['helperCalls'].values())} shell calls. "
                    "These parameters remain separate from raw command option coverage.")
             yield ""
+    yield "### Inputs outside field tables"
+    yield ""
+    yield (f"Of the pages without a field table, {counts['syntaxReviewed']} have a reviewed "
+           f"request template and {counts['syntaxMissing']} lack one. The remaining "
+           f"{counts['withoutFieldTable'] - counts['syntaxReviewed'] - counts['syntaxMissing']} were removed. "
+           f"Separate syntax checks cover {counts['syntaxWitnessed']} of {counts['syntaxInput']} selected "
+           f"paths. Missing inputs account for {counts.get('syntaxOpen', 0)} paths. "
+           f"Unresolved source readings account for {counts.get('syntaxUnresolved', 0)}. "
+           "The counts include each command argument. Nested fields count "
+           "separately. A matching input establishes its form only.")
+    yield ""
+    for name, row in rows.items():
+        if syntax := row["syntax"]:
+            if not syntax["inputs"]:
+                yield f"- `{name}` remains outside this ledger ({syntax['status']})."
+            for status, message in (("open", "lacks an input for"), ("unresolved", "needs a source review for")):
+                missing = [f"`{s['path']}`" for s in syntax["inputs"] if s["status"] == status]
+                if missing:
+                    yield f"- `{name}` {message} {', '.join(missing)}."
+    yield ""
     sections = defaultdict(dict)
     for name, row in rows.items():
         sections[row["index"] or "Outside the command index"][name] = row

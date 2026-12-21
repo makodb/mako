@@ -247,6 +247,43 @@ def command_rows(docs):
         raise ValueError(f"missing command pages {sorted(index)}")
 
 
+def syntax_row(name, page):
+    """Keep source coordinates and reviewed shapes, without running any shell input."""
+    from mongo80 import syntax
+    invocation = re.compile(r"\bdb\.(adminCommand|runCommand)\s*\(\s*\{\s*(" +
+                            re.escape(name) + r")\s*:")
+    match = invocation.search(page)
+    if name in syntax.OTHER:
+        if match:
+            raise ValueError(f"new input template for {name}")
+        return {"command": name, "status": syntax.OTHER[name], "inputs": []}
+    if not match or name not in syntax.ARGUMENTS:
+        raise ValueError(f"unreviewed command template for {name}")
+    line = 1 + page.count("\n", 0, match.start(2))
+    lines = page.splitlines()
+    inputs = [{"line": line, "path": name, "form": syntax.ARGUMENTS[name]}]
+    seen = {name}
+    for number, slots in syntax.SUPPLEMENT.get(name, {}).items():
+        for path, form in slots.items():
+            symbol = re.escape(path.split(".")[-1])
+            cell = lines[number - 1].strip() if 0 < number <= len(lines) else ""
+            if path in seen or not re.search(r"(?<!\w)" + symbol + r"\s*:", cell) and not re.fullmatch(
+                    r"\.\. collflag:: " + symbol, cell):
+                raise ValueError(f"syntax location changed for {name}.{path} on line {number}")
+            seen.add(path)
+            inputs.append({"line": number, "path": path, "form": form})
+    return {"command": name, "status": "reviewed template", "invocation": match[1], "inputs": inputs}
+
+
+def syntax_rows(docs, commands):
+    from mongo80 import syntax
+    pages = {c["command"] for c in commands if not c["removed"] and not c["tables"]}
+    if pages != set(syntax.ARGUMENTS) | set(syntax.OTHER) or not set(syntax.SUPPLEMENT) <= set(syntax.ARGUMENTS):
+        raise ValueError("review the command pages without field tables")
+    for name in sorted(pages):
+        yield syntax_row(name, docs[f"manual/reference/command/{name}.txt"])
+
+
 def stable_rows(docs):
     change = "manual/reference/stable-api-changelog.txt"
     excluded = "manual/includes/aggregation/stable-api-unsupported-stages.rst"
@@ -839,11 +876,12 @@ def inventory(offline, write):
         if not re.search(rf"^\|\s*8\.0\s*\|\s*{wire}\s*\|", table, re.M):
             raise ValueError("wire version sources disagree")
         operators = list(operator_rows(docs))
+        commands = list(command_rows(docs))
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "gridfs": gridfs_rows(docs),
                    "gridfs_downloads": gridfs_downloads(docs),
-                   "commands": command_rows(docs), "operators": operators,
+                   "commands": commands, "syntax": syntax_rows(docs, commands), "operators": operators,
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": client_rows(root), "options": option_rows(root), "suites": case_rows(root),
@@ -910,6 +948,7 @@ def summary():
         "indexNames": sum(bool(c["index"]) for c in commands),
         "removed": [c["command"] for c in commands if c["removed"]],
         "fieldTableRows": len(fields),
+        "syntaxInputs": sum(len(row["inputs"]) for row in rows("syntax")),
         "fieldTypeLabels": sum(len(t.get("types", {})) for c in commands for t in c["tables"]),
         "unclassifiedCells": fields.count(None),
         "operatorPages": len(operators),

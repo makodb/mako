@@ -65,6 +65,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `gridfs` | Seven upload inputs with byte counts, chunk sizes, metadata and optional legacy checksums | The extractor checks the published chunk sequence for each input |
 | `gridfs_downloads` | Four download failures, starting with the same ten-byte file | Apply the two changes to chunk sizes with separate ordered updates |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
+| `syntax` | Command templates, selected nested inputs, flags and pattern cells for pages without standard tables | The manual supplies the positions and names. Reviewed forms describe positive inputs to the checker. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |
 | `stable` | Version 1 command and operator declarations, version notes and explicit stage exclusions | Method names and database command names belong to different roles |
@@ -189,8 +190,16 @@ The [shard key page](https://www.mongodb.com/docs/v8.0/reference/command/analyze
 describes the shell helper. Its five parameters stay separate from
 wire fields. The three included result tables have their own prefixes.
 The result prototype resolves the spelling of `monotonicity.type`.
-Prose, nonstandard headers, nested includes and syntax blocks still
-need review on pages where they supply additional fields.
+The [syntax ledger](mongo80/syntax.py) separately checks the 41 active
+pages without a recognized field table. It locates the first command
+document in a `runCommand` or `adminCommand` call and checks selected
+additional symbols at reviewed source lines. It retains three exceptions
+without a template. It includes the argument itself, array members and
+parents of nested fields. A literal in an example supplies one positive
+form. Rejecting every other form would require additional evidence.
+Use `coverage --command collMod` to inspect bindings. Keep the supplemental
+counts separate from table totals. Additional prose, nested includes,
+overloads and pages that also have field tables still need review.
 
 A raw rejection case may mark one deliberately malformed field path
 with `invalid_type`. The label must have a known type and one actual

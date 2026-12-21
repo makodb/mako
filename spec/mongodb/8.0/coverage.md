@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `238ea349e657e01e`. Regenerate with `coverage --matrix`.
+Snapshot `f662738e3040a862`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 135 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -139,6 +139,22 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
 The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. The model schedules 10 shell calls. These parameters remain separate from raw command option coverage.
+
+### Inputs outside field tables
+
+Of the pages without a field table, 38 have a reviewed request template and 3 lack one. The remaining 3 were removed. Separate syntax checks cover 80 of 104 selected paths. Missing inputs account for 23 paths. Unresolved source readings account for 1. The counts include each command argument. Nested fields count separately. A matching input establishes its form only.
+
+- `abortTransaction` lacks an input for `comment`.
+- `applyOps` remains outside this ledger (internal, no entry grammar).
+- `authenticate` remains outside this ledger (authentication helper).
+- `collMod` lacks an input for `index.prepareUnique`, `index.unique`, `dryRun`, `comment`.
+- `collMod` needs a source review for `w`.
+- `commitTransaction` lacks an input for `comment`.
+- `hello` lacks an input for `saslSupportedMechs`, `comment`.
+- `killAllSessions` lacks an input for `killAllSessions[].user`, `killAllSessions[].db`.
+- `killAllSessionsByPattern` lacks an input for `killAllSessionsByPattern[].users`, `killAllSessionsByPattern[].users[].user`, `killAllSessionsByPattern[].users[].db`, `killAllSessionsByPattern[].roles`, `killAllSessionsByPattern[].roles[].role`, `killAllSessionsByPattern[].roles[].db`.
+- `serverStatus` lacks an input for `repl`, `metrics`, `locks`, `metrics.query`, `metrics.query.multiPlanner`, `metrics.query.multiPlanner.histograms`, `none`.
+- `whatsmyuri` remains outside this ledger (no input template).
 
 ### Administration Commands
 

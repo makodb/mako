@@ -27,7 +27,7 @@ class Sessions:
     def start(self):
         self.serial += 1
         name = "session" + str(self.serial)
-        session = Ref(name)
+        session = Ref(name, Kind.UUID)
         self.active.add(session)
         identifier = Contains({"id": Bind(name, Kind.UUID, fresh=True)})
         self._admin("session.start", {"startSession": 1}, ok(id=identifier, timeoutMinutes=Number(30)))

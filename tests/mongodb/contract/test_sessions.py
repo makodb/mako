@@ -126,7 +126,7 @@ class SessionTests(unittest.TestCase):
     def test_patterns_select_the_union_and_cannot_revive_a_cursor(self):
         plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-uuid_patterns")
         operation, = [s for s in plan.steps if s.command == "killAllSessionsByPattern"]
-        self.assertEqual([Ref("session3"), UNUSED, Ref("session1")],
+        self.assertEqual([Ref("session3", Kind.UUID), UNUSED, Ref("session1", Kind.UUID)],
                          [p["lsid"]["id"] for p in operation.request[operation.command]])
         first, second, third = [s for s in plan.steps if s.command == "getMore"]
         for step in (first, third):
