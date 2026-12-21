@@ -196,10 +196,9 @@ impl Profiler {
         }
         let mut settings = self.settings.lock().map_err(poisoned)?;
         let mut reply = doc! {"was":was,"slowms":settings.slow,"sampleRate":settings.rate};
-        if let Some(filter) = &old_filter {
+        // profile.note describes the filter in the previous settings.
+        if let Some(filter) = old_filter {
             reply.insert("filter", filter.serialized.clone());
-        }
-        if change.filter.is_some() || old_filter.is_some() {
             reply.insert("note", NOTE);
         }
         if let Some(slow) = change.slow {

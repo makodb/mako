@@ -10,6 +10,21 @@ fn execute(context: &mut Context, mut command: Document) -> Document {
     reply
 }
 
+#[test]
+fn profiler_note_requires_a_previous_filter_in_the_same_database() {
+    let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+    let setup = execute(&mut ctx, doc! {"profile":1, "filter":{"op":"query"}});
+    let other = execute(&mut ctx, doc! {"profile":0, "$db":"neighbor"});
+    let clear = execute(&mut ctx, doc! {"profile":1, "filter":"unset"});
+    let again = execute(&mut ctx, doc! {"profile":0, "filter":"unset"});
+    for reply in [setup, other, again] {
+        assert!(!reply.contains_key("filter"));
+        assert!(!reply.contains_key("note"));
+    }
+    assert!(clear.get_document("filter").is_ok());
+    assert!(clear.get_str("note").is_ok_and(|value| !value.is_empty()));
+}
+
 fn history(context: &mut Context) -> Vec<Bson> {
     execute(context, doc! {"profile":0});
     execute(context, doc! {"find":COLLECTION})
