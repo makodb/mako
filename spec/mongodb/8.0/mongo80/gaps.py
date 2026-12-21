@@ -54,7 +54,7 @@ def fill(rows, arg, rules, scope):
             raise ExpressionFailure("gaps.target")
         if "method" in spec:
             if not sort:
-                raise ExpressionFailure("gaps.order")
+                raise ExpressionFailure("gaps.carry_order" if spec["method"] == "locf" else "gaps.order")
             linear |= spec["method"] == "linear"
     if linear and len(sort) != 1:
         raise ExpressionFailure("gaps.linear_key")
@@ -137,6 +137,8 @@ def densify(rows, arg, rules, scope):
         else:
             extent = all_values if bounds == "full" else positions
             axis = range(min(extent), max(extent) + 1, step)
+            if bounds == "full" and min(positions) == min(extent) + step:
+                rules.add("gaps.occupied")
         require(len(axis) <= 128, "bounded expansion")
         for x in axis:
             if x not in positions:

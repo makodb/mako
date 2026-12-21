@@ -8,6 +8,21 @@ from mongo80.terms import Millis, Unsupported, Violation, check
 
 
 class GapTests(unittest.TestCase):
+    def test_first_existing_position_appears_once_in_global_grid(self):
+        for data in (cases.readings(), cases.readings()[:1] + cases.readings()[2:]):
+            rules = set()
+            rows = pipeline(data, cases.full(), rules)
+            self.assertIn("gaps.occupied", rules)
+            self.assertEqual([r["x"] for r in rows if r["p"] == 2], [0, 2, 4] + ([6] if len(data) == 4 else []))
+            self.assertEqual([r for r in rows if r["p"] == 2 and r["x"] == 2], [data[-1]])
+            with self.assertRaises(Violation):
+                check(rows, rows + [{"p": 2, "x": 2}], {})
+
+    def test_carry_requires_a_sort_and_a_target_needs_one_instruction(self):
+        for spec, rule in ((cases.CARRY, "carry_order"), (cases.LINEAR, "order"), ({}, "target")):
+            with self.assertRaisesRegex(ExpressionFailure, "gaps." + rule):
+                pipeline(cases.gaps(), [cases.fill({"v": spec})], set())
+
     def test_explicit_bounds_are_half_open_and_original_rows_are_preserved(self):
         data = [{"_id": 1, "p": 1, "x": -2}, {"_id": 2, "p": 1, "x": 2},
                 {"_id": 3, "p": 1, "x": 6}, {"_id": 4, "p": 1}]
