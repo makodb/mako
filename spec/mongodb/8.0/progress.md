@@ -2136,6 +2136,43 @@ catalog balance and the rate in off mode. Including the zone
 prerequisite, 51 mandatory rules need clarification. Another 19
 source questions cover 45 checks on persistent deployments.
 
+### Operator and scripting checkpoint
+
+Commit `26bdd1caf` froze tree `08520a44958b`, contract `f70e6ab7fb42994d`
+and harness `cb6939c8d3015f6`. Source verification checked 1,142
+documents and libmongoc 2.6.1. The offline gate passed 685 tests.
+The plan has 1,272 distinct histories, 9,095 steps and 1,432 mandatory
+rules. Across 161 command pages there are 120 with a required success,
+14 with rejections alone, one with other checks, 23 without a raw
+example and three removed. Witnesses touch 382 of 437 candidate
+options, 85 of 92 arguments and 64 public C functions.
+
+Rules cite 318 of 320 operator pages. The separate syntax audit finds
+314 of 320 role and symbol pairs on a successful raw input and 319 in
+a required C command event. Five stages have rejection cases only.
+The remaining expression declaration conflicts with the stage role
+of `$vectorSearch`. The [driver workloads](mongo80/operator_clients.py)
+exercise both forms of a pipeline, ordered filter results, array
+changes, upsert effects and diagnostic command cursors. The focused
+suite passed 27 histories and 219 steps on memory, 27 and 219 on
+durable storage and 27 and 219 during independent 8.0 validation.
+
+- Mako memory passed 1,362/1,362 histories and 9,362/9,362 steps
+  in 300.278 s across 173 deployments. This includes 115 extra
+  setups and excludes 25 restart histories. Status 3 for review.
+- Mako durable passed 1,391/1,391 histories and 9,673/9,673 steps
+  in 300.206 s across 182 deployments with 119 extra setups.
+  Status 3 for review.
+- Independent 8.0.38 validation passed 1,294/1,391 histories and
+  9,417/9,673 steps in 352.749 s across 182 deployments with 119
+  extra setups. Status 1 for 97 failed assertions on 50 mandatory
+  rules. These failures skipped 159 later steps.
+
+Times include startup and exclude builds and the offline gate. No
+deployment was blocked. The 51 mandatory reviews include the zone
+prerequisite. Another 20 source questions cover 47 checks on persistent
+deployments. This checkpoint precedes node maintenance.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
