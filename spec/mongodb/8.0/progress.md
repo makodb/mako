@@ -2094,6 +2094,31 @@ in 2.367 s. No server change was needed. The compound cases
 target new builds from 8.0.18 onward. Upgrades, access plans,
 coverage analysis and arbitrary multikey paths remain open.
 
+### Engine declaration handling
+
+The C extractor at `7251fc624` checks both unit test inputs and the
+WiredTiger prerequisite. At `6cda66fbd` offline validation began
+reusing checked inputs within each invocation. Two runs of the
+780-test phase took 8.005 s and 7.957 s. Validation of actual source
+lines remains independent. The ordered citations for all 320 operator
+pages were preserved.
+
+Contract `051577c8a810f1be` and harness `80a9a408365a105` at
+`94f397aef` include 783 offline checks and 1,229 source documents
+plus libmongoc. Independent 8.0.38 validation passed 10/10 histories
+and 39/39 steps in 2.170 s. The Mako memory run failed six histories
+at the collection or index parser. Commit `19cd137cd` moves engine
+declarations to a shared validator, retains ordinary metadata,
+checks strict mode and reloads the declared configuration.
+
+Memory passed 9/9 histories and 31/31 steps in 0.151 s. Durable
+passed 10/10 histories and 39/39 steps in 0.161 s. The memory time
+series regression passed 36/36 and 141/141. Two Rust regression
+tests, formatting and Clippy passed. Ordinary declarations cover
+empty settings and the specified zlib example. Native compression
+and general setting validation remain open. See the
+[engine boundaries](interface.md#engine-configuration-declarations).
+
 ## 5. Release audit
 
 At `fe296e2d498a2193` all 641 extracted field-table rows have roles.
