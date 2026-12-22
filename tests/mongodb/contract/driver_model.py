@@ -403,7 +403,9 @@ def local_plans():
 
 
 def exercise_local(binary, plan):
-    if plan.profile == contract.uri_parser.PROFILE:
+    if plan in contract.local_cases()[contract.socket_calls.SUITE]:
+        values = driver.invoke_sockets(binary, plan)
+    elif plan.profile == contract.uri_parser.PROFILE:
         values = driver.invoke_parser(binary, plan)
     elif plan not in local_plans():
         raise ValueError("expected a registered local driver plan")

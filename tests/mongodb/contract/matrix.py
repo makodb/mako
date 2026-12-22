@@ -411,7 +411,7 @@ def markdown(report):
     local = report["driverLocal"]
     added = {api for group in local["suites"].values() for api in group["calls"]
              if not data["publicFunctions"][api]["calls"] and not data["publicFunctions"][api]["callbackCalls"]}
-    yield (f"Local parser programs select {len(added)} additional entry points outside the deployment totals. "
+    yield (f"Local C programs select {len(added)} additional entry points outside the deployment totals. "
            f"The URI runner excludes {len(local['uriSkips'])} [published cases](inventory/uri_cases.jsonl). "
            "The local results carry no deployment credit.")
     yield ""

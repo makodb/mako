@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5a182a6ba33b49e0`. Regenerate with `coverage --matrix`.
+Snapshot `0cb7ae5024840f0e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -582,13 +582,15 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 ## C driver entry points
 
-Local parser programs select 39 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 59 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
+| socket-calls | 8 | 234 | 27 |
 | uri-parser | 313 | 1057 | 21 |
 | uri-settings | 88 | 881 | 42 |
 
+- `client.socket_pair` remains mandatory during local source review. The accept and connect reference pages say milliseconds. The shared wait implementation uses a monotonic deadline in microseconds. The local schedules cover ready descriptors and an empty queue, leaving the positive timeout unit unresolved.
 - `client.uri_exception_canonical` remains mandatory during local source review. Five published inputs specify non-boolean hostname canonicalization values. The C runner documents legacy boolean support. All five inputs failed at construction before any property could be checked.
 - `client.uri_exception_dotted` remains mandatory during local source review. The four dotted database fixtures require success. Libmongoc rejects them, as anticipated in the C runner's dotted database exception. Keep the original validity requirement.
 - `client.uri_exception_eager` remains mandatory during local source review. The C runner permits early rejection for certain invalid option values. Twenty-three of 25 matching inputs failed the required successful parse. Two met their published requirements. Keep each warning and validity check independent.

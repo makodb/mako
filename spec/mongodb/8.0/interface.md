@@ -3257,6 +3257,39 @@ call. These programs and the [URI owner tests](mongo80/client_owners.py)
 select all public functions in the URI header. Selection alone gives
 no guarantee for untested values or combinations.
 
+### Private socket and stream calls
+
+The [socket programs](mongo80/socket_calls.py) select all public functions
+in the pinned [socket](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-socket.h#L54-L95)
+and socket stream headers. They require a quiet POSIX loopback pair.
+The listener binds IPv4 loopback at port zero. The caller learns its
+assigned address, attempts a nonblocking accept before connecting,
+then connects and accepts one owned endpoint. Host name spelling is
+platform dependent. Require a nonempty string and free it.
+
+* Model each direction as a byte queue followed by an optional EOF.
+  A contiguous send appends the payload. A vectored send appends the
+  concatenated buffers. Readiness holds on data or EOF. A closure
+  probe leaves the queue unchanged and may report closed only after
+  all pending bytes are read. Read one byte per raw call to allow any
+  packet boundaries. Require zero bytes at orderly EOF.
+* An empty, open receiver returns `-1`. Require `EAGAIN` on immediate
+  return and `ETIMEDOUT` on a depleted positive wait. The next
+  successful receive clears the stored error.
+* A socket stream owns its socket. Its getter returns a borrowed
+  reference. Use a two-buffer read with the full requested minimum,
+  then check the payload, retry flag and timeout flag. Only the owner
+  closes and destroys the underlying socket.
+
+The [accept](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_socket_accept.rst#L19)
+and [connect](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_socket_connect.rst#L23-L30)
+pages describe milliseconds. The [shared wait](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-socket.c#L186-L202)
+subtracts the monotonic microsecond clock before converting to poll
+milliseconds. Bound the fixture using the pinned implementation and
+keep the unit question open. No case infers a positive connection
+timeout from elapsed wall time. Large partial sends, TLS, IPv6 and
+cross-platform differences remain separate.
+
 ### Negotiated message compression
 
 The [connection model](mongo80/wire_compression.py) starts on a new

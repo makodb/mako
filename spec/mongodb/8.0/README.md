@@ -599,6 +599,10 @@ Run the same command with `--suite uri-settings` for the
 [option types and state transitions](interface.md#uri-settings-and-copies).
 Both suites work offline without a server or DNS resolution.
 
+Use `--suite socket-calls` to check [socket and stream calls](interface.md#private-socket-and-stream-calls)
+on a disposable IPv4 loopback pair. Only the listener's assigned
+port can be used. No URI or external database is involved.
+
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)

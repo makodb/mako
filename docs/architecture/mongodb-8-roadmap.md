@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `5a182a6ba33b49e0`, all 910 ordinary 8.0 candidates and four conditional
+On contract `0cb7ae5024840f0e`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -183,6 +183,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and the differences between the published expectations and the C
    runner's early validation and warning behavior. Keep actual connections,
    DNS discovery and application of client options separate.
+
+   The [socket programs](../../spec/mongodb/8.0/interface.md#private-socket-and-stream-calls)
+   cover both socket headers on private IPv4 pairs. Keep the units
+   for connect and accept under review. Extend to encrypted streams
+   and partial transfers before generalizing the transport claims.
 
    All 43 declarations from the collection header have an explicit call.
    The [direct collection checks](../../spec/mongodb/8.0/interface.md#direct-collection-calls)

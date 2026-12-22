@@ -45,7 +45,7 @@ def compile_adapter(directory, offline):
         HOME / "driver_logging.c", HOME / "driver_pool.c", "-pthread",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
-        HOME / "driver_uri_options.c",
+        HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
         "-o", binary, *shlex.split(flags),
@@ -155,15 +155,27 @@ def greeting_events(callbacks, setting):
 def invoke_parser(binary, plan):
     """The parser mode has no clients, sockets, or URI argument."""
     import contract
-    if not any(plan in group for group in contract.local_cases().values()):
+    if not any(plan in contract.local_cases()[suite]
+               for suite in (contract.uri_parser.SUITE, contract.uri_settings.SUITE)):
         raise ValueError("unregistered local URI program")
+    return _invoke_direct(binary, plan, "--parse-uri", "URI parser")
+
+
+def invoke_sockets(binary, plan):
+    from mongo80 import socket_calls
+    if plan not in socket_calls.histories():
+        raise ValueError("unregistered loopback socket program")
+    return _invoke_direct(binary, plan, "--socket-pair", "socket adapter")
+
+
+def _invoke_direct(binary, plan, mode, label):
     try:
-        result = subprocess.run([binary, "--parse-uri"], env=build_driver.env(), input=b"".join(inputs(plan)),
+        result = subprocess.run([binary, mode], env=build_driver.env(), input=b"".join(inputs(plan)),
                                 capture_output=True, timeout=10)
     except subprocess.TimeoutExpired as error:
-        raise ValueError("URI parser did not finish") from error
+        raise ValueError(f"{label} did not finish") from error
     if result.returncode:
-        raise ValueError(f"URI parser exited {result.returncode}")
+        raise ValueError(f"{label} exited {result.returncode}")
     return decode_results(result.stdout, len(plan.steps))
 
 

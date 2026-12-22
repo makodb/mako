@@ -867,6 +867,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     mongoc_init();
+    if (argc == 2 && !strcmp(argv[1], "--socket-pair")) {
+        int status = driver_socket_main();
+        mongoc_cleanup();
+        return status;
+    }
     if (argc == 2 && !strcmp(argv[1], "--parse-uri")) {
         int status = driver_uri_main();
         mongoc_cleanup();
