@@ -7006,6 +7006,22 @@ restart in 0.776 seconds. The MongoDB audit passed 12/12 and 491/491 in
 disk. The offline checks passed 1,649 tests. The history lock now
 covers 3,837 histories.
 
+### Router index builds
+
+Commit `a18b4e361` froze contract `c0218837e1bffbbd` with 3,844 histories
+and 1,653 passing offline tests. The first build was rejected by both
+Mako backends. Memory passed 6/12 histories and 226/309 steps. Durable
+storage passed 7/14 and 265/375. Commit `d777b23ae` verifies the paired
+collection, builds ordinary indexes and keeps a result for each owner.
+The local build can persist if the peer fails. This covers quiescent
+nonunique builds, listing and idempotent repair.
+
+All 48 focused Rust tests and lint passed. Memory passed 12/12 and
+309/309 in 0.495 seconds. Durable storage passed 14/14 and 375/375 in
+0.554 seconds. The MongoDB audit passed 14/14 and 375/375 in 8.454
+seconds. Both Mako backends still passed the cross-shard consistency
+diagnostics with 8/8 histories and 256/256 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
