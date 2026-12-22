@@ -12,7 +12,7 @@ import build_driver
 import client_frames
 import loss
 import monitor_relay
-from mongo80 import monitor_recovery, primary_change, runner_cases
+from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
@@ -391,6 +391,11 @@ def connection_string(port, plan, trust):
         if plan.profile != "replica":
             raise ValueError("invalid transaction client profile")
         uri += "&w=majority"
+    if type(plan) is runner_callbacks.Program:
+        if plan not in runner_callbacks.histories():
+            raise ValueError("invalid transaction callback options")
+        if plan.client_defaults:
+            uri += "&readConcernLevel=local&w=1"
     if isinstance(plan, preferred_output.Preferred):
         if (plan.read_level, plan.write) != ("local", 1) or plan.profile not in ("replica", replica.STORE):
             raise ValueError("invalid aggregate concern profile")

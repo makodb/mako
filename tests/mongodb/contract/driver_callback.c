@@ -9,6 +9,7 @@ typedef struct {
     bson_iter_t actions;
     int32_t count;
     bool matches;
+    bson_t *insert_output;
 } program_t;
 
 enum { APPLICATION = 65535, STOP = 1 };
@@ -32,6 +33,9 @@ static bool BSON_CALL body(mongoc_client_session_t *session, void *data, bson_t 
         return false;
     }
     bool ok = mongoc_collection_insert_one(program->collection, &doc, &opts, &result, error);
+    if (program->insert_output && program->count == 1) {
+        BSON_APPEND_DOCUMENT(program->insert_output, "insertReply", &result);
+    }
     bson_destroy(&opts);
     bson_destroy(&doc);
     if (!ok) {
@@ -72,7 +76,8 @@ static bool BSON_CALL body(mongoc_client_session_t *session, void *data, bson_t 
 
 void invoke_callback(mongoc_client_session_t *session, const mongoc_transaction_opt_t *opts,
                      const bson_t *request, bson_t *out) {
-    program_t program = {.session = session, .matches = true};
+    program_t program = {.session = session, .matches = true,
+                         .insert_output = bson_has_field(request, "inspectInsert") ? out : NULL};
     bson_iter_t it;
     if (!bson_iter_init_find(&it, request, "actions") || !BSON_ITER_HOLDS_ARRAY(&it) ||
         !bson_iter_recurse(&it, &program.actions)) {

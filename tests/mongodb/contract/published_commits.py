@@ -71,11 +71,12 @@ def audit_op(op, step):
     return "operationStatus"
 
 
-def audit_events(owner, source, test, plan, observed):
+def audit_events(owner, source, test, plan, observed, *, client=None):
     if "expectEvents" not in test:
         return []
     group, = test["expectEvents"]
-    if set(group) != {"client", "events"} or group["client"] != owner.replace("session", "client", 1):
+    observer = client if client is not None else owner.replace("session", "client", 1)
+    if set(group) != {"client", "events"} or group["client"] != observer:
         raise ValueError("unrecognized transaction observer")
     session, = (s.expect.fields["lsid"]["id"] for s in plan.steps if "client.session_id" in s.rules)
     entries = [(step, e) for step in observed for e in step.expect.fields["events"]]

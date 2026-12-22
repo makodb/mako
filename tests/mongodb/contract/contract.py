@@ -51,7 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
-from mongo80 import monitor_recovery, primary_change, runner_cases, runner_retries
+from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -698,7 +698,11 @@ def validate(plans, rules, layer="wire"):
                                    for s in plan.steps):
             if plan not in boundaries.histories():
                 raise ValueError(f"invalid capacity history in {plan.name}")
-        if layer == "client" and (type(plan) is client_settings.Settings or
+        callback_example = layer == "client" and type(plan) is runner_callbacks.Program
+        if callback_example:
+            if plan not in runner_callbacks.histories():
+                raise ValueError(f"invalid runner callback program in {plan.name}")
+        elif layer == "client" and (type(plan) is client_settings.Settings or
                                   any({"settingsSlot", "modifySlot", "owner", "sessionSlot",
                                        "transactionSlot"}.intersection(s.request)
                                       for s in plan.steps)):
@@ -736,7 +740,9 @@ def validate(plans, rules, layer="wire"):
             if (plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
                     and plan not in discovery_log_cases()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
-        if layer == "client" and any(s.request["api"] == callback_client.API for s in plan.steps):
+        if layer == "client" and not callback_example and any(
+                s.request["api"] == callback_client.API or "inspectInsert" in s.request
+                or runner_callbacks.RULE in s.rules for s in plan.steps):
             if plan not in callback_client.histories():
                 raise ValueError(f"invalid callback program in {plan.name}")
         if layer == "wire" and any(isinstance(step, legacy_hello.Greeting)
@@ -1650,7 +1656,7 @@ def _suites():
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
-    callbacks = callback_client.histories()
+    callbacks = [*callback_client.histories(), *runner_callbacks.histories()]
     txn_clients.extend(callbacks)
     clients.extend(txn_clients)
     commit_examples = commit_cases()

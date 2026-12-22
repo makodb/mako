@@ -2256,6 +2256,18 @@ for effective settings and their application to commands.
 
 ### Application transaction callbacks
 
+The [option examples](mongo80/runner_callbacks.py) start from an
+empty collection. Apply the concerns at the level named by the
+[published case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-transactions-convenient-api.json).
+Client defaults use local reads. Session defaults and explicit
+call options request majority reads. All three set w to one.
+Without a declared concern omit both fields. Observe the read
+concern on the first insert and the write concern on commit.
+Check the nested insert reply separately from the outer callback
+result, then read the collection after destroying the session.
+The session with defaults belongs to client0 even though its
+entity name ends in 2.
+
 The [callback programs](mongo80/callback_client.py) use the
 [convenient transaction algorithm](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L148-L191)
 and the [C return and ownership rules](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client-session.c#L1024-L1126).

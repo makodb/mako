@@ -2,11 +2,42 @@ from dataclasses import replace
 import unittest
 
 import contract
-from mongo80 import callback_client as cb
+import driver
+from mongo80 import callback_client as cb, runner_callbacks as runner
 from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class CallbackTests(unittest.TestCase):
+    def test_the_concern_source_controls_the_effective_transaction(self):
+        for origin, plan in zip(runner.ORIGINS, runner.histories(), strict=True):
+            uri = driver.connection_string(27017, plan, None)
+            self.assertEqual("&readConcernLevel=local&w=1" in uri, origin == "client")
+            self.assertEqual(any("sessionSlot" in s.request for s in plan.steps), origin == "session")
+            call, = (s for s in plan.steps if s.request["api"] == cb.API)
+            self.assertEqual("w" in call.request, origin == "call")
+            self.assertEqual("level" in call.request, origin == "call")
+            body, finish = [e["command"] for e in call.expect.fields["events"]]
+            self.assertIn("writeConcern", body.absent)
+            self.assertIn("readConcern", finish.absent)
+            if origin == "none":
+                self.assertIn("readConcern", body.absent)
+                self.assertIn("writeConcern", finish.absent)
+            else:
+                self.assertEqual(body.fields["readConcern"], {"level": "local" if origin == "client" else "majority"})
+                self.assertEqual(finish.fields["writeConcern"], {"w": 1})
+            self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": 1}])
+            nested = call.expect.fields["insertReply"]
+            check(nested, {"insertedCount": 1, "insertedId": 1}, {})
+            with self.assertRaises(Violation):
+                check(nested, {"insertedCount": 1, "insertedId": 2}, {})
+
+    def test_reject_callback_relabelled_as_using_client_defaults(self):
+        changed = replace(runner.histories()[2], client_defaults=True)
+        with self.assertRaisesRegex(ValueError, "runner callback"):
+            contract.validate([changed], contract.rulebook(), "client")
+        with self.assertRaisesRegex(ValueError, "transaction callback options"):
+            driver.connection_string(27017, changed, None)
+
     def test_every_retry_restarts_number_and_first_statement(self):
         for program in cb.PROGRAMS:
             plan = cb.history(program)
