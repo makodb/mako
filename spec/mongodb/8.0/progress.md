@@ -5241,6 +5241,34 @@ and lint passed. This establishes the server controls in isolation.
 The published driver cases still require their own successful
 installation, operation and cleanup checks on applicable profiles.
 
+### Server installation for backpressure
+
+Contract `7521574c41a9bafd` at `03731cb40` links each of 103
+backpressure and nine transaction cases to a
+[server-side installation](interface.md#published-server-faults).
+The two exports agree on 2,831 histories. All 1,385 offline checks
+pass. Of 8,705 assertion sites, 4,502 have complete source mappings,
+357 have partial mappings, 3,844 are gated and two ignore results.
+
+The first contract `04457176bc677337` required an int64 count.
+Independent MongoDB validation failed 112 installation checks.
+The guide's example adds one to a cumulative integer and assigns
+no fixed width. The private wire model already used an integral
+number. Apply the same domain to the baseline and require the
+exact increase. Retain int64 obligations for transaction numbers
+and other fields with explicit width requirements.
+
+Each independent `server-faults` run used tree `b8fbc30e928a`
+and passed 113 histories including bootstrap and all 850 steps.
+
+- Memory Mako took 25.211 seconds.
+- Durable Mako took 27.093 seconds.
+- MongoDB validation took 24.848 seconds.
+
+The ordinary relay programs, server controls and pool observers
+remain separate. A successful control run applies only to its
+specified operation and deployment.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
