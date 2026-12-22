@@ -193,7 +193,7 @@
 {"suite": "bulkWrite-deleteOne-let", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-replaceOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-replaceOne-let_0"}
 {"suite": "bulkWrite-replaceOne-let", "testIndex": 1, "status": "other-version"}
-{"suite": "bulkWrite-replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "successReplyCounts", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-replaceOne-sort_0"}
+{"suite": "bulkWrite-replaceOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-replaceOne-sort_0"}
 {"suite": "bulkWrite-replaceOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-update-hint", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "resultCounts", "resultIdentifiers", "finalDocuments"], "history": "driver-cb_published_bulkWrite-update-hint_0"}
 {"suite": "bulkWrite-update-hint", "testIndex": 1, "status": "checked", "assertions": ["startedFields", "resultCounts", "resultIdentifiers", "finalDocuments"], "history": "driver-cb_published_bulkWrite-update-hint_1"}
@@ -202,7 +202,7 @@
 {"suite": "bulkWrite-updateMany-let", "testIndex": 1, "status": "other-version"}
 {"suite": "bulkWrite-updateOne-let", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-updateOne-let_0"}
 {"suite": "bulkWrite-updateOne-let", "testIndex": 1, "status": "other-version"}
-{"suite": "bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "successReplyCounts", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-updateOne-sort_0"}
+{"suite": "bulkWrite-updateOne-sort", "testIndex": 0, "status": "checked", "assertions": ["startedFields", "replyFields", "operationStatus", "finalDocuments"], "history": "driver-cb_published_bulkWrite-updateOne-sort_0"}
 {"suite": "bulkWrite-updateOne-sort", "testIndex": 1, "status": "other-version"}
 {"suite": "versioned_api/transaction-handling", "testIndex": 0, "status": "checked", "assertions": ["apiFields", "started", "session", "result", "operationStatus"], "history": "driver-txn_v1_commitTransaction", "events": 3}
 {"suite": "versioned_api/transaction-handling", "testIndex": 1, "status": "checked", "assertions": ["apiFields", "started", "session", "result", "operationStatus"], "history": "driver-txn_v1_abortTransaction", "events": 3}
@@ -857,7 +857,7 @@
 {"suite": "estimatedDocumentCount", "testIndex": 2, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount_2"}
 {"suite": "estimatedDocumentCount", "testIndex": 3, "status": "checked", "assertions": ["oneCountCommand", "driverFailure"], "history": "count_rejected"}
 {"suite": "estimatedDocumentCount", "testIndex": 4, "status": "checked", "assertions": ["oneCountCommand", "driverFailure"], "history": "count_socket"}
-{"suite": "estimatedDocumentCount", "testIndex": 5, "status": "checked", "assertions": ["countStartedFields", "countResult", "viewCreated", "privateNamespace"], "history": "driver-estimate_estimatedDocumentCount_5"}
+{"suite": "estimatedDocumentCount", "testIndex": 5, "status": "checked", "assertions": ["countStartedFields", "countResult", "viewCreated", "viewDropped"], "history": "driver-estimate_estimatedDocumentCount_5"}
 {"suite": "estimatedDocumentCount-comment", "testIndex": 0, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount-comment_0"}
 {"suite": "estimatedDocumentCount-comment", "testIndex": 1, "status": "checked", "assertions": ["countStartedFields", "countResult"], "history": "driver-estimate_estimatedDocumentCount-comment_1"}
 {"suite": "estimatedDocumentCount-comment", "testIndex": 2, "status": "other-version"}

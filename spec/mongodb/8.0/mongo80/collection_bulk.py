@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import groupby
 
 from . import bulk_client, descriptions, stable_client, writes
-from .client import Call, Client, ClientHistory, event
+from .client import Call, Client, ClientHistory, event, with_write_reply
 from .session_client import SessionClient
 from .terms import Contains, Kind, Long, OneOf, require
 
@@ -312,6 +312,16 @@ def programs(vector):
     if vector["suite"] == "bulkWrite-arrayFilters" and vector["testIndex"] == 0:
         require(len(b.data) == 2, "two possible first matches")
         return [deepcopy(b).submit(first=key) for key in sorted(b.data)]
+    if vector["suite"] in ("bulkWrite-replaceOne-sort", "bulkWrite-updateOne-sort"):
+        require(len(b.operations) == 1 and "sort" in b.operations[0][1], "one sorted statement")
+        trace = []
+        plan = b.submit(trace=trace)
+        (result, _, _, _), = trace
+        require("writeErrors" not in result, "successful sorted write")
+        summary = {key: result[key] for key in ("ok", "n", "nModified")}
+        steps = tuple(with_write_reply(call, summary) if call.request["api"] == PREFIX + "execute"
+                      else call for call in plan.steps)
+        return [replace(plan, steps=steps)]
     return [b.submit()]
 
 

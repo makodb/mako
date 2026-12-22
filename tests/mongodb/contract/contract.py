@@ -569,7 +569,12 @@ def validate(plans, rules, layer="wire"):
             for s in plan.steps))
         if catalog_txn and plan not in runner_transactions.histories():
             raise ValueError(f"invalid catalog transaction in {plan.name}")
-        watch = layer == "client" and not catalog_txn and (plan.name.startswith("driver-stream_published_")
+        count_view = layer == "client" and (plan.name == "driver-estimate_estimatedDocumentCount_5"
+                                             or any(estimated.CLEAN in s.rules for s in plan.steps))
+        if count_view and plan not in stable_client.ordinary(
+                estimated.count_case(v) for v in sources.rows("published_reads") if v.get("source") == "view"):
+            raise ValueError(f"invalid count view setup in {plan.name}")
+        watch = layer == "client" and not (catalog_txn or count_view) and (plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
                                                   "watchSeries", "observeCleanup",

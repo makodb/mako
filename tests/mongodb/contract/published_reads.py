@@ -4,12 +4,11 @@ import json
 
 from examples import implies, require_success
 from mongo80 import estimated
+from mongo80.terms import Contains, Kind
 from unified import eligible
 
 
 def observed_count(data, test, item):
-    # The original tests reuse collection names. Every generated case gets
-    # private names, so the initial drop in the view setup is unnecessary.
     [initial] = data["initialData"]
     base = initial["collectionName"]
     entities = {e["collection"]["id"]: e["collection"] for e in data["createEntities"] if "collection" in e}
@@ -48,7 +47,10 @@ def observed_count(data, test, item):
     if before:
         drop, create = before
         args = create["arguments"]
-        if (drop["name"] != "dropCollection" or drop["arguments"]["collection"] != target
+        db, = (e["database"] for e in data["createEntities"] if "database" in e)
+        if (drop != {"name": "dropCollection", "object": db["id"], "arguments": {"collection": target}}
+                or db["databaseName"] != initial["databaseName"] or db["client"] != events["client"]
+                or entities[operation["object"]]["database"] != db["id"] or create["object"] != db["id"]
                 or create["name"] != "createCollection" or args["collection"] != target or args["viewOn"] != base):
             raise ValueError("unrecognized view setup")
         item.update(source="view", pipeline=args["pipeline"])
@@ -64,9 +66,18 @@ def observed_count(data, test, item):
     labels = ["countStartedFields", "countResult"]
     if before:
         dropped, created, _ = events["events"]
-        if dropped != {"commandStartedEvent": {"commandName": "drop", "databaseName": initial["databaseName"],
-                                               "command": {"drop": target}}}:
-            raise ValueError("unrecognized view cleanup assertion")
+        cleanup = plan.steps[-3]
+        event, = cleanup.expect.fields["events"]
+        accepted, absent = cleanup.expect.fields["native"].choices
+        if (cleanup.request != {"api": "mongoc_collection_drop_with_opts", "collection": fields["count"],
+                                "observeCleanup": True} or estimated.CLEAN not in cleanup.rules
+                or accepted != Contains({"success": True}, ("error",)) or absent.fields["success"] is not False
+                or absent.fields["error"].fields != {"code": 26, "domain": "server", "message": Kind.NONEMPTY}
+                or event["database"] != "contract" or event["name"] != "drop"
+                or event["command"].fields != {"drop": fields["count"]}):
+            raise ValueError("inconsistent count view cleanup")
+        implies(dropped, {"commandStartedEvent": {"commandName": event["name"], "command": {"drop": target},
+                                                   "databaseName": initial["databaseName"]}}, plan.name + ".drop")
         setup = plan.steps[-2]
         require_success(setup)
         event, = setup.expect.fields["events"]
@@ -77,7 +88,7 @@ def observed_count(data, test, item):
         remapped = {**command, "create": target, "viewOn": base}
         implies(created, {"commandStartedEvent": {"commandName": event["name"], "command": remapped,
                                                    "databaseName": initial["databaseName"]}}, plan.name + ".view")
-        labels += ["viewCreated", "privateNamespace"]
+        labels += ["viewCreated", "viewDropped"]
     elif len(events["events"]) != 1:
         raise ValueError("unexpected count setup")
     return item, plan.name, labels

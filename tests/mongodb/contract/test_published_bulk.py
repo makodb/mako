@@ -74,3 +74,23 @@ class PublishedCollectionBulks(unittest.TestCase):
         self.assertEqual(op["sort"], {"_id": -1})
         self.assertIs(type(op["u"]), list)
         self.assertEqual(p.steps[-1].expect.fields["rows"][-1], {"_id": 3, "x": 1})
+
+    def test_sorted_collection_bulk_observes_the_server_reply_separately(self):
+        for vector in (r for r in self.inputs if r["suite"].endswith("-sort")):
+            plan, = collection_bulk.programs(vector)
+            step = execute(plan)
+            self.assertTrue(step.request["observeWriteResult"])
+            succeeded = step.expect.fields["succeeded"]
+            reply = {"ok": 1, "n": 1, "nModified": 1}
+            event = {"name": "update", "reply": reply}
+            check(succeeded, [event], {})
+            for wrong in ([], [event, event], [dict(event, name="insert")],
+                          [dict(event, reply=dict(reply, n=0))], [dict(event, reply=dict(reply, nModified=0))]):
+                with self.assertRaises(Violation):
+                    check(succeeded, wrong, {})
+            before = {"commandStartedEvent": {"command": {"update": "example"}}}
+            after = {"commandSucceededEvent": {"commandName": "update", "reply": {"n": 1}}}
+            initial = {"databaseName": "test", "collectionName": "example"}
+            for events in ([after, before], [before], [before, after, after]):
+                with self.assertRaisesRegex(ValueError, "callback order"):
+                    published_bulk.compare(vector, plan, initial, {"expectEvents": [{"events": events}]})

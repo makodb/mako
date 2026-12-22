@@ -37,6 +37,24 @@ class PublishedReadTests(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(cmd, {**cmd.fields, "query": {}}, {})
 
+    def test_view_setup_observes_drop_and_admits_only_namespace_absence(self):
+        p = self.plans["driver-estimate_estimatedDocumentCount_5"]
+        seed, drop, create, count = p.steps
+        self.assertEqual([s.command for s in p.steps], ["insert", "drop", "create", "count"])
+        target = count.request["collection"]
+        self.assertEqual(drop.request["collection"], target)
+        self.assertEqual(drop.expect.fields["events"][0]["command"].fields["drop"], target)
+        native = drop.expect.fields["native"]
+        issue = {"code": 26, "domain": "server", "message": "missing"}
+        check(native, {"success": True}, {})
+        check(native, {"success": False, "error": issue}, {})
+        for wrong in (dict(issue, code=13), dict(issue, domain="client")):
+            with self.assertRaises(Violation):
+                check(native, {"success": False, "error": wrong}, {})
+        for steps in ((seed, create, count), (seed, create, drop, count)):
+            with self.assertRaisesRegex(ValueError, "count view setup"):
+                contract.validate([replace(p, steps=steps)], contract.rulebook(), "client")
+
     def test_explicit_session_prevents_dispatch(self):
         p = self.plans["driver-explicit_estimate"]
         step, = [s for s in p.steps if s.request["api"] == estimated.API]

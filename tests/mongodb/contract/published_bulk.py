@@ -17,7 +17,6 @@ def compare(vector, plan, initial, test):
     execute, = (s for s in plan.steps if s.request["api"] == collection_bulk.PREFIX + "execute")
     fields = execute.expect.fields
     require_success(execute)
-    counts = fields["reply"].fields
     name = plan.name
     group, = test["expectEvents"]
     started = [e["commandStartedEvent"] for e in group["events"] if "commandStartedEvent" in e]
@@ -36,12 +35,16 @@ def compare(vector, plan, initial, test):
         mapped = {**command.fields, kind: initial["collectionName"]}
         implies(required["command"], mapped, name + ".started")
     checks = ["startedFields"]
-    if succeeded:
-        if len(started) != 1 or len(vector["arguments"]["requests"]) != 1 or counts["writeErrors"]:
-            raise ValueError("only a single successful update permits inferring the affected count")
-        implies(succeeded, [{"commandName": "update", "reply": {"ok": 1, "n": counts["nMatched"] +
-                                                                 counts["nUpserted"]}}], name + ".n")
-        checks.append("successReplyCounts")
+    if succeeded or "succeeded" in fields:
+        if ([list(e) for e in group["events"]] != [["commandStartedEvent"], ["commandSucceededEvent"]]
+                or len(vector["arguments"]["requests"]) != 1 or execute.request.get("observeWriteResult") is not True
+                or len(fields.get("succeeded", [])) != 1 or "client.sorted_reply" not in execute.rules):
+            raise ValueError("expected one observed start and success in callback order")
+        observed, = fields["succeeded"]
+        if observed["name"] != fields["events"][0]["name"]:
+            raise ValueError("unexpected command success name")
+        implies(succeeded, [{"commandName": observed["name"], "reply": observed["reply"]}], name + ".reply")
+        checks.append("replyFields")
     wanted = test["operations"][0].get("expectResult")
     if wanted is not None:
         if not COUNTS.keys() <= wanted.keys() or set(wanted) - {*COUNTS, "insertedIds", "upsertedIds"}:

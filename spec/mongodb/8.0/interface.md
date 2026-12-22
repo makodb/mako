@@ -4892,8 +4892,12 @@ For [estimated count](https://www.mongodb.com/docs/v8.0/reference/method/db.coll
 on a clean, quiescent standalone, send `count` without query, skip
 or limit. Copy explicit time limits and comments. Require an int64
 result, zero for the absent target and the view pipeline's output
-cardinality for a view. A private empty namespace replaces the
-published view setup's initial drop. The [C implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L484-L532)
+cardinality for a view. For the [published view](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/estimatedDocumentCount.json#L277-L354),
+drop the destination, create the view and count it in order. Check
+each started command against the same private namespace. Preserve
+the native drop outcome. The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1184-L1227)
+accepts a successful drop or server error 26 during setup.
+The [C implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L484-L532)
 rejects explicit sessions before submission. On failure require
 minus one. The [isolated peer](mongo80/estimated.py) checks
 the published error code and connection loss with retries disabled.
@@ -6336,8 +6340,11 @@ Apply the selected write through the existing document model.
 Check the resulting rows in ascending `_id` order. During source
 extraction [audit the predictions](../../../tests/mongodb/contract/published_bulk.py)
 against the constrained command fields, count fields and final
-documents. For a single sorted update, also check the published
-success count against the model's matched and upserted totals.
+documents. For a sorted [update](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/bulkWrite-updateOne-sort.json#L85-L138)
+or [replacement](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/bulkWrite-replaceOne-sort.json#L82-L130),
+require one started command and one success callback. Match the
+callback's command name, `ok`, `n` and `nModified` to the modeled
+write. Check the collection bulk summary independently.
 
 In the [unsorted array example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/bulkWrite-arrayFilters.json#L64-L171)
 both documents match the empty filter. Collection order is

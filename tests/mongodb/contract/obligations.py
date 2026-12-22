@@ -451,7 +451,7 @@ def crud_disposition(site, audited, evidence):
             label = next(k for k in ("oneCountCommand", "writeConcernError", "errorCode") if k in audited)
             return evidence(label, partial=True)
         if subject == "dropCollection":
-            return evidence("privateNamespace", partial=True)
+            return evidence("viewDropped")
         if subject == "createCollection":
             return evidence("viewCreated")
         return evidence("operationStatus")
@@ -481,13 +481,18 @@ def crud_disposition(site, audited, evidence):
             if label in audited:
                 return evidence(label)
     if kind in ("events", "eventGroups"):
-        if "privateNamespace" in audited:
-            if kind == "eventGroups" or site["path"].endswith("/events/0"):
-                return evidence("privateNamespace", partial=True)
+        if "viewDropped" in audited:
+            if kind == "eventGroups":
+                evidence("viewDropped")
+                evidence("viewCreated")
+                return evidence("countStartedFields")
+            if site["path"].endswith("/events/0"):
+                return evidence("viewDropped")
             if site["path"].endswith("/events/1"):
                 return evidence("viewCreated")
-        if "successReplyCounts" in audited and (kind == "eventGroups" or subject == "commandSucceededEvent"):
-            return evidence("successReplyCounts", partial=True)
+        if kind == "eventGroups" and "replyFields" in audited:
+            evidence("startedFields")
+            return evidence("replyFields")
         if subject == "commandSucceededEvent":
             return evidence("replyFields")
         for label in ("countStartedFields", "oneCountCommand", "noEvents", "startedFields"):

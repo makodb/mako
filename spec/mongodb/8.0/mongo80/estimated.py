@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from . import aggregation, replica, view_cases
+from .catalog_client import drop_for_setup
 from .client import Call, Client, ClientHistory, event
 from .session_client import SessionClient
 from .terms import Contains, Kind, Long, require
@@ -10,6 +11,7 @@ from .views import Views
 
 
 API = "mongoc_collection_estimated_document_count"
+CLEAN = "client.estimate_cleanup"
 
 
 def estimate(target, options, count):
@@ -40,6 +42,7 @@ def count_case(entry):
         target, rows = c.collection + "_missing", {}
     elif entry["source"] == "view":
         target = c.collection + "_view"
+        c.calls.append(drop_for_setup(target, CLEAN))
         v = Views("estimate")
         v.issue(c.collection, {"insert": c.collection, "documents": entry["documents"]})
         c.calls.append(view_cases.client_create(v, target, c.collection, entry["pipeline"]))

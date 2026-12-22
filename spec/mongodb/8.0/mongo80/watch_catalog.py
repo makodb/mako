@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 from . import replica, streams, watch_changes, watch_programs, watch_scope
-from .catalog_client import CatalogClient
+from .catalog_client import CatalogClient, drop_for_setup
 from .client import Call, Client, event
-from .terms import Bind, Contains, Elements, IfPresent, Kind, Long, OneOf, Ref, ok, require
+from .terms import Bind, Contains, Elements, IfPresent, Kind, Long, Ref, ok, require
 
 
 INDEX = {"": (6, 20, 21), watch_changes.EXPANDED: tuple(range(2, 9))}
@@ -43,15 +43,6 @@ def lookup(c, name, identity=None, *, new=False, view=None):
     if view:
         rows = [Contains({"name": name, "type": "view", "options": Contains({"viewOn": view})})]
     record(c, "database_find_collections_with_opts", {"listCollections": 1, **opts}, args={"opts": opts}, rows=rows)
-
-
-def cleanup(c, target):
-    native = OneOf((Contains({"success": True}, ("error",)),
-                    Contains({"success": False, "error": Contains({"code": 26, "domain": "server",
-                                                                   "message": Kind.NONEMPTY})})))
-    request = {"api": "mongoc_collection_drop_with_opts", "collection": target, "observeCleanup": True}
-    result = Contains({"native": native, "events": [event({"drop": target})]}, ("success", "error"))
-    c.calls.append(Call((CLEAN, "client.monitor"), "drop", request, result))
 
 
 def rename(c, target, drop, owner, docs):
@@ -135,7 +126,7 @@ def routed(row):
     c.calls.append(Call((SHARD, "client.monitor"), "create", initial,
                         Contains({"success": True, "name": seed, "events": [observed]}, ("error",))))
     c.offsets.append(len(c.calls))
-    cleanup(c, c.collection)
+    c.calls.append(drop_for_setup(c.collection, CLEAN))
     c.offsets.append(len(c.calls))
     record(c, "database_create_collection", {"create": c.collection},
            args={"collection": c.collection}, name=c.collection)
@@ -214,7 +205,7 @@ def compile_program(row):
                 terminal = True
             else:
                 require(not ready, "clean destination before creation")
-                cleanup(c, target)
+                c.calls.append(drop_for_setup(target, CLEAN))
         elif name == "createCollection":
             require(actor == DB and set(args) <= {"collection", "viewOn"} and args["collection"] == "foo"
                     and not ready and args.get("viewOn", "testName") == "testName", "create target or view")

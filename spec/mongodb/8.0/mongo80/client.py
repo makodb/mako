@@ -24,6 +24,17 @@ class ClientHistory:
     retry_reads: bool = False
 
 
+def with_write_reply(step, summary):
+    """Require a separate command success callback for one sorted write."""
+    fields = step.expect.fields
+    require(step.command in ("update", "bulkWrite") and len(fields["events"]) == 1,
+            "one sorted write command")
+    observation = [{"name": step.command, "reply": Contains(summary)}]
+    return replace(step, rules=(*step.rules, "client.sorted_reply"),
+                   request={**step.request, "observeWriteResult": True},
+                   expect=replace(step.expect, fields={**fields, "succeeded": observation}))
+
+
 def simple_commands(name, rule, steps):
     """Successful standalone calls without sessions or sensitive commands."""
     calls = []

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from . import bulk_client, output_client
 from .atomic_client import AtomicClient
-from .client import Call, ClientHistory, example_call
+from .client import Call, ClientHistory, example_call, with_write_reply
 from .terms import Contains, Number, ok, require
 
 
@@ -45,9 +45,7 @@ def sorted_reply(step):
         counts = response["reply"].fields
         require(step.command == "update" and not counts["upsertedCount"], "sorted existing document")
         summary = {"ok": Number(1), "n": Number(counts["matchedCount"], True)}
-    fields = {**response, "succeeded": [{"name": step.command, "reply": Contains(summary)}]}
-    return replace(step, rules=(*step.rules, "client.sorted_reply"),
-                   request={**step.request, "observeWriteResult": True}, expect=replace(step.expect, fields=fields))
+    return with_write_reply(step, summary)
 
 
 def bulk(name, vector, args):

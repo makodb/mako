@@ -1,8 +1,18 @@
 """Catalog enumeration and index model calls through libmongoc 2.6.1."""
 
-from .client import Call, Client
+from .client import Call, Client, event
 from .query import fields, simple
-from .terms import Contains, Long, require
+from .terms import Contains, Kind, Long, OneOf, require
+
+
+def drop_for_setup(target, rule):
+    """Retain the raw outcome even when the runner accepts NamespaceNotFound."""
+    native = OneOf((Contains({"success": True}, ("error",)),
+                    Contains({"success": False, "error": Contains({"code": 26, "domain": "server",
+                                                                   "message": Kind.NONEMPTY})})))
+    request = {"api": "mongoc_collection_drop_with_opts", "collection": target, "observeCleanup": True}
+    result = Contains({"native": native, "events": [event({"drop": target})]}, ("success", "error"))
+    return Call((rule, "client.monitor"), "drop", request, result)
 
 
 def index_name(keys):

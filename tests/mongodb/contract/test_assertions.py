@@ -86,14 +86,13 @@ class PublishedAssertionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             obligations.check_case(row, dict(entry, testIndex=bool(entry["testIndex"])))
 
-    def test_view_count_omits_only_the_private_namespace_cleanup(self):
+    def test_view_count_includes_setup_and_all_three_started_commands(self):
         sites, = [e["sites"] for e in self.entries if e["suite"] == "crud/unified/estimatedDocumentCount.json"
                   and any(s["subject"] == "dropCollection" for s in e["sites"])]
-        self.assertEqual([s["status"] for s in sites],
-                         ["partial", "modeled", "modeled", "partial", "partial", "modeled", "modeled"])
-        self.assertEqual([s["basis"] for s in sites[-3:]], ["privateNamespace", "viewCreated", "countStartedFields"])
+        self.assertEqual([s["status"] for s in sites], ["modeled"] * 7)
+        self.assertEqual([s["basis"] for s in sites[-3:]], ["viewDropped", "viewCreated", "countStartedFields"])
 
-    def test_no_credit_for_inferred_event_delivery_or_alternative_write_result(self):
+    def test_observed_sorted_write_callbacks_and_alternative_write_result(self):
         for name in ("replaceOne-sort", "updateOne-sort", "arrayFilters"):
             suite = f"crud/unified/bulkWrite-{name}.json"
             entry, = [e for e in self.entries if e["suite"] == suite and e["testIndex"] == 0]
@@ -102,7 +101,8 @@ class PublishedAssertionTests(unittest.TestCase):
                                  ["result", "outcome"])
             else:
                 events = [s for s in entry["sites"] if "channel" in s]
-                self.assertEqual([s["status"] for s in events], ["partial", "modeled", "partial"])
+                self.assertEqual([s["status"] for s in events], ["modeled"] * 3)
+                self.assertEqual([s["basis"] for s in events], ["replyFields", "startedFields", "replyFields"])
         data = {"createEntities": [{"client": {"id": "c", "observeEvents": ["commandStartedEvent",
                                                                            "commandSucceededEvent"]}}]}
         group = {"client": "c", "events": [{"commandSucceededEvent": {}}, {"commandStartedEvent": {}}]}
