@@ -267,6 +267,12 @@ snapshot. Four [transfer histories](interface.md#a-transfer-with-two-writers)
 write on both members, check both outcomes and repeat an acknowledged
 commit with the same transaction identity.
 
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shard-transaction-recovery`
+or use `mongodb` for the independent source check. The six
+[restart cases](interface.md#recovery-of-a-two-shard-transfer)
+use a separate paired deployment per case. Neither the in-memory
+target nor the fast suite runs these histories.
+
 ### Driver helpers
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.

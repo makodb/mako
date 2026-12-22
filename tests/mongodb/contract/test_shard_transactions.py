@@ -134,6 +134,45 @@ class ShardTransactions(unittest.TestCase):
         with self.assertRaises(Unsupported):
             model.transfer(routing.SHARD, None)
 
+    def test_recovery_carries_only_client_identity_and_the_latest_commit_token(self):
+        plans = run.selected(model.RECOVERY, None)
+        self.assertEqual(plans, [owners.bootstrap(), *model.recovery()])
+        self.assertEqual(list(run.deployments(plans)),
+                         [(replica.SHARDS, [plans[0], h]) for h in plans[1:]])
+        for first in (routing.SHARD, owners.SHARD):
+            for commit in (None, False, True):
+                h = model.transfer(first, commit, restart=True)
+                self.assertIn(h, plans)
+                self.assertNotIn(h, contract.compile_plans("fast"))
+                boundary, = [i for i, step in enumerate(h.steps) if step.reopen_before]
+                flushes = h.steps[boundary - 2:boundary]
+                self.assertEqual([s.command for s in flushes], ["fsync", "fsync"])
+                self.assertIs(type(flushes[0]), owners.DataStep)
+                self.assertTrue(flushes[1].on_member)
+                expected = ("session1", "participantToken3") if commit else ("session1",)
+                self.assertEqual(h.steps[boundary].preserve, expected)
+                before = [s.command for s in h.steps[:boundary] if model.PUBLISH in s.rules]
+                self.assertEqual(before, [] if commit is None else
+                                 ["commitTransaction" if commit else "abortTransaction"])
+                after = h.steps[boundary:]
+                self.assertFalse(any(s.command in {"insert", "update", "addShard", "enableSharding",
+                                                   "replSetInitiate", "startSession"} for s in after))
+                retries = [s for s in after if model.RETRY in s.rules]
+                self.assertEqual(len(retries), int(bool(commit)))
+                reads = [s for s in after if model.RESTORE in s.rules]
+                self.assertEqual(len(reads), 12 if commit else 6)
+                self.assertEqual([rows(s)[0]["balance"] for s in reads if "owners.route" in s.rules],
+                                 [7, 13] * 2 if commit else [10, 10])
+
+    def test_recovery_refuses_rebinding_or_a_missing_participant_flush(self):
+        h = model.transfer(owners.SHARD, True, restart=True)
+        i, = [i for i, step in enumerate(h.steps) if step.reopen_before]
+        steps = list(h.steps)
+        for changed in (steps[:i-2] + steps[i-1:],
+                        steps[:i] + [replace(steps[i], preserve=("session1",))] + steps[i+1:]):
+            with self.assertRaises(ValueError):
+                contract.validate([replace(h, steps=tuple(changed))], contract.rulebook())
+
     def test_public_router_observations_and_terminal_database(self):
         for plan in contract.compile_plans(model.SUITE)[-2:]:
             db = plan.steps[0].request["command"]["enableSharding"]

@@ -9,6 +9,7 @@ from .terms import Bind, Kind, Ref, require
 
 
 SUITE = "shard-transactions"
+RECOVERY = "shard-transaction-recovery"
 STATEMENT = "owners.transaction"
 FINISH = "owners.transaction_finish"
 DRIVER = "client.owners_transaction"
@@ -17,6 +18,8 @@ DECIDE = "owners.shared_finish"
 TRANSFER = "owners.two_writers"
 PUBLISH = "owners.two_decision"
 REPEAT = "owners.repeat_decision"
+RESTORE = "owners.reopen_transfer"
+RETRY = "owners.recover_commit"
 
 
 def statement(m, owner, request, position, rule=STATEMENT):
@@ -124,9 +127,11 @@ def shared(first, outcome):
     return replace(m.finish(), profile=replica.SHARDS)
 
 
-def transfer(first, commit):
-    require(type(commit) is bool, "transaction decision")
-    label = "transfer_" + first + ("_commit" if commit else "_abort")
+def transfer(first, commit, *, restart=False):
+    require(type(restart) is bool and (type(commit) is bool or restart and commit is None),
+            "transaction decision")
+    outcome = "commit" if commit else "abort" if commit is False else "open"
+    label = "transfer_" + first + "_" + outcome + ("_restart" if restart else "")
     m, shards = pair(label, first)
     session = m.session()
     m.begin(session, level="snapshot")
@@ -136,16 +141,37 @@ def transfer(first, commit):
         token = statement(m, session, request, i, TRANSFER)
     for name in shards:
         outside(m, name)
-    finish(m, session, token, commit, PUBLISH)
-    terminal = m.steps[-1]
+    if commit is not None:
+        finish(m, session, token, commit, PUBLISH)
+        terminal = m.steps[-1]
+    if restart:
+        # A private view without a terminal command is lost on process exit.
+        if commit is None:
+            require(m.pending.pop(session).written == set(shards), "both participants wrote")
+        keep = (session.name, token.name) if commit else (session.name,)
+        m.steps.extend(replace(s, preserve=keep) if s.reopen_before else s for s in owners.reopen())
+        for name, shard in shards.items():
+            m.steps.append(owners.primary_row(m.databases[name], shard))
+    offset = len(m.steps)
     for name, shard in shards.items():
         outside(m, name, direct=True, shard=shard)
     if commit:
         retry = {**terminal.request, "writeConcern": {"w": "majority", "wtimeout": 10000}}
-        m.steps.append(replace(terminal, rules=(*terminal.rules, REPEAT), request=retry))
+        rules = (*terminal.rules, REPEAT) + ((RETRY,) if restart else ())
+        m.steps.append(replace(terminal, rules=rules, request=retry))
         for name, shard in shards.items():
             outside(m, name, direct=True, shard=shard)
+    if restart:
+        for i in range(offset, len(m.steps)):
+            step = m.steps[i]
+            if step.command == "find":
+                m.steps[i] = replace(step, rules=(*step.rules, RESTORE))
     return replace(m.finish(), profile=replica.SHARDS)
+
+
+def recovery():
+    return [transfer(first, decision, restart=True)
+            for first in (routing.SHARD, owners.SHARD) for decision in (None, False, True)]
 
 
 def histories():

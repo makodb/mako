@@ -275,6 +275,30 @@ No reads are scheduled during commit. The
 depend on read concern. Interrupted publication, concurrent writes
 and process restarts require additional schedules.
 
+### Recovery of a two-shard transfer
+
+The [restart schedules](mongo80/shard_transactions.py) reuse both
+transfer directions. In each history stop at exactly one boundary,
+after the outside reads but before either terminal request, after
+acknowledged abort or after acknowledged majority commit. Require
+a successful non-locking [flush](https://www.mongodb.com/docs/v8.0/reference/command/fsync/)
+on each member and no later application writes. Interrupt the
+deployment. Reopen both stores at their original addresses and
+wait for both writable primaries and a fresh router. Check listing,
+membership and both database assignments without taking any action
+to rebuild them.
+
+Only the committed boundary may recover balances (7, 13). The open
+and aborted cases must both recover (10, 10). Verify exact values
+and placement before any retry. The client retains the session UUID
+for cleanup. Only after a commit may it retain the last token across
+restart and repeat completion on the replacement router. Require
+the same transaction number, token and majority retry options as
+above, then repeat all six data checks. This exercises
+[outcome recovery](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L700-L714)
+after a confirmed decision. The schedules do not interrupt a
+commit in flight.
+
 ### Unsharded collection movement
 
 The [movement histories](mongo80/collection_move.py) each own a

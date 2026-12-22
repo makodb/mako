@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `7493cb410d1e62ef`, all 910 ordinary 8.0 candidates and four conditional
+On contract `fc984d86fda1d06a`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -123,7 +123,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    cover two participants with at most one writer. The
    [two-writer checks](../../spec/mongodb/8.0/interface.md#a-transfer-with-two-writers)
    distinguish commit, repeated commit and abort in both directions.
-   Independent router loss still needs dedicated histories.
+   The [paired restart schedules](../../spec/mongodb/8.0/interface.md#recovery-of-a-two-shard-transfer)
+   cover an open transaction, abort and commit, followed in the
+   committed case by an explicit retry. Independent router loss
+   and an interrupted commit still need dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
    assertion sites, 383 are mapped and 154 are gated. Extend checks
