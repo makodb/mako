@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 
-from mongo80 import pool_events as model
+from mongo80 import pool_events as model, pool_supplement as extra
 from mongo80.terms import Violation
 import pool_relay
 import sources
@@ -37,7 +37,7 @@ def prepare(offline):
 
 
 class Recording:
-    def __init__(self):
+    def __init__(self, *, capture_inserts=False):
         self.changed = threading.Condition()
         self.cmap = []
         self.commands = []
@@ -45,6 +45,8 @@ class Recording:
         self.timed_out = False
         self.active = None
         self.during = False
+        self.borrowed = 0
+        self.capture_inserts = capture_inserts
 
     def wait(self, predicate, description):
         with self.changed:
@@ -60,6 +62,10 @@ class Recording:
                     self.during = True
             elif name.startswith("connection"):
                 fields["id"] = event.connection_id
+            if name == extra.TAKE:
+                self.borrowed += 1
+            elif name == extra.GIVE:
+                self.borrowed -= 1
             self.cmap.append({name: fields})
             self.changed.notify_all()
 
@@ -67,7 +73,10 @@ class Recording:
         with self.changed:
             if event.command_name in ("find", "update"):
                 self.active = event.request_id if phase == "Started" else None
-            self.commands.append({"command" + phase + "Event": {"commandName": event.command_name}})
+            fields = {"commandName": event.command_name}
+            if self.capture_inserts and phase == "Started" and event.command_name == "insert":
+                fields["command"] = {k: event.command[k] for k in ("insert", "documents") if k in event.command}
+            self.commands.append({"command" + phase + "Event": fields})
             self.changed.notify_all()
 
     def events(self, *names):
@@ -88,6 +97,9 @@ def listeners(log):
         def connection_closed(self, event):
             log.connection("connectionClosedEvent", event)
 
+        def connection_ready(self, event):
+            log.connection(extra.READY, event)
+
         def connection_checked_out(self, event):
             log.connection("connectionCheckedOutEvent", event)
 
@@ -97,7 +109,7 @@ def listeners(log):
         def pool_created(self, event):
             pass
 
-        pool_closed = connection_created = connection_ready = pool_created
+        pool_closed = connection_created = pool_created
         connection_check_out_started = connection_check_out_failed = pool_created
 
     class Changes(monitoring.ServerListener):
@@ -194,9 +206,33 @@ def interrupted(client, log, schedule, req):
     return result
 
 
+def runner(port, req):
+    from pymongo import MongoClient
+
+    if "document" in req:
+        with MongoClient("127.0.0.1", port, directConnection=True, serverSelectionTimeoutMS=5000) as setup:
+            setup[req["database"]].create_collection(req["collection"])
+    log = Recording(capture_inserts="commandStartedEvent" in req.get("observe", []))
+    with MongoClient("127.0.0.1", port, directConnection=True, connect=False, serverSelectionTimeoutMS=5000,
+                     socketTimeoutMS=5000, event_listeners=listeners(log)) as client:
+        if "control" in req:
+            with log.changed:
+                initial = log.borrowed
+            reply = client.admin.command(req["control"])
+            with log.changed:
+                return {"before": initial, "control": reply.get("ok") == 1,
+                        "activity": log.events(extra.TAKE, extra.GIVE), "after": log.borrowed}
+        reply = client[req["database"]][req["collection"]].insert_one(dict(req["document"]))
+        with log.changed:
+            result = {"acknowledged": reply.acknowledged, "cmap": log.events(*req["observe"])}
+            if log.capture_inserts:
+                result["commands"] = [e for e in log.commands if "commandStartedEvent" in e]
+            return result
+
+
 def observe(port, plan):
     if (type(port) is not int or not 0 < port < 65536
-            or type(plan) is not model.Program or plan not in model.histories()):
+            or type(plan) is not model.Program or plan not in model.histories() + extra.histories()):
         raise ValueError("unreviewed observer input")
     from pymongo import MongoClient
     from pymongo.errors import PyMongoError
@@ -209,6 +245,8 @@ def observe(port, plan):
     options = {"serverMonitoringMode": "poll", "serverSelectionTimeoutMS": 15000,
                "socketTimeoutMS": 12000, **req["options"]}
     try:
+        if plan.suite.startswith("unified/"):
+            return runner(port, req)
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
             if "collection" in req:

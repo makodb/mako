@@ -71,12 +71,19 @@ class UnifiedRunnerTests(unittest.TestCase):
         self.assertEqual(result["eventEntities"], {model.ENTITY: callbacks})
 
     def test_cmap_has_no_command_witness(self):
+        import obligations
         rows = list(zip(sources.rows("unified"), sources.rows("assertions"), strict=True))
         plans = [model.inserts(model.TYPE, 0), model.inserts(model.TYPE, 1), model.inserts(model.CMAP, 0)]
         for plan in plans:
-            entry, = (a for row, a in rows if row.get("history") == plan.name)
+            (row, entry), = ((r, a) for r, a in rows if r.get("history") == plan.name)
+            primary = {k: v for k, v in row.items() if k != "poolObserver"}
             for site in entry["sites"]:
-                self.assertEqual(site["status"], "open" if site.get("channel") == "cmap" else "modeled")
+                self.assertEqual(site["status"], "modeled")
+                if site.get("channel") == "cmap":
+                    self.assertEqual(obligations.disposition(primary, site), ("open", None))
+                    self.assertEqual(site["observerHistory"], row["poolObserver"]["history"])
+                else:
+                    self.assertNotIn("observerHistory", site)
 
     def test_distinct_marks_the_comment_as_an_option_and_rejects_another_type(self):
         for index in range(2):

@@ -1180,7 +1180,8 @@ def unshards(plan):
 
 
 def pool_programs(rules):
-    programs = pool_events.histories()
+    from mongo80 import pool_supplement
+    programs = pool_events.histories() + pool_supplement.histories()
     active = set()
     for program in programs:
         step, = program.steps

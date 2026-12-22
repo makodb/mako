@@ -4048,9 +4048,12 @@ The adapter constructs a new libmongoc pool with one isolated
 loopback seed, never borrows a client, then destroys the pool.
 Require success, no started commands and no pending connection
 on the listener. This local check covers the initial state only.
-The [event counter](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L412-L416)
-and checkouts after first use remain unobserved. Keep the assertion
-partial even when the local check passes.
+The local check alone is partial. In the separate pool suite,
+track the [event counter](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L412-L416)
+from client creation. Take the idle snapshot first. Then prove that
+the same listener observes a checkout and checkin on one control
+ping with matching connection IDs. Require zero outstanding before
+and after the control.
 
 ### Application greeting visibility
 
@@ -4081,6 +4084,16 @@ the whole sequence unless the published group explicitly permits
 Then require its prefix. The default event type is command.
 CMAP and command groups have independent verdicts. A successful
 insert cannot establish an unobserved connection event.
+
+The [supplemental programs](mongo80/pool_supplement.py) repeat the
+three insert subscriptions on fresh clients. For the full event
+list match readiness, checkout and checkin on the same connection.
+For the two channel selections observe readiness separately and
+check the started insert, its namespace and documents. Preserve
+the implicit command channel when the group omits its type.
+The source index stores each supplemental history and its exact
+assertion paths under `poolObserver`. The primary history and
+its `checked` list still describe only the C program.
 
 The duplicate-key case observes the second submission while
 [ignoring its result and error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L4257-L4268).

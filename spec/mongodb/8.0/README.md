@@ -183,7 +183,8 @@ profiles in an upstream suite were tested. Only metadata is generated.
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`
-for the [six connection pool histories](interface.md#background-pool-creation-and-interruption).
+for the [connection pool histories](interface.md#background-pool-creation-and-interruption)
+and [supplemental subscriptions](interface.md#initial-pool-state).
 Use `durable` or `mongodb` in a separate invocation for that target.
 The first run obtains two verified Python archives. Subsequent runs
 can add `--offline`. The adapter loads the Python modules from the

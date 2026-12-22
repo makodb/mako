@@ -91,16 +91,67 @@ class PoolObserverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pool_target.observe(1, replace(plan, profile="standalone"))
 
-    def test_cmapped_programs_have_a_private_replica_and_no_libmongoc_credit(self):
+    def test_pool_programs_have_private_deployments_and_no_libmongoc_credit(self):
         plans = contract.compile_plans("pool-events")
         names = {p.name for p in plans}
-        self.assertEqual(len(names), 6)
+        self.assertEqual(len(names), len(plans))
         self.assertFalse(names.intersection(p.name for p in contract.compile_plans("all")))
         groups = list(run.deployments(run.selected("pool-events", None)))
         self.assertEqual([len(g) for profile, g in groups if profile == "replica"], [2, 2, 2])
         rows = [row for row in sources.rows("unified") if row.get("history") in names]
-        self.assertEqual({r["history"] for r in rows}, names)
+        self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
+        extras = {row["poolObserver"]["history"] for row in sources.rows("unified") if "poolObserver" in row}
+        self.assertEqual({r["history"] for r in rows} | extras, names)
         self.assertTrue(all("runnerSkipLine" in row for row in rows))
         registry = contract.rulebook()
         for plan in plans:
             self.assertTrue(all(registry[k]["witness"] == "pool-events" for k in plan.steps[0].rules))
+
+    def test_idle_counter_needs_a_live_listener_and_an_initial_snapshot(self):
+        from mongo80 import pool_supplement as extra, runner_cases
+        step, = extra.runner(runner_cases.IDLE, 0).steps
+        log = pool_target.Recording()
+        initial = log.borrowed
+        log.connection(extra.TAKE, SimpleNamespace(connection_id=8))
+        self.assertEqual(log.borrowed, 1)
+        log.connection(extra.GIVE, SimpleNamespace(connection_id=8))
+        observed = {"before": initial, "control": True, "activity": log.cmap, "after": log.borrowed}
+        check(step.expect, observed, {})
+        for bad in ({"activity": []}, {"before": 1}, {"after": 1}, {"control": False}):
+            with self.assertRaises(Violation):
+                check(step.expect, {**observed, **bad}, {})
+
+    def test_runner_readiness_is_bound_to_the_borrowed_connection(self):
+        from mongo80 import pool_supplement as extra, runner_cases
+        step, = extra.runner(runner_cases.CMAP, 0).steps
+        events = [{name: {"id": 8}} for name in (extra.READY, extra.TAKE, extra.GIVE)]
+        check(step.expect, {"acknowledged": True, "cmap": events}, {})
+        for malformed in (events[:-1], events[::-1], events + events,
+                          [events[0], {extra.TAKE: {"id": 9}}, events[2]]):
+            with self.assertRaises(Violation):
+                check(step.expect, {"acknowledged": True, "cmap": malformed}, {})
+
+    def test_observer_bindings_require_a_unique_history_profile_path_and_shape(self):
+        import obligations
+        import unified
+        rows = zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
+        row, entry = next((r, e) for r, e in rows if r["suite"] == "unified/entity-client-cmap-events.json")
+        name = row["poolObserver"]["history"]
+        deployed = {row["history"]: "standalone", name: "standalone"}
+        unified.validate_links([row], deployed, set())
+        for programs, peers in [({row["history"]: "standalone"}, set()), (deployed, {name}),
+                                ({**deployed, name: "replica"}, set())]:
+            with self.assertRaises(ValueError):
+                unified.validate_links([row], programs, peers)
+        for edit in ({"history": row["history"]}, {"paths": []}, {"paths": ["/tests/0/operations/0"]}):
+            bad = {**row, "poolObserver": {**row["poolObserver"], **edit}}
+            with self.assertRaises(ValueError):
+                unified.validate_links([bad], deployed, set())
+            with self.assertRaises(ValueError):
+                obligations.check_case(bad, entry)
+        for i, edit in [(0, {"observerHistory": name}), (1, {"observerHistory": row["history"]}),
+                        (2, {"subject": "connectionClosedEvent"}), (3, {"basis": "commandEvents"})]:
+            wrong = deepcopy(entry)
+            wrong["sites"][i].update(edit)
+            with self.assertRaises(ValueError):
+                obligations.check_case(row, wrong)

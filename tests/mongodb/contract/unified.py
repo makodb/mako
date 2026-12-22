@@ -158,6 +158,8 @@ def example_path(name):
 
 def extract(root, docs, examples, *, sites=None):
     import obligations
+    import pool_links
+    observers = pool_links.registered()
     schema = json.loads(docs[FORMAT + "schema-1.30.json"])
     if not all(k in docs[FORMAT + "unified-test-format.md"] for k in
                ("#### runOnRequirement", "### Version String", "test.skipReason")):
@@ -206,6 +208,9 @@ def extract(root, docs, examples, *, sites=None):
                         if suite.startswith("crud/"):
                             from published_crud import observer
                             observer(data, test)
+            observer = observers.pop((suite, i), None)
+            if observer is not None:
+                row["poolObserver"], _ = pool_links.describe(observer, row, data)
             if sites is not None:
                 sites.append(obligations.extract(row, test, located))
             yield row
@@ -215,10 +220,14 @@ def extract(root, docs, examples, *, sites=None):
 
 def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
+    import pool_links
+    observers = pool_links.registered()
     ordinary = {"standalone": "single", "historical-series": "single",
                 "replica": "replicaset", "session-store": "replicaset", "two-routers": "sharded"}
     pending = dict(guards or {})
     for row in rows:
+        observer = observers.get((row.get("suite"), row.get("testIndex")))
+        pool_links.validate(row, observer, deployed, peers)
         if "history" not in row:
             continue
         name = row["history"]

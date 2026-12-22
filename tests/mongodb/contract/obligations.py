@@ -27,6 +27,12 @@ def disposition(row, site):
         return "gated", None
     if not row.get("history"):
         return "open", None
+    if "poolObserver" in row and site["path"] in row["poolObserver"]["paths"]:
+        import pool_links
+        expected = pool_links.selected(row)[site["path"]]
+        shape = {k: v for k, v in site.items() if k not in ("path", "status", "basis", "observerHistory")}
+        pool_links.exact(shape, expected)
+        return "modeled", "poolEvents"
     family = row["suite"].split("/")[0]
     audited = row.get("checked", [])
     event = kind in ("events", "eventGroups")
@@ -495,6 +501,8 @@ def extract(row, test, located):
         site["status"] = state
         if audit is not None:
             site["basis"] = audit
+        if audit == "poolEvents":
+            site["observerHistory"] = row["poolObserver"]["history"]
         sites.append(site)
 
     for path, operation in located:
@@ -591,6 +599,15 @@ def check_case(row, entry):
         expected, audit = disposition(row, site)
         if site["status"] != expected or site.get("basis") != audit:
             raise ValueError("assertion status without matching source audit")
+        if audit == "poolEvents":
+            if site.get("observerHistory") != row["poolObserver"]["history"]:
+                raise ValueError("missing public CMAP witness")
+        elif "observerHistory" in site:
+            raise ValueError("unexpected public CMAP witness")
+    if "poolObserver" in row:
+        import pool_links
+        if not set(pool_links.selected(row)).issubset(paths):
+            raise ValueError("unaccounted public CMAP witness")
     if children:
         raise ValueError("missing assertion group member")
 
