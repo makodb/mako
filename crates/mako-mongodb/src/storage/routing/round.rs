@@ -393,6 +393,83 @@ mod tests {
     }
 
     #[test]
+    fn mixed_jumbo_rechecks_the_collection_average_and_the_selected_endpoints() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let ns = "shop.stock";
+        let limits = Limits::default();
+        let addr = "cfg/localhost:1";
+        let plans = |worker: &mut _| store.read_transaction(worker, |tx| tx.round_plans(&limits));
+        let marks = |worker: &mut _| {
+            store.read_transaction(worker, |tx| {
+                let map = ChunkMap::load(tx, ns, false)?;
+                Ok(map
+                    .chunks
+                    .iter()
+                    .map(|row| row.get_bool("jumbo") == Ok(true))
+                    .collect::<Vec<_>>())
+            })
+        };
+        store.transaction(&mut worker, |tx| {
+            tx.init_router(addr)?;
+            tx.activate_shard(addr)?;
+            tx.shard_collection(&ShardCollection::parse(
+                &doc! {"shardCollection":ns, "key":{"x":1}},
+                "shardCollection",
+            )?)?;
+            tx.collection_balancing(&crate::router::balancing::Change::parse(
+                "configureCollectionBalancing",
+                &doc! {"configureCollectionBalancing":ns, "chunkSize":1,"enableAutoMerger":false},
+            )?)?;
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            tx.split_at(&mut map, 0, &[doc! {"x":7}, doc! {"x":9}])?;
+            for id in 0..4 {
+                tx.insert(
+                    "shop",
+                    "stock",
+                    &doc! {"_id":id,"x":7,"payload":"a".repeat(1024*1024)},
+                )?;
+            }
+            tx.insert("shop", "stock", &doc! {"_id":4,"x":6})?;
+            tx.insert("shop", "stock", &doc! {"_id":5,"x":9})?;
+            tx.register_data_shard("data/localhost:2", "east")
+        })?;
+        let plan = plans(&mut worker)?.pop().expect("one oversized range");
+        assert!(matches!(plan.edits, Edits::MarkJumbo(1)));
+        // Lower the collection average without changing a key or record
+        // in the candidate. Four records can now migrate together.
+        store.transaction(&mut worker, |tx| {
+            for id in 6..9 {
+                tx.insert("shop", "stock", &doc! {"_id":id,"x":9})?;
+            }
+            Ok(())
+        })?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(plan))?;
+        assert_eq!(marks(&mut worker)?, [false; 3]);
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| {
+            for id in 6..9 {
+                tx.delete("shop", "stock", &Bson::Int32(id))?;
+            }
+            Ok(())
+        })?;
+        let next = plans(&mut worker)?.pop().expect("size limit restored");
+        store.transaction(&mut worker, |tx| {
+            tx.insert("shop", "stock", &doc! {"_id":6,"x":8})
+        })?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(next))?;
+        assert_eq!(marks(&mut worker)?, [false; 3]);
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| {
+            tx.delete("shop", "stock", &Bson::Int32(6))
+        })?;
+        assert!(store.balance_round(&mut worker, addr, &limits)?);
+        assert_eq!(marks(&mut worker)?, [false, true, false]);
+        assert!(plans(&mut worker)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn stale_balance_plans_cannot_overwrite_new_chunks_or_removed_zones() -> Result<()> {
         let store = Store::in_memory_config()?;
         let mut worker = store.attach_worker()?;

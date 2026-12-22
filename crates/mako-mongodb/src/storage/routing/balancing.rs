@@ -39,9 +39,9 @@ impl DocumentTransaction<'_> {
                     result.insert("balancerCompliant", false);
                     result.insert("firstComplianceViolation", "defragmentingChunks");
                     result.insert("details", doc! {"currentPhase":"none"});
-                } else if self.zone_violation(&row, ns)? {
+                } else if let Some(reason) = self.placement_violation(&row, ns)? {
                     result.insert("balancerCompliant", false);
-                    result.insert("firstComplianceViolation", "zoneViolation");
+                    result.insert("firstComplianceViolation", reason);
                 }
                 return Ok(result);
             }
@@ -141,10 +141,10 @@ impl DocumentTransaction<'_> {
         Ok(doc! {"ok":1.0})
     }
 
-    fn zone_violation(&mut self, row: &Document, ns: &str) -> Result<bool> {
+    fn placement_violation(&mut self, row: &Document, ns: &str) -> Result<Option<&'static str>> {
         let ranges = self.zones(ns)?;
         if ranges.is_empty() {
-            return Ok(false);
+            return Ok(self.local_imbalance(row)?.then_some("chunksImbalance"));
         }
         let chunks = self.routing_chunks(row)?;
         let shard = self.config_shard()?.ok_or_else(invalid)?;
@@ -154,10 +154,10 @@ impl DocumentTransaction<'_> {
                 .get_array("tags")
                 .is_ok_and(|tags| tags.iter().any(|v| v.as_str() == Some(tag)))
             {
-                return Ok(true);
+                return Ok(Some("zoneViolation"));
             }
         }
         let map = ChunkMap::from_sorted(row.clone(), chunks)?;
-        Ok(!chunks::ZoneEdges::new(&map, &ranges)?.cuts.is_empty())
+        Ok((!chunks::ZoneEdges::new(&map, &ranges)?.cuts.is_empty()).then_some("zoneViolation"))
     }
 }
