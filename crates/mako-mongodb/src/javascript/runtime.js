@@ -3,7 +3,7 @@
 (() => {
     "use strict";
 
-    // Synchronous waits cannot observe the command's cancellation token.
+    // Only the host sleep() checks command cancellation during a wait.
     delete globalThis.Atomics;
     delete globalThis.SharedArrayBuffer;
     const root = globalThis, apply = Reflect.apply, define = Object.defineProperty, keys = Object.keys;

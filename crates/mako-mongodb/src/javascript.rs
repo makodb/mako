@@ -1,5 +1,5 @@
 //! A lazy JavaScript context per operation. No database handles, process
-//! bindings, native modules, timers or module loader are installed.
+//! bindings, native modules, asynchronous timers or module loader are installed.
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
 use rquickjs::{context::intrinsic, Context, Function, Persistent, Runtime};
@@ -177,7 +177,43 @@ struct Machine {
     // Drop the persistent reference before the runtime owned by the context.
     function: Persistent<Function<'static>>,
     context: Context,
-    until: Rc<Cell<Instant>>,
+    limits: Rc<Limits>,
+}
+
+struct Limits {
+    until: Cell<Instant>,
+    wait_error: Cell<Option<Error>>,
+}
+
+impl Limits {
+    // A native call runs outside QuickJS's bytecode interrupt handler.
+    // Keep polling the command while asleep, including on client disconnect.
+    fn sleep(&self, ctx: &rquickjs::Ctx<'_>, millis: f64) -> rquickjs::Result<()> {
+        if !(0.0..=f64::from(i32::MAX)).contains(&millis) || millis.fract() != 0.0 {
+            return Err(rquickjs::Exception::throw_range(
+                ctx,
+                "sleep requires a nonnegative integer millisecond count",
+            ));
+        }
+        let end = Instant::now() + Duration::from_millis(millis as u64);
+        loop {
+            let now = Instant::now();
+            if now >= self.until.get() {
+                return Err(rquickjs::Exception::throw_message(ctx, "script timed out"));
+            }
+            if let Err(error) = crate::operation::check_wait() {
+                // Preserve the original error even if the script catches the exception.
+                self.wait_error.set(Some(error));
+                self.until.set(now);
+                return Err(rquickjs::Exception::throw_message(ctx, "sleep interrupted"));
+            }
+            if now >= end {
+                return Ok(());
+            }
+            let remaining = end.min(self.until.get()) - now;
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
+    }
 }
 
 impl Machine {
@@ -185,10 +221,14 @@ impl Machine {
         let runtime = Runtime::new().map_err(engine_error)?;
         runtime.set_memory_limit(HEAP_BYTES);
         runtime.set_max_stack_size(STACK_BYTES);
-        let until = Rc::new(Cell::new(Instant::now() + TIME_LIMIT));
-        let deadline = until.clone();
+        let limits = Rc::new(Limits {
+            until: Cell::new(Instant::now() + TIME_LIMIT),
+            wait_error: Cell::new(None),
+        });
+        let deadline = limits.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            Instant::now() >= deadline.get() || crate::session_cache::check_interrupt().is_err()
+            Instant::now() >= deadline.until.get()
+                || crate::session_cache::check_interrupt().is_err()
         })));
         type Builtins = (
             intrinsic::Date,
@@ -204,6 +244,12 @@ impl Machine {
         let context = Context::custom::<Builtins>(&runtime).map_err(engine_error)?;
         let function = context
             .with(|ctx| {
+                let wait = limits.clone();
+                let sleep =
+                    Function::new(ctx.clone(), move |ctx: rquickjs::Ctx<'_>, millis: f64| {
+                        wait.sleep(&ctx, millis)
+                    })?;
+                ctx.globals().set("sleep", sleep)?;
                 let call = ctx.eval::<Function, _>(include_str!("javascript/runtime.js"))?;
                 Ok::<_, rquickjs::Error>(Persistent::save(&ctx, call))
             })
@@ -211,7 +257,7 @@ impl Machine {
         Ok(Self {
             function,
             context,
-            until,
+            limits,
         })
     }
 
@@ -223,7 +269,7 @@ impl Machine {
         this: Option<&Document>,
         globals: Option<&Document>,
     ) -> Result<Bson> {
-        self.until.set(Instant::now() + TIME_LIMIT);
+        self.limits.until.set(Instant::now() + TIME_LIMIT);
         let result = self.context.with(|ctx| {
             let function = self.function.clone().restore(&ctx).map_err(engine_error)?;
             let arguments = convert::arguments(&ctx, args)?;
@@ -244,8 +290,11 @@ impl Machine {
                 .map_err(engine_error)?;
             convert::reply(packet)
         });
+        if let Some(error) = self.limits.wait_error.take() {
+            return Err(error);
+        }
         crate::session_cache::check_interrupt()?;
-        if Instant::now() >= self.until.get() {
+        if Instant::now() >= self.limits.until.get() {
             return Err(Error::new(
                 50,
                 "MaxTimeMSExpired",

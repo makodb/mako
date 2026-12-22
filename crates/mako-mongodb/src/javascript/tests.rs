@@ -68,6 +68,19 @@ fn aggregate(body: &str) -> Document {
 }
 
 #[test]
+fn sleep_waits_synchronously_and_rejects_unbounded_arguments() {
+    let _scope = Scope::enter(true);
+    let start = Instant::now();
+    assert!(matches("sleep(15) || true", &doc! {}).unwrap());
+    assert!(start.elapsed() >= Duration::from_millis(15));
+    for bad in ["-1", "0.1", "NaN", "Infinity", "2147483648", "'0'", ""] {
+        let body = format!("sleep({bad}) || true");
+        assert_eq!(matches(&body, &doc! {}).unwrap_err().code, 139, "{body}");
+    }
+    assert!(matches("sleep(0) || true", &doc! {}).unwrap());
+}
+
+#[test]
 fn command_deadline_interrupts_execution_and_javascript_in_getters() {
     let mut client = Client::new(Engine::new(Store::in_memory().unwrap())).unwrap();
     client.execute(&doc! {"insert":"c","documents":[{"_id":1}],"$db":"test"}, 1);
@@ -77,6 +90,7 @@ fn command_deadline_interrupts_execution_and_javascript_in_getters() {
         aggregate(forever),
         aggregate(accessor),
         doc! {"find":"c","filter":{"$where":forever},"$db":"test"},
+        doc! {"find":"c","filter":{"$where":"function(){try{sleep(2147483647)}catch(e){}return true}"},"$db":"test"},
     ] {
         command.insert("maxTimeMS", 40);
         let started = Instant::now();
