@@ -4868,6 +4868,37 @@ histories and 37 steps. Memory took 8.800 seconds, durable Mako 8.764
 seconds and MongoDB 9.600 seconds. The three server fault installations
 and a zero pool-clear count are partial.
 
+### Full checkpoint through monitor recovery
+
+Contract `3a075fabea4e42b0` at `08eb41715` pins 1,334 documents and
+libmongoc 2.6.1. All 1,296 offline tests passed. The deployment adapter
+was `86dfdb694c3f80b8` on tree `bebde87f2d8f`. No profile was blocked.
+
+- Memory passed 2,563 histories and 21,117 steps in 442.671 seconds.
+  It excluded 54 histories and made 160 extra bootstraps. The verdict
+  remains under review for 65 mandatory rules and 19 other questions.
+- Durable Mako passed 2,632 histories and 22,103 steps in 462.780 seconds.
+  It made 175 extra bootstraps. The verdict remains under review for
+  66 mandatory rules and 20 other questions.
+- MongoDB 8.0 passed 2,514 of 2,632 histories and 21,777 of 22,103
+  steps in 671.666 seconds. It made 175 extra bootstraps. All 118
+  failures involve at least one of 60 mandatory rules and prevented
+  208 dependent steps from running. Keep all 66 mandatory reviews and
+  20 other questions open. A passing lock snapshot does not settle the
+  earlier question about omitted conversion fields in `locks.report`.
+- The C driver passed all 16 local and 112 of 119 private peer
+  programs in 27.727 seconds, including 12.248 seconds of preparation.
+  The seven failures involve the five mandatory reviews for ordered
+  batch termination, exhaust and metadata.
+
+The eight initial and established monitor programs passed all 83
+steps in each independent focused run. On this contract, 839 of 910
+ordinary cases and four conditional cases have a named witness.
+Of 8,705 published assertions, 3,906 have full source mappings,
+426 have partial checks, 527 remain open, 3,844 are gated and two
+explicitly ignore both result and error. An ordinary endpoint with
+no service identifier cannot demonstrate live load balancing.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
