@@ -14,7 +14,7 @@ from test_client_compression import legacy
 
 class OrdinaryConnection(unittest.TestCase):
     def test_published_options_cover_both_admitted_deployments(self):
-        plans = contract.compile_plans("ordinary-connection")
+        plans = [p for p in contract.compile_plans("ordinary-connection") if type(p) is model.Connection]
         self.assertEqual(list(plans), model.histories())
         self.assertEqual(len(plans), 4)
         names = {p.name for p in plans if p.profile == "standalone"}
@@ -32,6 +32,18 @@ class OrdinaryConnection(unittest.TestCase):
                     driver.connection_string(8712, wrong, None)
                 with self.assertRaisesRegex(ValueError, "load balancing client"):
                     contract.validate([wrong], contract.rulebook(), "client")
+
+    def test_ordinary_server_answers_hello_and_omits_service_id(self):
+        for plan in model.probes():
+            step, = plan.steps
+            self.assertEqual(step.request, {"hello": 1, "loadBalanced": True, "$db": "admin"})
+            response = {"ok": 1.0, "isWritablePrimary": True, "maxWireVersion": 25}
+            if plan.profile == "router":
+                response["msg"] = "isdbgrid"
+            check(step.expect, response, {})
+            for wrong in ({"ok": 0}, {"serviceId": None}, {"serviceId": "fictional"}):
+                with self.assertRaises(Violation):
+                    check(step.expect, {**response, **wrong}, {})
 
     def test_failed_handshake_requires_the_specific_error_before_dispatch(self):
         plan = model.history(True, "standalone")

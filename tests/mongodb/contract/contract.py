@@ -1381,6 +1381,8 @@ def _suites():
     plans.extend(descriptions_wire)
     legacy_handshake_wire = list(legacy_hello.histories())
     plans.extend(legacy_handshake_wire)
+    balance_probes = list(ordinary_connection.probes())
+    plans.extend(balance_probes)
     compression_wire = list(wire_compression.histories())
     plans.extend(compression_wire)
     status_options_wire = [status_options.plan(False), status_options.plan(True)]
@@ -1929,7 +1931,7 @@ def _suites():
             "command-logs": logged_commands,
             "discovery-logs": discovery_messages,
             "selection-logs": selection_messages,
-            "ordinary-connection": ordinary_clients,
+            "ordinary-connection": balance_probes + ordinary_clients,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

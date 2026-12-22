@@ -3716,6 +3716,12 @@ to one standalone and one router independently. The ledger links each
 case to its standalone history. The router repeats the same obligations
 in a second eligible topology. Both endpoints lack a service identifier.
 
+The raw probe sends `hello` with `loadBalanced: true` on a new
+connection. An ordinary server answers with the [role and wire
+version](https://www.mongodb.com/docs/v8.0/reference/command/hello/)
+of the endpoint and omits `serviceId`. A server command error
+prevents the driver from performing the service identity check.
+
 With `loadBalanced=true`, [connection establishment](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/load-balancers/load-balancers.md#L127-L152)
 requires a single OP_MSG hello carrying the boolean true. Require
 the [public C error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L2262-L2274)

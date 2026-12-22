@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from . import replica, stable_client
 from .client import Call, ClientHistory
-from .terms import Contains, Elements, TextIncludes, ok, require
+from .terms import Contains, Elements, History, Number, Step, TextIncludes, ok, require
 
 
 SUITE = "load_balancers/non-lb-connection-establishment"
@@ -45,3 +45,15 @@ def history(enabled, profile):
 
 def histories():
     return [history(enabled, profile) for profile in ("standalone", replica.ROUTER) for enabled in (True, False)]
+
+
+def probes():
+    """An ordinary endpoint can answer hello without claiming a service identity."""
+    for profile in ("standalone", replica.ROUTER):
+        router = profile == replica.ROUTER
+        fields = {"msg": "isdbgrid"} if router else {}
+        expected = ok(isWritablePrimary=True, maxWireVersion=Number(25, True), **fields)
+        expected = Contains(expected.fields, (*expected.absent, "serviceId"))
+        request = {"hello": 1, "loadBalanced": True, "$db": "admin"}
+        rules = ("wire.body", "wire.frame", "wire.balance_probe", "route.hello" if router else "server.hello")
+        yield History("hello_balance_probe_" + profile, (Step(rules, request, expected),), profile)
