@@ -4836,6 +4836,17 @@ Each focused run passed all four histories and 27 steps. Memory took
 The quiet poll measures at least 500 milliseconds after the first
 success. The two cases for server versions below 4.4 remain gated.
 
+### Topology debug logs
+
+Contract `fd35812d9ec296fa` requires three topology lifecycles and
+three successful heartbeat sequences. The six ordinary cases contain
+46 modeled sites and nine partial ones. The partial sites concern
+identifier presence and their enclosing message groups. All 1,289
+offline tests passed. Memory passed six histories and 46 steps in
+1.186 seconds, including setup. Durable Mako passed nine histories
+and 68 steps in 3.261 seconds. MongoDB passed nine histories and
+68 steps in 27.538 seconds.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
