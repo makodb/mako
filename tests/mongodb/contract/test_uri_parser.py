@@ -57,6 +57,19 @@ class UriParsingTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(parse, {**result, **wrong}, {})
 
+    def test_runner_exceptions_never_change_validity_or_manufacture_warnings(self):
+        expected = {"dotted": 4, "negative": 4, "canonical": 5, "eager": 25}
+        for exception, count in expected.items():
+            rule = "client.uri_exception_" + exception
+            self.assertIn("mandatoryReview", contract.rulebook()[rule])
+            calls = [p.steps[0] for p in self.plans if rule in p.steps[0].rules]
+            self.assertEqual(len(calls), count)
+            for call in calls:
+                self.assertTrue(call.expect.fields["success"])
+                if exception == "negative":
+                    self.assertTrue(call.expect.fields["warned"])
+        self.assertTrue(all(p.profile == model.PROFILE for p in self.plans))
+
     def test_getter_types_and_order(self):
         regular, = model.options({"connectTimeoutMS": 3, "directConnection": True})
         def pattern(call):

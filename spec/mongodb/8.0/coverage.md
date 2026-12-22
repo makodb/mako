@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f57de402a6bf28d4`. Regenerate with `coverage --matrix`.
+Snapshot `467d3ffb8dc85af9`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -588,6 +588,10 @@ Local parser programs select 15 additional entry points outside the deployment t
 |---|---|---|---|
 | uri-parser | 313 | 1057 | 21 |
 
+- `client.uri_exception_canonical` remains mandatory during local source review. Five published inputs specify non-boolean hostname canonicalization values. The C runner documents legacy boolean support. All five inputs failed at construction before any property could be checked.
+- `client.uri_exception_dotted` remains mandatory during local source review. The four dotted database fixtures require success. Libmongoc rejects them, as anticipated in the C runner's dotted database exception. Keep the original validity requirement.
+- `client.uri_exception_eager` remains mandatory during local source review. The C runner permits early rejection for certain invalid option values. Twenty-three of 25 matching inputs failed the required successful parse. Two met their published requirements. Keep each warning and validity check independent.
+- `client.uri_exception_negative` remains mandatory during local source review. The upstream runner supplies its own warning for a negative timeout. Four cases produced no parser warning. The contract requires the actual driver callback.
 
 The separate `driver-model` check has 134 cases covering 47 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
