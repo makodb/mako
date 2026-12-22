@@ -247,26 +247,38 @@ impl DocumentTransaction<'_> {
         )))
     }
 
-    /// Explicit enableSharding can choose a remote primary when config
-    /// only holds metadata. A local collection creation must never
-    /// silently publish a remote owner for a local write.
+    /// Resolve a new database before forwarding its first write. The
+    /// ordinary local storage path must never assign a remote owner.
+    pub(crate) fn new_remote_primary(&mut self, db: &str) -> Result<Option<(String, String)>> {
+        if self
+            .config_shard()?
+            .is_some_and(|row| row.get_bool("draining") != Ok(true))
+            || self.known_database(db)?
+        {
+            return Ok(None);
+        }
+        for row in self.registered_shards()? {
+            let name = row.get_str("_id").map_err(|_| invalid())?;
+            if name != "config"
+                && row.get_i32("state") == Ok(1)
+                && row.get_bool("draining") != Ok(true)
+            {
+                return Ok(Some((
+                    name.into(),
+                    row.get_str("host").map_err(|_| invalid())?.into(),
+                )));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn enable_database(&mut self, db: &str, primary: Option<&str>) -> Result<()> {
         if primary.is_none() && !matches!(db, "config" | "admin" | "local") {
             if self.known_database(db)? {
                 return Ok(());
             }
-            if self
-                .config_shard()?
-                .is_none_or(|row| row.get_bool("draining") == Ok(true))
-            {
-                if let Some(row) = self.registered_shards()?.into_iter().find(|r| {
-                    r.get_str("_id").is_ok_and(|s| s != "config")
-                        && r.get_i32("state") == Ok(1)
-                        && r.get_bool("draining") != Ok(true)
-                }) {
-                    return self
-                        .assign_database(db, Some(row.get_str("_id").map_err(|_| invalid())?));
-                }
+            if let Some((name, _)) = self.new_remote_primary(db)? {
+                return self.assign_database(db, Some(&name));
             }
         }
         self.assign_database(db, primary)

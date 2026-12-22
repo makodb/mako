@@ -44,17 +44,16 @@ fn shard_peers_must_be_distinct_loopback_members_with_complementary_roles() {
 }
 
 fn paired_router(peer: &str) -> Context {
+    paired_context(peer, Store::in_memory_config().unwrap())
+}
+
+fn paired_context(peer: &str, store: Arc<Store>) -> Context {
     let config = parse(&format!(
         "--replSet cfg --makoRouter 127.0.0.1:0 --makoShard {peer}"
     ))
     .unwrap()
     .unwrap();
-    let engine = Engine::for_listener(
-        Store::in_memory_config().unwrap(),
-        config,
-        "127.0.0.1:27017".parse().unwrap(),
-    )
-    .unwrap();
+    let engine = Engine::for_listener(store, config, "127.0.0.1:27017".parse().unwrap()).unwrap();
     let mut router = Context::new(engine).unwrap();
     ok(
         &mut router,
@@ -308,6 +307,65 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
     );
     router.endpoint = Endpoint::Member;
     assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
+}
+
+#[test]
+fn dedicated_routing_requires_a_verified_peer_to_assign_a_new_primary() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = format!("data/{}", listener.local_addr().unwrap());
+    let store = Store::in_memory_config().unwrap();
+    let mut router = paired_context(&peer, store.clone());
+    std::thread::spawn(move || {
+        let local = "cfg/localhost:27017";
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.register_data_shard(&peer, "east")?;
+                assert!(tx.new_remote_primary("new")?.is_none());
+                tx.drain_config_shard(local, &peer)?;
+                tx.drain_config_shard(local, &peer)?;
+                assert_eq!(
+                    tx.new_remote_primary("new")?,
+                    Some(("east".into(), peer.clone()))
+                );
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    drop(listener);
+    let find = doc! {"find":"items", "$db":"new"};
+    ok(&mut router, find);
+    code(
+        &mut router,
+        doc! {"insert":"items", "documents":[{"_id":1}], "$db":"new"},
+        6,
+    );
+    assert!(first_batch(&mut router, "config", "databases", doc! {"_id":"new"}).is_empty());
+}
+
+#[test]
+fn shard_maps_keep_the_config_endpoint_and_reject_ambiguous_addresses() {
+    let host = "localhost:27017";
+    let cfg = "cfg/localhost:27017";
+    let data = "data/localhost:27018";
+    let east = doc! {"_id":"east", "host":data};
+    let combined = doc! {"_id":"config","host":cfg};
+    let map = registration::shard_map(cfg, host, vec![east.clone()]).unwrap();
+    let active = registration::shard_map(cfg, host, vec![east, combined]).unwrap();
+    assert_eq!(map, active);
+    assert_eq!(map["map"]["east"].as_str(), Some(data));
+    assert_eq!(map["connStrings"][cfg].as_str(), Some("config"));
+    assert_eq!(map["hosts"]["localhost:27018"].as_str(), Some("east"));
+    for row in [
+        doc! {"_id":"east", "host":"data/localhost:27017"},
+        doc! {"_id":"config", "host":data},
+        doc! {"_id":"east", "host":cfg},
+        doc! {"_id":"east", "host":"localhost:27018"},
+    ] {
+        assert!(registration::shard_map(cfg, host, vec![row]).is_err());
+    }
 }
 
 #[test]

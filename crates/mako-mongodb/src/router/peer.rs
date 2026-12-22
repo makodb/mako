@@ -389,6 +389,23 @@ fn unavailable() -> Error {
     failed("The selected primary has no matching configured data member")
 }
 
+/// An empty read or a non-upserting update must not allocate a primary.
+fn creates_namespace(name: &str, command: &Document) -> bool {
+    match canonical(name) {
+        "create" => true,
+        "createIndexes" => command.get_array("indexes").is_ok_and(|a| !a.is_empty()),
+        "insert" => command.get_array("documents").is_ok_and(|a| !a.is_empty()),
+        "update" => command.get_array("updates").is_ok_and(|a| {
+            a.iter().any(|u| {
+                u.as_document()
+                    .is_some_and(|u| u.get_bool("upsert") == Ok(true))
+            })
+        }),
+        "findAndModify" => command.contains_key("update") && command.get_bool("upsert") == Ok(true),
+        _ => false,
+    }
+}
+
 /// The router owns placement. The selected member owns the write result,
 /// cursors, session checks and acknowledgments. Avoid a second execution
 /// or a second acknowledgment on the config member.
@@ -423,15 +440,25 @@ pub(crate) fn route(
             name
         })
         .ok();
-    let Some((address, placed)) = store.read_transaction(worker, |tx| {
+    let (target, assign) = store.read_transaction(worker, |tx| {
         if let Some(coll) = coll {
             if let Some(map) = tx.distributed(db, coll)? {
-                return ranges::route(&map, canonical(name), command);
+                return Ok((ranges::route(&map, canonical(name), command)?, false));
             }
         }
-        tx.remote_target(db, coll)
-    })?
-    else {
+        let target = tx.remote_target(db, coll)?;
+        if target.is_none()
+            && node.shard_peer.is_some()
+            && coll.is_some_and(|c| !c.is_empty())
+            && creates_namespace(name, command)
+        {
+            if let Some((_, address)) = tx.new_remote_primary(db)? {
+                return Ok((Some((address, false)), true));
+            }
+        }
+        Ok((target, false))
+    })?;
+    let Some((address, placed)) = target else {
         return Ok(None);
     };
     if placed && matches!(canonical(name), "drop" | "create") {
@@ -469,7 +496,25 @@ pub(crate) fn route(
             "Command outside the remote unsharded database profile",
         ));
     }
-    forward(peer, node, name, command, raw, sequences).map(Some)
+    // Verify the startup peer before publishing a new primary. Recheck
+    // ownership atomically, then send the write on the verified socket.
+    let mut session = peer.connect(&node.config_address()?.0)?;
+    if assign {
+        store.transaction(worker, |tx| {
+            tx.enable_database(db, None)?;
+            if tx.remote_target(db, coll)? != Some((address.clone(), false)) {
+                return Err(conflict());
+            }
+            Ok(())
+        })?;
+    }
+    let reply = send_command(&mut session, name, command, raw, sequences)?;
+    if name == "createIndexes" {
+        let mut envelope = reply.clone();
+        envelope.insert("raw", doc! {address:reply});
+        return Ok(Some(envelope));
+    }
+    Ok(Some(reply))
 }
 
 fn forward(
@@ -481,6 +526,16 @@ fn forward(
     sequences: bool,
 ) -> Result<Document> {
     let mut session = peer.connect(&node.config_address()?.0)?;
+    send_command(&mut session, name, command, raw, sequences)
+}
+
+fn send_command(
+    session: &mut Session,
+    name: &str,
+    command: &Document,
+    raw: Option<&[u8]>,
+    sequences: bool,
+) -> Result<Document> {
     if sequences {
         let field = match name {
             "insert" => "documents",

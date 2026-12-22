@@ -2,6 +2,39 @@
 //! The seed list can select an existing peer but cannot supply an endpoint.
 use super::*;
 use crate::server_admin::parse_host;
+use crate::storage::routing::invalid;
+
+/// The config server must remain discoverable after its data role
+/// is removed. A combined config shard contributes just one key.
+pub(super) fn shard_map(config: &str, member: &str, shards: Vec<Document>) -> Result<Document> {
+    let mut addresses = doc! {"config":config};
+    let mut hosts = doc! {member:"config"};
+    let mut connections = doc! {config:"config"};
+    for row in shards {
+        let name = row.get_str("_id").map_err(|_| invalid())?;
+        let address = row.get_str("host").map_err(|_| invalid())?;
+        if name == "config" && address == config {
+            continue;
+        }
+        let (set, endpoints) = address.split_once('/').ok_or_else(invalid)?;
+        if name.is_empty()
+            || set.is_empty()
+            || addresses.contains_key(name)
+            || connections.contains_key(address)
+        {
+            return Err(invalid());
+        }
+        addresses.insert(name, address);
+        connections.insert(address, name);
+        for endpoint in endpoints.split(',') {
+            if endpoint.is_empty() || hosts.contains_key(endpoint) {
+                return Err(invalid());
+            }
+            hosts.insert(endpoint, name);
+        }
+    }
+    Ok(doc! {"map":addresses, "hosts":hosts,"connStrings":connections, "ok":1.0})
+}
 
 fn syntax(message: impl Into<String>) -> Error {
     Error::new(9, "FailedToParse", message)

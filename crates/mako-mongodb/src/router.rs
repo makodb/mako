@@ -206,7 +206,7 @@ pub(crate) fn admit(
             "create" | "createIndexes" | "insert" | "update" | "findAndModify" | "findandmodify"
         )
         && !store.read_transaction(worker, |tx| {
-            Ok(tx.config_shard()?.is_some() || tx.remote_database(db)?.is_some())
+            Ok(tx.config_shard()?.is_some() || !tx.registered_shards()?.is_empty())
         })?
     {
         return Err(no_shard(db, false));
@@ -474,9 +474,8 @@ pub(crate) fn execute(
             );
         }
         "getShardMap" => {
-            return Ok(
-                doc! {"map":{"config":&address},"hosts":{host:"config"},"connStrings":{address:"config"},"ok":1.0},
-            )
+            let shards = store.read_transaction(worker, |tx| tx.registered_shards())?;
+            return registration::shard_map(&address, &host, shards);
         }
         "listShards" => {
             let shards = store.read_transaction(worker, |tx| tx.registered_shards())?;
