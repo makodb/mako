@@ -474,6 +474,39 @@ also depend on migration history. Actual eligible coalescing, positive
 jumbo clearing, compound keys, reassignment, zone setup before sharding,
 multiple localities and automatic migration remain open.
 
+### Metadata consistency diagnostics
+
+[checkMetadataConsistency](https://www.mongodb.com/docs/v8.0/reference/command/checkMetadataConsistency/)
+selects catalog rows in the named scope. For a collection diagnostic the
+namespace is the subject of the check. Running the diagnostic must not
+require a valid data routing table. Read a committed catalog snapshot.
+For each inconsistency return a type, a description and the documented
+details, including the namespace. Keep this diagnostic read-only.
+
+The [offline model](mongo80/metadata_checks.py) covers ordinary one-field
+ascending keys and integer bounds on a single config shard. Treat chunks
+as half-open intervals. Their union must cover the full key space. Report
+overlapping pairs, missing endpoints and gaps. Zones can be disjoint.
+If the fields of a bound disagree with the shard key, report the shape
+error before reasoning about order. Check local identity, existence and
+index compatibility separately. The published invalid-key example uses
+an unsharded collection tracked with the key `{name: 1}`.
+
+Two failure conditions make the distinction between a diagnostic
+and a data operation visible. For a sharded collection with no chunks,
+require [MissingRoutingTable](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/missingroutingtable/)
+with the registered UUID. For a tracked unsharded collection with more
+than one chunk, report
+[TrackedUnshardedCollectionHasMultipleChunks](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/trackedunshardedcollectionhasmultiplechunks/)
+with the UUID and actual count. Both cases require a result cursor.
+
+The [field inventory](inventory/inconsistencies.jsonl) links 18 result
+formats and their definitions. Thirteen have synthetic state checks.
+The wire and C placement histories exercise healthy metadata. Deliberately
+altered metadata is confined to offline fixtures and isolated in-memory
+Rust tests. Cross-shard index and option differences, hidden and misplaced
+collections and shard-local routing cache gaps remain open.
+
 ### Shard key refinement
 
 The [refinement model](mongo80/refinement.py) checks prefixes as ordered

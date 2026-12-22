@@ -289,6 +289,34 @@ def syntax_rows(docs, commands):
         yield syntax_row(name, docs[f"manual/reference/command/{name}.txt"])
 
 
+def inconsistency_rows(docs):
+    """Bind each documented result shape to its definition and referenced fields."""
+    from mongo80 import metadata_checks
+
+    pages = "manual/reference/inconsistency-type/"
+    definitions = "manual/includes/inconsistency-type/"
+    kinds = {path[len(pages):-4] for path in docs if path.startswith(pages) and path.endswith(".txt")}
+    if kinds != metadata_checks.MODELED | metadata_checks.OPEN:
+        raise ValueError("review the metadata consistency diagnostic inventory")
+    for kind in sorted(kinds):
+        path = pages + kind + ".txt"
+        content = docs[path]
+        source = definitions + kind + ".rst"
+        if not docs.get(source) or "/includes/inconsistency-type/" + kind not in content:
+            raise ValueError("missing metadata inconsistency definition " + kind)
+        layout = re.search(r'\btype:\s*"' + kind + r'",\s*description:\s*"<string>",\s*'
+                           r'details:\s*\{(.*?)\n\s*\}', content, re.S)
+        if not layout:
+            raise ValueError("missing metadata inconsistency format " + kind)
+        # MissingRoutingTable spells its second field as collectionUUID <uuid>.
+        keys = re.findall(r"(?m)^\s*(\w+)(?=\s*(?::|<uuid>))", layout[1])
+        if "namespace" not in keys or len(keys) != len(set(keys)):
+            raise ValueError("unrecognized metadata details " + kind)
+        lines = [content.count("\n", 0, pos) + 1 for pos in layout.span()]
+        yield {"type": kind, "page": path, "lines": lines, "definition": source, "fields": keys,
+               "status": "offline" if kind in metadata_checks.MODELED else "open"}
+
+
 def stable_rows(docs):
     change = "manual/reference/stable-api-changelog.txt"
     excluded = "manual/includes/aggregation/stable-api-unsupported-stages.rst"
@@ -1014,6 +1042,7 @@ def inventory(offline, write):
         obligations.summarize(unified_rows, sites)
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
+                   "inconsistencies": inconsistency_rows(docs),
                    "bson_tags": bson_tags(docs, root),
                    "gridfs": gridfs_rows(docs),
                    "gridfs_downloads": gridfs_downloads(docs),

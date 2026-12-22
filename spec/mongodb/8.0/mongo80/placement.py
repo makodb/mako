@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import replica
+from . import metadata_checks, replica
 from .model import Model
 from .routing import SHARD, WIRE, admin
 from .statistics import octets
@@ -26,9 +26,12 @@ def compliance(namespace, size):
                  replace(fields, absent=(*fields.absent, "firstComplianceViolation")))
 
 
-def consistency(database, name=1, **options):
+def consistency(namespace, database, name=1, **options):
+    db, collection = namespace.split(".", 1)
+    require((database, name) in (("admin", 1), (db, 1), (db, collection)), "scope contains the sharded namespace")
     request = {"checkMetadataConsistency": name, **options, "$db": database}
-    return Step((*WIRE, "placement.consistent"), request, cursor([]))
+    rows = metadata_checks.findings(metadata_checks.healthy(namespace))
+    return Step((*WIRE, "placement.consistent"), request, cursor(rows))
 
 
 class Placement:

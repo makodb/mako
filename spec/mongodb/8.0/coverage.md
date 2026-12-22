@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ae1597fb0942b3ce`. Regenerate with `coverage --matrix`.
+Snapshot `3147d068a64c1a81`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -397,6 +397,32 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `revokeRolesFromUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 3/3 |
 | `updateUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 10 | 2 | 2 | 10/10 |
 | `usersInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 0 | 0 | 0 | 41 | 2 | 6 | 6/6 |
+
+## Sharding metadata diagnostics
+
+The live checkMetadataConsistency programs expect a healthy catalog.
+Offline checks use synthetic catalog states. A damaged deployment needs separate evidence.
+
+| Result type | Condition | Documented detail fields |
+|---|---|---|
+| `CollectionOptionsMismatch` | open | `namespace`, `options` |
+| `CollectionUUIDMismatch` | offline | `namespace`, `shard`, `localUUID`, `uuid` |
+| `CorruptedChunkShardKey` | offline | `namespace`, `collectionUUID`, `chunk`, `shardKeyPattern` |
+| `CorruptedZoneShardKey` | offline | `namespace`, `collectionUUID`, `zone`, `shardKeyPattern` |
+| `HiddenShardedCollection` | open | `namespace`, `collection` |
+| `InconsistentIndex` | open | `namespace`, `info` |
+| `MisplacedCollection` | open | `namespace`, `shard`, `localUUID` |
+| `MissingLocalCollection` | offline | `namespace`, `uuid`, `shard` |
+| `MissingRoutingTable` | offline | `namespace`, `collectionUUID` |
+| `MissingShardKeyIndex` | offline | `namespace`, `shard`, `shardKey` |
+| `RoutingTableMissingMaxKey` | offline | `namespace`, `collectionUUID`, `maxKeyObj`, `globalMax` |
+| `RoutingTableMissingMinKey` | offline | `namespace`, `collectionUUID`, `minKeyObj`, `globalMin` |
+| `RoutingTableRangeGap` | offline | `namespace`, `collectionUUID`, `chunkA`, `chunkB` |
+| `RoutingTableRangeOverlap` | offline | `namespace`, `collectionUUID`, `chunkA`, `chunkB` |
+| `ShardMissingCollectionRoutingInfo` | open | `namespace`, `collectionUUID`, `shard` |
+| `TrackedUnshardedCollectionHasInvalidKey` | offline | `namespace`, `uuid`, `shardKey` |
+| `TrackedUnshardedCollectionHasMultipleChunks` | offline | `namespace`, `uuid`, `numChunks` |
+| `ZonesRangeOverlap` | offline | `namespace`, `collectionUUID`, `zoneA`, `zoneB` |
 
 ## Operator pages
 

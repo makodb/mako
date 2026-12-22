@@ -262,6 +262,14 @@ def markdown(report):
                             item["outcomes"]["ok"], item["outcomes"]["error"],
                             sum(item["events"].values()), f"{shown}/{count}" if count else "—"])
         yield from table(["Command", "Status", *profiles, "OK", "Error", "C events", "Options"], entries)
+    yield "## Sharding metadata diagnostics"
+    yield ""
+    yield "The live checkMetadataConsistency programs expect a healthy catalog."
+    yield "Offline checks use synthetic catalog states. A damaged deployment needs separate evidence."
+    yield ""
+    yield from table(["Result type", "Condition", "Documented detail fields"], [
+        [f"`{r['type']}`", r["status"], ", ".join(f"`{f}`" for f in r["fields"])]
+        for r in report["inconsistencies"]])
     yield "## Operator pages"
     yield ""
     yield "A citation can support a related rule. It does not establish complete operator semantics."

@@ -88,7 +88,7 @@ def controls(label):
     p.configure(chunkSize=0)
     p.migrations(False)
     p.migrations(True)
-    p.m.steps.append(consistency(p.db, p.c, checkIndexes=True, cursor={"batchSize": 2}))
+    p.m.steps.append(consistency(p.ns, p.db, p.c, checkIndexes=True, cursor={"batchSize": 2}))
     read_all(p.m)
     return p
 
@@ -125,8 +125,8 @@ def histories():
     yield p.finish()
 
     p = normal("metadata")
-    p.m.steps.extend([consistency("admin"), consistency(p.db, checkIndexes=False),
-                      consistency(p.db, p.c, checkIndexes=True, dbMetadataLockMaxTimeMS=10000,
+    p.m.steps.extend([consistency(p.ns, "admin"), consistency(p.ns, p.db, checkIndexes=False),
+                      consistency(p.ns, p.db, p.c, checkIndexes=True, dbMetadataLockMaxTimeMS=10000,
                                   cursor={"batchSize": 10})])
     read_all(p.m)
     yield p.finish()

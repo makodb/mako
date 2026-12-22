@@ -1911,6 +1911,7 @@ def coverage(details=False, command=None):
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
         result["matrix"] = matrix.collect(plans, entries)
+        result["inconsistencies"] = sources.rows("inconsistencies")
         result["operatorUsage"] = operator_usage.collect(plans, operators)
         result["fields"] = entries
         result["operatorSources"] = operators
