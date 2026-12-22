@@ -83,15 +83,22 @@ def evaluate(standard, instrumented, setup, plan, stage):
     return record
 
 
-def run(args):
-    before = contract.contract_id(), contract.harness_id()
+def locked_plans():
     setup = owners.bootstrap()
     cases = [model.interrupted(shard, 0) for shard in (routing.SHARD, owners.SHARD)]
     plans = [setup, *cases]
-    registry = contract.rulebook()
-    contract.validate(plans, registry)
+    # compile_plans validates the complete registry before selecting this
+    # suite. A single experiment cannot witness unrelated obligations.
+    permitted = contract.compile_plans(model.SUITE)
+    if any(plan not in permitted for plan in plans):
+        raise ValueError("commit barriers require the locked zero-delay transfers")
     hashes = contract_export.verify((None, plan, ()) for plan in plans)
-    reviews = contract.mandatory_reviews(plans, registry)
+    return setup, cases, hashes, contract.mandatory_reviews(plans, contract.rulebook())
+
+
+def run(args):
+    before = contract.contract_id(), contract.harness_id()
+    setup, cases, hashes, reviews = locked_plans()
     report = {
         "target": "durable-boundaries", "suite": "commit-boundaries",
         "offlineChecks": args.offline_checks, "timeUTC": datetime.now(timezone.utc).isoformat(),

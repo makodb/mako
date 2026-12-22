@@ -23,6 +23,14 @@ def child(stack, messages):
 
 
 class CommitBoundaries(unittest.TestCase):
+    def test_both_transfers_use_published_histories(self):
+        setup, cases, hashes, _ = controls.locked_plans()
+        self.assertEqual(len(cases), 2)
+        self.assertEqual(set(hashes), {setup.name, *(p.name for p in cases)})
+        with patch.object(contract, "compile_plans", return_value=[setup, cases[0]]):
+            with self.assertRaisesRegex(ValueError, "zero-delay transfers"):
+                controls.locked_plans()
+
     def test_only_release_earlier_barriers(self):
         for index, stage in enumerate(model.BOUNDARIES):
             with ExitStack() as stack:
