@@ -49,9 +49,9 @@ def dirty(value):
     return Call((RELEASE,), None, {"api": "mongoc_client_session_get_dirty"}, expect)
 
 
-def program(first, actions, *, suffix=""):
+def program(first, actions, *, suffix="", causal=False):
     require(actions in SCRIPTS, "known transfer interruption")
-    base = tx.transfer_calls(first, True, suffix="_" + "_".join(actions) + suffix)
+    base = tx.transfer_calls(first, True, suffix="_" + "_".join(actions) + suffix, causal=causal)
     steps = list(base.steps)
     i, j = [n for n, step in enumerate(steps) if step.command == "commitTransaction"]
     steps[i] = attempts(steps[i], steps[j], actions)

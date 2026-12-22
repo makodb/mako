@@ -326,8 +326,9 @@ def driver_events(plan, step, seen, drops):
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
                            or plan.profile != "replica" and not routed_watch or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
+    seed = plan.profile == replica.SHARD_ROUTERS and shard_transactions.SEED in step.rules and step.command == "find"
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
-            or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
+            or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica" and not seed)):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
     if optional != ([1] if resume or watch_resume.REOPEN in step.rules else

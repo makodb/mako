@@ -49,7 +49,7 @@ def explicit(step):
 
 def program(debit, actions):
     require(actions in SCRIPTS, "original commit reached the first router")
-    base = transfer_loss.program(debit, actions, suffix="_switch")
+    base = transfer_loss.program(debit, actions, suffix="_switch", causal=True)
     steps = list(base.steps)
     initial, repeat = [i for i, s in enumerate(steps) if s.command == "commitTransaction"]
     steps[initial] = handoff(steps[initial])

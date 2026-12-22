@@ -342,8 +342,18 @@ interrupts client traffic. It never intervenes between participants.
 
 The [handoff programs](mongo80/transfer_handoff.py) use two private
 router addresses and two separate primary shards. Require each router
-to list both shards and identify itself on hello. The transaction
-starts on whichever router the client selects. Check the first four
+to list both shards and identify itself on hello. A separate client
+inserts both balances with majority acknowledgement. In the explicit
+causal application session read each balance with majority concern
+and check the operation time through both the callback and getter.
+The second read carries the first operation time. Require the debit
+to carry the second time as `afterClusterTime` with level `snapshot`.
+Later statements omit read concern. This establishes the
+[causal snapshot](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/)
+before the transfer even if setup and the application choose distinct
+routers. Verify that the session remains unpinned until the debit.
+
+The transaction starts on whichever router the client selects. Check the first four
 statements, the session's selected server id and the four recovery
 tokens as in the two-writer case.
 

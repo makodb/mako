@@ -7,8 +7,8 @@ import driver
 import loss
 import run
 import targets
-from mongo80 import owners, replica, routed_txn, routing, transfer_handoff as model
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80 import owners, replica, routed_txn, routing, shard_transactions as tx, transfer_handoff as model
+from mongo80.terms import Long, Timestamp, Unsupported, Violation, check
 
 
 class TransferHandoff(unittest.TestCase):
@@ -37,6 +37,47 @@ class TransferHandoff(unittest.TestCase):
         deployment.endpoint.second_router = 30004
         with self.assertRaises(targets.StartupError):
             _ = deployment.router_ports
+
+    def test_snapshot_has_a_causal_dependency_on_both_seeded_balances(self):
+        def command(step):
+            event, = step.expect.fields["events"]
+            return event["command"]
+
+        for plan in self.plans[1:]:
+            first, second, debit, credit = [s for s in plan.steps if s.command in ("insert", "update")]
+            reads = [s for s in plan.steps if tx.SEED in s.rules and s.command == "find"]
+            times = [s for s in plan.steps if tx.TIME in s.rules]
+            start, = [s for s in plan.steps if s.request["api"] == "mongoc_client_start_session"]
+            self.assertIs(start.request["causalConsistency"], True)
+            self.assertEqual([s for s in plan.steps if tx.FLOOR in s.rules], [debit])
+            self.assertIn("readConcern", command(credit).absent)
+            env = {}
+            previous = None
+            for i, (seed, read, time) in enumerate(zip((first, second), reads, times, strict=True), 1):
+                self.assertEqual(seed.request["opts"]["writeConcern"], {"w": "majority"})
+                with self.assertRaises(Violation):
+                    check(command(seed).fields["writeConcern"], {"w": 1}, env)
+                self.assertEqual(read.request["database"], seed.request["database"])
+                self.assertEqual(read.expect.fields["rows"], [{"_id": 1, "balance": 10}])
+                self.assertTrue(read.request["useSession"] and read.request["observeTimes"])
+                self.assertEqual(command(read).fields["lsid"], command(debit).fields["lsid"])
+                expected = {"level": "majority"}
+                if previous:
+                    expected["afterClusterTime"] = previous
+                check(command(read).fields["readConcern"], expected, env)
+                stamp = Timestamp(i << 32)
+                binding = read.expect.fields["clocks"][0]["operationTime"]
+                if previous:
+                    with self.assertRaises(Violation):
+                        check(binding, Timestamp(previous.value - 1), env.copy())
+                check(binding, stamp, env)
+                check(time.expect.fields["operationTime"], stamp, env)
+                previous = stamp
+            rc = command(debit).fields["readConcern"]
+            check(rc, {"level": "snapshot", "afterClusterTime": previous}, env)
+            for bad in ({}, {"afterClusterTime": Timestamp(1 << 32)}, {"atClusterTime": previous}):
+                with self.assertRaises(Violation):
+                    check(rc, {"level": "snapshot", **bad}, env)
 
     def test_both_callback_pairs_and_the_session_handle_follow_the_router(self):
         def event(phase, request, server):

@@ -289,7 +289,8 @@ Each samples the visible balances before and after explicit retry.
 Use `run memory --suite transfer-handoff` for
 [commit recovery through another router](interface.md#losing-access-to-the-first-router).
 This private profile combines two writable shards with two router
-addresses. The relays interrupt only a single client's access.
+addresses. Each transfer establishes a causal snapshot after reading
+both initial balances. The relays interrupt only a single client's access.
 For the combined direct, interrupted and alternate-router C checks use
 `run durable --suite transfer-clients`. The two profiles retain separate
 bootstraps and share one driver build.

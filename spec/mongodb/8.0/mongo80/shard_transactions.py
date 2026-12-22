@@ -4,9 +4,11 @@ from copy import deepcopy
 from dataclasses import replace
 
 from . import commit_counts, owners, replica, routed_txn, routing, transactions
+from .causal import Clock, cluster
 from .client import Client, simple_commands
+from .commit_programs import replace_event
 from .model import Model
-from .terms import Bind, Kind, Ref, require
+from .terms import Bind, Contains, Kind, Ref, TimeFloor, require
 from .transaction_client import TransactionClient
 
 
@@ -26,6 +28,9 @@ OPTIONS = "client.transfer_concerns"
 BODY = "client.transfer_statements"
 END = "client.transfer_decision"
 REFRESH = "client.commit_refresh"
+SEED = "client.transfer_seed"
+TIME = "client.transfer_time"
+FLOOR = "client.transfer_floor"
 
 
 def statement(m, owner, request, position, rule=STATEMENT):
@@ -207,7 +212,32 @@ def client(commit):
     return replace(base, name="driver-participant-" + db, steps=tuple(steps), profile=replica.SHARDS)
 
 
-def transfer_calls(first, commit, *, suffix=""):
+def concern(call, rule, fields):
+    event, = call.expect.fields["events"]
+    old = event["command"]
+    return replace_event(call, replace(old, fields={**old.fields, **fields}), rule)
+
+
+def balances(c, committed):
+    """Read both seeds on the application session, before pinning a router."""
+    clock = Clock()
+    for db, rows in committed.items():
+        c.data = rows
+        c.find({}, sort={"_id": 1})
+        read, = owners.in_database([c.calls.pop()], db)
+        fields = clock.concern(level="majority")
+        if clock.cluster:
+            fields["$clusterTime"] = cluster(TimeFloor(clock.cluster))
+        read = concern(read, SEED, fields)
+        request = {**read.request, "collectionReadConcern": "majority", "observeTimes": True}
+        result = {**read.expect.fields, "clocks": [clock.observe()]}
+        c.calls.append(replace(read, request=request, expect=replace(read.expect, fields=result),
+                               rules=(*read.rules, "client.clock_reply", "client.causal")))
+        c.method("session_get_operation_time", TIME, operationTime=clock.operation)
+    return clock
+
+
+def transfer_calls(first, commit, *, suffix="", causal=False):
     """Assemble the calls before accounting for any lost replies."""
     require(first in (routing.SHARD, owners.SHARD) and type(commit) is bool, "transfer choices")
     second = owners.SHARD if first == routing.SHARD else routing.SHARD
@@ -220,13 +250,18 @@ def transfer_calls(first, commit, *, suffix=""):
         c.calls.extend(simple_commands(name, "client.owners_assign", [assign]).steps)
         seed = Client(c.name)
         seed.insert([{"_id": 1, "balance": 10}])
+        if causal:
+            wc = {"w": "majority"}
+            call = concern(seed.calls.pop(), SEED, {"writeConcern": Contains(wc)})
+            seed.calls.append(replace(call, request={**call.request, "opts": {"writeConcern": wc}}))
         c.calls.extend(owners.in_database(seed.calls, db))
         committed[db] = seed.data
 
     def mark(call, rule):
         return replace(call, rules=(*call.rules, rule))
 
-    c.start(causalConsistency=False)
+    c.start(causalConsistency=causal)
+    clock = balances(c, committed) if causal else None
     routed_txn.owner(c, False)
     c.begin(level="snapshot", w="majority")
     c.calls[-1] = mark(c.calls[-1], OPTIONS)
@@ -242,6 +277,10 @@ def transfer_calls(first, commit, *, suffix=""):
         private[db] = c.data
         token = Ref("transferToken" + str(i), Kind.DOCUMENT)
         call, = owners.in_database([c.calls.pop()], db)
+        if i == 1 and clock:
+            fields = clock.concern(level="snapshot")
+            fields["$clusterTime"] = cluster(TimeFloor(clock.cluster))
+            call = concern(call, FLOOR, fields)
         c.calls.append(mark(routed_txn.observe(call, i, i == 1, token=token), BODY))
         routed_txn.owner(c, True)
     for i in range(5, 7 if commit else 6):
