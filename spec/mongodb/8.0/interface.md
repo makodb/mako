@@ -1201,8 +1201,9 @@ short histories exclude expiration and truncation of retained history.
 Bind the collection and session privately. Start with an empty
 collection. Use the [published C driver inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams.json)
 to open a watch, record its creation status, then deliver the matching
-insert if the program contains one. The harness requests a one-event
-batch and a bounded await time. Preserve the requested string or
+insert if the program contains one. For these collection delivery
+programs request a one-event batch and a bounded await time.
+Preserve the requested string or
 document comment on both aggregate and getMore. Require the cursor ID
 and session bound by the opening command. Check the cached resume token
 and close a live cursor even when the published observer ignores cleanup.
@@ -1214,6 +1215,13 @@ fields and one level of namespace fields can be arbitrary strings.
 The driver must return them unchanged. An unprojected event has a
 logical cluster timestamp and a wall-clock BSON date. The audit checks
 the published field constraints separately from the predicted result.
+
+When auditing these watch programs, use the [unified value matching rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#matching-values).
+The root command or result can have additional fields. A nested
+document must have exactly the published keys unless a special matcher
+specifies otherwise. For example, an expected empty cursor document
+requires an empty cursor document. An optional event suffix affects
+the event list only.
 
 The [published failure cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-errors.json)
 distinguish construction from iteration. Opening a watch on a standalone

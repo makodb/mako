@@ -30,14 +30,16 @@ def rejected(c, pipeline, standalone):
     c.watch(pipeline, invalid=True)
     c.calls.pop()  # Require the concrete opening error below.
     call = c.calls.pop()
+    original, = call.expect.fields["events"]
+    cmd = original["command"]
+    body = {**cmd.fields, "cursor": {}}
     if standalone:
         # A session is immaterial to rejection of this aggregate.
-        original, = call.expect.fields["events"]
-        cmd = original["command"]
-        command = replace(cmd, fields={k: v for k, v in cmd.fields.items() if k != "lsid"})
-        fields = {**call.expect.fields, "events": [{**original, "command": command}]}
-        call = replace(call, expect=replace(call.expect, fields=fields))
-    c.calls.append(replace(call, rules=(OPEN, "client.monitor")))
+        del body["lsid"]
+    events = [{**original, "command": replace(cmd, fields=body)}]
+    outcome = replace(call.expect, fields={**call.expect.fields, "events": events})
+    c.calls.append(replace(call, rules=(OPEN, "client.monitor"), request={**call.request, "opts": {}},
+                           expect=outcome))
     status(c, OPEN, 40573 if standalone else 40324)
 
 

@@ -74,6 +74,8 @@ class PublishedWatches(unittest.TestCase):
             commands = [s.command for s in plan.steps if s.command]
             self.assertEqual(commands.count("aggregate"), 1)
             if opening:
+                self.assertEqual(plan.steps[last].request["opts"], {})
+                self.assertEqual(plan.steps[last].expect.fields["events"][0]["command"].fields["cursor"], {})
                 self.assertNotIn("killCursors", commands)
                 self.assertNotIn("getMore", commands)
                 self.assertEqual(error["code"], 40573 if plan.profile == "standalone" else 40324)
@@ -85,3 +87,11 @@ class PublishedWatches(unittest.TestCase):
                                  plan.steps[last + 2].expect.fields["token"])
                 with self.assertRaises(Violation):
                     check(error["reply"].fields["errorLabels"], ["ResumableChangeStreamError"], {})
+
+    def test_only_the_document_root_accepts_unspecified_fields(self):
+        published.exact_children({"cursor": {}}, {"aggregate": "x", "cursor": {}}, "command")
+        for source, prediction in (({"cursor": {}}, {"cursor": {"batchSize": 1}}),
+                                   ({"pipeline": [{"$changeStream": {}}]},
+                                    {"pipeline": [{"$changeStream": {"showExpandedEvents": True}}]})):
+            with self.assertRaisesRegex(ValueError, "nested document"):
+                published.exact_children(source, prediction, "command")

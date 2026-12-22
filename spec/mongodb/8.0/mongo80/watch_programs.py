@@ -88,6 +88,7 @@ class Program(WatchClient):
         else:
             change = streams.Change("insert", doc["_id"], None, doc)
             result = streams.event(change, ns, Kind.TOKEN, Kind.LOGICAL_TIME)
+            result = replace(result, fields={**result.fields, "ns": ns})
             rules = (TIME,)
         if self.comment is not None:
             rules += (COMMENT,)

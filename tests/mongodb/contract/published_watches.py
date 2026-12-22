@@ -57,6 +57,22 @@ def inputs(data, suite, index, *, interruption=False):
     return row
 
 
+def exact_children(expected, actual, path, *, root=True):
+    """Unified matching allows extra fields at a document root only."""
+    if type(expected) is dict:
+        if len(expected) == 1 and next(iter(expected)).startswith("$$"):
+            return  # The value predicate is checked by the caller.
+        if root and type(actual) is Contains:
+            actual = actual.fields
+        if type(actual) is not dict or not root and set(expected) != set(actual):
+            raise ValueError(f"{path} must constrain every nested document field")
+        for key, value in expected.items():
+            exact_children(value, actual[key], path + "." + key, root=False)
+    if type(expected) is list:
+        for i, (item, pattern) in enumerate(zip(expected, actual, strict=True)):
+            exact_children(item, pattern, f"{path}[{i}]", root=False)
+
+
 def event_fields(published, modeled, coll):
     values = deepcopy(published)
     fields = modeled.fields if type(modeled) is Contains else modeled
@@ -75,6 +91,7 @@ def event_fields(published, modeled, coll):
                 raise ValueError("event lacks the requested timestamp")
             del values[key]
     implies(values, modeled, "watch.result")
+    exact_children(values, modeled, "watch.result")
 
 
 def audit_started(test, calls, coll):
@@ -106,6 +123,7 @@ def audit_started(test, calls, coll):
                     or actual.fields["getMore"] != Ref(cursor["id"].name)):
                 raise ValueError("unbound watch continuation")
         implies(expected, actual, "watch.started")
+        exact_children(expected, actual, "watch.started")
     return ["startedFields"]
 
 
