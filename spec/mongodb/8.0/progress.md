@@ -5361,6 +5361,29 @@ links, reopen sequence and delivered events. Among the 537 change
 stream sites 368 are modeled, 154 are gated and 15 require targeted
 failure after cursor checkout.
 
+### Session-targeted faults on two routers
+
+Contract `0d93bf9525a50faf` at `28e1ec8ae` locks 2,982 histories.
+There are 4,654 fully mapped sites and 205 partial ones. Two C runner
+aliases reuse the same published inputs for 64 targeted fault sites
+in 62 application histories. All 1,400 offline checks passed.
+
+Both Mako profiles originally failed step 12 of the two-router setup.
+The other router spent the selected router's ping budget. The listener
+now owns its control state. Selection and cleanup use the pinned
+server id even if the session loses its pin before teardown.
+The [router-faults](README.md#router-faults) checks include command
+and error labels, pin transitions, recovery identity and stored effects.
+
+- Memory Mako passed 63 histories and 970 steps in 2.184 seconds.
+- Durable Mako passed 63 histories and 970 steps in 2.706 seconds.
+- Independent MongoDB validation passed 63 histories and 970 steps
+  in 6.291 seconds.
+
+The Mako tree was `6af086df9ca0`. All 45 focused unit tests passed
+alongside formatting and clippy. These test controls do not certify
+real router loss or multi-shard commit recovery.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
