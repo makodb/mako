@@ -4814,6 +4814,17 @@ The two ordinary published load balancing cases are now linked. They
 cover endpoint discovery with and without the option. A live service
 behind a load balancer remains outside the tested profiles.
 
+### Topology lifecycle callbacks
+
+Contract `2c5b26871e9da7d3` adds three ordinary SDAM lifecycle
+histories. Each pool records the full topology callback sequence and
+checks identity and continuity through close. The standalone uses
+explicit discovery mode. A separate load-balanced lifecycle is gated.
+All 1,280 offline tests passed. The focused runs include startup.
+Memory passed three histories and 22 steps in 0.688 seconds. Durable
+Mako passed five histories and 36 steps in 2.408 seconds. MongoDB
+passed five histories and 36 steps in 27.778 seconds.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
