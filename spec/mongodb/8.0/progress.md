@@ -6109,6 +6109,30 @@ Overall, 452 of 769 publicly reachable declarations have a modeled
 call or callback getter. This count leaves individual options,
 failure paths and the two missing cursor symbols open.
 
+### C client sessions and handshake descriptions
+
+Commit `417c10fe1` froze contract `2bea4c8518e40dcf`. Two seeds
+reproduced 3,222 histories, the source gate verified 1,901 source
+bounds and all 1,503 offline tests passed. The public C ledger now
+has calls for 34/45 declarations in the client header and 457/769
+overall.
+
+The [lifetime programs](interface.md#client-reset-and-destruction)
+exercise explicit and implicit session IDs, cleanup with and without
+a client reset, local failure of an invalidated handle and sending a
+command to a selected server. The [description checks](interface.md#advertised-bounds-and-c-server-descriptions)
+inspect the separately owned connection handshake through the public
+getter on three deployment types with default and versioned clients.
+
+| Deployment | Lifetime histories and steps | Description histories and steps |
+| --- | --- | --- |
+| Memory Mako | 11/11 and 62/62 | 11/11 and 261/261 |
+| Durable Mako | 11/11 and 62/62 | 11/11 and 261/261 |
+| MongoDB 8.0.38 | 11/11 and 62/62 | 11/11 and 261/261 |
+
+Each suite includes its own setup. Cleanup observations establish
+which IDs were sent. No server reply is exposed by the destructor.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
