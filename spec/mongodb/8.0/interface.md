@@ -1336,6 +1336,20 @@ and the same session. Allow cleanup only for the old cursor. The new
 cursor's continuation must deliver the missed event with the original
 identity and timestamp. The next wait must return no duplicates.
 
+The [published watch programs](mongo80/watch_resume.py) also exercise
+pre-dispatch errors on a private relay. On 8.0, a network failure, a
+CursorNotFound error or a resumable error label warrants one resume.
+After each [successful reopening](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L760-L775),
+the next interrupted continuation can resume again, including after
+an empty batch. For the two-loss schedule, partition the observations
+both by public iteration and by successful batch. Each iteration with
+a limit of one ends with one document and its cached position. The
+first two batch replies identify the reopened cursors. Bind each
+position before checking the next request. Verify the three deliveries
+against the independent writer's generated identifiers and insert order.
+Server failpoint timing and generation of error labels remain separate
+obligations.
+
 For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
 use the collectionless aggregate argument 1. The deployment watch
 runs on admin with `allChangesForCluster`. Require a cursor namespace

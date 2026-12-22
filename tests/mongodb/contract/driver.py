@@ -77,12 +77,45 @@ def watch_batches(observation):
                        deliveredBatch=batches[-1])
 
 
+def watch_series(iterations, applied):
+    """Project callbacks by public iteration and by successful batch.
+
+    With a batch limit of one every iteration ends at its returned
+    document. A resumed aggregate can itself return an empty batch.
+    """
+    trace = []
+    for result in iterations:
+        batches = result.pop("batches")
+        if not batches:
+            return  # Keep the incomplete observation for the usual verdict.
+        starts = result["events"]
+        result.update(priorCounts=[b["count"] for b in batches[:-1]], lastCount=batches[-1]["count"],
+                      position=batches[-1].get("postBatchResumeToken"))
+        for batch in batches:
+            if len(trace) < len(applied):
+                end = next((i for i, event in enumerate(starts, 1) if event["name"] == "aggregate"), 0)
+            else:
+                end = 1
+            trace.append({"events": starts[:end], "batch": {k: v for k, v in batch.items() if k != "count"}})
+            starts = starts[end:]
+        result["events"] = starts
+    iterations[-1].update(watchApplied=applied, reopens=trace[:len(applied)], tail=trace[len(applied):])
+
+
 def observe(binary, port, plan):
     if any("watchFault" in s.request for s in plan.steps):
         from contract import watch_cases
         if plan.profile != "replica" or plan not in watch_cases():
             raise ValueError("invalid watch fault")
         items = [(i, s) for i, s in enumerate(plan.steps) if "watchFault" in s.request]
+        series = [i for i, s in enumerate(plan.steps) if "watchSeries" in s.request]
+        if series:
+            actions = items[0][1].request["watchFault"]
+            attempts = loss.Attempts([], ["getMore"] * len(actions), actions, watch=True)
+            with loss.discard_first(port, "", attempts=attempts) as relay:
+                observations = invoke(binary, relay.server_address[1], plan)
+            watch_series([observations[i] for i in series], attempts.applied)
+            return observations
         actions = [s.request["watchFault"] for _, s in items]
         attempts = loss.Attempts([], [s.command for _, s in items], actions, watch=True)
         with loss.discard_first(port, "", attempts=attempts) as relay:

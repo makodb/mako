@@ -6,7 +6,7 @@ import driver
 import loss
 import sources
 from mongo80 import watch_resume as model
-from mongo80.terms import Long, Ref, Unsupported
+from mongo80.terms import Contains, Long, Ref, Unsupported, Violation, check
 
 
 class WatchResume(unittest.TestCase):
@@ -28,6 +28,8 @@ class WatchResume(unittest.TestCase):
 
     def test_one_attempt_uses_the_cached_position_and_same_session(self):
         for key, (plan, offsets) in self.cases.items():
+            if key[0] == model.watch_programs.BASE:
+                continue
             call = plan.steps[offsets[2]]
             first = plan.steps[offsets[0]].expect.fields["batches"][0]
             starts = call.expect.fields["events"]
@@ -54,6 +56,69 @@ class WatchResume(unittest.TestCase):
         self.assertEqual(observed["deliveredBatch"], batches[-1])
         with self.assertRaisesRegex(ValueError, "unmatched"):
             driver.watch_batches({"events": entries, "batches": batches[:1]})
+
+    def series(self, first_empty, second_empty):
+        plan, offsets = self.cases["", 22]
+        opening = plan.steps[offsets[0]]
+        coll = opening.request["collection"]
+        db = "contract"
+        initial, = opening.expect.fields["batches"]
+        session = {"id": "reader"}
+        token = lambda i: {"t": i}
+        env = {initial["postBatchResumeToken"].name: token(0),
+               initial["id"].name: Long(1), "reader": session["id"]}
+        calls = []
+        current = {"events": [], "batches": []}
+        for i, empty in enumerate((first_empty, second_empty)):
+            more = {"getMore": Long(i + 1), "lsid": session, "maxTimeMS": Long(250),
+                    "batchSize": Long(1), "collection": coll}
+            resume = {"aggregate": coll, "cursor": {"batchSize": 1}, "lsid": session,
+                      "pipeline": [{"$changeStream": {"resumeAfter": token(i)}}]}
+            for cmd in (more, resume):
+                current["events"].append({"name": next(iter(cmd)), "database": db, "command": cmd})
+            current["batches"].append({"id": Long(i + 2), "count": int(not empty),
+                                       "ns": db + "." + coll, "postBatchResumeToken": token(i + 1)})
+            if not empty:
+                calls.append(current)
+                current = {"events": [], "batches": []}
+        while len(calls) < 3:
+            current["events"].append({"name": "getMore", "database": db, "command": {**more, "getMore": Long(3)}})
+            current["batches"].append({"id": Long(3), "count": 1, "ns": db + "." + coll,
+                                       "postBatchResumeToken": token(len(calls) + 3)})
+            calls.append(current)
+            current = {"events": [], "batches": []}
+        driver.watch_series(calls, ["close", "close"])
+        patterns = []
+        for i in offsets[4:]:
+            fields = plan.steps[i].expect.fields
+            patterns.append(Contains({k: v for k, v in fields.items() if k not in ("success", "event")}))
+        return patterns, calls, env
+
+    def test_consecutive_losses_allow_empty_reopens_and_exactly_three_returns(self):
+        for a in (True, False):
+            for b in (True, False):
+                pattern, actual, env = self.series(a, b)
+                check(pattern, actual, env)
+                self.assertEqual(env["position1"], {"t": 2})
+                self.assertEqual(env["delivered0"], {"t": 3 if a and b else 2 if a else 1})
+
+    def test_consecutive_trace_rejects_stale_positions_and_missing_or_extra_traffic(self):
+        pattern, actual, env = self.series(True, True)
+        for bad in range(5):
+            changed = deepcopy(actual)
+            last = changed[-1]
+            if bad == 0:
+                last["reopens"][1]["events"][-1]["command"]["pipeline"][0]["$changeStream"]["resumeAfter"] = {"t": 0}
+            elif bad == 1:
+                last["reopens"].pop()
+            elif bad == 2:
+                changed[0]["events"].append({"name": "aggregate"})
+            elif bad == 3:
+                changed[0]["priorCounts"][0] = 1
+            else:
+                last["watchApplied"].pop()
+            with self.assertRaises(Violation):
+                check(pattern, changed, env)
 
     def test_fault_boundary_excludes_other_commands_and_reply_loss(self):
         for cmd, action in (("insert", "close"), ("getMore", "lose")):

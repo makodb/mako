@@ -128,10 +128,15 @@ def resumes(root):
             plan, offsets = watch_resume.compile_program(row)
             test = data["tests"][i]
             body = {**test, "operations": test["operations"][1:]}
-            action = watch_resume.action(row["fault"])
-            step = plan.steps[offsets[2]]
-            if (step.command != "getMore" or step.request["watchFault"] != action
-                    or step.expect.fields["watchApplied"] != [action]):
+            if suite == watch_programs.BASE:
+                actions = watch_resume.series_actions(row["fault"])
+                if (plan.steps[offsets[4]].request["watchFault"] != actions
+                        or plan.steps[offsets[-1]].expect.fields["watchApplied"] != actions
+                        or not all(plan.steps[j].request["watchSeries"] for j in offsets[4:])):
+                    raise ValueError("watch series fault placement")
+            elif (plan.steps[offsets[2]].command != "getMore"
+                  or plan.steps[offsets[2]].request["watchFault"] != watch_resume.action(row["fault"])
+                  or plan.steps[offsets[2]].expect.fields["watchApplied"] != [watch_resume.action(row["fault"])]):
                 raise ValueError("watch fault placement")
             checked = audit(plan, offsets, body)
             yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,

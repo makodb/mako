@@ -486,7 +486,8 @@ def validate(plans, rules, layer="wire"):
                                              watch_scope.ACTOR, watch_scope.SCOPE}
         watch = layer == "client" and (plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
-                                              or {"iterateWatch", "watchFault", "observeResume"}.intersection(s.request)
+                                              or {"iterateWatch", "watchFault", "observeResume",
+                                                  "watchSeries"}.intersection(s.request)
                                               or s.request.get("api") == "mongoc_client_new" for s in plan.steps))
         if watch:
             if published_watches is None:
