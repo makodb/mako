@@ -4825,6 +4825,17 @@ Memory passed three histories and 22 steps in 0.688 seconds. Durable
 Mako passed five histories and 36 steps in 2.408 seconds. MongoDB
 passed five histories and 36 steps in 27.778 seconds.
 
+### C background heartbeat modes
+
+Contract `3abe20e3a7b9784b` adds the four ordinary monitoring-mode
+programs. The first draft omitted the operation identifier returned
+by the pool's command observer. The corrected contract requires a
+BSON int64 at that position. The offline suite passed 1,284 tests.
+Each focused run passed all four histories and 27 steps. Memory took
+2.157 seconds, durable Mako 2.104 seconds and MongoDB 2.928 seconds.
+The quiet poll measures at least 500 milliseconds after the first
+success. The two cases for server versions below 4.4 remain gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
