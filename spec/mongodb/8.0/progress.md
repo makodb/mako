@@ -6427,6 +6427,33 @@ or zone responsibilities remain locally. These checks cover conversion
 with a registered recipient and an empty local data set. Live migration
 of those responsibilities remains open.
 
+### First writes with the config server dedicated
+
+Commit `548ecfded` froze the first six ordinary checks and one restart.
+On `3cdcb050e44f81d2`, Mako reported no shard for each first mutation
+and omitted the data shard from the address map. Only the bootstraps
+passed, 6/12 in memory and 7/14 on durable storage. The independent
+MongoDB 8.0.38 run passed 12/14. The address map contained a duplicate
+host key. An index build in a fresh database reported the automatic
+creation flag as false.
+
+Commit `4ace2d789` froze `d9e642afcd44c61b` with both reviews mandatory,
+a raw shard reply obligation and a build on an existing collection.
+On the private MongoDB deployment the explicit control passed and
+the two questions remained open, 14/16 histories and 267/281 steps
+in 11.886 seconds. A Mako process in the expanded baseline lost a
+port race. Commit `bc28a639b` reserves the peer address during config
+startup. The focused harness tests passed 32/32.
+
+Commit `b01d683b1` added the address map and first assignment through
+a verified remote connection. All 13 focused Rust tests, formatting
+and Clippy passed. Mako passed 14/14 histories and 237/237 steps in
+memory in 0.583 seconds, and 16/16 histories and 281/281 steps in
+durable storage in 0.514 seconds. These focused runs used the adapter
+before the port reservation change. They retain both mandatory
+reviews. General primary selection and transactional first writes
+remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
