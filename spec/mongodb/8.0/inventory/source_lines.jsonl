@@ -1772,6 +1772,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/retryable_writes/unified/unacknowledged-write-concern.json", "lines": 77}
 {"source": "libmongoc/src/libmongoc/tests/json/retryable_writes/unified/updateMany.json", "lines": 112}
 {"source": "libmongoc/src/libmongoc/tests/json/retryable_writes/unified/updateOne.json", "lines": 424}
+{"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/connectTimeoutMS.json", "lines": 221}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-command-error.json", "lines": 376}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-network-error.json", "lines": 346}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-timeout.json", "lines": 514}

@@ -3754,6 +3754,23 @@ writes. The monitor can receive multiple replies to an awaitable hello.
 The relay forwards them unchanged. Socket identity gives partial
 evidence for the absence of a pool clear. It cannot count CMAP events.
 
+### Established monitor recovery
+
+After the first insert reply, interrupt a streamed heartbeat. The
+[command error case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-command-error.json#L165-L374)
+correlates the injected error to the previous reply in the stream.
+For each error schedule require a transition to Unknown and a
+replacement connection for the second batch. Count each fault and
+check all four documents after pool destruction. Only the first
+interruption must occur on the stream. Subsequent faults may affect
+new greetings during recovery.
+
+For [zero connection timeout](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/connectTimeoutMS.json#L1-L221)
+wait 750 ms and observe at least one 550 ms delay, no Unknown
+transition and the same write socket. The [C driver option reader](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L3166-L3193)
+can substitute a default for zero. This finite interval cannot
+establish an unlimited timeout.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

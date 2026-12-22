@@ -11,16 +11,24 @@ ROOT = topology_events.ROOT
 COMMAND = "hello-command-error"
 NETWORK = "hello-network-error"
 TIMEOUT = "hello-timeout"
+UNLIMITED = "connectTimeoutMS"
 DATABASE = "sdam-tests"
 INITIAL = "client.monitor_recovery"
 LIVE = "client.monitor_extended"
 WRITE = "client.monitor_write"
 READ = "client.monitor_readback"
 READY = "client.monitor_ready"
+RECOVER = "client.monitor_later"
+ZERO = "client.monitor_zero"
 CASES = {(COMMAND, 0): ("commandErrorHandshakeTest", 4, {"closeConnection": False, "errorCode": 91}),
          (NETWORK, 0): ("networkErrorHandshakeTest", 2, {"closeConnection": True}),
          (TIMEOUT, 0): ("timeoutMonitorHandshakeTest", 2, {"blockConnection": True, "blockTimeMS": 1000}),
          (TIMEOUT, 2): ("extendsTimeoutTest", 0, {})}
+LATER = {(COMMAND, 1): ("commandErrorCheckTest", 1000, 2,
+                        {"closeConnection": False, "blockConnection": True, "blockTimeMS": 750, "errorCode": 91}),
+         (NETWORK, 1): ("networkErrorCheckTest", 250, 4, {"closeConnection": True}),
+         (TIMEOUT, 1): ("timeoutMonitorCheckTest", 750, 4, {"blockConnection": True, "blockTimeMS": 1000}),
+         (UNLIMITED, 0): ("connectTimeoutMS=0", 0, 2, {"blockConnection": True, "blockTimeMS": 550})}
 
 
 @dataclass(frozen=True)
@@ -30,6 +38,7 @@ class Recovery(ClientHistory):
     action: tuple = ()
     connect_ms: int = 250
     heartbeat_ms: int = 500
+    after_insert: bool = False
 
 
 def uri(app, connect_ms=250, heartbeat_ms=500):
@@ -39,9 +48,10 @@ def uri(app, connect_ms=250, heartbeat_ms=500):
 def interrupt(action):
     if action.get("closeConnection"):
         return {"closed": True}
-    if "errorCode" in action:
-        return {"code": action["errorCode"]}
-    return {"elapsedMS": ElapsedMillis(action["blockTimeMS"])}
+    result = {"code": action["errorCode"]} if "errorCode" in action else {}
+    if "blockTimeMS" in action:
+        result["elapsedMS"] = ElapsedMillis(action["blockTimeMS"])
+    return result
 
 
 def write(c, n, *, wait=0):
@@ -94,5 +104,37 @@ def history(suite, index):
     return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()))
 
 
+def later(suite, index):
+    """Interrupt an active monitoring stream after the first acknowledged batch."""
+    require(type(index) is int and (suite, index) in LATER, "published monitor check")
+    app, timeout, times, action = LATER[suite, index]
+    c = Client("monitor_" + suite.replace("-", "_") + "_" + str(index))
+    control = topology_events.control
+    server = {"type": Kind.NONEMPTY}
+    ready = {"descriptions": Elements(server, minimum=1, some={"type": "Standalone"})}
+    calls = [prepare(c), control("new_with_error", READY), control("set_error_api", READY),
+             control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", READY, ready, waitFor="topology", count=2)]
+    first = Bind("socket", Kind.POSITIVE)
+    if suite == UNLIMITED:
+        calls.append(write(c, 1, wait=750))
+        # The bounded observation may finish before both injected delays are consumed.
+        fields = {"greetingFaults": Elements(interrupt(action), minimum=1), "unknownCount": 0,
+                  "writeConnections": [first, Ref("socket", Kind.POSITIVE)]}
+        rule = ZERO
+    else:
+        calls.extend([write(c, 1), control("push", RECOVER),
+                      control("pop", RECOVER, {"descriptions": Elements(server, minimum=2, some={"type": "Unknown"})},
+                              waitFor="unknown", count=1)])
+        fields = {"greetingFaults": [interrupt(action) for _ in range(times)],
+                  "writeConnections": [first, Bind("replacement", Kind.POSITIVE, fresh=True)],
+                  "unknownCount": 1 if suite == COMMAND else Kind.POSITIVE}
+        rule = RECOVER
+    calls.extend([write(c, 3), control("push", rule, fields, snapshotMonitor=True),
+                  control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()),
+                    connect_ms=timeout, after_insert=True)
+
+
 def histories():
-    return [history(*key) for key in CASES]
+    return [history(*key) for key in CASES] + [later(*key) for key in LATER]

@@ -15,7 +15,7 @@ from mongo80.terms import Long, Violation
 import wire
 
 
-def error_reply(request, code):
+def error_reply(request, code, *, response_to=None):
     size, request_id, _, opcode = struct.unpack_from("<iiii", request)
     if size != len(request) or opcode not in (2004, wire.OP_MSG):
         raise Violation("invalid greeting before monitor fault")
@@ -24,7 +24,8 @@ def error_reply(request, code):
     else:
         response, header = wire.OP_MSG, struct.pack("<IB", 0, 0)
     payload = header + bsoncodec.encode({"ok": 0.0, "code": code, "errmsg": "controlled monitor error"})
-    return struct.pack("<iiii", 16 + len(payload), 1, request_id, response) + payload
+    correlation = request_id if response_to is None else response_to
+    return struct.pack("<iiii", 16 + len(payload), 1, correlation, response) + payload
 
 
 def delay(milliseconds):
@@ -41,7 +42,40 @@ def identify(first, app):
         raise Violation("unregistered monitor application")
 
 
+def reserve(server, *, streaming):
+    with server.lock:
+        if server.issued >= server.plan.times:
+            return None
+        if server.plan.after_insert:
+            # Begin with a streamed monitor response, never the initial
+            # application handshake or an unrelated RTT measurement.
+            if not server.acknowledged or (not streaming and not server.issued):
+                return None
+        server.issued += 1
+        return server.issued
+
+
 class Monitor(socketserver.BaseRequestHandler):
+    def interrupt(self, request, ordinal, *, response_to=None):
+        action = dict(self.server.plan.action)
+        observed = {}
+        if action.get("blockConnection"):
+            observed["elapsedMS"] = delay(action["blockTimeMS"])
+        if action.get("closeConnection"):
+            observed["closed"] = True
+        if "errorCode" in action:
+            error = error_reply(request, action["errorCode"], response_to=response_to)
+            # An interrupted connection can time out during the scheduled delay.
+            try:
+                self.request.sendall(error)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+            else:
+                observed["code"] = action["errorCode"]
+        with self.server.lock:
+            self.server.applied[ordinal] = observed
+        return action.get("closeConnection") or "errorCode" in action
+
     def handle(self):
         server = self.server
         self.request.settimeout(10)
@@ -53,17 +87,8 @@ class Monitor(socketserver.BaseRequestHandler):
             with server.lock:
                 server.accepted += 1
                 ordinal = server.accepted
-            if ordinal <= server.plan.times:
-                action = dict(server.plan.action)
-                if action.get("closeConnection"):
-                    observed = {"closed": True}
-                elif "errorCode" in action:
-                    self.request.sendall(error_reply(first, action["errorCode"]))
-                    observed = {"code": action["errorCode"]}
-                else:
-                    observed = {"elapsedMS": delay(action["blockTimeMS"])}
-                with server.lock:
-                    server.applied[ordinal] = observed
+            fault = reserve(server, streaming=False)
+            if fault is not None and self.interrupt(first, fault):
                 return
             with wire.connect(server.port) as upstream:
                 upstream.sendall(first)
@@ -73,8 +98,9 @@ class Monitor(socketserver.BaseRequestHandler):
                 server.errors.append(str(exc))
 
     def forward(self, upstream, ordinal):
-        # Streaming monitors can receive more than one reply for a request.
-        # Forward server bytes without inspecting the target's documents.
+        # Match only command names, header flags and correlation IDs.
+        # A streaming monitor can receive several replies to one hello.
+        streaming, write = False, False
         while True:
             ready, _, _ = select.select([self.request, upstream], [], [], 10)
             if not ready:
@@ -84,14 +110,26 @@ class Monitor(socketserver.BaseRequestHandler):
                     request = loss.frame(self.request)
                     if request is None:
                         return
-                    if loss.command(request) == "insert":
+                    command = loss.command(request)
+                    streaming = command == "hello" and bool(struct.unpack_from("<I", request, 16)[0] & 65536)
+                    write = command == "insert"
+                    if write:
                         with self.server.lock:
                             self.server.writes.append(ordinal)
                     upstream.sendall(request)
                 if upstream in ready:
-                    data = upstream.recv(65536)
+                    data = loss.frame(upstream)
                     if not data:
                         return
+                    if write:
+                        with self.server.lock:
+                            self.server.acknowledged = True
+                        write = False
+                    if streaming and self.server.plan.after_insert:
+                        fault = reserve(self.server, streaming=True)
+                        correlation, = struct.unpack_from("<i", data, 8)
+                        if fault is not None and self.interrupt(request, fault, response_to=correlation):
+                            return
                     self.request.sendall(data)
             except (ConnectionResetError, BrokenPipeError):
                 # Pool destruction cancels outstanding monitoring reads.
@@ -108,6 +146,8 @@ def observe(port, plan):
         relay.port = port
         relay.errors, relay.applied, relay.writes = [], {}, []
         relay.accepted = 0
+        relay.issued = 0
+        relay.acknowledged = False
         relay.lock = threading.Lock()
         thread = threading.Thread(target=relay.serve_forever, args=(0.01,))
         thread.start()

@@ -235,7 +235,8 @@ static int64_t observe_interval(pool_observer_t *state, uint32_t milliseconds) {
     struct timespec start, end;
     if (clock_gettime(CLOCK_MONOTONIC, &start)) exit(2);
     struct timespec deadline = start;
-    deadline.tv_nsec += (long) milliseconds * 1000000L;
+    deadline.tv_sec += milliseconds / 1000;
+    deadline.tv_nsec += (long)(milliseconds % 1000) * 1000000L;
     deadline.tv_sec += deadline.tv_nsec / 1000000000L;
     deadline.tv_nsec %= 1000000000L;
     int rc;

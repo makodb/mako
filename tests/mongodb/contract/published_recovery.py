@@ -95,11 +95,50 @@ def audit(data, suite, index, plan):
         if (first.expect.fields["elapsedMS"] != ElapsedMillis(delay)
                 or len({x.name for x in observations["writeConnections"]}) != 1):
             raise ValueError("monitor interval or connection identity unobserved")
-        checks += ["wait", "unknownCount", "socketIdentity"]
+        checks += ["wait", "unknownCount"]
     if expected != test["operations"]:
         raise ValueError("unexpected recovery operations")
     check_outcome(test, suite, plan)
-    return checks
+    return checks + pool_sites(expected)
+
+
+def pool_sites(operations):
+    """Record exactly which event assertions refer to a CMAP pool clear."""
+    sites = ["poolClearAt" + str(i) for i, op in enumerate(operations)
+             if op["arguments"].get("event") == CLEAR]
+    return ["socketIdentity", *sites] if sites else []
+
+
+def established(data, suite, index, plan):
+    test, create = setup(data, suite, index, plan)
+    first, second = (step for step in plan.steps if step.command == "insert")
+    snapshot = plan.steps[-3].expect.fields
+    expected = [create, write(first), fault(plan)]
+    checks = ["createEntities", "insertMany", "commandEvents", "readback", "faultPlacement"]
+    original, final = snapshot["writeConnections"]
+    if suite == model.UNLIMITED:
+        delay = first.request["observeIntervalMS"]
+        expected += [{"name": "wait", "object": "testRunner", "arguments": {"ms": delay}}, write(second),
+                     count_event(UNKNOWN, snapshot["unknownCount"]), count_event(CLEAR, 0)]
+        if (original.name != final.name or first.expect.fields["elapsedMS"] != ElapsedMillis(delay)
+                or snapshot["greetingFaults"].minimum != 1 or plan.connect_ms != 0):
+            raise ValueError("invalid zero-timeout schedule")
+        checks += ["wait", "unknownCount"]
+    else:
+        wait = plan.steps[7]
+        if (wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
+                or wait.expect.fields["descriptions"].some != {"type": "Unknown"}
+                or original.name == final.name or not final.fresh or len(snapshot["greetingFaults"]) != plan.times):
+            raise ValueError("missing recovery barrier or replacement connection")
+        expected += [count_event(UNKNOWN, 1, wait=True), count_event(CLEAR, 1, wait=True), write(second)]
+        checks.append("waitForEvent")
+        if suite == model.COMMAND:
+            expected += [count_event(UNKNOWN, snapshot["unknownCount"]), count_event(CLEAR, 1)]
+            checks.append("unknownCount")
+    if not plan.after_insert or test["operations"] != expected:
+        raise ValueError("wrong established-monitor inputs")
+    check_outcome(test, suite, plan)
+    return checks + pool_sites(expected)
 
 
 def handshakes(root):
@@ -109,3 +148,9 @@ def handshakes(root):
         plan = model.history(suite, index)
         yield {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
                "assertions": audit(data, suite, index, plan)}
+    for suite, index in model.LATER:
+        name = model.ROOT + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        plan = model.later(suite, index)
+        yield {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
+               "assertions": established(data, suite, index, plan)}

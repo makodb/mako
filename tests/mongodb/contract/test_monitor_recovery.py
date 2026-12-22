@@ -1,4 +1,6 @@
 from dataclasses import replace
+from threading import Lock
+from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
@@ -56,6 +58,39 @@ class MonitorRecovery(unittest.TestCase):
         delayed = plan.steps[-3].expect.fields["greetingFaults"]
         with self.assertRaises(Violation):
             check(delayed, [{"elapsedMS": Long(1000)}, {"elapsedMS": Long(999)}], {})
+
+    def test_stream_faults_start_after_write_and_correlate_to_the_last_reply(self):
+        plan = model.later(model.COMMAND, 1)
+        relay = SimpleNamespace(plan=plan, issued=0, acknowledged=False, lock=Lock())
+        self.assertIsNone(monitor_relay.reserve(relay, streaming=True))
+        relay.acknowledged = True
+        self.assertIsNone(monitor_relay.reserve(relay, streaming=False))
+        self.assertEqual(monitor_relay.reserve(relay, streaming=True), 1)
+        self.assertEqual(monitor_relay.reserve(relay, streaming=False), 2)
+        self.assertIsNone(monitor_relay.reserve(relay, streaming=True))
+        request = wire.frame(18, {"hello": 1, "$db": "admin"})
+        reply = monitor_relay.error_reply(request, 91, response_to=99)
+        self.assertEqual(wire.reply(reply, 99)["code"], 91)
+        with self.assertRaises(Violation):
+            wire.reply(reply, 18)
+
+    def test_stream_recovery_requires_replacement_and_zero_timeout_requires_reuse(self):
+        for key in model.LATER:
+            plan = model.later(*key)
+            status = plan.steps[-3].expect.fields
+            zero = key[0] == model.UNLIMITED
+            check(status["writeConnections"], [4, 4 if zero else 7], {})
+            with self.assertRaises(Violation):
+                check(status["writeConnections"], [4, 7 if zero else 4], {})
+            with self.assertRaises(Violation):
+                check(status["greetingFaults"], [], {})
+            with self.assertRaises(Violation):
+                check(status["unknownCount"], 1 if zero else 0, {})
+            if zero:
+                with self.assertRaises(Violation):
+                    check(plan.steps[5].expect.fields["elapsedMS"], Long(749), {})
+                with self.assertRaises(Violation):
+                    check(status["greetingFaults"], [{"elapsedMS": Long(549)}], {})
 
     def test_quiet_stream_requires_full_interval_and_same_write_connection(self):
         plan = model.history(model.TIMEOUT, 2)
