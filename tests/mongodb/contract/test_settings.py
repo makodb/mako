@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import contract
-from mongo80 import configured
+from mongo80 import configured, dedicated_auto, owners, replica
 from mongo80.fields import values
 from mongo80.settings import Settings
 from mongo80.terms import Violation, check
@@ -30,6 +30,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(set(p.name for p in plans), {p.name for _, group in groups for p in group})
         for profile, group in groups:
             if any(step.command == "setParameter" for h in group for step in h.steps):
+                if profile == replica.SHARDS:
+                    self.assertEqual(group, [owners.bootstrap(), dedicated_auto.program("cleanup")])
+                    continue
                 self.assertIn(profile, ("standalone", "configured"))
                 self.assertEqual(len(group), 1)
         restart = next(h for h in plans if h.name == "settings_restart")
