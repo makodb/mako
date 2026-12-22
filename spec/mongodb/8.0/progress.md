@@ -4560,6 +4560,19 @@ second writer. These cover buffered events, namespace filters and
 generated document identity on one member. They do not establish
 delivery across an election or a change of shard placement.
 
+### Change stream resumption decisions
+
+Contract `d074c6a56e2f1175` at `f80c8f9a4` adds 20 partial programs for
+published watch failures. The relay injects private pre-dispatch failures.
+The contract checks whether the C driver resumes, which token it sends,
+and which event the caller sees. The cursor-checkout case exercises the
+documented label decision without reproducing the internal checkout.
+Timing, failpoint internals and additional fault schedules remain open.
+
+The 1,216 offline tests passed. Each independent watch run checked 41
+histories with 426 steps. Memory Mako passed in 4.198 s, durable Mako in
+3.938 s and MongoDB 8.0.38 in 5.824 s. These are focused checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
