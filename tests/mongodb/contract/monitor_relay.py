@@ -42,8 +42,12 @@ def identify(first, app):
         raise Violation("unregistered monitor application")
 
 
-def reserve(server, *, streaming, command=""):
+def reserve(server, *, streaming, command="", ordinal=None):
     with server.lock:
+        if server.plan.checkout and ordinal != 2:
+            if ordinal is not None and ordinal > 2:
+                raise Violation("unexpected retry during a disabled-retry checkout")
+            return None
         if command != server.plan.intercept or server.issued >= server.plan.times:
             return None
         if server.plan.after_insert:
@@ -87,7 +91,7 @@ class Monitor(socketserver.BaseRequestHandler):
             with server.lock:
                 server.accepted += 1
                 ordinal = server.accepted
-            fault = reserve(server, streaming=False)
+            fault = reserve(server, streaming=False, ordinal=ordinal)
             if fault is not None and self.interrupt(first, fault):
                 return
             with wire.connect(server.port) as upstream:

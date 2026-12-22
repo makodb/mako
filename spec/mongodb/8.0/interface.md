@@ -3789,6 +3789,22 @@ absent. The case for pool clearing before check-in shares the failing
 find. Its two CMAP waits and event ordering remain open because
 socket replacement occurs even on an ordinary application timeout.
 
+### Handshake errors on checkout
+
+Use a polling monitor for a private standalone or an initialized
+replica member. Wait for Standalone or RSPrimary. A heartbeat period
+of 1,000,000 ms keeps the next greeting separate from the initial
+monitor discovery. Close or delay that application greeting before any
+insert. Write retries are disabled. Require exactly two connections,
+no insert command and an unchanged collection. A third connection
+fails the case, so a retry cannot escape the published fault.
+
+The [connection pool requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/connection-monitoring-and-pooling.md#L265-L274)
+require both overload and retryable labels on these errors. Check the
+set in the public insert reply. Require no transition to Unknown
+under the [discovery exception](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1052-L1062).
+The published empty CMAP stream still needs an event observer.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

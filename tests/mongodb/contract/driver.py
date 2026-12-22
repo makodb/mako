@@ -112,7 +112,7 @@ def observe(binary, port, plan):
     if type(plan) is monitor_recovery.Recovery:
         if plan not in monitor_recovery.histories():
             raise ValueError("unreviewed monitor recovery")
-        first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1]))
+        first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1], profile=plan.profile))
         with monitor_relay.observe(port, plan) as relay:
             observed = invoke(binary, relay.server_address[1], plan)
         snapshot, = (value for step, value in zip(plan.steps[1:-1], observed, strict=True)
@@ -122,7 +122,9 @@ def observe(binary, port, plan):
             snapshot.update(applicationFaults=faults, operations=relay.operations)
         else:
             snapshot.update(greetingFaults=faults, writeConnections=relay.writes)
-        last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:]))
+        if plan.checkout:
+            snapshot["accepted"] = relay.accepted
+        last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:], profile=plan.profile))
         return [first, *observed, last]
     if type(plan) is ordinary_connection.Connection:
         if plan not in ordinary_connection.histories():
@@ -320,6 +322,8 @@ def connection_string(port, plan, trust):
     if type(plan) is monitor_recovery.Recovery:
         if plan not in monitor_recovery.histories():
             raise ValueError("invalid monitor recovery options")
+        if plan.checkout:
+            uri += "&serverMonitoringMode=poll"
         uri += (f"&connectTimeoutMS={plan.connect_ms}&heartbeatFrequencyMS={plan.heartbeat_ms}"
                 "&appName=" + quote(plan.application, safe=""))
     if plan.profile == replica.VOTERS:

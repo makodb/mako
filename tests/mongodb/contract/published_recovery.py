@@ -13,14 +13,17 @@ def setup(data, suite, index, plan):
     gate = eligible(data, test)
     group = {"client": {"id": "setupClient", "useMultipleMongoses": False}}
     collection = "find-network-error" if suite == model.POOL else suite
+    if plan.checkout:
+        collection = "backpressure-network-timeout-error" if plan.socket_ms else "backpressure-network-error-fail"
     docs = plan.steps[0].request.get("documents", [])
     initial = {"collectionName": collection, "databaseName": model.DATABASE, "documents": docs}
     keys = {"description", "operations", "expectEvents"}
-    if suite != model.POOL:
+    if suite != model.POOL and not plan.checkout:
         keys.add("outcome")
+    topology = "replicaset" if plan.profile == "replica" else "single"
     if (set(data) != {"description", "runOnRequirements", "schemaVersion", "createEntities", "initialData", "tests"}
             or data["createEntities"] != [group] or data["initialData"] != [initial]
-            or gate["gate"] != "candidate" or "single" not in gate["ordinary"]
+            or gate["gate"] != "candidate" or topology not in gate["ordinary"]
             or set(test) != keys):
         raise ValueError("unreviewed standalone monitor example")
     client = {"id": "client", "uriOptions": model.uri(plan.application, plan.connect_ms, plan.heartbeat_ms),
@@ -38,6 +41,13 @@ def setup(data, suite, index, plan):
         client["uriOptions"] = options
         if suite == model.POOL:
             client["observeEvents"] = ["poolClearedEvent", "connectionCheckedInEvent"]
+    if plan.checkout:
+        options = {"retryWrites": plan.retry_writes, "appname": plan.application,
+                   "heartbeatFrequencyMS": plan.heartbeat_ms, "serverMonitoringMode": "poll"}
+        if plan.socket_ms:
+            options.update(socketTimeoutMS=plan.socket_ms, connectTimeoutMS=plan.connect_ms)
+        client["observeEvents"] = ["serverDescriptionChangedEvent", "poolClearedEvent"]
+        client["uriOptions"] = options
     db = {"id": "database", "client": "client", "databaseName": model.DATABASE}
     coll = {"id": "collection", "database": "database", "collectionName": collection}
     entities = [{"client": client}, {"database": db}, {"collection": coll}]
@@ -49,6 +59,9 @@ def fault(plan):
     commands = [plan.intercept] if plan.intercept else ["hello", "isMaster"]
     settings = {"configureFailPoint": "failCommand", "mode": {"times": plan.times},
                 "data": {"failCommands": commands, "appName": plan.application, **dict(plan.action)}}
+    if plan.checkout:
+        settings["data"]["failCommands"] = ["isMaster", "hello"]
+        settings["mode"] = "alwaysOn"
     return {"name": "failPoint", "object": "testRunner", "arguments": {"client": "setupClient", "failPoint": settings}}
 
 
@@ -206,6 +219,29 @@ def application(data, suite, plan):
     return checks
 
 
+def checkout(data, suite, plan):
+    test, create = setup(data, suite, 0, plan)
+    ready, attempt, observed = plan.steps[4:7]
+    description = ready.expect.fields["descriptions"].some
+    event = {"serverDescriptionChangedEvent": {"newDescription": description}}
+    reply = attempt.expect.fields["reply"].fields
+    labels = list(reply["errorLabels"].required)
+    if (not plan.checkout or plan.retry_writes or plan.times != 1
+            or ready.request["waitFor"] != "topology" or ready.request["count"] != 2
+            or attempt.expect.fields["success"] or attempt.expect.fields["events"]
+            or observed.expect.fields["writeConnections"] or observed.expect.fields["unknownCount"]
+            or observed.expect.fields["greetingFaults"] != [model.interrupt(dict(plan.action))]
+            or plan.steps[0].request["documents"] != plan.steps[-1].expect.fields["rows"]):
+        raise ValueError("invalid interrupted application handshake")
+    insert = {"name": "insertMany", "object": "collection",
+              "arguments": {"documents": attempt.request["documents"]},
+              "expectError": {"isError": True, "errorLabelsContain": labels}}
+    if (test["operations"] != [create, count_event(event, 1, wait=True), fault(plan), insert]
+            or test["expectEvents"] != [{"client": "client", "eventType": "cmap", "events": []}]):
+        raise ValueError("unreviewed handshake failure")
+    return ["createEntities", "waitForEvent", "faultPlacement", "handshakeLabels"]
+
+
 def handshakes(root):
     for suite, index in model.CASES:
         name = model.ROOT + suite
@@ -225,3 +261,9 @@ def handshakes(root):
         plan = model.application(suite)
         yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
                "assertions": application(data, suite, plan)}
+    for suite in model.CHECKOUT:
+        name = model.ROOT + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        plan = model.checkout(suite)
+        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
+               "assertions": checkout(data, suite, plan)}

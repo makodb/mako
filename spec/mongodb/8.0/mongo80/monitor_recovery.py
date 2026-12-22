@@ -1,10 +1,10 @@
-"""A private standalone C pool recovers from published hello failures."""
+"""Published discovery and application faults on private C pools."""
 
 from dataclasses import dataclass, replace
 
 from . import crud_programs, stable_client, topology_events
 from .client import Client, ClientHistory
-from .terms import Bind, Contains, ElapsedMillis, Elements, Kind, Ref, require
+from .terms import Bind, Contains, ElapsedMillis, Elements, Kind, Labels, Ref, require
 
 
 ROOT = topology_events.ROOT
@@ -23,6 +23,9 @@ ZERO = "client.monitor_zero"
 DROP = "client.application_disconnect"
 SLOW = "client.application_timeout"
 POOL = "pool-clear-application-error"
+PRESSURE = "client.application_handshake"
+CHECKOUT = {f"backpressure-network-{failure}-fail-{topology}": (failure, topology)
+            for failure in ("error", "timeout") for topology in ("single", "replicaset")}
 APPLICATION = {"find-network-error": ("findNetworkErrorTest", "find", 0),
                "insert-network-error": ("insertNetworkErrorTest", "insert", 0),
                "find-network-timeout-error": ("findNetworkTimeoutErrorTest", "find", 250),
@@ -48,6 +51,7 @@ class Recovery(ClientHistory):
     after_insert: bool = False
     intercept: str = ""
     socket_ms: int = 0
+    checkout: bool = False
 
 
 def uri(app, connect_ms=250, heartbeat_ms=500):
@@ -196,6 +200,34 @@ def application(suite):
                     intercept=command, socket_ms=timeout)
 
 
+def checkout(suite):
+    """Allow monitor discovery, then interrupt the first application handshake."""
+    require(suite in CHECKOUT, "published overload handshake")
+    failure, topology = CHECKOUT[suite]
+    timeout = failure == "timeout"
+    app = "backpressureNetworkTimeoutErrorTest" if timeout else "backpressureNetworkErrorFailTest"
+    action = {"blockConnection": True, "blockTimeMS": 500} if timeout else {"closeConnection": True}
+    c = Client("monitor_" + suite.replace("-", "_"))
+    control = topology_events.control
+    kind = "RSPrimary" if topology == "replicaset" else "Standalone"
+    ready = {"descriptions": Elements({"type": Kind.NONEMPTY}, minimum=1, some={"type": kind})}
+    calls = [prepare(c, [{"_id": 1}, {"_id": 2}]), control("new_with_error", READY),
+             control("set_error_api", READY), control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", PRESSURE, ready, waitFor="topology", count=2)]
+    attempt = failed(c, "insert", PRESSURE)
+    labels = Labels(("SystemOverloadedError", "RetryableError"))
+    outcome = Contains({"success": False, "events": [], "logs": [], "error": Contains({"message": Kind.NONEMPTY}),
+                        "reply": Contains({"errorLabels": labels})})
+    snapshot = {"greetingFaults": [interrupt(action)], "writeConnections": [], "unknownCount": 0,
+                "accepted": 2, "awaitedChecks": 0}
+    calls.extend([replace(attempt, expect=outcome, rules=(PRESSURE,)),
+                  control("push", PRESSURE, snapshot, snapshotMonitor=True),
+                  control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), profile="replica" if topology == "replicaset" else "standalone",
+                    application=app, times=1, action=tuple(action.items()), heartbeat_ms=1000000,
+                    connect_ms=250 if timeout else 10000, socket_ms=250 if timeout else 0, checkout=True)
+
+
 def histories():
     return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
-            + [application(suite) for suite in APPLICATION])
+            + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT])

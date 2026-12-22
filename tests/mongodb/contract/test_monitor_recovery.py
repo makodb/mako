@@ -149,3 +149,26 @@ class MonitorRecovery(unittest.TestCase):
         entry, = (a for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
                   if r.get("history") == plan.name)
         self.assertEqual([s["status"] for s in entry["sites"]], ["partial", "modeled", "modeled"] + ["open"] * 5)
+
+    def test_checkout_failure_follows_discovery_and_requires_both_error_labels(self):
+        for suite in model.CHECKOUT:
+            plan = model.checkout(suite)
+            relay = SimpleNamespace(plan=plan, issued=0, lock=Lock())
+            self.assertIsNone(monitor_relay.reserve(relay, streaming=False, ordinal=1))
+            self.assertEqual(monitor_relay.reserve(relay, streaming=False, ordinal=2), 1)
+            with self.assertRaises(Violation):
+                monitor_relay.reserve(relay, streaming=False, ordinal=3)
+            uri = driver.connection_string(1234, plan, None)
+            self.assertIn("serverMonitoringMode=poll", uri)
+            self.assertIn("heartbeatFrequencyMS=1000000", uri)
+            self.assertEqual(plan.steps[-1].expect.fields["rows"], plan.steps[0].request["documents"])
+            call = plan.steps[5].expect.fields
+            self.assertEqual(call["events"], [])
+            labels = call["reply"].fields["errorLabels"]
+            check(labels, ["RetryableError", "SystemOverloadedError"], {})
+            for single in labels.required:
+                with self.assertRaises(Violation):
+                    check(labels, [single], {})
+            ready = plan.steps[4].expect.fields["descriptions"]
+            with self.assertRaises(Violation):
+                check(ready, [{"type": "Standalone" if plan.profile == "replica" else "RSPrimary"}], {})

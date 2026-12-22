@@ -39,14 +39,14 @@ def disposition(row, site):
     if family == "crud":
         return crud_disposition(site, audited, evidence)
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
-            or (family == "server_discovery_and_monitoring" and "applicationError" in audited)
+            or (family == "server_discovery_and_monitoring" and {"applicationError", "handshakeLabels"}.intersection(audited))
             or row["suite"] == "server_discovery_and_monitoring/unified/connectTimeoutMS.json"):
         if event:
             if "commandEvents" not in audited:
                 return "open", None
             return evidence("commandEvents")
         if kind == "error" and subject in ("find", "insertMany"):
-            return evidence("applicationError")
+            return evidence("handshakeLabels" if "handshakeLabels" in audited else "applicationError")
         if kind == "outcome":
             return evidence("readback")
         if kind == "success" and subject in ("waitForEvent", "assertEventCount"):
