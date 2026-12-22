@@ -5105,6 +5105,32 @@ those two questions still open. Six Rust storage tests passed,
 including the new test on both backends. Formatting and Clippy
 passed for mako-mongodb.
 
+### Full checkpoint through runner coverage
+
+Contract `e15616f7974cd1c9` at `7e69d1e68` on tree `7c0676fc2d84`
+pins 1,335 documents and libmongoc 2.6.1. All 1,350 offline checks
+passed. The deployment adapter was `dfc40c15db1df765`. The 2,637
+source histories include shared setup and scripted peers. Each
+deployment runs applicable histories plus its own setup. No profile
+was blocked. The [later transactional creation changes](#transactional-creation-and-existing-indexes)
+have their own focused verdicts.
+
+- Memory Mako passed 2,622 histories and 21,655 steps in 462.096
+  seconds. It excluded 56 histories and repeated 160 bootstraps.
+  There are 65 mandatory reviews and 19 other questions.
+- Durable Mako passed 2,695 histories and 22,685 steps in 478.986
+  seconds. It repeated 177 bootstraps. There are 67 mandatory
+  reviews and 20 other questions.
+- Independent MongoDB validation passed 2,577 of 2,695 histories
+  and 22,359 of 22,685 steps in 671.651 seconds. Each of 118
+  failures involved at least one of 60 mandatory rules. Another 208
+  steps depended on them. All 67 reviews and 20 questions stay open.
+- Libmongoc passed 17 local and 112 of 119 private peer programs in
+  27.326 seconds, including 11.897 seconds of preparation. The
+  [unused client pool](interface.md#initial-pool-state) ran against
+  a silent listener. Seven failures still cover five mandatory
+  questions on metadata, exhaust and ordered batch interruption.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
