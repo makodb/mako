@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import time
 import unittest
 
 import sources
@@ -14,9 +15,13 @@ import offline_checks
 def check(jobs=offline_checks.DEFAULT_JOBS):
     # Invalid histories raise before the suite cache is populated. Compile
     # once here so every dependent test need not repeat the same failure.
+    start = time.monotonic()
     contract.compile_plans("all")
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
-    return offline_checks.evaluate(tests, jobs)
+    preparation = round(time.monotonic() - start, 3)
+    print(f"Compiled contract and discovered tests in {preparation:.3f}s", file=sys.stderr, flush=True)
+    result = offline_checks.evaluate(tests, jobs)
+    return {**result, "preparationSeconds": preparation}
 
 
 def command_line():

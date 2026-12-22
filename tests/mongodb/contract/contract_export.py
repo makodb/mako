@@ -109,6 +109,7 @@ def selected(name):
     return publish(plan, contract.rulebook(), case, exchanges)
 
 
+@contract.defer_cycle_scans()
 def hashes(compiled):
     rules = contract.rulebook()
     result = {}

@@ -1173,8 +1173,16 @@ together and run each discovered test once. Missing, failed, duplicate
 or incomplete modules stop the run before any deployment starts.
 Use `--check-jobs 1` for serial diagnostics or choose a worker count
 from 1 to 8. The report's `offlineChecks` records test and module
-counts, workers and test seconds. Compilation and deployment time
-are outside this interval.
+counts, workers and test seconds. `preparationSeconds` separately
+measures plan compilation and test discovery. Neither interval
+includes a deployment.
+
+During plan generation and digest calculation, Python defers cyclic
+garbage collection for the bounded trees and restores the prior
+setting even on an exception. Each short-lived worker
+[freezes its inherited objects](https://docs.python.org/3/library/gc.html#gc.freeze)
+before running tests. The parent and serial path keep their original
+collection settings. These optimizations retain no state across runs.
 
 During a single offline invocation, the checker reuses
 successful citation validation keyed by the exact rule, lock,

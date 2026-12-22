@@ -2,9 +2,11 @@
 
 import ast
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import fields, is_dataclass, replace
 from functools import cache, lru_cache
+import gc
 import hashlib
 import json
 from pathlib import Path
@@ -115,7 +117,7 @@ from mongo80 import concerns, replica, retry, retry_client, session_access, sess
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
-from mongo80.terms import InterruptCommit, ProcessExit
+from mongo80.terms import InterruptCommit, Long, ProcessExit
 import ledger
 import matrix
 import operator_usage
@@ -173,8 +175,32 @@ def harness_id(home=sources.HOME):
     return sha.hexdigest()
 
 
+@contextmanager
+def defer_cycle_scans():
+    """Build or serialize the bounded plan trees before the next cyclic GC scan."""
+    enabled = gc.isenabled()
+    if enabled:
+        gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
 def handles(pattern, *, allow_agreement=False):
-    if isinstance(pattern, CatalogPage):
+    # Literal data make up most nodes in a history. Preserve the full
+    # validation below for every symbolic term, including subclasses.
+    kind = type(pattern)
+    if pattern is None or kind in (str, int, bool, float, bytes, Long, Kind):
+        return
+    if kind is dict:
+        for child in pattern.values():
+            yield from handles(child)
+    elif isinstance(pattern, (list, tuple)):
+        for child in pattern:
+            yield from handles(child)
+    elif isinstance(pattern, CatalogPage):
         if list(handles(pattern.members)):
             raise ValueError("catalog page entries must be ground")
     elif isinstance(pattern, Elements):
@@ -199,12 +225,6 @@ def handles(pattern, *, allow_agreement=False):
         yield pattern
     elif isinstance(pattern, Ref):
         yield pattern
-    elif type(pattern) is dict:
-        for child in pattern.values():
-            yield from handles(child)
-    elif isinstance(pattern, (list, tuple)):
-        for child in pattern:
-            yield from handles(child)
     elif is_dataclass(pattern):
         for field in fields(pattern):
             yield from handles(getattr(pattern, field.name))
@@ -1514,14 +1534,14 @@ def isolated():
                 if node.module == "base64" and [alias.name for alias in node.names] == ["b64decode", "b64encode"]:
                     continue
                 modules = {node.module}
+            elif isinstance(node, ast.Attribute) and node.attr in ("now", "utcnow", "today"):
+                raise ValueError(f"external clock in {path.name}")
+            elif isinstance(node, ast.Name) and node.id in ("open", "__import__", "exec", "eval"):
+                raise ValueError(f"external input or dynamic code in {path.name}")
             else:
-                modules = set()
+                continue
             if modules - permitted:
                 raise ValueError(f"external dependency in {path.name} {modules - permitted}")
-            if isinstance(node, ast.Attribute) and node.attr in ("now", "utcnow", "today"):
-                raise ValueError(f"external clock in {path.name}")
-            if isinstance(node, ast.Name) and node.id in ("open", "__import__", "exec", "eval"):
-                raise ValueError(f"external input or dynamic code in {path.name}")
 
 
 def unshards(plan):
@@ -1606,6 +1626,7 @@ def long_replacement(plan):
 
 
 @cache
+@defer_cycle_scans()
 def _suites():
     import obligations
     import runner_skips

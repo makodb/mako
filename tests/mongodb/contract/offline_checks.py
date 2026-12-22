@@ -1,6 +1,7 @@
 """Bounded offline test execution over one freshly compiled contract."""
 
 from concurrent.futures import ProcessPoolExecutor
+import gc
 from io import StringIO
 import multiprocessing
 import os
@@ -18,6 +19,13 @@ def initialize(modules):
     # avoids serializing mutable test cases and their class fixtures.
     global _MODULES
     _MODULES = modules
+
+
+def initialize_worker(modules):
+    # Only the short-lived forked workers freeze their inherited plans.
+    # Allocations made by a test are still collected in the usual way.
+    gc.freeze()
+    initialize(modules)
 
 
 def execute(index):
@@ -63,7 +71,7 @@ def evaluate(tests, jobs=DEFAULT_JOBS):
         # No connection, library build, or deployment exists in this
         # process. Each discovered module runs with its fixtures intact.
         with ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("fork"),
-                                 initializer=initialize, initargs=(modules,)) as pool:
+                                 initializer=initialize_worker, initargs=(modules,)) as pool:
             reconcile(counts, pool.map(execute, range(len(modules))))
     seconds = round(time.monotonic() - start, 3)
     if jobs > 1:

@@ -1,12 +1,56 @@
 from contextlib import redirect_stderr
+import gc
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import contract
+import contract_export
 import offline_checks as checks
+from mongo80.terms import Bind, Contains, IfPresent, Kind, Long, OneOf, Ref
 
 
 class OfflineTests(unittest.TestCase):
+    def test_compiler_restores_cycle_collection_even_for_a_failed_nested_export(self):
+        initial = gc.isenabled()
+        try:
+            for enabled in (True, False):
+                (gc.enable if enabled else gc.disable)()
+                with self.assertRaisesRegex(ValueError, "empty history selection"):
+                    with contract.defer_cycle_scans():
+                        self.assertFalse(gc.isenabled())
+                        contract_export.hashes([])
+                self.assertEqual(gc.isenabled(), enabled)
+        finally:
+            (gc.enable if initial else gc.disable)()
+
+    def test_literal_siblings_cannot_hide_a_symbolic_term(self):
+        ref = Ref("id")
+        bind = Bind("id", Kind.LIVE_CURSOR)
+        data = [None, 1, False, Long(2), 0.5, b"id", "ok", Kind.STRING]
+        nested = Contains({"list": [*data, {"value": (ref, bind)}]})
+        self.assertEqual(list(contract.handles(nested)), [ref, bind])
+        with self.assertRaisesRegex(ValueError, "optional terms"):
+            list(contract.handles(IfPresent(nested)))
+        with self.assertRaisesRegex(ValueError, "same handle contract"):
+            list(contract.handles(OneOf((nested, Contains({"list": data})))))
+
+    def test_offline_source_scan_still_checks_nested_syntax(self):
+        with TemporaryDirectory() as root, patch.object(contract.sources, "SPEC", Path(root)):
+            folder = Path(root) / "mongo80"
+            folder.mkdir()
+            path = folder / "plan.py"
+            path.write_text("from . import model\nfrom datetime import datetime, timezone\nimport math\n")
+            contract.isolated()
+            for expr, reason in (("from os import getenv", "dependency"), ("import socket", "dependency"),
+                                 ("from datetime import datetime", "dependency"),
+                                 ("return open('file')", "external input"), ("return date.today()", "clock")):
+                path.write_text(f"def plan():\n    {expr}\n")
+                with self.assertRaisesRegex(ValueError, reason):
+                    contract.isolated()
+
     def test_reconcile_by_index_and_discovered_count(self):
         first, second = (0, 2, True, ""), (1, 1, True, "")
         checks.reconcile([2, 1], [second, first])
@@ -33,9 +77,10 @@ class OfflineTests(unittest.TestCase):
         for jobs in (1, 2):
             groups = unittest.TestSuite(unittest.TestSuite(
                 unittest.FunctionTestCase(lambda: None) for _ in range(n)) for n in (1, 2, 3))
-            with redirect_stderr(StringIO()):
+            with redirect_stderr(StringIO()), patch.object(checks.gc, "freeze", wraps=gc.freeze) as freeze:
                 result = checks.evaluate(groups, jobs)
             self.assertEqual((result["workers"], result["tests"], result["modules"]), (jobs, 6, 3))
+            freeze.assert_not_called()  # The parent never freezes its own objects.
 
     def test_no_empty_or_invalid_execution(self):
         with self.assertRaisesRegex(ValueError, "no offline tests"):
