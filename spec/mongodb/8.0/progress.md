@@ -5705,6 +5705,18 @@ the offline checks.
 These are individual development runs. Retain the source-specific
 heartbeat settings in the discovery and pool tests.
 
+### Direct bucket and index helpers
+
+Contract `6d00b3fba96f4738` at `dc507d1f3` passed 1,430 offline tests.
+The helper suite now exercises 26 public operations on independent
+deployments. Each target passed all 46 histories and 502 steps,
+including the replica initializations. The seven new programs check
+two bucket rename outcomes, three file write concern errors, a
+wildcard drop with a concern error and a causal drop. Every affected
+collection or index catalog is read back. Deployment times were
+11.792 seconds in memory, 10.315 seconds on durable Mako and 44.483
+seconds on the reference run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
