@@ -52,7 +52,13 @@ impl Peer {
         self.copy_partition(&node.config_address()?.0, &migration.copy.document()?)?;
         node.check_writable_term()?;
         node.check_user_write()?;
-        store.evacuation_write(worker, |tx| tx.publish_range(&s, &migration))?;
+        // Capture the configured delay at publication. A later parameter
+        // change must not reset an existing range deletion's deadline.
+        let blocking = placement::wait_for_delete(cmd);
+        store.evacuation_write(worker, |tx| {
+            let delay = (!blocking).then(|| node.limits.orphan_delay_millis());
+            tx.publish_range(&s, &migration, delay)
+        })?;
         Ok(doc! {"millis":i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX),"ok":1.0})
     }
 }

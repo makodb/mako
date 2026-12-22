@@ -210,16 +210,12 @@ impl DocumentTransaction<'_> {
         {
             return Err(changed());
         }
-        let due = bson::DateTime::now()
-            .timestamp_millis()
-            .checked_add(delay_ms)
-            .ok_or_else(invalid)?;
         self.publish_interval(
             &mut fresh.map,
             fresh.index,
             &fresh.owner,
             &fresh.image,
-            Some(due),
+            Some(delay_ms),
         )
     }
 }

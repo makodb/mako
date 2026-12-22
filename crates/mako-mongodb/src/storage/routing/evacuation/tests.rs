@@ -325,6 +325,47 @@ fn receiver_rejects_a_name_collision_and_an_altered_retry() -> Result<()> {
 }
 
 #[test]
+fn manual_range_cleanup_commits_with_the_move_and_keeps_prior_tasks() -> Result<()> {
+    let store = Store::in_memory_config()?;
+    let mut worker = store.attach_worker()?;
+    let source = movement::Source {
+        db: "shop",
+        coll: "items",
+        owner: "east",
+        peer: PEER,
+    };
+    let uuid = store.transaction(&mut worker, |tx| {
+        setup(tx)?;
+        let mut map = ChunkMap::load(tx, "shop.items", false)?;
+        tx.split_at(&mut map, 0, &[doc! {"_id":0}, doc! {"_id":5}])?;
+        round::uuid(&map.row)
+    })?;
+    for (index, delay, expected) in [(1, Some(900_000), 1), (0, None, 1), (2, Some(900_000), 2)] {
+        let migration = store.read_transaction(&mut worker, |tx| {
+            let map = ChunkMap::load(tx, "shop.items", false)?;
+            tx.prepare_range(&source, map, index)
+        })?;
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.publish_range(&source, &migration, delay)?;
+            assert_eq!(tx.pending_retirements(Some(uuid))?, expected);
+            Err(Error::bad_value("abort after queuing deletion"))
+        });
+        assert_eq!(aborted.unwrap_err().code, 2);
+        store.transaction(&mut worker, |tx| {
+            assert_eq!(
+                tx.pending_retirements(Some(uuid))?,
+                expected - i64::from(delay.is_some())
+            );
+            tx.publish_range(&source, &migration, delay)?;
+            assert_eq!(tx.pending_retirements(Some(uuid))?, expected);
+            assert!(!tx.orphan_wait_complete(LOCAL, source.db, source.coll)?);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn successive_rounds_move_one_interval_and_never_reoffer_retained_rows() -> Result<()> {
     let store = Store::in_memory_config()?;
     let mut worker = store.attach_worker()?;

@@ -175,7 +175,12 @@ impl DocumentTransaction<'_> {
         })
     }
 
-    pub(crate) fn publish_range(&mut self, s: &Source<'_>, migration: &Migration) -> Result<()> {
+    pub(crate) fn publish_range(
+        &mut self,
+        s: &Source<'_>,
+        migration: &Migration,
+        delay_ms: Option<i64>,
+    ) -> Result<()> {
         let ns = migration.map.ns()?;
         let current = ChunkMap::load(self, ns, false)?;
         let changed = || {
@@ -215,7 +220,7 @@ impl DocumentTransaction<'_> {
                 return Err(invalid());
             }
         }
-        self.publish_interval(&mut fresh.map, fresh.index, s.owner, &fresh.copy, None)
+        self.publish_interval(&mut fresh.map, fresh.index, s.owner, &fresh.copy, delay_ms)
     }
 
     /// Both explicit transfers and the balancer use the same interval
@@ -264,11 +269,22 @@ impl DocumentTransaction<'_> {
         index: usize,
         owner: &str,
         copy: &Image,
-        deadline: Option<i64>,
+        delay_ms: Option<i64>,
     ) -> Result<()> {
         let ns = map.ns()?.to_owned();
         let (db, coll) = ns.split_once('.').ok_or_else(invalid)?;
         let meta = self.lookup_collection(db, coll)?.ok_or_else(invalid)?;
+        // Both manual moves and the balancer retire the original image
+        // atomically with ownership. None requests synchronous deletion.
+        let deadline = delay_ms
+            .map(|delay| {
+                bson::DateTime::now()
+                    .timestamp_millis()
+                    .checked_add(delay)
+                    .filter(|_| delay >= 0)
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
         let at = self.clock.timestamp()?;
         let major = map.version.time.checked_add(1).ok_or_else(invalid)?;
         let chunk = map.chunks.get_mut(index).ok_or_else(invalid)?;
@@ -298,6 +314,9 @@ impl DocumentTransaction<'_> {
             if let Some(due) = deadline {
                 self.defer_retirement(&meta, due)?;
             } else {
+                // Leave only empty trees for the catalog reclaimer. The
+                // selected records must be gone before a blocking reply.
+                self.delete_moved_rows(db, coll, copy)?;
                 self.queue_collection_cleanup(&meta)?;
             }
             return self.detach_physical(db, coll, &meta);
@@ -305,12 +324,7 @@ impl DocumentTransaction<'_> {
         if let Some(due) = deadline {
             self.retain_interval(&meta, &copy.rows, due)?;
         }
-        for bytes in &copy.rows {
-            let doc = codec::decode(bytes)?;
-            if !self.delete(db, coll, doc.get("_id").ok_or_else(invalid)?)? {
-                return Err(invalid());
-            }
-        }
+        self.delete_moved_rows(db, coll, copy)?;
         local.insert(
             "lastmod",
             Timestamp {
@@ -320,5 +334,15 @@ impl DocumentTransaction<'_> {
         );
         self.update_routing_row("chunks", local)?;
         self.record_owners(&ns, map.row.get("uuid"), at, vec!["config", owner])
+    }
+
+    fn delete_moved_rows(&mut self, db: &str, coll: &str, copy: &Image) -> Result<()> {
+        for bytes in &copy.rows {
+            let doc = codec::decode(bytes)?;
+            if !self.delete(db, coll, doc.get("_id").ok_or_else(invalid)?)? {
+                return Err(invalid());
+            }
+        }
+        Ok(())
     }
 }

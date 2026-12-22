@@ -250,12 +250,23 @@ impl DocumentTransaction<'_> {
             // Ordinary untracked collections have no orphaned ranges.
             return Ok(true);
         };
-        if self.foreign_collection(&row)?.is_none() {
+        let uuid = round::uuid(&row)?;
+        if self.foreign_collection(&row)?.is_some() {
+            if self.lookup_collection(db, physical)?.is_some() {
+                return Err(invalid());
+            }
+        } else if self.distributed(db, physical)?.is_some() {
+            // The mixed map has a contiguous partition and a registered
+            // second owner. The donor still needs its own live generation.
+            replacement::idle(&row)?;
+            let meta = self.lookup_collection(db, physical)?.ok_or_else(invalid)?;
+            if meta.uuid.bytes() != uuid {
+                return Err(invalid());
+            }
+        } else {
             self.check_owned_ranges(db, physical)?;
-        } else if self.lookup_collection(db, physical)?.is_some() {
-            return Err(invalid());
         }
-        if self.pending_retirements(Some(round::uuid(&row)?))? != 0 {
+        if self.pending_retirements(Some(uuid))? != 0 {
             return Ok(false);
         }
         let id = row.get("uuid").ok_or_else(invalid)?;

@@ -647,11 +647,11 @@ fn chunk_publication_revalidates_the_map_and_rolls_back_documents_and_history() 
                 tx.split_chunk(&mut map, 2, doc! {"_id":6})
             })
             .unwrap();
-        let stale = store.transaction(&mut worker, |tx| tx.publish_range(&s, &initial));
+        let stale = store.transaction(&mut worker, |tx| tx.publish_range(&s, &initial, None));
         assert_eq!(stale.unwrap_err().code, 117);
         let ready = store.read_transaction(&mut worker, prepare).unwrap();
         let aborted: Result<()> = store.transaction(&mut worker, |tx| {
-            tx.publish_range(&s, &ready)?;
+            tx.publish_range(&s, &ready, None)?;
             assert!(tx.get("db", "parts", &0.into())?.is_none());
             Err(Error::bad_value("rollback migration"))
         });
@@ -665,7 +665,7 @@ fn chunk_publication_revalidates_the_map_and_rolls_back_documents_and_history() 
                         .get_array("shards")
                         .is_ok_and(|v| v.len() > 1))?
                     .is_empty());
-                tx.publish_range(&s, &ready)
+                tx.publish_range(&s, &ready, None)
             })
             .unwrap();
         store
@@ -772,7 +772,7 @@ fn subrange_splits_and_removals_commit_or_roll_back_together() {
             })
             .unwrap();
         let abort: Result<()> = store.transaction(&mut worker, |tx| {
-            tx.publish_range(&s, &migration)?;
+            tx.publish_range(&s, &migration, Some(900_000))?;
             assert_eq!(
                 chunk::ChunkMap::load(tx, "sample.ranges", false)?
                     .chunks
@@ -792,7 +792,7 @@ fn subrange_splits_and_removals_commit_or_roll_back_together() {
                     3
                 );
                 assert_eq!(tx.scan(s.db, s.coll, None, 10)?.len(), 7);
-                tx.publish_range(&s, &migration)
+                tx.publish_range(&s, &migration, None)
             })
             .unwrap();
         store

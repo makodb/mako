@@ -28,6 +28,13 @@ fn legacy_bool(key: &str, value: &Bson) -> Result<bool> {
         )
     })
 }
+/// Placement::parse has already validated both accepted boolean spellings.
+pub(super) fn wait_for_delete(cmd: &Document) -> bool {
+    cmd.get_bool("waitForDelete").unwrap_or_else(|_| {
+        cmd.contains_key("moveChunk") && cmd.get_bool("_waitForDelete") == Ok(true)
+    })
+}
+
 fn required<'a>(cmd: &'a Document, name: &str, field: &str) -> Result<&'a str> {
     match cmd.get(field) {
         None | Some(Bson::Null | Bson::Undefined) => Err(missing(&format!("{name}.{field}"))),
@@ -400,6 +407,25 @@ pub(super) fn target(map: &ChunkMap, query: Option<&Document>, cmd: &Document) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunk_deletion_blocks_only_on_an_explicit_true_option() {
+        let mut cmd = doc! {"moveChunk":"db.docs", "find":{"_id":4}, "to":"east"};
+        assert!(!wait_for_delete(&cmd));
+        for key in ["_waitForDelete", "waitForDelete"] {
+            for flag in [false, true] {
+                cmd.insert(key, flag);
+                Placement::parse(&cmd, "moveChunk", "moveChunk").unwrap();
+                assert_eq!(wait_for_delete(&cmd), flag);
+            }
+            cmd.insert(key, 1);
+            assert!(Placement::parse(&cmd, "moveChunk", "moveChunk").is_err());
+            cmd.remove(key);
+        }
+        assert!(!wait_for_delete(
+            &doc! {"moveRange":"db.docs","toShard":"east","min":{"_id":0}}
+        ));
+    }
 
     #[test]
     fn migration_concern_requires_throttling_but_has_a_default() {
