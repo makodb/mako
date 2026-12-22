@@ -3,7 +3,7 @@
 //! Only commit publishes the writes and the durable transaction decision.
 use super::retry::NumberedReply;
 use super::*;
-use crate::replica::participant::{Attempt, Participant};
+use crate::replica::participant::{Attempt, Open, Participant};
 use crate::request_fields::Fields;
 use crate::router::peer::TransactionRoute;
 
@@ -263,6 +263,7 @@ impl Context {
         }
         let entry = node.participants.get(attempt.id)?;
         let mut owner = Participant::checkout(&entry)?;
+        let before = node.last();
         let Some(mut active) =
             owner.transaction(store, &mut self.worker, attempt, name, command, start)?
         else {
@@ -276,7 +277,13 @@ impl Context {
                 "Transaction coordinator is not a primary",
             ));
         }
-        if let Some(first) = first {
+        if let Some(mut first) = first {
+            if command
+                .get_document("readConcern")
+                .is_ok_and(|rc| rc.len() == 1 && rc.get_str("level") == Ok("snapshot"))
+            {
+                first.pin(node, before);
+            }
             active.route = Some(Box::new(first));
         }
         if active.route.is_some() != routed {
@@ -294,11 +301,13 @@ impl Context {
             } else {
                 Ok(())
             };
-            if let Err(error) = placement {
-                route.abort(node, command);
-                return Err(error);
-            }
-            if route.remote() {
+            let changed = active.pending.changed();
+            let forward = placement
+                .and_then(|()| route.forward(name, changed))
+                .inspect_err(|_| {
+                    route.abort(node, command);
+                })?;
+            if forward {
                 let report = (name == "commitTransaction")
                     .then(|| active.pending.commit_report(node.effective_write(command)?))
                     .transpose()?;
@@ -315,16 +324,30 @@ impl Context {
                         return Err(error);
                     }
                 };
-                if succeeded(&reply) {
+                if !succeeded(&reply) {
+                    return Ok(NumberedReply::Forwarded(reply));
+                }
+                if !control {
+                    reply.insert("recoveryToken", route.token(name, changed));
+                    owner.retain(active);
+                    return Ok(NumberedReply::Forwarded(reply));
+                }
+                if !changed || name == "abortTransaction" {
                     if let Some(report) = report {
                         active.activity.commit(false, report);
                         owner.committed();
-                    } else if !control {
-                        reply.insert("recoveryToken", route.token(name));
-                        owner.retain(active);
                     }
+                    return Ok(NumberedReply::Forwarded(reply));
                 }
-                return Ok(NumberedReply::Forwarded(reply));
+                // The remote participant was read-only. Publish and
+                // acknowledge the sole writer on the config shard below.
+                if reply.contains_key("writeConcernError") {
+                    return Err(Error::new(
+                        251,
+                        "NoSuchTransaction",
+                        "Read participant did not confirm completion",
+                    ));
+                }
             }
         }
         if name == "abortTransaction" {
@@ -349,11 +372,41 @@ impl Context {
             owner.committed();
             return Ok(NumberedReply::Local(doc! {"ok":1.0}));
         }
+        // An error on the local member also ends any open remote view.
+        // Keep its route outside the statement so even early exits release it.
+        let mut route = active.route.take();
+        let result = self.transaction_statement(active, command, name, sequences, connection);
+        if !matches!(&result, Ok((_, reply)) if succeeded(reply)) {
+            if let Some(route) = &mut route {
+                route.abort(node, command);
+            }
+            return result.map(|(_, reply)| NumberedReply::Local(reply));
+        }
+        let (mut active, mut reply) = result?;
+        if let Some(route) = &mut route {
+            reply.insert("recoveryToken", route.token(name, active.pending.changed()));
+        }
+        active.route = route;
+        owner.retain(active);
+        Ok(NumberedReply::Local(reply))
+    }
+
+    fn transaction_statement(
+        &mut self,
+        mut active: Open,
+        command: &Document,
+        name: &str,
+        sequences: bool,
+        connection: i64,
+    ) -> Result<(Open, Document)> {
+        let engine = Arc::clone(&self.engine);
+        let store = &engine.store;
         if let Ok(concern) = command.get_document("readConcern") {
             if let Ok(at) = concern.get_timestamp("atClusterTime") {
                 let point = store.read_point(&mut self.worker, Some(at))?;
+                let number = active.pending.number;
                 active.pending = store.batch_at(point);
-                active.pending.number = Some(attempt.number);
+                active.pending.number = number;
             }
         }
         if matches!(name, "create" | "createIndexes") {
@@ -385,39 +438,28 @@ impl Context {
         self.worker.attach_batch(active.pending);
         let result = self.run_statement(&clean, name, sequences, connection);
         active.pending = self.worker.take_batch();
-        let mut reply = result?;
-        if succeeded(&reply) {
-            if active.pending.changed()
-                && matches!(
-                    name,
-                    "insert"
-                        | "update"
-                        | "delete"
-                        | "findAndModify"
-                        | "findandmodify"
-                        | "bulkWrite"
-                        | "create"
-                        | "createIndexes"
-                )
-            {
-                store.validate_batch(&mut self.worker, &mut active.pending).map_err(|err|{
+        let reply = result?;
+        if succeeded(&reply)
+            && active.pending.changed()
+            && matches!(
+                name,
+                "insert"
+                    | "update"
+                    | "delete"
+                    | "findAndModify"
+                    | "findandmodify"
+                    | "bulkWrite"
+                    | "create"
+                    | "createIndexes"
+            )
+        {
+            store.validate_batch(&mut self.worker, &mut active.pending).map_err(|err|{
                     if err.code==112 {
                         Error::new(112,"WriteConflict","Caused by :: Write conflict during plan execution and yielding is disabled. :: Please retry your operation or multi-document transaction.")
                     }else{err}
                 })?;
-            }
-            if self.endpoint.routed() {
-                // Preserve the local writer across subsequent reads.
-                let token = if active.pending.changed() {
-                    doc! {"recoveryShardId": "config"}
-                } else {
-                    Document::new()
-                };
-                reply.insert("recoveryToken", token);
-            }
-            owner.retain(active);
         }
-        Ok(NumberedReply::Local(reply))
+        Ok((active, reply))
     }
 
     fn run_statement(

@@ -1,15 +1,21 @@
-//! Single-shard transaction placement. A command's recovery token is opaque
+//! Transaction placement. A command's recovery token is opaque
 //! input. Only the router's catalog and startup configuration choose peers.
 use super::*;
 use crate::storage::DocumentTransaction;
+use bson::Timestamp;
 use std::collections::BTreeSet;
 
 type Namespace = (String, Option<String>);
 type Owner = Option<(String, String)>;
 
+#[derive(Default)]
 pub(crate) struct Route {
     owner: Owner,
     namespaces: BTreeSet<Namespace>,
+    local: BTreeSet<Namespace>,
+    selected: bool,
+    remote_at: Option<Timestamp>,
+    started: bool,
     wrote: bool,
 }
 
@@ -71,31 +77,104 @@ impl Route {
             }
             Ok(None)
         })?;
-        Ok(Self {
-            owner,
-            namespaces,
-            wrote: false,
+        Ok(if owner.is_some() {
+            Self {
+                owner,
+                namespaces,
+                selected: true,
+                ..Self::default()
+            }
+        } else {
+            Self {
+                local: namespaces,
+                ..Self::default()
+            }
         })
     }
 
     pub(crate) fn remote(&self) -> bool {
-        self.owner.is_some()
+        self.selected
+    }
+
+    /// Capture an instant shared by two independent clocks. The local
+    /// snapshot must still be current after the peer reports its applied
+    /// time. Otherwise the two samples might never have coexisted.
+    /// Keep single-participant transactions available when we cannot
+    /// obtain this extra timestamp. A subsequent enlistment must fail.
+    pub(crate) fn pin(&mut self, node: &Node, local: Timestamp) {
+        let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) else {
+            return;
+        };
+        let sample = || {
+            let mut session = peer.connect(&node.config_address()?.0)?;
+            let reply = session.checked(&doc! {"hello":1,"$db":"admin"})?;
+            reply.get_timestamp("operationTime").map_err(|_| invalid())
+        };
+        if let Ok(remote) = sample() {
+            if node.last() == local {
+                self.remote_at = Some(remote);
+            }
+        }
     }
 
     pub(crate) fn extend(&mut self, next: Self) -> Result<()> {
-        if self.owner != next.owner {
+        if self.selected != next.selected && self.remote_at.is_none() {
             return Err(Error::unsupported(
-                "Transaction requires multiple shard participants",
+                "No shared transaction snapshot is available",
             ));
         }
+        if !next.namespaces.is_disjoint(&self.local)
+            || !next.local.is_disjoint(&self.namespaces)
+            || (self.owner.is_some() && next.owner.is_some() && self.owner != next.owner)
+        {
+            return Err(conflict());
+        }
+        self.selected = next.selected;
+        if self.owner.is_none() {
+            self.owner = next.owner;
+        }
         self.namespaces.extend(next.namespaces);
+        self.local.extend(next.local);
         Ok(())
+    }
+
+    pub(crate) fn forward(&self, name: &str, local_changes: bool) -> Result<bool> {
+        if matches!(name, "commitTransaction" | "abortTransaction") {
+            return Ok(self.started);
+        }
+        let write = matches!(
+            canonical(name),
+            "insert"
+                | "delete"
+                | "update"
+                | "findAndModify"
+                | "bulkWrite"
+                | "create"
+                | "createIndexes"
+        );
+        if write
+            && (if self.selected {
+                local_changes
+            } else {
+                self.wrote
+            })
+        {
+            return Err(Error::unsupported(
+                "A second writer requires a distributed commit decision",
+            ));
+        }
+        Ok(self.selected)
     }
 
     /// Called under the router's placement guard. No catalog transaction is
     /// held while waiting on a network request.
     pub(crate) fn verify(&self, store: &Store, worker: &mut Worker) -> Result<()> {
         store.read_transaction(worker, |tx| {
+            for ns in &self.local {
+                if locate(tx, ns)?.is_some() {
+                    return Err(conflict());
+                }
+            }
             for ns in &self.namespaces {
                 if locate(tx, ns)? != self.owner {
                     return Err(conflict());
@@ -106,7 +185,7 @@ impl Route {
     }
 
     pub(crate) fn send(
-        &self,
+        &mut self,
         node: &Node,
         name: &str,
         command: &Document,
@@ -119,11 +198,23 @@ impl Route {
             .as_ref()
             .filter(|peer| !peer.config && peer.address == *address)
             .ok_or_else(unavailable)?;
+        if !self.started {
+            self.started = true;
+            if let Some(at) = self.remote_at {
+                // The first operation here may be a continuation as seen
+                // by the client. Start this participant at the pinned cut.
+                let mut first = command.clone();
+                first.remove("startOrContinueTransaction");
+                first.insert("startTransaction", true);
+                first.insert("readConcern", doc! {"level":"snapshot","atClusterTime":at});
+                return forward(peer, node, name, &first, None, sequences);
+            }
+        }
         forward(peer, node, name, command, raw, sequences)
     }
 
-    pub(crate) fn abort(&self, node: &Node, command: &Document) {
-        if !self.remote() {
+    pub(crate) fn abort(&mut self, node: &Node, command: &Document) {
+        if !self.started {
             return;
         }
         let mut abort = doc! {"abortTransaction": 1, "autocommit": false, "$db": "admin"};
@@ -142,13 +233,16 @@ impl Route {
         let _ = self.send(node, "abortTransaction", &abort, None, false);
     }
 
-    pub(crate) fn token(&mut self, name: &str) -> Document {
-        self.wrote |= matches!(
-            canonical(name),
-            "insert" | "delete" | "update" | "findAndModify"
-        );
+    pub(crate) fn token(&mut self, name: &str, local_changes: bool) -> Document {
+        self.wrote |= self.selected
+            && matches!(
+                canonical(name),
+                "insert" | "delete" | "update" | "findAndModify"
+            );
         if let Some((id, _)) = self.owner.as_ref().filter(|_| self.wrote) {
             doc! {"recoveryShardId": id}
+        } else if local_changes {
+            doc! {"recoveryShardId": "config"}
         } else {
             Document::new()
         }
@@ -163,23 +257,58 @@ mod tests {
     fn transaction_route_pins_both_name_and_address_until_the_end() {
         let route = |id: &str, address: &str| Route {
             owner: Some((id.to_owned(), address.to_owned())),
-            namespaces: BTreeSet::new(),
-            wrote: false,
+            selected: true,
+            ..Route::default()
         };
         let mut selected = route("east", "rs/localhost:8001");
         assert!(selected.extend(route("west", "rs/localhost:8001")).is_err());
         assert!(selected.extend(route("east", "rs/localhost:8002")).is_err());
-        assert!(selected
-            .extend(Route {
-                owner: None,
-                ..route("", "")
-            })
-            .is_err());
-        assert!(selected.token("find").is_empty());
-        let token = selected.token("update");
+        assert!(selected.extend(Route::default()).is_err());
+        assert!(selected.token("find", false).is_empty());
+        let token = selected.token("update", false);
         selected.extend(route("east", "rs/localhost:8001")).unwrap();
         assert_eq!(token, doc! {"recoveryShardId": "east"});
-        assert_eq!(selected.token("getMore"), token);
+        assert_eq!(selected.token("getMore", false), token);
+    }
+
+    #[test]
+    fn transaction_route_blocks_a_second_writer_but_keeps_the_first_token() {
+        let other = || Route {
+            owner: Some(("east".into(), "rs/localhost:8001".into())),
+            selected: true,
+            namespaces: namespaces("find", &doc! {"find":"x","$db":"d"}),
+            ..Route::default()
+        };
+        let mut route = Route {
+            remote_at: Some(Timestamp {
+                time: 1,
+                increment: 1,
+            }),
+            ..Route::default()
+        };
+        route.extend(other()).unwrap();
+        assert!(route.forward("find", true).unwrap());
+        assert!(route.forward("insert", true).is_err());
+        assert_eq!(route.token("find", true), doc! {"recoveryShardId":"config"});
+        let mut route = other();
+        route.remote_at = Some(Timestamp {
+            time: 1,
+            increment: 2,
+        });
+        route.started = true;
+        let token = route.token("insert", false);
+        route.extend(Route::default()).unwrap();
+        assert!(!route.forward("find", false).unwrap());
+        assert!(route.forward("delete", false).is_err());
+        assert_eq!(route.token("find", false), token);
+        assert!(route.forward("abortTransaction", false).unwrap());
+        assert!(route.forward("commitTransaction", false).unwrap());
+        assert!(route
+            .extend(Route {
+                local: other().namespaces,
+                ..Route::default()
+            })
+            .is_err());
     }
 
     #[test]
