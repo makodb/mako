@@ -6368,6 +6368,25 @@ extending at the tail and zero filling across single and multiple
 pages. Each case reopened the result and checked chunk identity,
 both file attributes and data, and the unrelated control record.
 
+### Borrowed file streams and public return codes
+
+Commit `7d2408889` froze `5e934c6537cb3260` with eight direct and
+buffered stream programs and two private status checks. Both manifest
+exports agreed on 3,283 histories. The offline gate passed 1,535 tests.
+The full GridFS suite passed 89/89 histories and 2,335/2,335 steps
+in memory in 16.014 seconds. Durable storage passed 90/90 histories
+and 2,371/2,371 steps in 17.012 seconds. The MongoDB 8.0.38 run passed
+90/90 histories and 2,371/2,371 steps in 21.000 seconds. Both persistent
+profiles include the reopen check.
+
+On the private peer, libmongoc 2.6.1 returned integer one for both
+`mongoc_stream_flush` and `mongoc_stream_close` on a clean GridFS file.
+These two obligations retain the documented zero and mandatory source
+review. The separate filename removal peer still passed two cases and
+rejected the three-match request and event for duplicate BSON key
+`0`. The deployment coverage inventory now contains a call for 501 of
+769 public declarations. A call does not certify all argument combinations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
