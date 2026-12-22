@@ -5659,6 +5659,22 @@ programs in 28.063 seconds including 12.556 seconds of preparation.
 The seven failed programs concern ordered split batches, exhaust
 and three metadata rules.
 
+### Public connection identifiers
+
+Contract `fa225ded290ea7cb` at `1ebd8672d` locks 3,105 histories
+and passed 1,425 offline checks. The two command and six heartbeat
+programs cover 21 published assertions. Only the public Python
+observer supplies the required identifiers. Keep the original C
+runner exclusions and independent operation checks.
+
+- `pool-events` passed 33/33 histories and 58/58 steps in memory.
+  Durable Mako and MongoDB each passed 37/37 and 76/76. Both
+  retain the election question.
+- `pool-faults` passed 24/24 histories and 195/195 steps on each
+  target, including six replica setups and one router setup.
+  Failed heartbeats require the matching topology, a driver ID,
+  a failure record and an advance in the server entry count.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
