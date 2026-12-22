@@ -4546,6 +4546,20 @@ These results supersede the earlier watch counts. Review other families
 that use a partial-field implication helper before crediting them
 with full nested document matching.
 
+### Watch visibility across namespaces
+
+Contract `da73eb74b8a0bfb9` at `809b58f45` adds seven
+[two-client programs](interface.md#watch-scope-and-an-independent-writer).
+The source audit for the 20 programs in this suite now maps 82 sites.
+The 1,212 offline tests passed. Memory passed 21/21 histories and
+206/206 steps. Durable Mako passed 21/21 and 206/206. MongoDB 8.0.38
+passed 21/21 and 206/206. The setup is a separate history.
+
+The C client checks a collection, a database and a cluster with a
+second writer. These cover buffered events, namespace filters and
+generated document identity on one member. They do not establish
+delivery across an election or a change of shard placement.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
