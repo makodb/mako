@@ -147,7 +147,7 @@ class StartupError(RuntimeError):
 
 
 class Deployment:
-    """Own one target, including its router if needed. Stop the router first."""
+    """Own one target and its routers. Usually stop the routers first."""
 
     def __init__(self, target, binary, data, profile="standalone"):
         self.target = target
@@ -208,7 +208,7 @@ class Deployment:
                 raise StartupError("missing embedded router")
             # Start the router only after the member has passed its
             # initiation, primary election and feature version checks.
-            child = mongos(self.binary.with_name("mongos"), self.data, self.port,
+            child = mongos(self.binary.with_name("mongos"), self.data, self.endpoint,
                            controls=self.profile == server_routers.PROFILE)
             try:
                 self.router_stack = self.stack.enter_context(ExitStack())
@@ -228,7 +228,7 @@ class Deployment:
             try:
                 directory = self.data / "second-router"
                 directory.mkdir(exist_ok=True)
-                child = mongos(self.binary.with_name("mongos"), directory, self.port,
+                child = mongos(self.binary.with_name("mongos"), directory, self.endpoint,
                                controls=self.profile == server_routers.PROFILE)
                 self.endpoint.second_router = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
@@ -302,7 +302,7 @@ class Deployment:
 def mongos(binary, data, member, *, controls=False):
     """Route only to the owned config server on the loopback interface."""
     port = available_port()
-    args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member}",
+    args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member.port}",
             "--setParameter", "mongosShutdownTimeoutMillisForSignaledShutdown=250",
             "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket",
             "--logpath", data / "mongos.log", "--logappend"]
@@ -315,13 +315,21 @@ def mongos(binary, data, member, *, controls=False):
             if proc.poll() is not None:
                 raise RuntimeError("private router exited during run")
         finally:
-            proc.terminate()
+            # An in-flight commit can wait on the now interrupted config
+            # server during graceful shutdown. Interrupt the owned router
+            # too, but only after the controlled voter exit was verified.
+            if member.interrupted:
+                proc.kill()
+            else:
+                proc.terminate()
             try:
-                proc.wait(timeout=15)
+                status = proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
                 raise RuntimeError("private router failed to stop in time")
+            if member.interrupted and status != -signal.SIGKILL:
+                raise StartupError("expected controlled interruption of the owned router")
 
 
 @contextmanager

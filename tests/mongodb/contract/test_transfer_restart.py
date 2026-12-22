@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 import signal
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -115,6 +116,24 @@ class TransferRestartTests(unittest.TestCase):
         deployment.router_stack.close.assert_not_called()
         self.assertEqual(events, [30001, 30003, "wait", "wait", "router"])
         start.assert_called_once_with(30001)
+
+    def test_router_cleanup_follows_verified_exit_of_owned_member(self):
+        for killed, status in ((False, 0), (True, -signal.SIGKILL), (True, 0)):
+            member = targets.Endpoint(Mock(), 30001)
+            child = Mock()
+            child.poll.return_value = None
+            child.wait.return_value = status
+            error = self.assertRaises(targets.StartupError) if killed and status == 0 else nullcontext()
+            with TemporaryDirectory() as data, \
+                    patch.object(targets.subprocess, "Popen", return_value=nullcontext(child)) as start, \
+                    patch.object(targets, "wait_for_mongodb", return_value=30002), error:
+                with targets.mongos("mongos", Path(data), member) as port:
+                    self.assertIn(replica.SET_NAME + "/localhost:30001", start.call_args.args[0])
+                    self.assertEqual(port, 30002)
+                    member.interrupted = killed
+            self.assertEqual(child.kill.call_count, int(killed))
+            self.assertEqual(child.terminate.call_count, int(not killed))
+            child.wait.assert_called_once_with(timeout=15)
 
     def test_reject_mutations_and_unrelated_processes(self):
         p = model.interrupted(owners.SHARD, 0)
