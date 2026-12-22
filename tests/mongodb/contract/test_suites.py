@@ -92,6 +92,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add(redistribution.automatic().name)
         omitted.add("move_complete")
         omitted.add("dedicated_load_move")
+        omitted.add("dedicated_auto_complete")
         omitted.add("driver-collection_move")
         omitted.add(redistribution.unshard("explicit", True).name)
         omitted.update(h.name for h in redistribution.clients())
