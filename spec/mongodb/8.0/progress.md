@@ -4795,6 +4795,25 @@ description, one wait, selection failure and no command event.
 Of 64 assertion sites, 55 are modeled, four fault installations are
 partial and five require a load-balanced deployment.
 
+### Ordinary endpoints and the loadBalanced URI option
+
+Contract `81cc59cb0ffd45ab` at `0b04b669b` requires the ordinary
+endpoint to answer modern hello without a service identifier. In-memory
+Mako first failed both raw probes with error 115. Its two C programs
+for the enabled option could not observe the required invalid-load-balancer
+error. The earlier client-only suite also exposed this problem on
+durable Mako.
+
+After the fix, both Mako profiles passed seven histories and 14 steps.
+Memory took 0.308 seconds and durable Mako took 0.215 seconds. Both
+Rust handshake tests passed. Clippy finished with six BSON dependency
+warnings. Independent MongoDB validation passed seven histories and
+14 steps in 3.572 seconds. All 1,277 offline tests passed.
+
+The two ordinary published load balancing cases are now linked. They
+cover endpoint discovery with and without the option. A live service
+behind a load balancer remains outside the tested profiles.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
