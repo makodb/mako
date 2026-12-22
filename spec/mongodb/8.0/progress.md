@@ -5031,6 +5031,22 @@ transaction and readback of stored effects. The source audit credits
 fault placement at a relay only partially. Direct server failpoint
 installation and connection pool callbacks remain separate questions.
 
+### Transaction callbacks and session disposal
+
+On contract `5e259fe0a454da25` (tree `46a0d2ee9452`), 1,331 offline
+tests passed. Each independent `--suite callbacks` run passed 14
+histories and 121 steps. The four additional histories verify the
+effective options, the nested insert result and final state for
+each of the [published settings sources](interface.md#application-transaction-callbacks).
+
+On `14aa249026cf2a3a` (tree `d1dc3ef63576`), all 1,334 offline tests
+passed. The 21 histories and 96 steps in `--suite runner-programs`
+passed on memory Mako, durable Mako and MongoDB 8.0. This includes
+the five retryable read examples and three
+[session examples](interface.md#reuse-and-discard-of-server-sessions).
+They check the operating client's command starts and keep the
+server-side fault API outside this result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
