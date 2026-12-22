@@ -5512,6 +5512,26 @@ The lock contains 3,049 histories.
 
 The counter review prevents a clean verdict even for a passing run.
 
+### Bulk result callbacks and count view setup
+
+At `a801e2806`, contract `80dd1407c94f40df` separates the command
+success callback from the public result of each sorted collection
+bulk. The estimated count view now issues and observes the drop
+before creating the view and counting it. The C setup helper
+preserves a native namespace error. Of 1,248 CRUD assertion sites,
+832 are mapped and 414 are gated. The two remaining partial checks
+are the result and outcome of the [unsorted array update](mongo80/collection_bulk.py).
+
+All 1,411 offline tests passed. Each of the following targets
+passed all 16 published bulk histories with 327 steps and all
+12 published read histories with 48 steps, including setup.
+
+| Target | Published bulk seconds | Published read seconds |
+|---|---:|---:|
+| Memory Mako | 0.355 | 0.578 |
+| Durable Mako | 0.401 | 0.397 |
+| Independent MongoDB | 1.142 | 6.846 |
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
