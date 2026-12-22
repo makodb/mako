@@ -620,6 +620,8 @@ Use `--suite owner-indexes` for [router builds on two owners](interface.md#index
 repair in either direction and public C index models.
 Use `--suite index-removal` for [ready index removal](interface.md#removing-ready-indexes),
 including failed multi-name selections and preservation of the identifier.
+Use `--suite index-cleanup` to [remove a partially installed index](interface.md#removing-a-partially-installed-index)
+and verify both catalogs after reopening the members.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.

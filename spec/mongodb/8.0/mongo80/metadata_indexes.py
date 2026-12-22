@@ -26,6 +26,21 @@ def index_pattern(index):
     return Contains(spec)
 
 
+def diagnostic(m, catalogs, scope="collection", enabled=True):
+    db, target = {"cluster": ("admin", 1), "database": (m.database, 1),
+                  "collection": (m.database, m.collection)}[scope]
+    request = {"checkMetadataConsistency": target, "$db": db}
+    if enabled is not None:
+        request["checkIndexes"] = enabled
+    # This shared model identity never enters the query or an index finding.
+    identity = Binary(bytes(16), 4)
+    parts = tuple(catalog.Owner(k, identity, tuple(v)) for k, v in catalogs.items())
+    snapshot = catalog.Catalog(m.database + "." + m.collection, routing.SHARD, parts, sharded=identity)
+    rows = catalog.findings(snapshot, check_indexes=enabled is True)
+    rules = (*routing.WIRE, "diagnostic.scope", "diagnostic.index")
+    return Step(rules, request, placement.cursor(Bag(rows)))
+
+
 def program(first, *, mismatch):
     require(first in (routing.SHARD, owners.SHARD) and type(mismatch) is bool, "selected first owner")
     other = owners.SHARD if first == routing.SHARD else routing.SHARD
@@ -33,9 +48,6 @@ def program(first, *, mismatch):
     m = Model(name, "items", "route_" + name)
     intervals = partitions.prepare(m, equality=True)
     ns = m.database + "." + m.collection
-    # The identity is shared by both owners. It never enters any request
-    # or InconsistentIndex result field.
-    identity = Binary(bytes(16), 4)
     copies = {shard: {PRIMARY.name: PRIMARY} for shard in (first, other)}
 
     def listing(shard):
@@ -55,16 +67,7 @@ def program(first, *, mismatch):
         listing(shard)
 
     def check(scope, enabled=True):
-        db, target = {"cluster": ("admin", 1), "database": (m.database, 1),
-                      "collection": (m.database, m.collection)}[scope]
-        request = {"checkMetadataConsistency": target, "$db": db}
-        if enabled is not None:
-            request["checkIndexes"] = enabled
-        parts = tuple(catalog.Owner(k, identity, tuple(v.values())) for k, v in copies.items())
-        snapshot = catalog.Catalog(ns, routing.SHARD, parts, sharded=identity)
-        rows = catalog.findings(snapshot, check_indexes=enabled is True)
-        rules = (*routing.WIRE, "diagnostic.scope", "diagnostic.index")
-        m.steps.append(Step(rules, request, placement.cursor(Bag(rows))))
+        m.steps.append(diagnostic(m, {k: v.values() for k, v in copies.items()}, scope, enabled))
 
     for shard in copies:
         listing(shard)

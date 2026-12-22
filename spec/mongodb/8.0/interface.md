@@ -1393,7 +1393,26 @@ identifier shard key. Inspect both physical catalogs, a router list,
 an index consistency check and all rows. Flush and reopen the owners
 after one removal by key. Use the C client's named and wildcard drops
 and consume the index cursor after each. Concurrent builds, duplicate
-selections and an initially inconsistent catalog require separate rules.
+selections and changes involving conflicting definitions need separate rules.
+
+### Removing a partially installed index
+
+If only some shards build an index, the manual describes
+[removal through the router](https://www.mongodb.com/docs/v8.0/core/index-creation/#sharded-collections).
+The [cleanup histories](mongo80/index_cleanup.py) start from the resulting
+catalog state. Both owners hold chunks, the identifier and an unrelated
+label index. One owner has an additional ordinary or expiry index. Verify
+both lists and require the missing shard in the sole `InconsistentIndex`
+finding. Send a single name or unambiguous key pattern to `dropIndexes`
+through the router. Require success, then check both physical catalogs,
+the router listing and an empty consistency report. Check placement,
+the original UUID and all rows. Repeat with the other owner missing
+the definition. The persistent cases reopen both members before and
+after the removal.
+
+Direct setup gives a known partial catalog without introducing a race.
+These cases leave the original cause of a partial build, concurrent
+operations, array selection and multiple differing definitions open.
 
 ### Shard key refinement
 
