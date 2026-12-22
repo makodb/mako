@@ -3793,10 +3793,14 @@ socket replacement occurs even on an ordinary application timeout.
 
 Use a polling monitor for a private standalone or an initialized
 replica member. Wait for Standalone or RSPrimary. A heartbeat period
-of 1,000,000 ms keeps the next greeting separate from the initial
-monitor discovery. Close or delay that application greeting before any
-insert. Write retries are disabled. Require exactly two connections,
-no insert command and an unchanged collection. A third connection
+of 1,000,000 ms separates the initial discovery from its next poll.
+The [C topology observer](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-background-monitoring.c#L100-L111)
+starts a separate round-trip-time monitor when a topology version
+is present. Hold the insert until that second connection completes
+its [initial poll](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-monitor.c#L1289-L1304).
+Close or delay the application greeting on the third connection.
+Write retries are disabled. Require exactly three connections,
+no insert command and an unchanged collection. A fourth connection
 fails the case, so a retry cannot escape the published fault.
 
 The [connection pool requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/connection-monitoring-and-pooling.md#L265-L274)

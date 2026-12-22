@@ -1,5 +1,5 @@
 from dataclasses import replace
-from threading import Lock
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
@@ -153,11 +153,15 @@ class MonitorRecovery(unittest.TestCase):
     def test_checkout_failure_follows_discovery_and_requires_both_error_labels(self):
         for suite in model.CHECKOUT:
             plan = model.checkout(suite)
-            relay = SimpleNamespace(plan=plan, issued=0, lock=Lock())
+            relay = SimpleNamespace(plan=plan, issued=0, lock=Lock(), rtt=Event())
             self.assertIsNone(monitor_relay.reserve(relay, streaming=False, ordinal=1))
-            self.assertEqual(monitor_relay.reserve(relay, streaming=False, ordinal=2), 1)
+            self.assertIsNone(monitor_relay.reserve(relay, streaming=False, ordinal=2))
             with self.assertRaises(Violation):
                 monitor_relay.reserve(relay, streaming=False, ordinal=3)
+            relay.rtt.set()
+            self.assertEqual(monitor_relay.reserve(relay, streaming=False, ordinal=3), 1)
+            with self.assertRaises(Violation):
+                monitor_relay.reserve(relay, streaming=False, ordinal=4)
             uri = driver.connection_string(1234, plan, None)
             self.assertIn("serverMonitoringMode=poll", uri)
             self.assertIn("heartbeatFrequencyMS=1000000", uri)

@@ -44,10 +44,12 @@ def identify(first, app):
 
 def reserve(server, *, streaming, command="", ordinal=None):
     with server.lock:
-        if server.plan.checkout and ordinal != 2:
-            if ordinal is not None and ordinal > 2:
+        if server.plan.checkout and ordinal != 3:
+            if ordinal is not None and ordinal > 3:
                 raise Violation("unexpected retry during a disabled-retry checkout")
             return None
+        if server.plan.checkout and not server.rtt.is_set():
+            raise Violation("checkout before discovery and RTT poll")
         if command != server.plan.intercept or server.issued >= server.plan.times:
             return None
         if server.plan.after_insert:
@@ -104,7 +106,7 @@ class Monitor(socketserver.BaseRequestHandler):
     def forward(self, upstream, ordinal):
         # Match only command names, header flags and correlation IDs.
         # A streaming monitor can receive several replies to one hello.
-        streaming, write = False, False
+        streaming, write, poll = False, False, False
         while True:
             ready, _, _ = select.select([self.request, upstream], [], [], 10)
             if not ready:
@@ -116,6 +118,10 @@ class Monitor(socketserver.BaseRequestHandler):
                         return
                     command = loss.command(request)
                     streaming = command == "hello" and bool(struct.unpack_from("<I", request, 16)[0] & 65536)
+                    if self.server.plan.checkout and ordinal == 2:
+                        if command not in ("hello", "isMaster", "ismaster", None) or streaming:
+                            raise Violation("expected a polling hello on the RTT connection")
+                        poll = True
                     write = command == "insert"
                     if self.server.plan.intercept and command in ("insert", "find"):
                         with self.server.lock:
@@ -141,6 +147,9 @@ class Monitor(socketserver.BaseRequestHandler):
                         if fault is not None and self.interrupt(request, fault, response_to=correlation):
                             return
                     self.request.sendall(data)
+                    if poll:
+                        self.server.rtt.set()
+                        poll = False
             except (ConnectionResetError, BrokenPipeError):
                 # Pool destruction cancels outstanding monitoring reads.
                 return
@@ -156,6 +165,7 @@ def observe(port, plan):
         relay.port = port
         relay.errors, relay.applied, relay.writes = [], {}, []
         relay.operations = []
+        relay.rtt = threading.Event()
         relay.accepted = 0
         relay.issued = 0
         relay.acknowledged = False

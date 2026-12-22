@@ -228,6 +228,7 @@ def checkout(data, suite, plan):
     labels = list(reply["errorLabels"].required)
     if (not plan.checkout or plan.retry_writes or plan.times != 1
             or ready.request["waitFor"] != "topology" or ready.request["count"] != 2
+            or not observed.expect.fields["rttPoll"] or observed.expect.fields["accepted"] != 3
             or attempt.expect.fields["success"] or attempt.expect.fields["events"]
             or observed.expect.fields["writeConnections"] or observed.expect.fields["unknownCount"]
             or observed.expect.fields["greetingFaults"] != [model.interrupt(dict(plan.action))]

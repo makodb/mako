@@ -219,7 +219,7 @@ def checkout(suite):
     outcome = Contains({"success": False, "events": [], "logs": [], "error": Contains({"message": Kind.NONEMPTY}),
                         "reply": Contains({"errorLabels": labels})})
     snapshot = {"greetingFaults": [interrupt(action)], "writeConnections": [], "unknownCount": 0,
-                "accepted": 2, "awaitedChecks": 0}
+                "accepted": 3, "rttPoll": True, "awaitedChecks": 0}
     calls.extend([replace(attempt, expect=outcome, rules=(PRESSURE,)),
                   control("push", PRESSURE, snapshot, snapshotMonitor=True),
                   control("destroy", READY), readback(c)])

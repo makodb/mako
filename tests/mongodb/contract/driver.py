@@ -114,7 +114,7 @@ def observe(binary, port, plan):
             raise ValueError("unreviewed monitor recovery")
         first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1], profile=plan.profile))
         with monitor_relay.observe(port, plan) as relay:
-            observed = invoke(binary, relay.server_address[1], plan)
+            observed = invoke(binary, relay.server_address[1], plan, rtt=relay.rtt if plan.checkout else None)
         snapshot, = (value for step, value in zip(plan.steps[1:-1], observed, strict=True)
                      if step.request.get("snapshotMonitor"))
         faults = [relay.applied[key] for key in sorted(relay.applied)]
@@ -124,6 +124,7 @@ def observe(binary, port, plan):
             snapshot.update(greetingFaults=faults, writeConnections=relay.writes)
         if plan.checkout:
             snapshot["accepted"] = relay.accepted
+            snapshot["rttPoll"] = relay.rtt.is_set()
         last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:], profile=plan.profile))
         return [first, *observed, last]
     if type(plan) is ordinary_connection.Connection:
@@ -388,14 +389,30 @@ def project_topology(step, observed):
         observed["logs"] = rows[:step.request.get("prefixMessages")]
 
 
-def invoke(binary, port, plan, *, trust=None):
+def after_rtt(args, env, calls, rtt, timeout):
+    """Send only setup and pool checkout until the separate RTT monitor has polled."""
+    with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            child.stdin.write(b"".join(calls[:4]))
+            child.stdin.flush()
+            if not rtt.wait(5):
+                raise Violation("C round-trip monitor did not finish its initial poll")
+            stdout, stderr = child.communicate(b"".join(calls[4:]), timeout=timeout)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+    return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+
+
+def invoke(binary, port, plan, *, trust=None, rtt=None):
     uri = connection_string(port, plan, trust)
     if type(plan) is monitor_recovery.Recovery:
         # The first and last calls run on independent, unmodified clients.
         plan = replace(plan, steps=plan.steps[1:-1])
     steps = plan.steps
     wait = command_timeout(plan)
-    batch = b"".join(inputs(plan))
+    batch = list(inputs(plan))
     try:
         args = [binary, uri]
         if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
@@ -406,8 +423,13 @@ def invoke(binary, port, plan, *, trust=None):
             # The published cases require a non-serverless process.
             for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
                 env.pop(key, None)
-        result = subprocess.run(args, env=env, input=batch,
-                                capture_output=True, timeout=wait + 25)
+        if type(plan) is monitor_recovery.Recovery and plan.checkout:
+            if rtt is None:
+                raise ValueError("missing RTT observation gate")
+            result = after_rtt(args, env, batch, rtt, wait + 25)
+        else:
+            result = subprocess.run(args, env=env, input=b"".join(batch),
+                                    capture_output=True, timeout=wait + 25)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:
