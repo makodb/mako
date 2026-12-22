@@ -21,7 +21,7 @@ from mongo80 import certificate_users, client_compression, client_errors, databa
 from mongo80 import server_discovery, server_faults, server_recovery, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
-from mongo80 import pool_settings, socket_timeouts
+from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -487,6 +487,7 @@ def command_timeout(plan):
 def connection_string(port, plan, trust):
     import contract
     contract.check_socket_timeouts(plan)
+    contract.check_topology_snapshots(plan)
     if type(plan) is socket_timeouts.Program and (type(port) is not int or not 0 < port < 65536 or trust is not None):
         raise ValueError("socket timeout program requires one private port")
     settings = certificate_options(plan)
@@ -533,8 +534,10 @@ def connection_string(port, plan, trust):
     reads = "true" if plan.retry_reads else "false"
     direct = "false" if plan.profile in (*server_routers.ROUTED, replica.VOTERS) else "true"
     if type(plan) is topology_events.Lifecycle:
-        if plan.direct is not False or plan not in topology_events.histories():
+        if plan.direct is not False or plan not in (*topology_events.histories(), *topology_snapshots.histories()):
             raise ValueError("invalid topology lifecycle")
+        if plan.profile == "standalone" and (type(port) is not int or not 0 < port < 65536):
+            raise ValueError("one private standalone port required")
         direct = "false"
     if type(plan) is topology_logs.Journal:
         admitted = (topology_logs.histories() if plan.application is None

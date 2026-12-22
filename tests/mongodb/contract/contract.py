@@ -59,7 +59,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
-from mongo80 import pool_settings, socket_timeouts
+from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
@@ -590,6 +590,7 @@ def selection_cases():
 
 def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
+                  *topology_snapshots.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
                   *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
                   *(p for p in socket_timeouts.histories() if p.pooled))
@@ -602,6 +603,16 @@ def check_certificate_client(plan):
     if allowed is None or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(
             contract_export.term(allowed)):
         raise ValueError("unexpected certificate identity or deployment")
+
+
+def check_topology_snapshots(plan):
+    import contract_export
+    if any("copyAt" in s.request or s.request["api"].startswith(topology_snapshots.PREFIX)
+           for s in plan.steps):
+        expected = next((p for p in topology_snapshots.histories() if p.name == plan.name), None)
+        if expected is None or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(
+                contract_export.term(expected)):
+            raise ValueError("unregistered topology copy schedule")
 
 
 def check_socket_timeouts(plan):
@@ -853,6 +864,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid snapshot rejection in {plan.name}")
         if layer == "client":
             check_socket_timeouts(plan)
+            check_topology_snapshots(plan)
         if layer == "client" and (type(plan) is pool_settings.PoolHistory
                                   or any("poolSlot" in s.request for s in plan.steps)):
             check_pool_settings(plan)
@@ -2011,6 +2023,8 @@ def _suites():
     clients.extend(ordinary_clients)
     topology_callbacks = topology_events.histories()
     clients.extend(topology_callbacks)
+    topology_copies = topology_snapshots.histories()
+    clients.extend(topology_copies)
     heartbeat_callbacks = heartbeat_modes.histories()
     clients.extend(heartbeat_callbacks)
     topology_messages = topology_logs.histories()
@@ -2523,6 +2537,7 @@ def _suites():
             "selection-logs": selection_messages,
             "ordinary-connection": balance_probes + ordinary_clients,
             "topology-events": topology_callbacks,
+            topology_snapshots.SUITE: topology_copies,
             "heartbeat-modes": heartbeat_callbacks,
             "topology-logs": topology_messages,
             "monitor-recovery": monitor_recoveries,

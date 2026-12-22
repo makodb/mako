@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a437f16cc6b16e26`. Regenerate with `coverage --matrix`.
+Snapshot `99b6f1d8056d22df`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,12 +28,12 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1627 | 28 | 5416 | 6 | 1 | 8225 | 3080 | 3897 | 0 |
+| standalone | 1628 | 28 | 5416 | 6 | 1 | 8234 | 3090 | 3898 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
-| two-routers | 75 | 0 | 68 | 0 | 0 | 916 | 76 | 394 | 0 |
+| two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
 | two-shards | 185 | 42 | 6511 | 0 | 0 | 657 | 0 | 358 | 0 |
-| voters | 17 | 1 | 116 | 0 | 0 | 67 | 148 | 12 | 0 |
+| voters | 18 | 1 | 116 | 0 | 0 | 76 | 158 | 13 | 0 |
 
 ### Source questions
 
@@ -271,7 +271,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 35 | 3 | 64 | — |
+| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 35 | 3 | 67 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 0 | 0 | 41 | 2 | 15 | 3/3 |
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 16 | 0 | 118 | 0 | 164 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -668,7 +668,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-stream-tls.h` | 0 | 3 |
 | `mongoc-stream.h` | 13 | 2 |
 | `mongoc-structured-log.h` | 14 | 4 |
-| `mongoc-topology-description.h` | 0 | 6 |
+| `mongoc-topology-description.h` | 6 | 0 |
 | `mongoc-uri.h` | 12 | 39 |
 | `mongoc-version-functions.h` | 0 | 5 |
 | `mongoc-write-concern.h` | 20 | 0 |

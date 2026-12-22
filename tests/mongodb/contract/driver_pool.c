@@ -32,6 +32,8 @@ struct pool_observer {
     uint32_t commands;
     bool active;
     bool observe_lifecycle;
+    uint32_t copy_at;
+    mongoc_topology_description_t *copies[2];
     bool x509, configured;
     bool observe_beats;
     bool topology_logs;
@@ -64,7 +66,7 @@ pool_observer_t *pool_begin(bool x509) {
 }
 
 void pool_finish(pool_observer_t *state) {
-    if (state->pool || state->administrator || state->active) exit(2);
+    if (state->pool || state->administrator || state->active || state->copies[0] || state->copies[1]) exit(2);
     bson_destroy(&state->topology);
     bson_destroy(&state->lifecycle);
     bson_destroy(&state->heartbeats);
@@ -98,10 +100,64 @@ static void topology_opening(const mongoc_apm_topology_opening_t *event) {
     topology_boundary(mongoc_apm_topology_opening_get_context(event), "mongoc_apm_topology_opening_get_topology_id", &id);
 }
 
+static bool tagged_read(const mongoc_topology_description_t *copy, mongoc_read_mode_t mode) {
+    mongoc_read_prefs_t *prefs = mongoc_read_prefs_new(mode);
+    bson_t tags = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&tags, "region", "outside-contract");
+    mongoc_read_prefs_add_tag(prefs, &tags);
+    bool available = mongoc_topology_description_has_readable_server(copy, prefs);
+    bson_destroy(&tags);
+    mongoc_read_prefs_destroy(prefs);
+    return available;
+}
+
+/* Inspect both owned descriptions within a later SDAM callback. */
+static void inspect_copy(pool_observer_t *state, const mongoc_topology_description_t *copy) {
+    bson_t row = BSON_INITIALIZER;
+    BSON_APPEND_BOOL(&row, "mongoc_topology_description_new_copy", copy != NULL);
+    if (copy) {
+        BSON_APPEND_UTF8(&row, "mongoc_topology_description_type", mongoc_topology_description_type(copy));
+        size_t count;
+        mongoc_server_description_t **members = mongoc_topology_description_get_servers(copy, &count);
+        bson_t types = BSON_INITIALIZER;
+        if (count > 3) exit(2);
+        for (uint32_t i = 0; i < count; ++i) {
+            char buffer[16];
+            const char *key;
+            bson_uint32_to_string(i, &key, buffer, sizeof buffer);
+            BSON_APPEND_UTF8(&types, key, mongoc_server_description_type(members[i]));
+        }
+        mongoc_server_descriptions_destroy_all(members, count);
+        BSON_APPEND_ARRAY(&row, "mongoc_topology_description_get_servers", &types);
+        bson_destroy(&types);
+        bson_t reads = BSON_INITIALIZER;
+        mongoc_read_prefs_t *secondary = mongoc_read_prefs_new(MONGOC_READ_SECONDARY);
+        BSON_APPEND_BOOL(&reads, "default", mongoc_topology_description_has_readable_server(copy, NULL));
+        BSON_APPEND_BOOL(&reads, "secondary", mongoc_topology_description_has_readable_server(copy, secondary));
+        mongoc_read_prefs_destroy(secondary);
+        BSON_APPEND_BOOL(&reads, "taggedSecondary", tagged_read(copy, MONGOC_READ_SECONDARY));
+        BSON_APPEND_BOOL(&reads, "taggedPreferred", tagged_read(copy, MONGOC_READ_SECONDARY_PREFERRED));
+        BSON_APPEND_DOCUMENT(&row, "mongoc_topology_description_has_readable_server", &reads);
+        bson_destroy(&reads);
+        BSON_APPEND_BOOL(&row, "mongoc_topology_description_has_writable_server",
+                         mongoc_topology_description_has_writable_server(copy));
+    }
+    append_event(&state->lifecycle, state->notifications++, &row);
+    bson_destroy(&row);
+}
+
 static void topology_closed(const mongoc_apm_topology_closed_t *event) {
+    pool_observer_t *state = mongoc_apm_topology_closed_get_context(event);
+    if (state->copy_at) {
+        pthread_mutex_lock(&state->lock);
+        inspect_copy(state, state->copies[0]);
+        inspect_copy(state, state->copies[1]);
+        pthread_mutex_unlock(&state->lock);
+        return;
+    }
     bson_oid_t id;
     mongoc_apm_topology_closed_get_topology_id(event, &id);
-    topology_boundary(mongoc_apm_topology_closed_get_context(event), "mongoc_apm_topology_closed_get_topology_id", &id);
+    topology_boundary(state, "mongoc_apm_topology_closed_get_topology_id", &id);
 }
 
 static void elected_member(pool_observer_t *state, const mongoc_topology_description_t *topology) {
@@ -127,6 +183,12 @@ static void topology_changed(const mongoc_apm_topology_changed_t *event) {
     BSON_APPEND_UTF8(&value, "type", mongoc_topology_description_type(next));
     pthread_mutex_lock(&state->lock);
     append_event(&state->topology, state->transitions++, &value);
+    if (state->copy_at && (state->transitions == 1 || state->transitions == state->copy_at)) {
+        unsigned slot = state->transitions == 1 ? 0 : 1;
+        mongoc_topology_description_t *copy = mongoc_topology_description_new_copy(next);
+        if (state->copies[slot] || copy == next || (copy && copy == state->copies[0])) exit(2);
+        state->copies[slot] = copy;
+    }
     if (state->observe_election) elected_member(state, next);
     if (state->observe_lifecycle) {
         bson_oid_t id;
@@ -244,6 +306,8 @@ static bool callbacks(pool_observer_t *state) {
     mongoc_apm_callbacks_t *table = mongoc_apm_callbacks_new();
     if (state->observe_lifecycle) {
         mongoc_apm_set_topology_opening_cb(table, topology_opening);
+    }
+    if (state->observe_lifecycle || state->copy_at) {
         mongoc_apm_set_topology_closed_cb(table, topology_closed);
     }
     mongoc_apm_set_topology_changed_cb(table, topology_changed);
@@ -589,6 +653,15 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
             : mongoc_client_pool_new_with_error(options, &error);
         mongoc_uri_destroy(options);
         ok = state->pool != NULL;
+    } else if (!strcmp(api, "mongoc_topology_description_destroy")) {
+        if (state->pool || !state->copy_at || *client) exit(2);
+        const char *which = text(req, "snapshot");
+        if (strcmp(which, "opening") && strcmp(which, "ready")) exit(2);
+        unsigned slot = !strcmp(which, "ready");
+        ok = state->copies[slot] != NULL;
+        mongoc_topology_description_destroy(state->copies[slot]);
+        state->copies[slot] = NULL;
+        BSON_APPEND_INT32(out, "remaining", (state->copies[0] != NULL) + (state->copies[1] != NULL));
     } else if (!state->pool) {
         exit(2);
     } else if (!strcmp(api, "mongoc_client_pool_set_ssl_opts")) {
@@ -631,6 +704,10 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = mongoc_client_pool_set_error_api(state->pool, MONGOC_ERROR_API_VERSION_2);
     } else if (!strcmp(api, "mongoc_client_pool_set_apm_callbacks")) {
         state->observe_lifecycle = bson_has_field(req, "observeLifecycle");
+        if (bson_has_field(req, "copyAt")) {
+            state->copy_at = positive_option(req, "copyAt", 4);
+            if (state->observe_lifecycle || state->copy_at < 2) exit(2);
+        }
         state->observe_beats = bson_has_field(req, "observeHeartbeats");
         state->monitor_recovery = bson_has_field(req, "monitorRecovery");
         state->observe_election = bson_has_field(req, "observeElection");
@@ -678,7 +755,8 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         }
         mongoc_client_pool_destroy(state->pool);
         state->pool = NULL;
-        if (state->observe_lifecycle && !BSON_APPEND_ARRAY(out, "discovery", &state->lifecycle)) exit(2);
+        if ((state->observe_lifecycle || state->copy_at) && !BSON_APPEND_ARRAY(out, "discovery", &state->lifecycle))
+            exit(2);
         ok = true;
     } else {
         return false;

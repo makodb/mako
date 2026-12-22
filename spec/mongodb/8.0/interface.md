@@ -5720,6 +5720,26 @@ histories set `directConnection=false` explicitly, selecting the
 [discovery path](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L609-L630)
 even with one seed. The load-balanced lifecycle is gated separately.
 
+### Owned topology descriptions
+
+The [copy histories](mongo80/topology_snapshots.py) use the same three
+discovery profiles. A change event [lends its description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_apm_topology_changed_get_new_description.rst)
+only for the callback. Take separate [deep copies](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_topology_description_new_copy.rst)
+on the first change and after each initial seed has answered. Issue a
+monitored ping and return the borrower. Inspect both copies during the
+closure callback. Release the server arrays there and the two owned
+descriptions separately after destroying the pool.
+
+The opening copy has no known members, reader or writer. It has type
+`ReplicaSetNoPrimary` for the named set and `Unknown` otherwise.
+The second has a standalone, two routers, or one primary and two
+secondaries in any order. Require a writer and a reader with default or
+secondary preference. Under [the C read filter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_topology_description_has_readable_server.rst),
+a tag absent from all members rules out strict secondary reads on the set.
+Secondary preferred may fall back to the primary. The standalone and
+routers ignore these tags. The checks cover a healthy initial discovery.
+Election and outage transitions have their own programs.
+
 ### Server selection logs
 
 The [pool model](mongo80/selection_logs.py) borrows one client from a

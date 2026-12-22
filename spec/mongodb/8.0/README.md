@@ -612,6 +612,8 @@ Use `run memory --offline --suite pool-settings` for the
 The idle configuration history also runs in the local suite below.
 Use `--suite socket-timeouts` for [read timeout overrides and pool restoration](interface.md#socket-timeout-restoration)
 on a private standalone.
+Use `--suite topology-snapshots` to check [owned topology descriptions](interface.md#owned-topology-descriptions)
+through pool closure. The three-voter case needs persistent storage.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
