@@ -6628,6 +6628,20 @@ ascending indexes, missing copies and differences in TTL seconds
 have this cross-shard execution evidence. Live diagnostics on damaged
 catalogs, simultaneous catalog changes and larger clusters remain open.
 
+### Private POSIX sockets
+
+Contract `0cb7ae5024840f0e` contains 3,748 histories. The new
+[socket programs](interface.md#private-socket-and-stream-calls)
+select 27 functions including all 19 across the socket and socket
+stream headers. Local programs now reach 59 functions outside the
+501 exercised in deployments. All 1,585 offline tests passed.
+The libmongoc 2.6.1 adapter passed 8/8 programs and 234 calls.
+Twenty repetitions also passed, including immediate and expired
+reads, recovery and observing EOF after consuming buffered data.
+Keep `client.socket_pair` under mandatory source review because
+of the positive deadline units. No local program adds deployment
+coverage or resolves a URI or private peer discrepancy.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
