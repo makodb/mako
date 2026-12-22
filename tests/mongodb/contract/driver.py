@@ -7,6 +7,7 @@ import select
 import shlex
 import socket
 import subprocess
+import tempfile
 from urllib.parse import quote
 
 import bsoncodec
@@ -169,10 +170,25 @@ def invoke_sockets(binary, plan):
     return _invoke_direct(binary, plan, "--socket-pair", "socket adapter")
 
 
-def _invoke_direct(binary, plan, mode, label):
+def invoke_tls(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import tls_streams
+    import transport
+    registered = next((p for p in tls_streams.histories() if p.name == plan.name), None)
+    if registered is None or canonical(term(registered)) != canonical(term(plan)):
+        raise ValueError("unregistered TLS stream program")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "transport"
+        transport.issue(root, client=True)
+        if any(s.request.get("untrusted") for s in registered.steps):
+            transport.issue(root / "other")
+        return _invoke_direct(Path(binary).resolve(), registered, "--tls-pair", "TLS stream adapter", cwd=root)
+
+
+def _invoke_direct(binary, plan, mode, label, *, cwd=None):
     try:
         result = subprocess.run([binary, mode], env=build_driver.env(), input=b"".join(inputs(plan)),
-                                capture_output=True, timeout=10)
+                                capture_output=True, timeout=10, **({"cwd": cwd} if cwd else {}))
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"{label} did not finish") from error
     if result.returncode:

@@ -603,6 +603,10 @@ Use `--suite socket-calls` to check [socket and stream calls](interface.md#priva
 on a disposable IPv4 loopback pair. Only the listener's assigned
 port can be used. No URI or external database is involved.
 
+Use `--suite tls-streams` for [TLS on the private pair](interface.md#private-tls-streams).
+The adapter issues temporary certificates, verifies names and issuers,
+tests progress and bounded failure, then removes the files on exit.
+
 Use `run memory --offline --suite pool-settings` for the
 [client pool state machine](interface.md#borrowing-and-configuring-pooled-clients).
 The idle configuration history also runs in the local suite below.

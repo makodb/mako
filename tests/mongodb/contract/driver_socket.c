@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -13,11 +14,16 @@
 typedef struct {
     mongoc_socket_t *socket;
     mongoc_stream_t *stream;
+    mongoc_stream_t *tls, *root;
+    mongoc_ssl_opt_t options;
+    const char *host;
+    bool defaults, connected;
 } endpoint_t;
 
 typedef struct {
     endpoint_t listener, client, server;
     struct sockaddr_in address;
+    bool tls;
 } pair_t;
 
 static int32_t bounded(const bson_t *req, const char *name, int32_t max) {
@@ -87,6 +93,101 @@ static void receive_bytes(endpoint_t *ep, const bson_t *req, bson_t *out) {
     if (count >= 0) BSON_APPEND_BINARY(out, "data", BSON_SUBTYPE_BINARY, data, (uint32_t)count);
 }
 
+static const char *verification_name(const char *fixture) {
+    if (!strcmp(fixture, "dns")) return "localhost";
+    if (!strcmp(fixture, "ip")) return "127.0.0.1";
+    if (!strcmp(fixture, "wrong_dns")) return "mismatch.invalid";
+    if (!strcmp(fixture, "wrong_ip")) return "127.0.0.2";
+    exit(2);
+}
+
+static void handshake_result(bson_t *out, bool ok, const bson_error_t *err) {
+    BSON_APPEND_BOOL(out, "value", ok);
+    if (err->code || err->domain) {
+        bson_t detail;
+        BSON_APPEND_DOCUMENT_BEGIN(out, "error", &detail);
+        BSON_APPEND_BOOL(&detail, "streamSocket",
+                         err->domain == MONGOC_ERROR_STREAM && err->code == MONGOC_ERROR_STREAM_SOCKET);
+        BSON_APPEND_UTF8(&detail, "message", err->message);
+        bson_append_document_end(out, &detail);
+    }
+}
+
+static bool tls_control(pair_t *pair, endpoint_t *ep, const char *api, const bson_t *req, bson_t *out) {
+    bool client = ep == &pair->client;
+    if (ep == &pair->listener) exit(2);
+    if (!strcmp(api, "mongoc_ssl_opt_get_default") && !ep->defaults) {
+        const mongoc_ssl_opt_t *defaults = mongoc_ssl_opt_get_default();
+        if (defaults) {
+            ep->options = *defaults;
+            ep->defaults = true;
+        }
+        BSON_APPEND_BOOL(out, "value", defaults && !defaults->weak_cert_validation &&
+                         !defaults->allow_invalid_hostname);
+    } else if (!strcmp(api, "mongoc_stream_tls_new_with_hostname") && !ep->tls && ep->defaults) {
+        ep->options.ca_file = "ca.pem";
+        ep->options.pem_file = client ? "client.pem" : "server.pem";
+        ep->host = "localhost";
+        if (client) {
+            bson_iter_t flag;
+            if (!bson_iter_init_find(&flag, req, "untrusted") || !BSON_ITER_HOLDS_BOOL(&flag)) exit(2);
+            if (bson_iter_bool(&flag)) ep->options.ca_file = "other/ca.pem";
+            ep->host = verification_name(text(req, "name"));
+        }
+        ep->tls = mongoc_stream_tls_new_with_hostname(ep->stream, client ? ep->host : NULL, &ep->options, client);
+        if (ep->tls) {
+            ep->root = ep->stream;
+            ep->stream = ep->tls;
+        }
+        BSON_APPEND_BOOL(out, "value", ep->tls && (!client || (!ep->options.weak_cert_validation &&
+                                                               !ep->options.allow_invalid_hostname)));
+    } else if (!ep->tls) {
+        return false;
+    } else if (!strcmp(api, "mongoc_stream_get_tls_stream")) {
+        BSON_APPEND_BOOL(out, "value", mongoc_stream_get_tls_stream(ep->stream) == ep->tls);
+    } else if (!strcmp(api, "mongoc_stream_get_base_stream")) {
+        mongoc_stream_t *base = mongoc_stream_get_base_stream(ep->stream);
+        BSON_APPEND_BOOL(out, "value", base == (ep->tls == ep->stream ? ep->root : ep->tls) &&
+                         mongoc_stream_get_base_stream(ep->tls) == ep->root &&
+                         mongoc_stream_get_base_stream(ep->root) == ep->root);
+    } else if (!strcmp(api, "mongoc_stream_buffered_new") && ep->tls == ep->stream && ep->connected) {
+        mongoc_stream_t *buffered = mongoc_stream_buffered_new(ep->stream, 64);
+        if (buffered) ep->stream = buffered;
+        BSON_APPEND_BOOL(out, "value", buffered != NULL);
+    } else if (!strcmp(api, "mongoc_stream_tls_handshake") && client && !ep->connected && ep->tls == ep->stream) {
+        int events = 0;
+        bson_error_t error = {0};
+        bool ok = mongoc_stream_tls_handshake(ep->tls, ep->host, bounded(req, "waitMS", 0), &events, &error);
+        handshake_result(out, ok, &error);
+        BSON_APPEND_BOOL(out, "wantsIO", events == POLLIN || events == POLLOUT);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+typedef struct {
+    endpoint_t *side;
+    int32_t wait_ms;
+    bson_error_t error;
+} handshake_t;
+
+static void *block_handshake(void *arg) {
+    handshake_t *job = arg;
+    endpoint_t *ep = job->side;
+    ep->connected = mongoc_stream_tls_handshake_block(ep->tls, ep->host, job->wait_ms, &job->error);
+    return NULL;
+}
+
+static handshake_t handshake(pair_t *pair, const bson_t *req) {
+    if (!req || strcmp(text(req, "api"), "mongoc_stream_tls_handshake_block")) exit(2);
+    endpoint_t *ep = select_endpoint(pair, text(req, "role"));
+    if (!ep->tls || ep->tls != ep->stream || ep->connected) exit(2);
+    int32_t wait = bounded(req, "waitMS", 3000);
+    if (!wait) exit(2);
+    return (handshake_t){.side = ep, .wait_ms = wait};
+}
+
 static void socket_call(pair_t *pair, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     endpoint_t *ep = select_endpoint(pair, text(req, "role"));
@@ -103,7 +204,10 @@ static void socket_call(pair_t *pair, const bson_t *req, bson_t *out) {
         ssize_t n = mongoc_socket_poll(&fd, 1, bounded(req, "waitMS", 2000));
         BSON_APPEND_INT32(out, "value", (n == 1 && !(fd.revents & POLLIN)) ? -1 : (int32_t)n);
     } else if (st) {
-        if (!strcmp(api, "mongoc_stream_socket_get_socket")) {
+        if (pair->tls && tls_control(pair, ep, api, req, out)) return;
+        if (pair->tls && (!ep->connected || !pair->client.connected || !pair->server.connected) &&
+            (!strcmp(api, "mongoc_stream_readv") || !strcmp(api, "mongoc_stream_writev"))) exit(2);
+        if (!strcmp(api, "mongoc_stream_socket_get_socket") && !ep->tls) {
             BSON_APPEND_BOOL(out, "value", mongoc_stream_socket_get_socket((mongoc_stream_socket_t *)st) == s);
         } else if (!strcmp(api, "mongoc_stream_setsockopt")) {
             int r = mongoc_stream_setsockopt(st, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof enabled);
@@ -177,19 +281,47 @@ static void socket_call(pair_t *pair, const bson_t *req, bson_t *out) {
     } else exit(2);
 }
 
-int driver_socket_main(void) {
-    pair_t pair = {0};
+static void write_result(bson_t *result) {
+    bson_t empty = BSON_INITIALIZER;
+    BSON_APPEND_ARRAY(result, "events", &empty);
+    if (fwrite(bson_get_data(result), 1, result->len, stdout) != result->len) exit(2);
+    bson_destroy(&empty);
+    bson_destroy(result);
+}
+
+static void write_handshake(handshake_t *job) {
+    bson_t result = BSON_INITIALIZER;
+    handshake_result(&result, job->side->connected, &job->error);
+    write_result(&result);
+}
+
+int driver_socket_main(bool tls) {
+    pair_t pair = {.tls = tls};
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     const bson_t *req;
     bool eof = false;
     while ((req = bson_reader_read(reader, &eof))) {
+        if (tls && !strcmp(text(req, "api"), "mongoc_stream_tls_handshake_block")) {
+            handshake_t first = handshake(&pair, req);
+            if (first.side == &pair.server) {
+                /* Read both calls before launching. The BSON reader reuses
+                 * its buffer. Each thread owns one endpoint until the join. */
+                handshake_t second = handshake(&pair, bson_reader_read(reader, &eof));
+                pthread_t thread;
+                if (second.side != &pair.client || pthread_create(&thread, NULL, block_handshake, &first)) exit(2);
+                block_handshake(&second);
+                if (pthread_join(thread, NULL)) exit(2);
+                write_handshake(&first);
+                write_handshake(&second);
+            } else {
+                block_handshake(&first);
+                write_handshake(&first);
+            }
+            continue;
+        }
         bson_t result = BSON_INITIALIZER;
-        bson_t empty = BSON_INITIALIZER;
         socket_call(&pair, req, &result);
-        BSON_APPEND_ARRAY(&result, "events", &empty);
-        if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len) exit(2);
-        bson_destroy(&empty);
-        bson_destroy(&result);
+        write_result(&result);
     }
     bson_reader_destroy(reader);
     if (pair.listener.socket || pair.client.socket || pair.server.socket) return 2;

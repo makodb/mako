@@ -872,8 +872,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     mongoc_init();
-    if (argc == 2 && !strcmp(argv[1], "--socket-pair")) {
-        int status = driver_socket_main();
+    if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {
+        /* Reserve stdout for BSON. The server can log its SNI callback
+         * on the handshake thread. This mode makes no log assertions. */
+        mongoc_log_set_handler(NULL, NULL);
+        int status = driver_socket_main(!strcmp(argv[1], "--tls-pair"));
         mongoc_cleanup();
         return status;
     }

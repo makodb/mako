@@ -3472,6 +3472,37 @@ keep the unit question open. No case infers a positive connection
 timeout from elapsed wall time. Large partial sends, TLS, IPv6 and
 cross-platform differences remain separate.
 
+### Private TLS streams
+
+The [OpenSSL programs](mongo80/tls_streams.py) use the
+[TLS stream API](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-tls.h#L31-L42)
+with fresh roots and leaf credentials on a private socket pair. The
+client verifies the chain and the DNS or IP subject alternative name.
+Only the driver test server uses the
+[server role](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-tls.c#L137-L154).
+Neither the verification name nor the issuer selects a destination.
+
+1. Copy the default options per endpoint. After wrapping the socket,
+   require the TLS getter to identify that wrapper. Follow the public
+   base getter back through every layer to the original socket stream.
+2. Before the server starts, a zero-timeout
+   [handshake step](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-tls-openssl.c#L560-L616)
+   on the client must request a poll direction without reporting a
+   terminal error. A bounded blocking call against an idle peer fails.
+3. Run paired blocking calls concurrently, each owning one stream.
+   Require two successes for a trusted root and a matching name. For
+   a wrong DNS name, wrong IP or unrelated trust root require a failed
+   handshake, a stream socket error and a nonempty message at each end.
+   A failed connection permits no application I/O.
+4. On success, exchange distinct binary payloads in both directions
+   using different vector boundaries for each write and read. In the
+   buffered case, repeat the layer checks after adding the buffer.
+   Close and release only the outer owner on each side.
+
+The scope is the pinned C driver with OpenSSL on POSIX. These calls
+give no server credit and make no claims about TLS versions, certificate
+revocation, platform-specific providers or deployment authentication.
+
 ### Negotiated message compression
 
 The [connection model](mongo80/wire_compression.py) starts on a new
