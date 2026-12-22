@@ -1384,6 +1384,9 @@ unchanged catalog for the identifier and for an array containing an
 [absent name](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/#index-names).
 The latter includes a list beginning with `"*"` in a collection
 where neither array element names an existing index.
+This last interpretation remains under mandatory source review.
+The audit outcome and the unresolved rule appear in the
+[coverage ledger](coverage.md). The checks still require rejection.
 
 Check standalone storage and two populated owners with an ascending
 identifier shard key. Inspect both physical catalogs, a router list,

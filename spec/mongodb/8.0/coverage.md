@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `39a11d61035afd16`. Regenerate with `coverage --matrix`.
+Snapshot `84e1d185c38c4487`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -63,6 +63,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `capacity.depth_excess` remains mandatory during review. The 8.0 manual states a 100-level upper bound and the Extended JSON design cites it independently. Insert and update rejection beyond 100 embedded containers did not validate on 8.0.38. Retain both obligations while distinguishing a published support bound from a guaranteed rejection.
 - `capacity.depth_root` remains mandatory during review. The driver visitor example includes the root, while the libbson validator counts nested containers from zero and has its own safety bound. Keep the stricter 101-container rejection under review pending a server-specific definition.
 - `capped.exempt` remains mandatory during review. The explicit capped collection exception to notablescan did not validate on an independent 8.0.38 check. Keep the documented filtered read mandatory pending further authoritative evidence.
+- `catalog.drop_star_array` remains mandatory during review. The command manual documents a scalar wildcard and rejects an array containing an absent name. MongoDB 8.0.38 accepted both audited lists beginning with an asterisk, so later catalog checks were not reached. Keep the rejection and preservation requirement pending a source for any special treatment of the first array element.
 - `chunk.clear_hashed` remains mandatory during review. The manual forbids using find on a hashed key and directs the caller to use bounds. Interpreting this prohibition as mandatory command rejection did not validate independently on 8.0.38. Retain the predicate pending clarification of server enforcement.
 - `client.block_release` remains mandatory during review. The manual calls reason optional, describes a reason conflict only on enable and says global false releases the block. Release without repeating an explicit reason failed the independent 8.0.38 check. Retain the rule pending clarification.
 - `client.chunk_size` remains mandatory during review. The field definition explicitly requires an integer and the examples use BSON Long. This type failed the independent 8.0.38 check. Retain the integer requirement pending authoritative clarification.
