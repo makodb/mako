@@ -5567,6 +5567,24 @@ steps per target. Memory Mako took 36.336 seconds, durable Mako
 The separate CMAP, timing and socket assertions retain their
 own witnesses and limitations.
 
+### Server installation for public pool observers
+
+The six [pool programs](mongo80/pool_faults.py) at `b8be11461`
+exercise seven published control operations, including the explicit
+disable between two pings. At `52ace1dd8` the adapter converts
+PyMongo's Int64 counter to a contract int64 through a checked
+integer conversion. Preserve the original width. Contract
+`053691d6932a5d3f` locks 3,081 histories. All 1,418 offline
+checks passed.
+
+Every target passed nine histories and 84 steps, including the
+three isolated replica bootstraps. Memory Mako took 21.877 seconds,
+durable Mako 21.499 seconds and independent MongoDB validation
+26.139 seconds. The observer can report background reconnects for
+the intentional handshake closures. Each case requires the public
+events and counter checks. These six cases retain their libmongoc
+runner exclusions and their separate relay observations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
