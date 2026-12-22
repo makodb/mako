@@ -4609,6 +4609,26 @@ unchanged contract the memory watch group passed 57 histories and
 4.835 s. Implicit time series views, general view changes and sharded
 notifications remain separate work.
 
+### Routed change stream
+
+The initial adapter run at `d8d214e9f` lacked a collection handle on
+the generic database command. It gave no sharding verdict.
+Contract `ae1597fb0942b3ce` at `f6c7b4694` corrects the invocation
+and accounts for 47 previously unlinked assertion sites in the expansion
+and typed path files. Of the 537 published change stream assertions,
+362 now have source checks, 21 have partial checks and 154 are gated.
+All 67 ordinary cases have a named history.
+
+The 1,230 offline checks passed. The independent MongoDB 8.0.38 watch
+group passed 59 histories with 654 steps in 7.015 s. The first Mako
+runs lacked the shardCollection notification. The initial placement
+now journals the notification with the metadata commit. On the same
+contract memory passed 59 histories and 654 steps in 5.146 s. Durable
+passed its 59 histories and 654 steps in 4.917 s. The new Rust test also
+checks resuming after the event and suppression on an ordinary watch.
+A wider Rust test exposed an existing failure of checkMetadataConsistency
+on a damaged routing table, reproduced at the preceding commit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
