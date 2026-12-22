@@ -5763,6 +5763,23 @@ between build environments had previously triggered a dependency
 rebuild of about 34 seconds. These timings use a warm registry and
 target cache and exclude the offline suite.
 
+### Exact published assertions
+
+Commit `a8dc2df2f` froze contract `b31155a1f0cfb302` with harness
+`d64e678aad9fe39`. Independent `published-examples` runs on Mako
+memory, Mako durable and MongoDB 8.0.38 each passed 1,445 offline
+checks, five histories, 77 API steps and all ten literal assertions.
+These were four existing histories with one replica bootstrap.
+The [API and example predicates](README.md#exact-published-examples)
+remain separate. A legal alternate order can satisfy the API while
+the exact example requires review.
+
+The 8,705-site inventory now has 4,859 modeled sites, 3,844 gated
+sites and two explicit ignores. No selected site lacks a full
+source mapping. This measures traceability for the pinned examples.
+It grants no additional C API support, topology coverage or release
+approval.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
