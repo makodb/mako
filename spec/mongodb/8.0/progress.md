@@ -6291,6 +6291,28 @@ passed 26/26 and 826/826 in 14.623 seconds in memory and 14.998 seconds
 on durable storage. The mandatory review of `client.handoff_repeat`
 still prevents a clean verdict.
 
+### Legacy file API and malformed duplicate array keys
+
+Commit `1b489ec19` froze `845b7620ba3324e1` with nine GridFS file
+histories and 518 steps. There are 490 public C declarations with
+at least one modeled call out of 769, including the 36 legacy GridFS
+declarations across three headers. All 1,526 offline tests passed.
+Each independent run passed 8/9 histories and 487/518 steps. Seven
+creation and editing histories and the damaged-list check passed.
+The C adapter could not decode a command callback on the 22nd call
+of the revisions history, removal by filename.
+
+The [pinned C implementation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs.c#L339-L405)
+initializes the array index to zero. Each projected identifier uses
+that same index. The loop never increments it. The
+[BSON array grammar](https://bsonspec.org/spec.html) requires
+consecutive indices. Retain strict decoding of both the callback
+and request. Move the multi-revision wrapper check to a private peer
+with a known number of matches and a mandatory review. Exercise
+the canonical projected ids and both deletion commands independently
+on each deployment. A driver construction error cannot establish a
+server verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
