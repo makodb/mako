@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2bea4c8518e40dcf`. Regenerate with `coverage --matrix`.
+Snapshot `ed618a70b840f4c5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1555 | 28 | 5416 | 6 | 1 | 5644 | 3080 | 2769 | 0 |
+| standalone | 1556 | 28 | 5416 | 6 | 1 | 5652 | 3080 | 2777 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 75 | 0 | 68 | 0 | 0 | 916 | 76 | 394 | 0 |
 | two-shards | 96 | 15 | 2198 | 0 | 0 | 657 | 0 | 358 | 0 |
@@ -182,12 +182,12 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 68 | 4 | 0 | 0 | 0 | 129 | 0 | 0 | 0 | 0 | 216 | 37 | 339 | 22/22 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 68 | 4 | 0 | 0 | 0 | 129 | 0 | 0 | 0 | 0 | 216 | 37 | 340 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 57 | 36 | 0 | 0 | 0 | 0 | 184 | 0 | 0 | 0 | 2 | 235 | 43 | 123 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 10 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 18 | 0 | 28 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 2 | 4 | 3 | 2/2 |
-| `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 3 | 2/2 |
+| `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 4 | 2/2 |
 | `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 0 | 27 | 16 | 22 | 3/3 |
 | `filemd5` | partial, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 28 | 0 | 14 | — |
 | `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 1 | 32 | 0 | 0 | 32 | 0 | 70 | 0 | 2 | 3/3 |
@@ -199,7 +199,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 44 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 117 | 8 | 2 | 0 | 0 | 0 | 172 | 0 | 0 | 0 | 0 | 298 | 1 | 81 | 4/4 |
-| `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 10 | 0 | 23 | 4/4 |
+| `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 10 | 0 | 29 | 4/4 |
 | `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 66 | 73 | 0 | 0 | 0 | 0 | 164 | 0 | 0 | 0 | 4 | 306 | 1 | 129 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 4 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 2 | 5 | — |
@@ -611,7 +611,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-client-pool.h` | 7 | 9 |
 | `mongoc-client-session.h` | 41 | 0 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
-| `mongoc-client.h` | 34 | 11 |
+| `mongoc-client.h` | 36 | 9 |
 | `mongoc-collection.h` | 43 | 0 |
 | `mongoc-cursor.h` | 18 | 2 |
 | `mongoc-database.h` | 26 | 0 |

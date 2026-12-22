@@ -7,13 +7,13 @@ import bsoncodec
 import driver
 import run
 from mongo80 import database_api as model
-from mongo80.terms import FreshPassword, Violation, check
+from mongo80.terms import DatabaseListing, FreshPassword, Long, Unsupported, Violation, check
 
 
 class DirectDatabaseCalls(unittest.TestCase):
     def test_drop_uses_one_disposable_database(self):
-        drop, users = model.histories()
-        self.assertEqual(run.selected(model.SUITE, None), [drop, users])
+        drop, enumeration, users = model.histories()
+        self.assertEqual(run.selected(model.SUITE, None), [drop, enumeration, users])
         create, listed, helper, absent = drop.steps
         self.assertEqual(create.request["database"], model.DATABASE)
         self.assertEqual(helper.request["api"], "mongoc_database_drop")
@@ -22,6 +22,32 @@ class DirectDatabaseCalls(unittest.TestCase):
         self.assertEqual(listed.expect.fields["reply"].fields["databases"], [{"name": model.DATABASE}])
         self.assertEqual(absent.expect.fields["reply"].fields["databases"], [])
         self.assert_rejected(drop, helper, 2, {"database": "other"})
+
+    def test_unfiltered_listing_permits_unrelated_databases_and_rejects_duplicates(self):
+        plan = model.enumerate_databases()
+        for index, present, names_only in [(2, True, False), (3, True, True), (6, False, True), (7, False, False)]:
+            step = plan.steps[index]
+            term = step.expect.fields["names" if names_only else "rows"]
+            self.assertEqual(term, DatabaseListing(model.DATABASE, present, names_only))
+            self.assertEqual(step.request["api"], model.LEGACY[int(names_only)])
+            def rows(names):
+                if names_only:
+                    return names
+                return [{"name": name, "empty": False, "sizeOnDisk": Long(1234)} for name in names]
+            names = (["admin", model.DATABASE, "foo"] if present else ["admin", "foo"])
+            check(term, rows(names), {})
+            check(term, rows(names[::-1]), {})
+            for bad in (names + ["admin"], names + [""], ["admin"] if present else [model.DATABASE]):
+                with self.assertRaises(Violation):
+                    check(term, rows(bad), {})
+            if not names_only:
+                for change in ({"empty": 1}, {"sizeOnDisk": 1.0}, {"sizeOnDisk": Long(-1)}):
+                    bad = rows(names)
+                    bad[0].update(change)
+                    with self.assertRaises(Violation):
+                        check(term, bad, {})
+        with self.assertRaises(Unsupported):
+            DatabaseListing("", True, False)
 
     def assert_rejected(self, plan, step, index, fields):
         altered = replace(step, request={**step.request, **fields})

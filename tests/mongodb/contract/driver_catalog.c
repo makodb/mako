@@ -162,6 +162,13 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         }
     } else if (!strcmp(api, "mongoc_collection_find_indexes_with_opts")) {
         *ok = drain(mongoc_collection_find_indexes_with_opts(coll, opts), output, error);
+    } else if (!strcmp(api, "mongoc_client_find_databases")) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        *ok = drain(mongoc_client_find_databases(client, error), output, error);
+    } else if (!strcmp(api, "mongoc_client_get_database_names")) {
+        *ok = name_result(mongoc_client_get_database_names(client, error), output);
+#pragma GCC diagnostic pop
     } else if (!strcmp(api, "mongoc_client_find_databases_with_opts")) {
         *ok = drain(mongoc_client_find_databases_with_opts(client, opts), output, error);
     } else if (!strcmp(api, "mongoc_client_get_database_names_with_opts")) {

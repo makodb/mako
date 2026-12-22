@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `2bea4c8518e40dcf`, all 910 ordinary 8.0 candidates and four conditional
+On contract `ed618a70b840f4c5`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -164,7 +164,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    The [direct database checks](../../spec/mongodb/8.0/interface.md#direct-database-calls)
    add disposable database and account lifecycles, including denied
    removal and public metadata under TLS. All 26 declarations in
-   the database header have a call.
+   the database header have a call. Both deprecated client listing
+   helpers also have checks before and after dropping the database.
    Exercise [client reset and destruction](../../spec/mongodb/8.0/interface.md#client-reset-and-destruction)
    on a primary and a router. Track stale handles and the server
    sessions left for cleanup independently from the client pool.

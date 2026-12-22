@@ -6707,6 +6707,16 @@ database by its exact name. Call the
 with the default write concern. Require one dropDatabase command,
 a true C return and no remaining name in the same filtered listing.
 
+Two [deprecated client helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client.c#L2273-L2344)
+also enumerate the full database catalog on each side of a drop.
+Drain the cursor returned by `mongoc_client_find_databases` and release
+the vector returned by `mongoc_client_get_database_names`. Require
+one unfiltered listDatabases against admin per call. Only the names
+helper requests `nameOnly`. Each array must have distinct nonempty
+names and the expected membership of the controlled database. Require
+[size and empty fields](https://www.mongodb.com/docs/v8.0/reference/command/listDatabases/#output)
+on every cursor row. Leave unrelated membership and order unspecified.
+
 On a separate private TLS server, use a fresh administrator to
 create a local role with read access to one collection. The
 [user helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-database.c#L356-L443)

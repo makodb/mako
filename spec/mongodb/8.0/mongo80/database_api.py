@@ -3,7 +3,7 @@
 from . import secure
 from .client import Call, ClientHistory, simple_commands
 from .model import Model
-from .terms import Bag, Contains, FreshPassword, Kind, ok, require
+from .terms import Bag, Contains, DatabaseListing, FreshPassword, Kind, ok, require
 from .users import Users
 
 
@@ -14,14 +14,17 @@ REMOVE = "client.database_remove_user"
 CLEAR = "client.database_remove_all_users"
 LIST = "client.database_user_list"
 ACCESS = "client.database_user_denied"
+ENUMERATE = "client.enumerate_databases"
+NAMES = "client.enumerate_names"
 DATABASE = "catalog_native_disposable"
 ACCOUNTS = "roles_users_native"
 HELPERS = {"createUser": ("mongoc_database_add_user", ADD),
            "dropUser": ("mongoc_database_remove_user", REMOVE),
            "dropAllUsersFromDatabase": ("mongoc_database_remove_all_users", CLEAR),
            "dropDatabase": ("mongoc_database_drop", DROP)}
-APIS = frozenset(api for api, _ in HELPERS.values())
-RULES = frozenset((LIST, ACCESS, *(rule for _, rule in HELPERS.values())))
+LEGACY = ("mongoc_client_find_databases", "mongoc_client_get_database_names")
+APIS = frozenset((*LEGACY, *(api for api, _ in HELPERS.values())))
+RULES = frozenset((LIST, ACCESS, ENUMERATE, NAMES, *(rule for _, rule in HELPERS.values())))
 
 
 def helper(command, *, denied=False):
@@ -51,6 +54,27 @@ def drop():
     plan = simple_commands("database_drop", DROP, m.finish().steps)
     before, present, _, absent = plan.steps
     return ClientHistory("driver-database-drop", (before, present, helper({"dropDatabase": 1}), absent))
+
+
+def listing(present, names_only):
+    values = DatabaseListing(DATABASE, present, names_only)
+    command = {"listDatabases": 1}
+    if names_only:
+        command["nameOnly"] = True
+    absent = ("filter", "comment") + (() if names_only else ("nameOnly",))
+    event = {"name": "listDatabases", "database": "admin", "command": Contains(command, absent)}
+    key = "names" if names_only else "rows"
+    fields = {"success": True, "events": [event], key: values}
+    request = {"api": LEGACY[int(names_only)], "collection": "items"}
+    return Call((NAMES if names_only else ENUMERATE, "client.monitor"), "listDatabases", request,
+                Contains(fields, ("error", "reply")))
+
+
+def enumerate_databases():
+    create, before, remove, after = drop().steps
+    steps = (create, before, listing(True, False), listing(True, True),
+             remove, after, listing(False, True), listing(False, False))
+    return ClientHistory("driver-database-enumerate", steps)
 
 
 def users():
@@ -105,11 +129,11 @@ def users():
 
 
 def histories():
-    return drop(), users()
+    return drop(), enumerate_databases(), users()
 
 
 def authorized(plan):
-    if not (plan.name in ("driver-database-drop", "driver-database-accounts")
+    if not (plan.name in ("driver-database-drop", "driver-database-accounts", "driver-database-enumerate")
             or any(s.request.get("api") in APIS or RULES.intersection(s.rules) for s in plan.steps)):
         return False
     if plan not in histories():

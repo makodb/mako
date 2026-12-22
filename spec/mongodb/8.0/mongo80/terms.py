@@ -408,6 +408,18 @@ class OneOf:
 
 
 @dataclass(frozen=True)
+class DatabaseListing:
+    """A complete, unordered enumeration with one privately controlled name."""
+    name: str
+    present: bool
+    names_only: bool
+
+    def __post_init__(self):
+        require(Kind.NONEMPTY.accepts(self.name) and type(self.present) is bool and type(self.names_only) is bool,
+                "one known database and listing format")
+
+
+@dataclass(frozen=True)
 class Elements:
     """Variable-length array. Elements cannot introduce handles."""
     member: Any
@@ -629,6 +641,24 @@ def _match(pattern, value, env, path):
         if not prefix or address != member:
             raise Violation(f"{path} expected the local shard member")
         return _match(pattern.result, payload, env, path + ".shard")
+    if type(pattern) is DatabaseListing:
+        if type(value) is not list:
+            raise Violation(f"{path} expected an array of databases")
+        names = set()
+        for i, item in enumerate(value):
+            if pattern.names_only:
+                _match(Kind.NONEMPTY, item, env, f"{path}[{i}]")
+                name = item
+            else:
+                document = Contains({"name": Kind.NONEMPTY, "sizeOnDisk": Kind.NONNEGATIVE, "empty": Kind.BOOLEAN})
+                _match(document, item, env, f"{path}[{i}]")
+                name = item["name"]
+            if name in names:
+                raise Violation(f"{path} repeated a database name")
+            names.add(name)
+        if (pattern.name in names) != pattern.present:
+            raise Violation(f"{path} unexpected membership for {pattern.name}")
+        return
     if type(pattern) is NamedEntry:
         key = resolve(pattern.key, env)
         if not Kind.NONEMPTY.accepts(key):
