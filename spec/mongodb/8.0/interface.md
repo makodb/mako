@@ -3708,6 +3708,24 @@ Connection use is partial evidence for two pool lifecycle waits.
 Neither a successful heartbeat nor a successful ping proves delivery
 of connection-created and connection-ready events to a pool observer.
 
+### Explicit load balancing on an ordinary endpoint
+
+The [ordinary connection model](mongo80/ordinary_connection.py)
+applies both [published options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/load_balancers/non-lb-connection-establishment.json)
+to one standalone and one router independently. The ledger links each
+case to its standalone history. The router repeats the same obligations
+in a second eligible topology. Both endpoints lack a service identifier.
+
+With `loadBalanced=true`, [connection establishment](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/load-balancers/load-balancers.md#L127-L152)
+requires a single OP_MSG hello carrying the boolean true. Require
+the [public C error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L2262-L2274)
+for a missing service identifier, its diagnostic and no ping event
+or wire ping. With `loadBalanced=false`, the [unversioned scanner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L348-L360)
+uses the legacy handshake and omits the field. Require one wire ping,
+its command event and a successful reply. These cases leave a live
+load balancer, service identifiers, generation changes and connection
+pinning open.
+
 ### Server selection logs
 
 The [pool model](mongo80/selection_logs.py) borrows one client from a

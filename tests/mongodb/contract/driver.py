@@ -11,7 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
-from mongo80 import selection_logs
+from mongo80 import ordinary_connection, selection_logs
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -105,6 +105,12 @@ def watch_series(iterations, applied):
 
 
 def observe(binary, port, plan):
+    if type(plan) is ordinary_connection.Connection:
+        if plan not in ordinary_connection.histories():
+            raise ValueError("unreviewed load balancing client")
+        with client_frames.observe(port, balance=True) as relay:
+            result, = invoke(binary, relay.server_address[1], plan)
+        return [{**result, "greetings": relay.handshakes, "pings": relay.requests}]
     if any("watchFault" in s.request for s in plan.steps):
         from contract import watch_cases
         if plan.profile != "replica" or plan not in watch_cases():
@@ -241,6 +247,13 @@ def connection_string(port, plan, trust):
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
     direct = "false" if plan.profile in (*replica.ROUTED, replica.VOTERS) else "true"
+    balance = ""
+    if type(plan) is ordinary_connection.Connection:
+        if type(plan.load_balanced) is not bool or plan not in ordinary_connection.histories():
+            raise ValueError("invalid load balancing URI")
+        if plan.load_balanced:
+            direct = "false"
+        balance = "&loadBalanced=" + str(plan.load_balanced).lower()
     wait = command_timeout(plan)
     if plan.profile == replica.VOTERS:
         if (type(port) is not tuple or len(port) != 3 or len(set(port)) != 3
@@ -257,7 +270,7 @@ def connection_string(port, plan, trust):
     pooled = type(plan) is selection_logs.Selection
     timeout = plan.selection_timeout_ms if pooled else 5000
     uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
-           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={wait * 1000}")
+           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={wait * 1000}{balance}")
     if pooled:
         application = None if plan.profile == replica.VOTERS else selection_logs.APPLICATION
         if (plan.profile not in selection_logs.PROFILES.values() or plan.application != application

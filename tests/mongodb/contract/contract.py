@@ -50,7 +50,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
-from mongo80 import selection_outage
+from mongo80 import ordinary_connection, selection_outage
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -714,6 +714,11 @@ def validate(plans, rules, layer="wire"):
                                    or "wire.query_hello" in step.rules for step in plan.steps):
             if plan not in legacy_hello.histories():
                 raise ValueError(f"invalid legacy handshake in {plan.name}")
+        if layer == "client" and (isinstance(plan, ordinary_connection.Connection) or any(
+                "observeBalance" in s.request or "greetings" in s.expect.fields or "pings" in s.expect.fields
+                or {ordinary_connection.REJECT, ordinary_connection.ACCEPT}.intersection(s.rules) for s in plan.steps)):
+            if plan not in ordinary_connection.histories() or type(plan.load_balanced) is not bool:
+                raise ValueError("invalid load balancing client")
         if layer == "client" and type(plan) is not client_settings.Settings and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
                 or "client.codec_data" in s.rules or "client.codec_hello" in s.rules for s in plan.steps):
@@ -1496,6 +1501,8 @@ def _suites():
     clients.extend(discovery_messages)
     selection_messages = selection_cases()
     clients.extend(selection_messages)
+    ordinary_clients = ordinary_connection.histories()
+    clients.extend(ordinary_clients)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1922,6 +1929,7 @@ def _suites():
             "command-logs": logged_commands,
             "discovery-logs": discovery_messages,
             "selection-logs": selection_messages,
+            "ordinary-connection": ordinary_clients,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

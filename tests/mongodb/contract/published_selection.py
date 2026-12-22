@@ -3,7 +3,8 @@
 import json
 
 from mongo80 import command_logs as log, selection_logs as model, selection_outage
-from mongo80.terms import Bind, Contains, Kind, Ref
+from mongo80 import ordinary_connection
+from mongo80.terms import Bind, Contains, Kind, Ref, TextIncludes
 from unified import eligible
 
 
@@ -153,3 +154,42 @@ def extract(root):
                            "history": plan.name, "assertions": checked}
     if peers:
         raise ValueError("missing unreachable server examples")
+
+
+def ordinary(root):
+    suite = ordinary_connection.SUITE
+    data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+    entities = []
+    for enabled in (True, False):
+        prefix = "lb" + str(enabled)
+        client = {"id": prefix + "Client", "uriOptions": {"loadBalanced": enabled}}
+        if enabled:
+            client["useMultipleMongoses"] = False
+        db = {"id": prefix + "Database", "client": client["id"], "databaseName": ordinary_connection.DATABASES[enabled]}
+        entities.extend([{"client": client}, {"database": db}])
+    if (data["createEntities"] != entities or "initialData" in data or len(data["tests"]) != 2
+            or any(type(e["client"]["uriOptions"]["loadBalanced"]) is not bool
+                   for e in data["createEntities"] if "client" in e)):
+        raise ValueError("unreviewed load balancing entities")
+    for index, test in enumerate(data["tests"]):
+        gate = eligible(data, test)
+        if set(test) != {"description", "operations"} or gate["ordinary"] != ["sharded", "single"]:
+            raise ValueError("unexpected topology for load balancing option")
+        enabled = index == 0
+        primary, router = [p for p in ordinary_connection.histories() if p.load_balanced is enabled]
+        if primary.steps != router.steps or (primary.profile, router.profile) != ("standalone", "router"):
+            raise ValueError("incomplete ordinary connection mapping")
+        step, = primary.steps
+        operation = {"name": "runCommand", "object": entities[index * 2 + 1]["database"]["id"],
+                     "arguments": {"commandName": "ping", "command": step.request["command"]}}
+        fields = step.expect.fields
+        if enabled:
+            reason = fields["error"].fields["message"]
+            if type(reason) is not TextIncludes or len(reason.fragments) != 1 or fields["events"]:
+                raise ValueError("unconstrained load balancing error")
+            operation["expectError"] = {"errorContains": reason.fragments[0]}
+        if (test["operations"] != [operation] or fields["success"] is not (not enabled)
+                or step.request["database"] != entities[index * 2 + 1]["database"]["databaseName"]):
+            raise ValueError("unexpected load balancing operation")
+        yield {"suite": suite, "testIndex": index, "status": "checked", "history": primary.name,
+               "assertions": ["errorContains" if enabled else "operationStatus"]}

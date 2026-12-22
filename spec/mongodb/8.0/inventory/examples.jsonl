@@ -247,6 +247,8 @@
 {"suite": "server_selection/logging/operation-id", "testIndex": 1, "status": "checked", "history": "selection_unreachable_operation-id_1", "assertions": ["descriptionChanged", "operationStatus", "selectionLogs", "faultPlacement"]}
 {"suite": "server_selection/logging/operation-id", "testIndex": 2, "status": "checked", "history": "driver-selection-operation-id-2", "assertions": ["descriptionChanged", "operationStatus", "selectionLogs"]}
 {"suite": "server_selection/logging/operation-id", "testIndex": 3, "status": "checked", "history": "selection_unreachable_operation-id_3", "assertions": ["descriptionChanged", "operationStatus", "selectionLogs", "faultPlacement"]}
+{"suite": "load_balancers/non-lb-connection-establishment", "testIndex": 0, "status": "checked", "history": "driver-load-balanced-true-standalone", "assertions": ["errorContains"]}
+{"suite": "load_balancers/non-lb-connection-establishment", "testIndex": 1, "status": "checked", "history": "driver-load-balanced-false-standalone", "assertions": ["operationStatus"]}
 {"suite": "command-logging-and-monitoring/logging/no-handshake-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-handshake-messages", "assertions": ["operationStatus", "commandLogs", "connectionUse"]}
 {"suite": "command-logging-and-monitoring/logging/no-heartbeat-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-heartbeat-messages", "assertions": ["operationStatus", "commandLogs", "descriptionChanged"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 0, "status": "checked", "history": "log_redaction_0", "assertions": ["commandLogs", "operationStatus"]}

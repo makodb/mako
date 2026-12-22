@@ -38,6 +38,9 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "load_balancers/non-lb-connection-establishment.json" and subject == "runCommand":
+        if kind in ("success", "error"):
+            return evidence("errorContains" if kind == "error" else "operationStatus")
     if family == "backpressure":
         if event:
             if site["channel"] == "cmap":

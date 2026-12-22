@@ -416,6 +416,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok && database) {
             bson_t issue = BSON_INITIALIZER;
+            if (bson_has_field(req, "observeBalance")) {
+                BSON_APPEND_BOOL(&issue, "invalidLoadBalancer", error.domain == MONGOC_ERROR_CLIENT &&
+                                                               error.code == MONGOC_ERROR_CLIENT_INVALID_LOAD_BALANCER);
+            }
             BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_SERVER ? "server" : "other");
             BSON_APPEND_INT32(&issue, "code", (int32_t)error.code);
             BSON_APPEND_UTF8(&issue, "message", error.message);

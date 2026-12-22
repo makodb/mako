@@ -1,4 +1,4 @@
-"""Observe only the named codec histories on an owned loopback deployment.
+"""Observe named compression and load balancing histories on an owned loopback deployment.
 
 Server replies pass through without inspection. The retained request metadata
 never contains application documents, environment or physical endpoints.
@@ -18,7 +18,7 @@ from mongo80.wire_compression import IDS
 import wire
 
 
-def greeting(msg, *, metadata=False):
+def greeting(msg, *, metadata=False, balance=False):
     reader = Reader(msg)
     length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if length != len(msg) or previous != 0:
@@ -40,6 +40,8 @@ def greeting(msg, *, metadata=False):
     if name not in ("isMaster", "ismaster", "hello") or doc[name] != 1:
         raise Violation("expected handshake on new connection")
     extra = {}
+    if balance and "loadBalanced" in doc:
+        extra["loadBalanced"] = doc["loadBalanced"]
     if metadata:
         client = doc.get("client")
         if type(client) is not dict:
@@ -75,13 +77,14 @@ class Connection(socketserver.BaseRequestHandler):
                 first = True
                 while (request := loss.frame(self.request)) is not None:
                     if first:
-                        hello = greeting(request)
+                        hello = greeting(request, balance=server.balance)
                         with server.lock:
                             server.handshakes.append(hello)
                         first = False
                     else:
                         item = summary(request)
-                        if item["name"] in ("insert", "find", "getMore"):
+                        names = ("ping",) if server.balance else ("insert", "find", "getMore")
+                        if item["name"] in names:
                             with server.lock:
                                 server.requests.append(item)
                     upstream.sendall(request)
@@ -95,11 +98,12 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port):
+def observe(port, *, balance=False):
     if type(port) is not int or not 0 < port < 65536:
-        raise ValueError("one private codec test port required")
+        raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
+        server.balance = balance
         server.handshakes = []
         server.requests = []
         server.errors = []

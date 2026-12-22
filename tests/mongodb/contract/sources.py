@@ -997,6 +997,7 @@ def inventory(offline, write):
         monitored_batches = list(vectors(published_monitor, extractor="commands"))
         command_logs = list(vectors(published_logs))
         selection_logs = list(vectors(published_selection))
+        audited.extend(published_selection.ordinary(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))
