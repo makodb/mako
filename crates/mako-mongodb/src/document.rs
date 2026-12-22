@@ -213,6 +213,9 @@ enum CursorSource {
         query: Query,
         filter: bool,
         defer_limit_eof: bool,
+        // A router materializes the merge before returning any batch.
+        // If a shard was unavailable, every page uses that incomplete set.
+        partial: bool,
     },
     Catalog {
         snapshot: Snapshot,
@@ -220,6 +223,10 @@ enum CursorSource {
 }
 
 impl Cursor {
+    fn partial_results(&self) -> bool {
+        matches!(self.source, CursorSource::Sorted { partial: true, .. })
+    }
+
     fn retained(&self) -> bool {
         self.session.is_some()
             || self.diagnostic.no_timeout()
@@ -410,6 +417,7 @@ impl Cursor {
                     query,
                     filter,
                     defer_limit_eof,
+                    partial: false,
                 };
             }
         }
@@ -419,6 +427,7 @@ impl Cursor {
             query,
             filter,
             defer_limit_eof,
+            ..
         } = &mut self.source
         {
             let (batch, more) = rows.page_filtered(
@@ -3651,6 +3660,7 @@ impl Context {
                         query,
                         filter: false,
                         defer_limit_eof: false,
+                        partial: rows.partial,
                     },
                     remaining,
                     skip,
@@ -3658,14 +3668,7 @@ impl Context {
                     touched: Instant::now(),
                 };
                 let (batch, more) = self.page(&mut cursor, batch_size)?;
-                let mut result = self.first_batch(cursor, batch, more && !single_batch)?;
-                if rows.partial {
-                    result
-                        .get_document_mut("cursor")
-                        .map_err(|_| Error::bad_value("Missing find cursor"))?
-                        .insert("partialResultsReturned", true);
-                }
-                return Ok(result);
+                return self.first_batch(cursor, batch, more && !single_batch);
             }
         }
         let (cursor, explanation, batch, more) =
@@ -4236,6 +4239,7 @@ impl Context {
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
         let token = cursor.resume_token();
+        let partial = cursor.partial_results();
         let header_first = matches!(cursor.source, CursorSource::Catalog { .. })
             || (cursor.diagnostic.routed_aggregate() && token.is_none());
         let id = self.register_cursor(cursor, batch.len(), more)?;
@@ -4251,6 +4255,7 @@ impl Context {
             "firstBatch",
             batch,
             token,
+            partial,
         ))
     }
 
@@ -4540,7 +4545,9 @@ impl Context {
             .returned(batch.len());
         pin.cursor.as_mut().expect("pinned cursor").remaining_time =
             crate::operation::remaining_time();
-        let token = pin.cursor.as_ref().expect("pinned cursor").resume_token();
+        let cursor = pin.cursor.as_ref().expect("pinned cursor");
+        let token = cursor.resume_token();
+        let partial = cursor.partial_results();
         pin.finish(more)?;
         Ok(cursor_response(
             database,
@@ -4549,6 +4556,7 @@ impl Context {
             "nextBatch",
             batch,
             token,
+            partial,
         ))
     }
 
@@ -4779,6 +4787,7 @@ fn cursor_response(
     batch_field: &str,
     batch: Vec<Document>,
     token: Option<Document>,
+    partial: bool,
 ) -> Document {
     // Mongos writes continuation headers before the batch. A find's
     // initial response and a change stream retain the member field order.
@@ -4796,7 +4805,37 @@ fn cursor_response(
         cursor.insert("id", id);
         cursor.insert("ns", format!("{database}.{collection}"));
     }
+    if partial {
+        cursor.insert("partialResultsReturned", true);
+    }
     doc! { "cursor": cursor,"ok": 1.0 }
+}
+
+#[cfg(test)]
+mod partial_batch_tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_results_are_marked_inside_every_batch_even_at_exhaustion() {
+        for (field, id) in [("firstBatch", 13), ("nextBatch", 13), ("nextBatch", 0)] {
+            for partial in [true, false] {
+                let rows = vec![doc! {"_id": 17}];
+                let result = cursor_response("db", "items", id, field, rows.clone(), None, partial);
+                assert!(!result.contains_key("partialResultsReturned"));
+                let cursor = result.get_document("cursor").unwrap();
+                assert_eq!(cursor.get_i64("id"), Ok(id));
+                assert_eq!(cursor.get_str("ns"), Ok("db.items"));
+                assert_eq!(
+                    cursor.get_array(field).unwrap()[0].as_document(),
+                    Some(&rows[0])
+                );
+                assert_eq!(
+                    cursor.get("partialResultsReturned"),
+                    partial.then_some(&Bson::Boolean(true))
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
