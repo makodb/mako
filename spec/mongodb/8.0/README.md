@@ -254,6 +254,11 @@ streaming case and the independent relay observations.
 
 ### Shard transactions
 
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-statistics`
+for [router and primary counters](interface.md#transaction-accounting-by-role).
+The cases distinguish contact from commit participation and separate
+preparation from execution of the statements.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-transactions`.
 Use `durable` or `mongodb` for separate checks. A config shard,
 one private data member and a router share one deployment. Four

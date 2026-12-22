@@ -296,6 +296,36 @@ the retry timeout. Check state and router pin after each terminal
 call. Destroy the session and read both balances independently.
 Run both directions with commit or abort.
 
+### Transaction accounting by role
+
+The [accounting model](mongo80/shard_statistics.py) samples the
+[router](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.transactions.commitTypes)
+and each [primary](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.transactions.totalPrepared)
+independently in a private idle cluster. Bind the starting values as
+nonnegative BSON int64s. Each body statement targets one new shard.
+Between statements require one additional open and inactive transaction
+on the router, one start, unchanged active count, and one more contacted
+participant and targeted request per statement. Do not prescribe the
+number of internal requests for commit or abort.
+
+| Body in order | Terminal command | Commit category | Participants at commit | Committed prepares per member |
+| --- | --- | --- | --- | --- |
+| Write | Commit | singleShard | 1 | 0 |
+| Read, read | Commit | readOnly | 2 | 0 |
+| Write, read | Commit | singleWriteShard | 2 | 0 |
+| Write, write | Commit | twoPhaseCommit | 2 | 1 |
+| Write, write | Abort | None | 0 | 0 |
+
+Repeat with each member as the first participant. Once the terminal
+command succeeds require the open counters to return to their starting
+values and exactly one new commit or abort. Count one initiation and
+success in the indicated category. Its cumulative successful duration
+cannot decrease. Other categories must stay fixed. Verify the balances
+through the router and on both members before the last member samples.
+At each such sample require no pending prepare and no new prepared
+abort. The model does not require a particular duration, coordinator
+selection or an opportunity to observe the prepared state in flight.
+
 ### Recovery of a two-shard transfer
 
 The [restart schedules](mongo80/shard_transactions.py) reuse both

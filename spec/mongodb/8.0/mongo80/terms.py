@@ -677,7 +677,8 @@ def _match(pattern, value, env, path):
             return
     if type(pattern) is Metric:
         previous = resolve(pattern.previous, env)
-        if Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value):
+        kind = Kind.COUNTER if pattern.previous.kind is Kind.COUNTER else Kind.NONNEGATIVE
+        if kind.accepts(previous) and kind.accepts(value):
             if pattern.delta is None and value >= previous:
                 return
             if type(pattern.delta) is int and pattern.delta >= 0 and value == previous + pattern.delta:

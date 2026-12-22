@@ -43,7 +43,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
-from mongo80 import shard_transactions
+from mongo80 import shard_statistics, shard_transactions
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
@@ -383,7 +383,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *shard_transactions.histories(),
-                *shard_transactions.recovery(),
+                *shard_transactions.recovery(), *shard_statistics.histories(),
                 *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
@@ -637,7 +637,8 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if plan.profile == replica.SHARDS:
                 allowed = (list(stable_client.ordinary(shard_transactions.clients())) if layer == "client"
-                           else [*shard_transactions.histories(), *shard_transactions.recovery()])
+                           else [*shard_transactions.histories(), *shard_transactions.recovery(),
+                                 *shard_statistics.histories()])
             else:
                 allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
             if plan not in allowed:
@@ -1558,6 +1559,8 @@ def _suites():
     plans.extend(owners_wire)
     shard_txn_wire = shard_transactions.histories()
     plans.extend(shard_txn_wire)
+    shard_counters = shard_statistics.histories()
+    plans.extend(shard_counters)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
     split_owners = partitions.histories()
@@ -2052,6 +2055,7 @@ def _suites():
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
+            shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],

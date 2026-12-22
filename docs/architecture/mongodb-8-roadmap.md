@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `1fd1a603280ee375`, all 910 ordinary 8.0 candidates and four conditional
+On contract `66a049751c642479`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -123,6 +123,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    cover two participants with at most one writer. The
    [two-writer checks](../../spec/mongodb/8.0/interface.md#a-transfer-with-two-writers)
    distinguish commit, repeated commit and abort in both directions.
+   Track [transaction counters](../../spec/mongodb/8.0/interface.md#transaction-accounting-by-role)
+   separately on the router and the two primaries. Check each commit
+   category against participation and writes, and sample prepare outcomes.
    Check the same invariants with public
    [C transaction calls](../../spec/mongodb/8.0/interface.md#c-driver-transfer-across-databases)
    and watch the pinned router and saved recovery token.
