@@ -4632,7 +4632,15 @@ record. Reject any extra member, including the error text and a
 synthetic private detail. The public C call must still receive the
 error. For a network error, close the socket after receiving the
 command. Require a local failure with a message, domain and code.
-The five failpoint installations have only a partial witness.
+
+For the five installation assertions, run the [control programs](mongo80/server_log_controls.py)
+on separate private standalone processes. Preserve each published
+control document and application name. Match the command filter with
+a single numeric placeholder and no other arguments. This probe
+contains no user, credentials, mechanism or conversation data.
+Require a redacted start, a socket failure for the same request ID
+and one additional server entry at cleanup. Keep the operation and
+structured log assertions on the marker-bearing peer programs.
 
 In the greeting cases, require empty logged command and reply documents
 when speculative authentication is present. In the plain controls,

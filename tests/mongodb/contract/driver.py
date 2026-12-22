@@ -503,6 +503,8 @@ def connection_string(port, plan, trust):
                 or plan.retry_reads or plan.retry_writes):
             raise ValueError("invalid unacknowledged monitor profile")
         uri += "&w=0"
+    if type(plan) is server_faults.Native and plan.suite == private_logs.SUITE:
+        uri += "&appName=" + quote(private_logs.APPLICATION, safe="")
     if type(plan) is private_logs.LogClient:
         if plan.application != private_logs.APPLICATION or plan.profile != "standalone":
             raise ValueError("invalid private logger")

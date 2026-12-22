@@ -487,6 +487,9 @@ messages](interface.md#structured-command-logs). The adapter reads
 the handler's public getters during the callback.
 Use `driver-model --offline --suite log-redaction` for the
 [14 private redaction checks](interface.md#private-log-redaction).
+Five separate [command filter controls](mongo80/server_log_controls.py)
+in `server-faults` use only a command name and a numeric placeholder.
+The peer documents stay off the deployment.
 Use `run memory --suite discovery-logs` to [observe discovery
 without command logging](interface.md#discovery-and-application-logs).
 

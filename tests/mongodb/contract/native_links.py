@@ -4,7 +4,7 @@ import json
 from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
-from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
+from mongo80 import runner_watches, server_log_controls, server_watch, watch_programs, watch_resume
 from mongo80 import pinning, server_commit, server_crud, server_discovery, server_implicit, server_recovery, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
@@ -36,6 +36,7 @@ def registered():
     programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
     programs.extend(server_crud.compile_program(*key) for key in server_crud.CASES)
     programs.extend(server_implicit.histories())
+    programs.extend(server_log_controls.histories())
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -92,6 +93,8 @@ def binding(row):
     elif suite.startswith(server_retries.TRANSACTIONS) and not suite.startswith(overload_txn.PREFIX):
         audit = "closeRequest"
     required = "replicaset"
+    if suite == server_log_controls.SUITE + ".json":
+        required = "single"
     if family(row) is server_discovery:
         key = suite.removesuffix(".json"), row["testIndex"]
         required = server_discovery.REQUIRED[server_discovery.profile(key)]
@@ -120,7 +123,7 @@ def binding(row):
 
 def describe(row, program, data=None):
     link = binding(row)
-    standalone = row["suite"].startswith((concern_errors.PREFIX, server_crud.PREFIX))
+    standalone = row["suite"].startswith((concern_errors.PREFIX, server_crud.PREFIX, server_log_controls.SUITE))
     profile = fail_points.PROFILE if standalone else model.PROFILE
     suite = row["suite"].removesuffix(".json")
     if family(row) is server_discovery:
@@ -172,6 +175,8 @@ def extract(row, data):
         program = server_routers.compile_program(vector)
     elif family(row) is server_discovery:
         program = server_discovery.compile_program(suite, index)
+    elif suite == server_log_controls.SUITE and index in server_log_controls.CASES:
+        program = server_log_controls.compile_program(index)
     elif suite.startswith(server_crud.PREFIX) and (suite.removeprefix(server_crud.PREFIX), index) in server_crud.CASES:
         program = server_crud.compile_program(suite.removeprefix(server_crud.PREFIX), index)
     elif (suite, index) in server_implicit.LOOKUPS:

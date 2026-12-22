@@ -11,6 +11,7 @@ import obligations
 import run
 import sources
 from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
+from mongo80 import server_log_controls
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,13 +22,13 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and native_links.family(r) is model]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 267)
+        self.assertEqual(len(self.plans), 272)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
-        self.assertEqual(len(self.rows), 271)
+        self.assertEqual(len(self.rows), 276)
         self.assertEqual(names, {r["serverFault"]["history"] for r in self.rows})
         for plan in self.plans:
-            standalone = plan.suite.startswith((concern_errors.PREFIX, server_crud.PREFIX))
+            standalone = plan.suite.startswith((concern_errors.PREFIX, server_crud.PREFIX, server_log_controls.SUITE))
             expected = fail_points.PROFILE if standalone else model.PROFILE
             self.assertEqual(plan.profile, expected)
             self.assertNotIn("overloadFaults", str(plan.steps))
@@ -39,7 +40,7 @@ class ServerFaultTests(unittest.TestCase):
             self.assertEqual(len(controls), 2)
             install, disable = controls
             self.assertEqual(disable.request["command"], model.disable(install.request["command"]))
-            separate = plan.suite.startswith(("backpressure/", "change_streams/")) or (
+            separate = plan.suite.startswith(("backpressure/", "change_streams/", server_log_controls.SUITE)) or (
                 plan.suite == "unified/poc-retryable-reads" and not plan.retry_reads)
             slot = 1 if separate else None
             self.assertEqual([s.request.get("clientSlot") for s in controls], [slot, slot])

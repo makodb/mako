@@ -6,11 +6,37 @@ import contract
 import contract_export
 import driver
 import sources
-from mongo80 import command_logs, private_logs
-from mongo80.terms import Unsupported, Violation, check
+from mongo80 import command_logs, private_logs, server_log_controls
+from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class PrivateLogs(unittest.TestCase):
+    def test_only_the_named_filter_and_inert_probe_reach_the_server(self):
+        programs = server_log_controls.histories()
+        self.assertEqual(len(programs), 5)
+        for p in programs:
+            owner, arm, probe, off = p.steps
+            command = server_log_controls.CASES[p.index]
+            self.assertTrue(owner.request["defaultClient"])
+            self.assertEqual([s.request["clientSlot"] for s in (arm, off)], [1, 1])
+            self.assertEqual(probe.request["command"], {command: 1})
+            settings = arm.request["command"]["data"]
+            self.assertEqual(settings["failCommands"], [command])
+            self.assertIs(settings["closeConnection"], True)
+            self.assertEqual("appName" in settings, command not in ("createUser", "updateUser"))
+            options = parse_qs(urlparse(driver.connection_string(27131, p, None)).query)
+            self.assertEqual(options["appName"], [private_logs.APPLICATION])
+            start = {"phase": "started", "commandName": command, "requestId": Long(1)}
+            failed = dict(start, phase="failed", streamSocket=True)
+            attempts = probe.expect.fields["attemptEvents"]
+            check(attempts, [start, failed], {})
+            for bad in (dict(failed, requestId=Long(2)), dict(failed, streamSocket=False)):
+                with self.assertRaises(Violation):
+                    check(attempts, [start, bad], {})
+            changed = replace(probe, request={**probe.request, "command": {command: "different"}})
+            with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
+                driver.connection_string(27131, replace(p, steps=(owner, arm, changed, off)), None)
+
     def test_peer_only_and_gate_assignments(self):
         names = {c.name for c in private_logs.CASES}
         indexed = [r for r in sources.rows("unified") if r["suite"] == private_logs.SUITE + ".json"]
