@@ -3718,6 +3718,34 @@ program name must agree before recording a `serverInstallation`
 witness. A distinct pool observer can apply to the same case on
 different assertion paths. Each needs its own execution verdict.
 
+### Installed discovery faults
+
+For the four [selection failures](mongo80/selection_outage.py) and
+three [failed heartbeats](mongo80/heartbeat_outage.py), run a separate
+[installation history](mongo80/server_discovery.py). Use one private
+seed of the specified topology. Use one router for a sharded case and
+one member for a replica set. Create the application pool and attach
+its observers before checkout. The control client uses the same seed
+without the application name. Exclude its events from the application.
+
+Install the published always-on [handshake fault](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point/e21c7d2c7c7fc3327280176518071f1f175b3d8b)
+on admin before checkout starts monitoring. Require an exact match
+of the [application name](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_selection/logging/standalone.json#L121-L235).
+Preserve the source command list, including its spelling. The
+[handshake specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L33-L55)
+identifies `isMaster` and `ismaster` as spellings of the same legacy
+command. This alias does not extend to arbitrary capitalization or to
+`hello`. Each matching handshake closes its connection without a reply.
+
+For selection, wait for an unknown description. Check the failed
+operation and the start, wait and failure log messages under one
+operation ID. Require no application write event. For a heartbeat,
+require the [failed callback and topology logs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/logging-replicaset.json#L463-L610).
+Keep the independent connection identifier limitations in the ledger.
+Destroy the pool before disabling the point on the control client.
+For entry counts `a` at installation and `b` at disable, require
+integers with `0 ≤ a < b`. The monitor can run again before teardown.
+
 ### Pinned router faults
 
 The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)

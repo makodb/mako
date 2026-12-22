@@ -17,7 +17,7 @@ import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
-from mongo80 import server_faults, server_routers
+from mongo80 import server_discovery, server_faults, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
@@ -386,16 +386,29 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
-            any({"failPointControl", "defaultClient", "observeServerReplies"}.intersection(s.request)
+            any({"failPointControl", "defaultClient", "observeServerReplies", "poolOptions"}.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):
         import contract
         import contract_export
         suite = server_routers.SUITE if plan.profile == server_routers.PROFILE else server_faults.SUITE
+        if server_discovery.matches(plan):
+            suite = server_discovery.SUITE
         allowed = next((p for p in contract.compile_plans(suite) if p.name == plan.name), None)
         if (type(plan) is not server_faults.Native or plan != allowed or trust is not None or
                 contract_export.canonical(contract_export.term(plan)) !=
                 contract_export.canonical(contract_export.term(allowed))):
             raise ValueError("unreviewed server fault program")
+        if suite == server_discovery.SUITE:
+            if plan.profile == server_routers.PROFILE:
+                if type(port) is not tuple or len(port) != 2 or port[0] == port[1]:
+                    raise ValueError("discovery needs an isolated router endpoint")
+                port = port[0]
+            if type(port) is not int or not 0 < port < 65536:
+                raise ValueError("discovery needs a private port")
+            options = plan.steps[1].request["poolOptions"]
+            encoded = "&".join(k + "=" + (str(v).lower() if type(v) is bool else quote(str(v), safe=""))
+                               for k, v in options.items())
+            return f"mongodb://127.0.0.1:{port}/?retryWrites=false&retryReads=false&{encoded}"
     if any({"pairedCall", "queuedCalls"}.intersection(s.request) for s in plan.steps):
         if type(plan) is not monitor_recovery.Recovery or plan not in monitor_recovery.histories():
             raise ValueError("unreviewed pool borrowers")
@@ -563,8 +576,9 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     batch = list(inputs(plan))
     try:
         args = [binary, uri]
-        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
-                          topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
+        if server_discovery.matches(plan) or type(plan) in (
+                selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
+                topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
             args.append("--pool")
         env = build_driver.env()
         if type(plan) in (heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
@@ -596,7 +610,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
         raise ValueError("unexpected extra libmongoc output")
     terminal = []
     for step, result in zip(steps, observations, strict=True):
-        if type(plan) is topology_logs.Journal:
+        if type(plan) is topology_logs.Journal or server_discovery.HEARTBEAT in step.rules:
             project_topology(step, result)
         if "observeCleanup" in step.request:
             native = {k: result.pop(k) for k in ("success", "error") if k in result}

@@ -5,7 +5,7 @@ from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
-from mongo80 import pinning, server_commit, server_crud, server_implicit, server_routers
+from mongo80 import pinning, server_commit, server_crud, server_discovery, server_implicit, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -64,6 +64,16 @@ def targeted(row):
     return row["suite"].removesuffix(".json") in (server_routers.BODY, server_routers.TERMINAL, server_routers.RUNNER)
 
 
+def discovery():
+    return {(p.suite + ".json", p.index): p for p in server_discovery.histories()}
+
+
+def family(row):
+    if (row["suite"].removesuffix(".json"), row["testIndex"]) in server_discovery.CASES:
+        return server_discovery
+    return server_routers if targeted(row) else model
+
+
 def operation(row):
     return "targetedFailPoint" if targeted(row) else "failPoint"
 
@@ -81,6 +91,9 @@ def binding(row):
     elif suite.startswith(server_retries.TRANSACTIONS) and not suite.startswith(overload_txn.PREFIX):
         audit = "closeRequest"
     required = "replicaset"
+    if family(row) is server_discovery:
+        case = server_discovery.CASES[suite.removesuffix(".json"), row["testIndex"]]
+        required = server_discovery.REQUIRED[server_discovery.PROFILES[case.suite]]
     if suite.startswith(concern_errors.PREFIX):
         audit, required = "injectConcern", "single"
     if suite.startswith(server_crud.PREFIX):
@@ -109,6 +122,9 @@ def describe(row, program, data=None):
     standalone = row["suite"].startswith((concern_errors.PREFIX, server_crud.PREFIX))
     profile = fail_points.PROFILE if standalone else model.PROFILE
     suite = row["suite"].removesuffix(".json")
+    if family(row) is server_discovery:
+        case = server_discovery.CASES[suite, row["testIndex"]]
+        profile = server_discovery.PROFILES[case.suite]
     if member_example(row):
         suite = retry_writes.PREFIX + server_commit.SAMPLE
     if suite == server_implicit.MIRROR:
@@ -122,7 +138,7 @@ def describe(row, program, data=None):
             or (suite, row["testIndex"]) != (program.suite, program.index)
             or link["history"] != program.name or row["operations"].index(op) != program.position):
         raise ValueError("incorrect server fault case or operation")
-    control = server_routers.CONTROL if targeted(row) else model.CONTROL
+    control = family(row).CONTROL
     install, disable = [s for s in program.steps if control in s.rules]
     if (install.request.get("clientSlot") != disable.request.get("clientSlot")
             or disable.request["command"] != model.disable(install.request["command"])):
@@ -154,6 +170,8 @@ def extract(row, data):
         vector = (published_pinning.inputs(data, pinning.UNPIN, index) if suite == server_routers.TERMINAL
                   else published_pin_statements.inputs(data, index))
         program = server_routers.compile_program(vector)
+    elif (suite, index) in server_discovery.CASES:
+        program = server_discovery.compile_program(suite, index)
     elif suite.startswith(server_crud.PREFIX) and (suite.removeprefix(server_crud.PREFIX), index) in server_crud.CASES:
         program = server_crud.compile_program(suite.removeprefix(server_crud.PREFIX), index)
     elif (suite, index) in server_implicit.LOOKUPS:

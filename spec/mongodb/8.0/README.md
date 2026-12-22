@@ -224,6 +224,17 @@ original server ID. A bootstrap failure blocks dependent transactions.
 Use `--case test-routers-init` to check isolation alone. This opt-in
 profile is separate from ordinary router and transaction coverage.
 
+### Discovery faults
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite discovery-faults`.
+Select `durable` or `mongodb` independently. This [handshake
+test](interface.md#installed-discovery-faults) starts a private control
+client and an application pool. The application name selects only
+the pool. Cases cover a standalone, one replica member and one
+router. The last two reuse the corresponding private bootstrap.
+The seven private peer scripts remain available under `driver-model`
+for isolated checks of callback delivery and logging.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

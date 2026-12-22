@@ -294,6 +294,12 @@ class Metric:
 
 
 @dataclass(frozen=True)
+class Advanced:
+    """A cumulative counter with at least one new event and no fixed upper bound."""
+    previous: Ref
+
+
+@dataclass(frozen=True)
 class WriteNumber:
     """Next eligible command on this session within a collection bulk."""
     session: Ref
@@ -312,7 +318,7 @@ class DifferentFrom:
 @dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | WriteNumber | DifferentFrom
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom
     fresh: bool = False
 
 
@@ -664,6 +670,10 @@ def _match(pattern, value, env, path):
         lower = resolve(pattern.lower, env)
         if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)
                 and value.value >= lower.value):
+            return
+    if type(pattern) is Advanced:
+        previous = resolve(pattern.previous, env)
+        if Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value) and value > previous:
             return
     if type(pattern) is Metric:
         previous = resolve(pattern.previous, env)

@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import fail_points, pool_events, routed_txn, server_faults, server_routers
+from mongo80 import fail_points, pool_events, routed_txn, server_discovery, server_faults, server_routers
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -49,7 +49,8 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     for model in (server_faults, server_routers):
-        if suite == model.SUITE and plans[0].profile == model.PROFILE and plans[0].name != model.INIT:
+        if (suite in (model.SUITE, server_discovery.SUITE) and any(p.profile == model.PROFILE for p in plans)
+                and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
     if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
         setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)

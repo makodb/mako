@@ -24,7 +24,7 @@ from mongo80 import pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
-from mongo80 import fail_points, scripting_cases, server_faults, server_routers
+from mongo80 import fail_points, scripting_cases, server_discovery, server_faults, server_routers
 from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
@@ -238,7 +238,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         server = rule.get("witness") == server_faults.SUITE
         controls = (rule.get("witness") == fail_points.SUITE or router and key == server_routers.ISOLATION
                     or server and key in ("failpoint.commit", "failpoint.checkout"))
-        native = (server or router) and not controls
+        native = (server or router or rule.get("witness") == server_discovery.SUITE) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if native:
             admitted = names.union([fail_points.CONFIGURE])
@@ -1223,14 +1223,16 @@ def test_control_programs(rules):
     return plans
 
 
-def native_programs(rules, rows, *, routers=False):
+def native_programs(rules, rows, model=server_faults):
     import native_links
-    model = server_routers if routers else server_faults
-    programs = native_links.routers() if routers else native_links.registered()
-    links = [(r["suite"], r["testIndex"]) for r in rows if "serverFault" in r and native_links.targeted(r) == routers]
+    registry = {server_faults: native_links.registered, server_routers: native_links.routers,
+                server_discovery: native_links.discovery}
+    programs = registry[model]()
+    links = [(r["suite"], r["testIndex"]) for r in rows if "serverFault" in r and native_links.family(r) is model]
     if len(links) != len(programs) or set(links) != programs.keys():
         raise ValueError("unmatched published server control")
-    result = [model.bootstrap(), *{p.name: p for p in programs.values()}.values()]
+    result = [] if model is server_discovery else [model.bootstrap()]
+    result.extend({p.name: p for p in programs.values()}.values())
     active = set()
     for program in result:
         for step in program.steps:
@@ -1929,8 +1931,9 @@ def _suites():
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
     native = native_programs(rules, programs)
-    targets = native_programs(rules, programs, routers=True)
-    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets}
+    targets = native_programs(rules, programs, server_routers)
+    discovery = native_programs(rules, programs, server_discovery)
+    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets + discovery}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -1948,6 +1951,7 @@ def _suites():
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
             server_faults.SUITE: native, server_routers.SUITE: targets,
+            server_discovery.SUITE: discovery,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2159,6 +2163,7 @@ def coverage(details=False, command=None):
                                if type(p) is server_faults.Native},
               "routerFaults": {p.name: p.profile for p in compile_plans(server_routers.SUITE)
                                if type(p) is server_faults.Native},
+              "discoveryFaults": {p.name: p.profile for p in compile_plans(server_discovery.SUITE)},
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),

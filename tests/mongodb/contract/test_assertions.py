@@ -113,7 +113,7 @@ class PublishedAssertionTests(unittest.TestCase):
         sites = [s for s in self.sites if s["subject"] == "failPoint" and "basis" in s]
         self.assertTrue(sites)
         import native_links
-        controls = [p.name for p in native_links.registered().values()]
+        controls = [p.name for p in (*native_links.registered().values(), *native_links.discovery().values())]
         self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])
         for site in sites:
             if "serverHistory" in site:

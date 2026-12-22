@@ -856,7 +856,10 @@ int main(int argc, char **argv) {
             probe.starts = probe.count = 0;
             probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
         }
-        if (pooled && pool_control(pool, argv[1], &actor->client, req, &result)) {
+        const bool pool_actor = pooled && actor == actors;
+        if (pooled && !pool_actor && (actor != actors + 1 ||
+            (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl")))) return 2;
+        if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
         } else if (!strcmp(text(req, "api"), "mongoc_client_new")) {
             const bool defaults = bson_has_field(req, "defaultClient");
@@ -865,9 +868,15 @@ int main(int argc, char **argv) {
             }
             if (defaults) {
                 /* Do not copy the application's disabled retries to another named entity. */
-                const mongoc_host_list_t *host = mongoc_uri_get_hosts(mongoc_client_get_uri(actors[0].client));
+                /* The discovery pool has not checked out a client yet. Its test
+                 * controller uses the same seed, without the application name. */
+                mongoc_uri_t *seed = pooled ? mongoc_uri_new(argv[1]) : NULL;
+                if (pooled && !seed) return 2;
+                const mongoc_uri_t *source = pooled ? seed : mongoc_client_get_uri(actors[0].client);
+                const mongoc_host_list_t *host = mongoc_uri_get_hosts(source);
                 if (!host || host->next || strcmp(host->host, "127.0.0.1")) return 2;
                 char *uri = bson_strdup_printf("mongodb://%s/?directConnection=true", host->host_and_port);
+                if (seed) mongoc_uri_destroy(seed);
                 actor->client = mongoc_client_new(uri);
                 bson_free(uri);
             } else {
@@ -910,7 +919,7 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
-        if (pooled) pool_collect(pool, req, &events, &result);
+        if (pool_actor) pool_collect(pool, req, &events, &result);
         if (logs.messages) {
             BSON_APPEND_ARRAY(&result, "logs", &messages);
             logs.messages = NULL;
