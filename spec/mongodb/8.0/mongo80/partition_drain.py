@@ -31,10 +31,10 @@ def migrated(layout):
     return Step((*routing.WIRE, WAIT), query, reply([EAST] * 3), pending=OneOf(waiting))
 
 
-def prepare(layout, indexed, restart):
+def prepare(layout, indexed, restart, *, name=None):
     require(layout in LAYOUTS and type(indexed) is type(restart) is bool, "one evacuation")
     label = layout + ("_indexed" if indexed else "") + ("_restart" if restart else "")
-    t = moves.Transfer("right", name="partition_drain_" + label, distribute=layout != "all")
+    t = moves.Transfer("right", name=name or "partition_drain_" + label, distribute=layout != "all")
     m = t.m
     stats.equalize(m)
     if indexed:

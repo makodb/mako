@@ -374,6 +374,29 @@ The restart schedule interrupts the cluster between the writes and
 the primary move. Recheck the payload and hinted reads on reopening.
 The schedules exclude overlapping writes and index builds.
 
+### Pausing automatic range migration
+
+The [pause schedules](mongo80/partition_pause.py) use a collection with
+both outer ranges on the config shard and the middle range on the other
+member. Start a drain while the cluster balancer is stopped. Test
+[migration permission](https://www.mongodb.com/docs/v8.0/reference/command/setAllowMigrations/)
+and [collection balancing](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/)
+separately and together. The latter option requires 8.0.10 or later.
+
+For each outstanding exclusion, update a row on each owner. Start
+balancing, read the [round count](https://www.mongodb.com/docs/v8.0/reference/command/balancerStatus/),
+then require a strictly larger count in running mode. Equal counts can
+be retried within one 120-second window. A decrease or a stopped mode
+fails immediately. Stop the balancer and check all three intervals,
+UUIDs, indexes, resident rows and routed results before releasing one
+exclusion. In the restart case, reopen both members before observing
+the first round. No count crosses that boundary.
+
+Once both controls permit movement, require evacuation of the two
+outer ranges, all eleven records on the recipient, the updated ranks
+and the five retained records on the donor within its cleanup delay.
+Turning off migrations during an in-flight copy remains separate.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish

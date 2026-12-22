@@ -1253,6 +1253,8 @@ with an explicit wait on the donor. This case also runs in the fast suite.
 Use `--case dedicated_auto_complete` to retain the default delay.
 Use `partition-drain` to check [automatic evacuation of split data](interface.md#evacuating-a-split-collection),
 including an initially populated recipient and an indexed restart.
+Use `partition-pause` for [collection balancing and migration controls](interface.md#pausing-automatic-range-migration)
+through observed rounds, release in both orders and restart.
 Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
 when config stores only cluster metadata.
 Use `jumbo` to [mark, clear and relabel an indivisible range](interface.md#clearing-an-indivisible-range)
