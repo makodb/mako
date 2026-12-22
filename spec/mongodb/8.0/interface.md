@@ -381,6 +381,12 @@ Apply the same rule to an explicit retry of a two-writer transfer after
 process restart. Take a new baseline on the replacement router before
 the retry. No counters carry across the restart.
 
+**Open isolation question.** These counters include work outside
+the caller's session. One 8.0.38 check saw a new single-shard
+initiation during the restart retry. An independent repeat on the
+same specification passed. Retain the exact checks while reviewing
+whether the otherwise idle cluster has independent internal activity.
+
 ### Interrupting a two-shard commit
 
 The [interruption schedules](mongo80/transfer_restart.py) put a private

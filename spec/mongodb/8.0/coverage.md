@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `fab7aeebdc9c10dc`. Regenerate with `coverage --matrix`.
+Snapshot `fbd2029724f062a2`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -112,6 +112,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `reshape.collation` remains mandatory during review. Both the command reference and shell method explicitly require failure if the collection has a default collation and the request omits simple collation. That rule failed independent 8.0.38 validation. Retain rejection pending a documentary resolution.
 - `reshape.zone` remains mandatory during review. The definition and zone procedure require removing associations first. The considerations also describe automatic zone removal. Keep the prerequisite and require rejection pending clarification of enforcement.
 - `route.map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
+- `route.recovered_count` remains mandatory during review. One independent 8.0.38 run observed a new singleShard initiation during a recovery after restart. The same frozen schedule also passed. Keep per-router attribution and all category checks mandatory while investigating isolation of router-wide counters.
 - `sample.fraction` remains mandatory during review. The size must be an integer according to the 8.0 manual. The independent 8.0.38 check did not reject 1.5. Keep the integer requirement pending clarification.
 - `sample.zero` remains mandatory during review. The 8.0 manual sets the minimum size at one. The 8.0.38 validation did not reject zero. Enforce the published lower bound while seeking clarification.
 - `sampler.ignored` remains mandatory during review. The command field table says to ignore samplesPerSecond when disabling sampling. Independent 8.0.38 validation rejected this combination. Retain the documented behavior pending clarification.
