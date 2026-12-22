@@ -17,7 +17,7 @@ class CommandLogs(unittest.TestCase):
                      zip(cls.inputs, contract.compile_plans("command-logs"), strict=True)}
 
     def test_configuration_is_copied_before_log_getters_are_invoked(self):
-        self.assertEqual(len(self.plans), 5)
+        self.assertEqual(len(self.plans), 7)
         for vector in self.inputs:
             with self.assertRaises(Unsupported):
                 logs.published({**vector, "expectLogMessages": []})
@@ -29,8 +29,23 @@ class CommandLogs(unittest.TestCase):
             self.assertEqual(plan.steps[start-1].request["api"], logs.OPTIONS + "destroy")
             for step in plan.steps[start:plan.steps.index(clear)]:
                 self.assertTrue(step.request["observeLogs"])
-                self.assertEqual(len(step.expect.fields["logs"]), len(step.expect.fields["callbacks"]))
-                self.assertEqual(len([n for n in apm.getters(step) if n.startswith("mongoc_structured_log_")]), 12)
+                callbacks = step.expect.fields.get("callbacks", [])
+                self.assertEqual(len(step.expect.fields["logs"]), len(callbacks))
+                actual = [n for n in apm.getters(step) if n.startswith("mongoc_structured_log_")]
+                self.assertEqual(len(actual), 6 * len(callbacks))
+
+    def test_bulk_log_retains_one_operation_id_across_groups_and_failures(self):
+        for i, labels in ((0, ["insert", "insert", "delete", "delete"]), (1, ["update", "update"])):
+            plan = self.plans[logs.BULK, i]
+            call, = (s for s in plan.steps if logs.GROUPS in s.rules)
+            entries = [m["calls"][logs.DATA].fields for m in call.expect.fields["logs"]]
+            self.assertEqual([f["commandName"] for f in entries], labels)
+            self.assertEqual({f["operationId"].name for f in entries}, {"operation1"})
+            self.assertEqual(len({f["requestId"].reference.name for f in entries}), len(entries) // 2)
+            self.assertEqual(entries[-1]["message"], "Command failed" if i else "Command succeeded")
+            for step in plan.steps:
+                if "observeLogs" in step.request and step.command is None:
+                    self.assertEqual(step.expect.fields["logs"], [])
 
     def test_log_order_and_identity_are_checked_against_callbacks(self):
         call, = (s for s in self.plans[logs.COMMAND, 0].steps if logs.OBSERVE in s.rules)

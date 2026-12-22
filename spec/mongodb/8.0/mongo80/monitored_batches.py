@@ -55,14 +55,19 @@ def ping(c, arguments):
     c.calls.append(apm.observe(stable_client.annotate(call, None), 1, ok()))
 
 
+def bulk_local(api, request, **result):
+    prefix = collection_bulk.PREFIX
+    rule = "client.collection_batch" if api in (collection_bulk.CREATE, prefix + "destroy") else "client.collection_append"
+    return Call((rule,), None, {"api": api, **request},
+                Contains({"events": [], **result}, ("error", "message", "invalidArgument")))
+
+
 def collection(c, args, unacknowledged):
     """A single call can dispatch two commands with the same operation id."""
     prefix = collection_bulk.PREFIX
 
     def local(api, request, **result):
-        c.calls.append(Call(("client.collection_batch" if api == collection_bulk.CREATE or api == prefix + "destroy"
-                             else "client.collection_append",), None, {"api": api, **request},
-                            Contains({"events": [], **result}, ("error", "message", "invalidArgument"))))
+        c.calls.append(bulk_local(api, request, **result))
 
     require(set(args) == ({"ordered", "requests"} if unacknowledged else {"requests"})
             and args.get("ordered", True) is not unacknowledged, "collection bulk options")

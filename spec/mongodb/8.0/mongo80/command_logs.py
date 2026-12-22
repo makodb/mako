@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from . import apm, monitored_batches, monitored_reads, stable_client, writes
-from .client import Call
-from .terms import Contains, Kind, Long, Number, Ref, SameInteger, ok, require
+from . import apm, collection_bulk, monitored_batches, monitored_reads, query, stable_client, writes
+from .client import Call, event
+from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, SameInteger, ok, require
 
 
 ROOT = "command-logging-and-monitoring/logging/"
@@ -12,7 +12,8 @@ COMMAND = "command"
 SERVER = "server-connection-id"
 SERVICE = "service-id"
 SILENT = "unacknowledged-write"
-SUITES = (COMMAND, SERVER, SERVICE, SILENT)
+BULK = "operation-id"
+SUITES = (COMMAND, SERVER, SERVICE, SILENT, BULK)
 OPTIONS = "mongoc_structured_log_opts_"
 SET = "mongoc_client_set_structured_log_opts"
 ENTRY = "mongoc_structured_log_entry_"
@@ -23,7 +24,8 @@ CONFIGURE = "client.log_setup"
 OBSERVE = "client.log_pair"
 REJECT = "client.log_failed"
 UNACK = "client.log_unack"
-RULES = {CONFIGURE, OBSERVE, REJECT, UNACK}
+GROUPS = "client.log_bulk"
+RULES = {CONFIGURE, OBSERVE, REJECT, UNACK, GROUPS}
 LENGTH = 4096
 
 
@@ -118,6 +120,56 @@ def unacknowledged(c, operation, read):
     c.calls.append(observe(call, command=command))
 
 
+def batch(c, operation):
+    def local_bulk(api, args, **observations):
+        call = monitored_batches.bulk_local(api, {**args, "observeLogs": True}, logs=[], **observations)
+        c.calls.append(call)
+
+    require(operation["name"] == "bulkWrite" and set(operation["arguments"]) == {"requests"},
+            "default ordered collection bulk")
+    prefix = collection_bulk.PREFIX
+    local_bulk(collection_bulk.CREATE, {"opts": {}, "collection": c.collection}, created=True)
+    requests = operation["arguments"]["requests"]
+    if len(requests) == 2:
+        add, remove = requests
+        require(set(add) == {"insertOne"} and set(add["insertOne"]) == {"document"}
+                and set(remove) == {"deleteOne"} and set(remove["deleteOne"]) == {"filter"},
+                "insert and delete groups")
+        doc, selector = add["insertOne"]["document"], remove["deleteOne"]["filter"]
+        matches = query.predicate(selector, set())
+        require("_id" not in doc and matches(doc) and not any(matches(r) for r in c.data.values()),
+                "only the new document can match")
+        local_bulk(prefix + "insert_with_opts", {"document": doc, "opts": {}}, queued=True)
+        local_bulk(prefix + "remove_one_with_opts", {"selector": selector, "opts": {}}, queued=True)
+        sent = {"_id": Kind.OBJECT_ID, **doc}
+        events = [event({"insert": c.collection, "documents": [sent], "ordered": True}),
+                  event({"delete": c.collection, "deletes": [{"q": selector, "limit": 1}], "ordered": True})]
+        summary = Contains({"nInserted": 1, "nRemoved": 1, "nMatched": 0, "nModified": 0, "nUpserted": 0,
+                            "writeErrors": []}, ("writeConcernErrors", "upserted"))
+        result = Contains({"server": Kind.POSITIVE, "events": events, "reply": summary},
+                          ("error", "code", "message"))
+        reply, extra = ok(n=Number(1, True)), {"more": (ok(n=Number(1, True)),)}
+    else:
+        update, = requests
+        require(set(update) == {"updateOne"} and set(update["updateOne"]) == {"filter", "update"},
+                "one update group")
+        selector, stages = update["updateOne"]["filter"], update["updateOne"]["update"]
+        require(stages == [{"$invalidOperator": True}], "published invalid pipeline")
+        local_bulk(prefix + "update_one_with_opts",
+                   {"selector": selector, "document": stages, "opts": {}}, queued=True)
+        stmt = {"q": selector, "u": stages, "multi": IfPresent(False), "upsert": IfPresent(False)}
+        events = [event({"update": c.collection, "updates": [stmt], "ordered": True})]
+        code = Bind("pipelineError", Kind.POSITIVE)
+        linked = SameInteger(Ref(code.name, code.kind))
+        reply = Contains({"ok": Number(0), "code": code, "errmsg": Kind.NONEMPTY})
+        extra = {"failure": Contains({"domain": "server", "code": linked, "message": Kind.NONEMPTY})}
+        result = Contains({"server": Long(0), "events": events, "domain": "server",
+                           "code": linked, "message": Kind.NONEMPTY})
+    call = Call(("client.monitor", GROUPS), events[0]["name"], {"api": prefix + "execute"}, result)
+    c.calls.append(observe(apm.observe(stable_client.annotate(call, None), 1, reply, **extra)))
+    local_bulk(prefix + "destroy", {})
+
+
 def published(vector):
     require(set(vector) == {"suite", "testIndex", "documents", "operations"}
             and vector["suite"] in SUITES and type(vector["testIndex"]) is int and vector["testIndex"] >= 0
@@ -126,7 +178,10 @@ def published(vector):
     c = monitored_batches.setup("logs_" + name + "_" + str(vector["testIndex"]), vector["documents"])
     c.calls.extend(install())
     ops = vector["operations"]
-    if name == COMMAND:
+    if name == BULK:
+        operation, = ops
+        batch(c, operation)
+    elif name == COMMAND:
         op, = ops
         if op["name"] == "runCommand":
             monitored_batches.ping(c, op["arguments"])

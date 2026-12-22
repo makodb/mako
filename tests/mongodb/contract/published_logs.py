@@ -87,7 +87,14 @@ def audit(data, i, plan):
     checks = ["operationStatus", "commandLogs"]
     for op, call in zip(test["operations"], measured, strict=True):
         fields = call.expect.fields
-        if "expectError" in op:
+        if model.GROUPS in call.rules:
+            if "expectError" in op:
+                if (op["expectError"] != {"isClientError": False} or fields["server"] != 0
+                        or fields["domain"] != "server"):
+                    raise ValueError("expected rejected bulk command")
+            elif fields["server"] is not Kind.POSITIVE:
+                raise ValueError("expected successful collection bulk")
+        elif "expectError" in op:
             if (op["expectError"] not in ({"isError": True}, {"isClientError": False})
                     or fields["success"] is not False or fields["error"].fields["domain"] != "server"):
                 raise ValueError("expected logged server error")

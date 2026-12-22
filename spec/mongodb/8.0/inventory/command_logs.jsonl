@@ -3,3 +3,5 @@
 {"suite": "server-connection-id", "testIndex": 0, "documents": [], "operations": [{"name": "insertOne", "arguments": {"document": {"x": 1}}}, {"name": "find", "arguments": {"filter": {"$or": true}}}]}
 {"suite": "service-id", "testIndex": 1, "documents": [], "operations": [{"name": "insertOne", "arguments": {"document": {"x": 1}}}, {"name": "find", "arguments": {"filter": {"$or": true}}}]}
 {"suite": "unacknowledged-write", "testIndex": 0, "documents": [{"_id": 1}], "operations": [{"name": "insertOne", "arguments": {"document": {"_id": 2}}}, {"name": "find", "arguments": {"filter": {}}}]}
+{"suite": "operation-id", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "operations": [{"name": "bulkWrite", "arguments": {"requests": [{"insertOne": {"document": {"x": 1}}}, {"deleteOne": {"filter": {"x": 1}}}]}}]}
+{"suite": "operation-id", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "operations": [{"name": "bulkWrite", "arguments": {"requests": [{"updateOne": {"filter": {"x": 1}, "update": [{"$invalidOperator": true}]}}]}}]}

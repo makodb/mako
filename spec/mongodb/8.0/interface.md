@@ -3665,6 +3665,14 @@ Parse small complete strings for the published document predicates.
 The synthetic unacknowledged reply has exactly one field. For a
 generated key, read back the inserted document after disabling logs.
 
+For the [operation id cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/operation-id.json)
+check silence while building and releasing the collection bulk.
+Its insert and delete are separate commands with one shared operation
+id. Only the newly generated document matches the delete. An invalid
+update pipeline has a started and a failed record with the same
+operation id. Correlate the server error with the failed callback
+and the public bulk call. The numeric error code stays unspecified.
+
 This window excludes client setup and teardown. It makes no claim
 about discovery traffic, truncation, non-command components or pooled
 clients. A driver connection identifier requires its own evidence.

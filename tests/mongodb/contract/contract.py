@@ -684,7 +684,7 @@ def validate(plans, rules, layer="wire"):
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
-                                                *monitored_batch_cases(),
+                                                *monitored_batch_cases(), *command_log_cases(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
             if not paired and not versioned_program and not causal_program and batches.get(plan.name) != plan:
