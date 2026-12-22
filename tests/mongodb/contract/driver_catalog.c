@@ -90,7 +90,8 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
     } else if (!strcmp(api, "mongoc_database_drop_with_opts")) {
         const char *name = text(req, "database");
         bool causal = !strcmp(name, "contract_causal_disposable") && bson_has_field(req, "useSession");
-        bool concern = !strcmp(name, "contract_ack_disposable") && bson_has_field(req, "injectConcern");
+        bool concern = !strcmp(name, "contract_ack_disposable") &&
+                       (bson_has_field(req, "injectConcern") || bson_has_field(req, "observeServerReplies"));
         if (!causal && !concern) {
             exit(2);
         }
