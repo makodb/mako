@@ -9,7 +9,7 @@ from .terms import Contains, History, Long, Step, fail, ok
 
 @dataclass(frozen=True)
 class StopData(Step):
-    """Interrupt the one private data process before this routed read."""
+    """Interrupt the one private data process before this routed command."""
 
 
 @dataclass(frozen=True)

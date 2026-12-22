@@ -1140,6 +1140,25 @@ same chunk boundaries and owners, and exclusive residence of all
 eleven rows. Loss after the first batch and election of another
 member of the affected set are outside these histories.
 
+### Index requests with an unavailable owner
+
+The [index outage histories](mongo80/index_outage.py) start with
+matching ready catalogs on two populated owners. Flush and stop the
+second owner. Require the router to report failure when asked to
+build or drop a rank index on both. The [sharding availability rule](https://www.mongodb.com/docs/v8.0/sharding/#high-availability)
+still permits access to the live owner. Check a routed read at 20
+and a direct listing there. The identifier and the unrelated label
+index must survive. Accept either state for the rank index on that
+owner because a [partial build](https://www.mongodb.com/docs/v8.0/core/index-creation/#sharded-collections)
+can leave inconsistent indexes. A network timeout fails the check.
+
+Persistent cases restore the original voter and check that its own
+catalog still matches the last flush. Request the rank definition
+through the router to [build any missing copy](https://www.mongodb.com/docs/v8.0/tutorial/manage-indexes/#find-inconsistent-indexes-across-shards)
+before retrying a removal. Check both physical lists, router listings,
+consistency, collection UUID, chunk boundaries and all rows. Stopping
+a member before dispatch leaves interruption during a build open.
+
 ### Shard key admission and balancing
 
 The [placement model](mongo80/placement.py) adds an optional shard key

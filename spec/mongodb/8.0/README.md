@@ -1298,6 +1298,8 @@ The [partition-loss](interface.md#one-unavailable-range-owner) suite
 interrupts one private member after a flush. Its persistent case
 restores the same data path and endpoint. The memory profile exercises
 only the loss and checks before restoration.
+Use `--suite index-outage` for [index requests with an unavailable owner](interface.md#index-requests-with-an-unavailable-owner),
+including repair and removal after the original voter returns.
 
 The [query-analyzer suite](mongo80/query_analyzer.py) checks configuration,
 empty listings, catalog changes and role boundaries. The separate
