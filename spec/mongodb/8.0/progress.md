@@ -5269,6 +5269,28 @@ The ordinary relay programs, server controls and pool observers
 remain separate. A successful control run applies only to its
 specified operation and deployment.
 
+### Native lookup and session interruptions
+
+Contract `4e2ffc3bb033fc80` at `6c5291434` adds 32 GridFS
+lookups, five runner reads, an explicit dirty session and two
+interrupted first transaction statements. Re-extraction verified
+1,338 documents and libmongoc 2.6.1. Two seeds agreed on 2,871
+histories and 1,388 offline checks passed. The individual site
+inventory now has 4,542 complete and 317 partial mappings.
+
+The expanded [server fault suite](README.md#server-faults) at
+tree `53e27ca30e9d` passed 153 histories and 1,279 steps on each
+independent target. This includes the private replica bootstrap.
+
+- Memory Mako took 42.139 seconds.
+- Durable Mako took 46.621 seconds.
+- Independent MongoDB validation took 38.854 seconds.
+
+One control client retains its defaults when a second client
+disables retries. Metadata lookup failures must stop before
+chunks. In the dirty-session case setup and readback use a separate
+client and leave the application's server session pool undisturbed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
