@@ -6988,6 +6988,24 @@ steps in 0.690 seconds. Durable storage and MongoDB each passed 5/5 and
 45/45, including discovery of three voters, in 2.486 and 26.660 seconds
 respectively.
 
+### First indexed moveRange
+
+Contract `00696d7716f6f921` added six histories at commit `acc702def`.
+With an indexed donor and a fresh recipient, the first move returned
+code 115 on both Mako backends. Memory passed 5/10 histories and
+185/383 steps. Durable storage passed 6/12 and 222/491. The focused
+storage test reproduced the admission failure.
+
+Commit `8dbac5c50` carries supported ready indexes in the range copy.
+A change of definitions before publication invalidates the plan. All
+36 focused Rust tests and lint passed. Memory passed 10/10 and 383/383
+in 0.587 seconds. Durable storage passed 12/12 and 491/491 including
+restart in 0.776 seconds. The MongoDB audit passed 12/12 and 491/491 in
+8.432 seconds. The separate blocking moveChunk checks still passed
+8/8 histories and 351/351 steps in memory and 10/10 and 464/464 on
+disk. The offline checks passed 1,649 tests. The history lock now
+covers 3,837 histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
