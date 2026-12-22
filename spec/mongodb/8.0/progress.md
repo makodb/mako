@@ -4493,6 +4493,43 @@ server failpoints, label assignment, cross-process recovery and
 multiple participating shards. A source mapping remains distinct
 from a passing implementation check.
 
+### Full checkpoint through router pinning
+
+Tree `fe6560d388d7` at `ebaae11b7` froze contract `848f8ab40ebfe8a7`
+and adapter `9a6100be5ce714c`. This checkpoint includes native BSON,
+all ordinary backpressure and transaction programs and both private
+router addresses. The later published watches have separate evidence.
+The offline checks passed 1,205 tests. No deployment was blocked.
+
+- Memory passed all 2,452 applicable histories and 19,921 steps in
+  409.604 seconds. There were 49 exclusions and 160 extra bootstraps.
+  The verdict remains under source review for 65 mandatory rules and
+  19 other questions.
+- Durable Mako passed all 2,516 histories and 20,871 steps in 426.696
+  seconds. There were 175 extra bootstraps, 66 mandatory rules under
+  review and 20 other questions. The review gate remains open.
+- MongoDB 8.0.38 passed 2,397 of 2,516 histories and 20,543 of 20,871
+  steps in 672.934 seconds. All 119 failures involve at least one of 60
+  mandatory rules under review. The remaining 209 dependent steps
+  could not run. The profile had 175 extra bootstraps, 66 mandatory
+  rules under review and 20 other questions.
+- The pinned C driver ran 114 programs in 17.713 seconds, including
+  10.658 seconds of shared preparation. All 16 local programs passed.
+  Of 98 private peer cases, 91 passed. The seven failures involve
+  ordered batch termination, the exhaust bit and three metadata rules.
+  Preserve those five source conflicts independently of the deployment
+  results.
+
+### Published watch fields
+
+Contract `927e80789b1f1761` at `6624c36b6` adds ten
+[published watches](interface.md#published-watch-programs) with 34
+modeled assertions. It passed 1,208 offline checks. With one setup
+memory passed 11/11 histories and 96/96 steps. Durable Mako passed
+11/11 and 96/96. MongoDB 8.0.38 passed 11/11 and 96/96 independently.
+This covers collection comments, projected insert events, document
+timestamps and cursor cleanup.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

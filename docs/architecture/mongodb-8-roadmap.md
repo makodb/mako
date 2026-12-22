@@ -86,17 +86,17 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through native BSON](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-native-bson)
+Use the [full checkpoint through router pinning](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-router-pinning)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `0f2a4ebba7cc5d9b`, 613 of 910 ordinary 8.0 candidates and four conditional
+On contract `848f8ab40ebfe8a7`, 688 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
-sessions, retryable reads and writes, backpressure and read/write concerns
+sessions, retryable reads and writes, backpressure, transactions and read/write concerns
 have an initial mapping.
-Of 8,705 individual assertion sites, 2,642 have a complete source mapping,
-284 have a partial check, 1,933 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 3,121 have a complete source mapping,
+356 have a partial check, 1,382 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -108,7 +108,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    from deprecated values and the 8.0 change to null equality.
 2. **Track state across calls.** Extend change stream resumption, cursor
    ownership, router selection, [backpressure](../../spec/mongodb/8.0/interface.md#client-backpressure)
-   and transaction pinning.
+   and [transaction pinning](../../spec/mongodb/8.0/interface.md#published-pin-transitions).
+   The two-address profile now exercises all 66 ordinary pinning programs.
+   It uses one transaction participant. Multiple participants, server fault
+   installation and independent router loss still need dedicated histories.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
@@ -118,6 +121,12 @@ An execution verdict belongs to a specific contract, adapter and profile.
    composed operation, such as [download by filename](../../spec/mongodb/8.0/interface.md#metadata-retries-and-file-revisions).
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
+
+   At this checkpoint 222 ordinary cases still need a witness. These
+   comprise 58 logging and monitoring cases, 57 change streams, 52 unified
+   runner cases, 43 server discovery and monitoring cases, ten server
+   selection cases and two load balancer cases. A runner conformance test
+   can validate the test harness without establishing a server guarantee.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve
