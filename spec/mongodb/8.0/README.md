@@ -275,6 +275,15 @@ bucket write concern errors, and plural index drops in a causal
 session and after a write concern fault. Expect a private standalone
 or replica for each of these checks.
 
+The nine [overload programs](interface.md#client-backpressure) use the
+[Rust driver](https://docs.rs/mongodb/3.11.0/mongodb/sync/struct.Collection.html)
+for the optional collection methods. The first run builds a separate
+[observer](../../../tests/mongodb/contract/rust-observer/Cargo.toml)
+with `cargo build --locked`. With `--offline` Cargo uses the local
+registry cache. Only these histories need the observer. The report
+records its driver version and executable hash. The Python client
+manages the fault and reads the final state independently.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

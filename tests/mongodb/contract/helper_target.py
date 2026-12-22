@@ -1,10 +1,11 @@
-"""Public helper calls against private deployments with pinned Python drivers."""
+"""Observe public driver helpers against private deployments."""
 
 from contextlib import ExitStack
 from io import BytesIO
 
 import bsoncodec
 import pool_target
+import rust_observer
 from mongo80 import driver_helpers
 from mongo80.terms import Binary, Violation
 
@@ -162,7 +163,21 @@ def drop_indexes(db, req, listener):
     return observed
 
 
-def observe(port, plan):
+def pressure(port, binary, db, req):
+    seed(db, {req["collection"]: req["documents"]})
+    control = pool_target.Control(db.client, req)
+    control.enable(True)
+    try:
+        operation = rust_observer.invoke(binary, port, req)
+    finally:
+        control.enable(False)
+    collection = db[req["collection"]]
+    return {**control.results, "operation": operation,
+            "indexes": sorted(index["name"] for index in collection.list_indexes()),
+            "documents": [symbolic(row) for row in collection.find({}).sort("_id", 1)]}
+
+
+def observe(port, plan, rust=None):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not driver_helpers.Program
             or plan not in driver_helpers.histories()):
         raise ValueError("unreviewed public helper program")
@@ -174,9 +189,13 @@ def observe(port, plan):
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):
             return download(port, req)
         listener = observer()
+        overloaded = driver_helpers.PRESSURE in step.rules
+        options = {} if overloaded else req.get("options", {})
         with MongoClient("127.0.0.1", port, directConnection=True, heartbeatFrequencyMS=500,
                          serverSelectionTimeoutMS=10000, socketTimeoutMS=10000,
-                         event_listeners=[listener], **req.get("options", {})) as client:
+                         event_listeners=[listener], **options) as client:
+            if overloaded:
+                return pressure(port, rust, client[req["database"]], req)
             call = drop_indexes if step.command == "dropIndexes" else file_operation
             return call(client[req["database"]], req, listener)
     except PyMongoError as error:

@@ -4,7 +4,7 @@ from functools import cache
 import json
 
 from mongo80 import causal_programs, concern_catalog, concern_files, driver_helpers as helpers
-from mongo80 import fail_points, grid_ids, server_faults
+from mongo80 import fail_points, grid_ids, overload, server_faults
 from mongo80.terms import check
 
 
@@ -121,10 +121,31 @@ def causal(program, data):
     return causal_programs.program(vector).name, {"/operations/1": ("success", "dropIndexes")}
 
 
+def pressure(program, data):
+    import published_overload as reviewed
+    suite = program.suite.removeprefix(overload.PREFIX)
+    vector, = [v for v in helpers.overload_cases() if (v["suite"], v["testIndex"]) == (suite, program.index)]
+    primary = overload.compile_program(vector)
+    operation = program.steps[0].expect["operation"]
+    if data is not None:
+        test = data["tests"][program.index]
+        if json.dumps(reviewed.inputs(data, suite, program.index), sort_keys=True) != json.dumps(vector, sort_keys=True):
+            raise ValueError("overload helper input changed")
+        reviewed.audit(vector, primary, test)
+        if operation["success"] == ("expectError" in test["operations"][-1]):
+            raise ValueError("overload helper outcome changed")
+        events = [{"command" + e["phase"].capitalize() + "Event": {"commandName": e["commandName"]}}
+                  for e in operation["events"]]
+        check([{"client": vector["client"], "events": events}], test["expectEvents"], {})
+    suffix, kind = ("", "success") if operation["success"] else ("/expectError", "error")
+    return primary.name, {"/operations/1" + suffix: (kind, vector["operation"])}
+
+
 def describe(row, program, data=None):
     rule = program.steps[0].rules[0]
     reader = {helpers.DOWNLOAD: download, helpers.DISABLED: download, helpers.RENAME: rename,
-              helpers.FILE_CONCERN: concern, helpers.DROP_CONCERN: concern, helpers.CAUSAL: causal}[rule]
+              helpers.FILE_CONCERN: concern, helpers.DROP_CONCERN: concern, helpers.CAUSAL: causal,
+              helpers.PRESSURE: pressure}[rule]
     primary, operations = reader(program, data)
     topology = "single" if program.profile in ("standalone", fail_points.PROFILE) else "replicaset"
     if (row.get("history") != primary or row.get("gate") != "candidate" or not row.get("checked")

@@ -2041,7 +2041,7 @@ names or documents. Collection listings use a private database to keep
 the unfiltered cursor in one batch. An index listing returns the primary
 index for a newly created collection. The C driver omits the optional
 `listIndexNames` helper. Its underlying listing operation checks the event
-sequence and leaves the helper site partial. Database aggregate uses a
+sequence. Database aggregate uses a
 local session read limited to one, after creating the collection with an
 implicit session.
 
@@ -2057,8 +2057,22 @@ That specimen uses `{x: 11}`. The [8.0 manual](https://www.mongodb.com/docs/v8.0
 documents direction values `1` and `-1`. The fixture requires a successful
 build and the presence of `x_11` when admitted. Ordering and other
 non-unit values remain unspecified. A rejected named drop retains its
-prepared index. A wildcard drop uses the named helper with `"*"` and
-keeps the optional helper site partial. List all names after each attempt.
+prepared index. A wildcard drop uses the named helper with `"*"` in
+the C program. List all names after each attempt.
+
+The [public helper histories](mongo80/driver_helpers.py) exercise
+the [Rust collection methods](https://docs.rs/mongodb/3.11.0/mongodb/sync/struct.Collection.html)
+`find_one`, `list_index_names` and `drop_indexes` separately. Run
+each with two transient failures, a single failure with retries
+disabled and a permanent failure. Require three, one and three
+attempts respectively. Correlate every completion by request ID.
+Each failure requires code 2 and both overload labels. On success,
+require an absent document, the sole name `_id_` or a successful
+drop. On failure, require a final server error with the same code
+and labels. Disable the fault, check its entry count, then verify
+the original documents and primary index from a separate client.
+These operations supply only the nine published helper results.
+The C histories retain their own event and readback requirements.
 
 For a single insert in a collection bulk, require the selected server ID
 on success. A final rejection returns zero, leaves each count zero and

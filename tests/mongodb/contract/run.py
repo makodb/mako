@@ -23,6 +23,7 @@ from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
 import shell_client
+import rust_observer
 import shutdown_target
 import voter_target
 import transport
@@ -31,7 +32,8 @@ import wire
 
 class Adapters(NamedTuple):
     driver: Path | None
-    shell: Path
+    shell: Path | None = None
+    rust: Path | None = None
 
 
 def record(report):
@@ -108,7 +110,8 @@ def execute(target, plans, deployment, report, adapter):
                 import helper_target
                 index = 1
                 port = deployment.router_port if routed else deployment.port
-                check(step.expect, helper_target.observe(port, plan), env, "helper")
+                rust = adapter.rust if isinstance(adapter, Adapters) else None
+                check(step.expect, helper_target.observe(port, plan, rust), env, "helper")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program:
@@ -568,11 +571,17 @@ def run(args):
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
+        shell = rust = None
         if any(type(s) is shard_analysis.Analyze for h in plans for s in h.steps):
             shell = shell_client.prepare(tools, args.offline)
             report["shellSHA256"] = targets.binary_id(shell)
             report["shellVersion"] = shell_client.RELEASE["version"]
-            adapter = Adapters(adapter, shell)
+        if any(driver_helpers.PRESSURE in h.steps[0].rules for h in plans):
+            rust = rust_observer.prepare(tools, args.offline)
+            report["rustDriverSHA256"] = targets.binary_id(rust)
+            report["rustDriverVersion"] = rust_observer.VERSION
+        if shell or rust:
+            adapter = Adapters(adapter, shell, rust)
         start = time.monotonic()
         report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)

@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 from . import causal_programs, concern_catalog, concern_errors, concern_files, fail_points, grid_ids
-from . import grid_retries as grid, server_faults, server_retries
+from . import grid_retries as grid, overload, server_faults, server_retries
 from .pool_events import Check
-from .terms import Bind, Binary, Contains, IfPresent, Kind, Metric, Ref, ok, require
+from .terms import Bind, Binary, Contains, IfPresent, Kind, Labels, Metric, Ref, ok, require
 
 SUITE = "driver-helpers"
 DOWNLOAD = "client.helper_download"
@@ -15,6 +15,7 @@ RENAME = "client.helper_rename"
 FILE_CONCERN = "client.helper_file_concern"
 DROP_CONCERN = "client.helper_drop_concern"
 CAUSAL = "client.helper_causal_drop"
+PRESSURE = "client.helper_pressure"
 EQUALITY = "gridfs/unified/queries-use-eq"
 WRITES = "causal_consistency/causal-consistency-write-commands"
 BUCKET = ("fs.files", "fs.chunks")
@@ -117,6 +118,54 @@ def causal_drop():
     return Program("helper-causal-dropIndexes", (step,), "replica", WRITES, 15)
 
 
+def overload_cases():
+    for operation, cmd, first, maximum in (("findOne", "find", 29, 14), ("listIndexNames", "listIndexes", 33, 16),
+                                            ("dropIndexes", "dropIndexes", 63, 31)):
+        for suite, index, disabled in ((overload.LOOP, first, False), (overload.LOOP, first + 1, True),
+                                       (overload.MAX, maximum, False)):
+            suffix = "Writes" if cmd == "dropIndexes" else "Reads"
+            retry = "retry" + suffix
+            options = {retry: False} if disabled else {}
+            point = server_retries.fail(cmd, 1 if disabled else 2, errorCode=2, errorLabels=list(overload.LABELS))
+            if suite == overload.MAX:
+                point["mode"] = "alwaysOn"
+            yield {"suite": suite, "testIndex": index, "operation": operation, "scope": "collection",
+                   "arguments": {"filter": {}} if cmd == "find" else {}, "options": options, "fault": point,
+                   "client": f"client_{retry}_false" if disabled else "client",
+                   "documents": [] if suite == overload.LOOP else [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}]}
+
+
+def pressure(vector):
+    require(vector in overload_cases(), "published overload helper")
+    command, = vector["fault"]["data"]["failCommands"]
+    actions, success = overload.schedule(vector["fault"], command, not vector["options"])
+    req = {"database": "retryable-writes-tests", "collection": "coll", "off": server_faults.OFF,
+           "install": vector["fault"], "documents": vector["documents"],
+           **{k: vector[k] for k in ("operation", "arguments", "options")}}
+    error = {"domain": "server", "code": vector["fault"]["data"]["errorCode"], "labels": Labels(overload.LABELS)}
+    events = []
+    for i in range(len(actions) + int(success)):
+        request = Bind(f"request{i}", Kind.INTEGER)
+        events.append({"phase": "started", "commandName": command, "requestId": request})
+        end = {"phase": "succeeded", "commandName": command, "requestId": Ref(request.name)}
+        if i < len(actions):
+            end.update(phase="failed", error=error)
+        events.append(end)
+    result = {"success": success, "events": events}
+    if success:
+        result["value"] = ["_id_"] if command == "listIndexes" else None
+    else:
+        result["error"] = error
+    start = Bind("entries", Kind.NONNEGATIVE)
+    count = Metric(Ref(start.name, start.kind), len(actions))
+    expect = {"install": ok(count=start), "off": ok(count=count), "operation": result,
+              "indexes": ["_id_"], "documents": req["documents"]}
+    step = Check(command, req, (PRESSURE,), expect)
+    primary = overload.compile_program(vector)
+    return Program("helper-" + primary.name, (step,), server_faults.PROFILE,
+                   overload.PREFIX + vector["suite"], vector["testIndex"])
+
+
 def histories():
     return ([download(case) for case in grid_cases()] + [rename(i) for i in (2, 5)]
-            + [concern(i) for i in range(2, 6)] + [causal_drop()])
+            + [concern(i) for i in range(2, 6)] + [causal_drop()] + [pressure(v) for v in overload_cases()])

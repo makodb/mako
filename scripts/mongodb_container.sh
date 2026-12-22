@@ -18,7 +18,8 @@ if [ "${1:-}" = --staged ]; then
   printf 'Testing staged tree %s\n' "$tree"
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
         "${3:-}" == run && "${4:-}" == mongodb ]]; then
-    # The independent product check has no Rust or submodule dependency.
+    # The independent product check only needs the harness and its
+    # optional Rust observer. No Mako sources or submodules are included.
     git -C "$checkout" archive "$tree" -- scripts/mongodb_in_container.sh scripts/test_mongodb.sh \
       spec/mongodb/8.0 tests/mongodb/contract tests/mongodb/reference.json | tar -xf - -C "$snapshot"
   else

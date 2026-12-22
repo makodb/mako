@@ -26,8 +26,10 @@ class HarnessDigestTests(unittest.TestCase):
                 root = Path(tmp) / name
                 home = root / "tests/mongodb/contract"
                 home.mkdir(parents=True)
+                (home / "rust-observer/src").mkdir(parents=True)
                 (root / "scripts").mkdir()
                 for path in ("run.py", "driver.c", "adapter.h", "test_case.py", "../reference.json",
+                             "rust-observer/Cargo.toml", "rust-observer/Cargo.lock", "rust-observer/src/main.rs",
                              "../../../scripts/mongodb_in_container.sh", "../../../scripts/test_mongodb.sh"):
                     (home / path).write_text(path)
                 return home
@@ -38,8 +40,8 @@ class HarnessDigestTests(unittest.TestCase):
             self.assertEqual(contract.harness_id(other), expected)
             (first / "output.log").write_text("runtime output")
             self.assertEqual(contract.harness_id(first), expected)
-            for item in [*first.iterdir(), first.parent / "reference.json", *first.parents[2].glob("scripts/*.sh")]:
-                if item.suffix != ".log":
+            for item in [*first.rglob("*"), first.parent / "reference.json", *first.parents[2].glob("scripts/*.sh")]:
+                if item.is_file() and item.suffix != ".log":
                     initial = item.read_bytes()
                     item.write_bytes(initial + b"\n")
                     self.assertNotEqual(contract.harness_id(first), expected)
