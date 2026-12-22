@@ -385,7 +385,7 @@ def recovery_boundary(plan, index):
 
 @cache
 def interrupted_commits():
-    return tuple(transfer_restart.histories())
+    return (*transfer_restart.histories(), *transfer_restart.single_member())
 
 
 @cache
@@ -643,7 +643,8 @@ def validate(plans, rules, layer="wire"):
         if transfer_faults and plan not in transfer_cases():
             raise ValueError(f"invalid transfer interruption in {plan.name}")
         if layer == "wire" and any(type(s.expect) is InterruptCommit
-                                    or transfer_restart.DISPATCH in s.rules for s in plan.steps):
+                                    or {transfer_restart.DISPATCH, transfer_restart.DISPATCH_ONE}.intersection(s.rules)
+                                    for s in plan.steps):
             if plan not in interrupted_commits():
                 raise ValueError(f"invalid interrupted commit schedule in {plan.name}")
         if layer == "wire" and any(commit_counts.RECOVER in s.rules or routed_txn.RECOVER in s.rules
@@ -1126,8 +1127,10 @@ def validate(plans, rules, layer="wire"):
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
-                                            or transfer_restart.SETTLED in step.rules and plan in interrupted_commits()
-                                            or "owners.restart" in step.rules and type(step) is owners.DataStep
+                                            or {transfer_restart.SETTLED, transfer_restart.SETTLED_ONE}.intersection(step.rules)
+                                            and plan in interrupted_commits()
+                                            or {"owners.restart", transfer_restart.RESTART_ONE}.intersection(step.rules)
+                                            and type(step) is owners.DataStep
                                             and step.command == "hello"):
                             raise ValueError("invalid two-shard wait")
                     elif retention.WAITS.intersection(step.rules):
@@ -1676,6 +1679,8 @@ def _suites():
     storage.extend(transfer_restarts)
     interrupted_restarts = transfer_restart.histories()
     storage.extend(interrupted_restarts)
+    member_restarts = transfer_restart.single_member()
+    storage.extend(member_restarts)
     reads_restart = partition_reduce.history(reopen=True)
     storage.append(reads_restart)
     move_restart = collection_move.move(restart=True)
@@ -2115,6 +2120,7 @@ def _suites():
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             transfer_restart.SUITE: [owners.bootstrap(), *interrupted_restarts],
+            transfer_restart.SINGLE: [owners.bootstrap(), *member_restarts],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],

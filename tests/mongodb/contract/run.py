@@ -217,7 +217,10 @@ def execute(target, plans, deployment, report, adapter):
                                 # Retain the client socket up to the interruption.
                                 # Reading a complete response would serialize
                                 # the commit and remove the race being tested.
-                                deployment.reopen(interrupting_commit=True)
+                                if interruption.member == "both":
+                                    deployment.reopen(interrupting_commit=True)
+                                else:
+                                    deployment.reopen_member(interruption.member)
                                 sockets.close()
                             else:
                                 sockets.close()
@@ -266,7 +269,7 @@ def execute(target, plans, deployment, report, adapter):
                             wire.dispatch(connection, index, step, env)
                             if delay:
                                 time.sleep(delay / 1000)
-                            interruption = delay
+                            interruption = step.expect
                             pending.append(step)
                             continue
                         if step.start_before:
@@ -310,8 +313,11 @@ def execute(target, plans, deployment, report, adapter):
                         choice = env.get(("agreement", transfer_restart.CHOICE))
                         if choice not in (("choice", 0), ("choice", 1)):
                             raise Violation("missing recovery snapshot agreement")
-                        report["interruptedCommits"].append({"history": plan.name, "delayMS": interruption,
-                                                             "outcome": ("unchanged", "transferred")[choice[1]]})
+                        outcome = {"history": plan.name, "delayMS": interruption.delay_ms,
+                                   "outcome": ("unchanged", "transferred")[choice[1]]}
+                        if interruption.member != "both":
+                            outcome["restartedMember"] = interruption.member
+                        report["interruptedCommits"].append(outcome)
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
             if isinstance(error, driver.MalformedReply):

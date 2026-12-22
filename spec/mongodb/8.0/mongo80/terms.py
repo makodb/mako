@@ -1030,6 +1030,7 @@ class ProcessExit:
 class InterruptCommit:
     """Dispatch the acknowledged command, then interrupt without reading."""
     delay_ms: int
+    member: str = "both"
 
 
 @dataclass(frozen=True)

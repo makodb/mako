@@ -276,6 +276,38 @@ class Deployment:
         if self.data_port != port:
             raise StartupError("data member changed address")
 
+    def reopen_member(self, member):
+        """Interrupt one voter at commit dispatch and retain the other process."""
+        if (self.profile != replica.SHARDS or self.target not in ("durable", "mongodb")
+                or member not in ("data", "config")):
+            raise ValueError("expected one owned persistent voter")
+        if any(p.interrupted or p.stopped or p.proc.poll() is not None for p in (self.endpoint, self.shard)):
+            raise StartupError("expected two live voters before interruption")
+        if member == "data":
+            survivor = self.endpoint
+            self.transition_data(restore=False)
+            self.transition_data(restore=True)
+        else:
+            survivor = self.shard
+            port = self.port
+            self.endpoint.proc.kill()
+            if self.endpoint.proc.wait(timeout=15) != -signal.SIGKILL:
+                raise StartupError("expected controlled config member interruption")
+            self.endpoint.interrupted = True
+            # The embedded router exits with its config member. The
+            # separately owned router must follow the voter interruption.
+            if self.target == "mongodb":
+                self.router_stack.close()
+            try:
+                self.endpoint = self.stack.enter_context(server(
+                    self.target, self.binary, self.data / "config", self.profile, port, peer_port=self.data_port))
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+                raise StartupError("config member failed to reopen") from error
+            if self.port != port:
+                raise StartupError("config member changed address")
+        if survivor.proc.poll() is not None:
+            raise StartupError("other voter exited during single-member recovery")
+
     def reopen(self, *, interrupting_commit=False):
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")

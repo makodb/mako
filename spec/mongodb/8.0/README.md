@@ -299,6 +299,12 @@ the commit reply unread and stop both private voting processes
 before the router. The report records the delay and the outcome of
 each completed snapshot check in `interruptedCommits`.
 
+Use `run durable --suite transfer-member-restart` or
+`run mongodb --suite transfer-member-restart` for the twelve
+[single voter interruptions](interface.md#interrupting-a-single-voter).
+Each report identifies the restarted member. Direct hello responses
+check the continuity of its peer.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh commit-boundaries --offline`
 to exercise [known commit boundaries](interface.md#known-commit-boundaries-on-durable-mako).
 This separate test uses an instrumented coordinator for the first

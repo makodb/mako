@@ -4,13 +4,19 @@ from copy import deepcopy
 from dataclasses import replace
 
 from . import owners, replica, routed_txn, routing, shard_transactions as tx, transactions
-from .terms import Contains, InterruptCommit, Kind, Long, OneOf, Step, ok, require
+from .terms import Bind, Contains, InterruptCommit, Kind, Long, OneOf, Ref, Step, ok, require
 
 
 SUITE = "transfer-restart"
+SINGLE = "transfer-member-restart"
+MEMBERS = ("config", "data")
 DELAYS_MS = (0, 2, 15)
 DISPATCH = "owners.dispatch_commit"
+DISPATCH_ONE = "owners.dispatch_single"
+RESTART_ONE = "owners.restart_single"
+IDENTITY = "owners.member_identity"
 SETTLED = "owners.settled"
+SETTLED_ONE = "owners.settle_single"
 ATOMIC = "owners.atomic_recovery"
 CHOICE = "transferRecovery"
 # Additional premises for the private durable Mako experiment. None is
@@ -27,12 +33,27 @@ def expected_after(notifications):
     return "unchanged" if len(notifications) == 1 else "transferred"
 
 
-def resolution(shard):
+def identity(member, *, restarted=None):
+    require(member in MEMBERS and (restarted is None or restarted in MEMBERS), "one private voter")
+    name = member + "Process"
+    if restarted is None:
+        process = Bind(name, Kind.OBJECT_ID, fresh=True)
+    elif member == restarted:
+        process = Bind("replacement", Kind.OBJECT_ID, fresh=True)
+    else:
+        process = Ref(name, Kind.OBJECT_ID)
+    version = Contains({"processId": process, "counter": Kind.COUNTER})
+    role = Step if member == "config" else owners.DataStep
+    return role((*routing.WIRE, IDENTITY), {"hello": 1, "$db": "admin"},
+                ok(isWritablePrimary=True, topologyVersion=version), on_member=member == "config")
+
+
+def resolution(shard, rule=SETTLED):
     require(shard in (routing.SHARD, owners.SHARD), "known participant")
     result = ok(transactions=Contains({"currentPrepared": Long(0)}))
     waiting = ok(transactions=Contains({"currentPrepared": Long(1)}))
     cls = owners.DataStep if shard == owners.SHARD else Step
-    return cls((*routing.WIRE, SETTLED), {"serverStatus": 1, "$db": "admin"}, result,
+    return cls((*routing.WIRE, rule), {"serverStatus": 1, "$db": "admin"}, result,
                pending=waiting, on_member=shard == routing.SHARD)
 
 
@@ -49,9 +70,12 @@ def read_pair(m, shards):
     return reader, reads
 
 
-def interrupted(first, delay):
+def interrupted(first, delay, member="both"):
     require(type(delay) is int and delay in DELAYS_MS, "fixed interruption delay")
-    m, shards = tx.pair("interrupted_" + first + "_" + str(delay), first)
+    require(type(member) is str and member in ("both", *MEMBERS), "known interruption target")
+    single = member in MEMBERS
+    label = "interrupted_" + first + "_" + str(delay)
+    m, shards = tx.pair(label + "_" + member if single else label, first)
     session = m.session()
     m.begin(session, level="snapshot")
     for i, (name, amount) in enumerate(zip(shards, (-3, 3), strict=True)):
@@ -61,6 +85,10 @@ def interrupted(first, delay):
     for name in shards:
         tx.outside(m, name)
     data, config, *reopen = owners.reopen()
+    preserve = (session.name,)
+    if single:
+        m.steps.extend(identity(role) for role in MEMBERS)
+        preserve += tuple(role + "Process" for role in MEMBERS)
     m.steps.extend((data, config))
 
     # Derive the two complete alternatives from the same private state.
@@ -69,11 +97,17 @@ def interrupted(first, delay):
     tx.finish(aborted, session, token, False, tx.PUBLISH)
     tx.finish(m, session, token, True, tx.PUBLISH)
     commit = m.steps.pop()
-    m.steps.append(Step(("wire.body", routed_txn.SEND, DISPATCH), commit.request, InterruptCommit(delay)))
+    dispatch = DISPATCH_ONE if single else DISPATCH
+    m.steps.append(Step(("wire.body", routed_txn.SEND, dispatch), commit.request, InterruptCommit(delay, member)))
     for step in reopen:
-        m.steps.append(replace(step, preserve=(session.name,)) if step.reopen_before else step)
+        if single:
+            step = replace(step, rules=tuple(RESTART_ONE if r == "owners.restart" else r for r in step.rules))
+        m.steps.append(replace(step, preserve=preserve) if step.reopen_before else step)
+    if single:
+        m.steps.extend(identity(role, restarted=member) for role in MEMBERS)
     for name, shard in shards.items():
-        m.steps.extend((owners.primary_row(m.databases[name], shard), resolution(shard)))
+        m.steps.extend((owners.primary_row(m.databases[name], shard),
+                        resolution(shard, SETTLED_ONE if single else SETTLED)))
 
     _, unchanged = read_pair(aborted, shards)
     reader, published = read_pair(m, shards)
@@ -89,3 +123,8 @@ def interrupted(first, delay):
 
 def histories():
     return [interrupted(first, delay) for first in (routing.SHARD, owners.SHARD) for delay in DELAYS_MS]
+
+
+def single_member():
+    return [interrupted(first, delay, member) for first in (routing.SHARD, owners.SHARD)
+            for member in MEMBERS for delay in DELAYS_MS]

@@ -414,6 +414,25 @@ independent local reads cannot establish this
 Record the selected alternative for each passing schedule. Neither
 outcome is required to occur at a particular delay.
 
+### Interrupting a single voter
+
+Repeat the [commit interruption](#interrupting-a-two-shard-commit)
+in both directions with each delay, now stopping exactly one of the
+two voting processes. Hold both stores and ports fixed. The other
+voter must stay alive. Stopping the config member also replaces the
+private router. Stopping the data member leaves the original router
+running. The order of application statements does not identify which
+participant coordinates the transaction.
+
+Before the two flushes, run hello on both primaries and bind distinct
+ObjectIds from [topologyVersion.processId](https://specifications.readthedocs.io/en/latest/server-discovery-and-monitoring/server-monitoring/#processid).
+After restoring the selected process, require a fresh ObjectId there
+and the original ObjectId on its peer. Check both nonnegative int64
+counters without prescribing their progression. Require original
+membership, placement, [resolution of prepared work](https://www.mongodb.com/docs/v8.0/core/journaling/)
+and the same two possible outcomes in a fresh snapshot. A changed
+process ID alone cannot establish that the transaction recovered.
+
 ### Known commit boundaries on durable Mako
 
 Keep the [public interruption model](mongo80/transfer_restart.py) and
