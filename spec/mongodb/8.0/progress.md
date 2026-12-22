@@ -7181,6 +7181,23 @@ serial compiler invocation. The paired local timings were 0.753 and
 preparation took 10.810 and 11.147 seconds. These timings exclude
 container startup and vary with host load.
 
+### Library lifetime and loaded release
+
+Commit `5e4750313` froze `332be7247b4365ed` with 3,894 histories.
+The separate runtime program passed all 13 calls on libmongoc 2.6.1.
+The compiled adapter rejected five invalid schedules including missing
+or repeated initialization and cleanup, and a query after cleanup.
+The local inventory now selects 71 functions in addition to the 543
+selected by deployments. These are function witnesses only.
+
+The six offline workers passed 1,693 tests on each target. All three
+reports recorded the release history digest `8a7da84131b2a944`
+separately from deployment history digests. Memory passed 12/12 cursor
+outage histories and 203/203 steps in 0.393 seconds, durable storage
+in 0.369 and the MongoDB 8.0.38 audit in 19.264. The driver audit passed
+517/570 programs in 32.699 seconds with one preparation of 11.863.
+The 36 parser and 17 private peer failures remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
