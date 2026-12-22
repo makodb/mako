@@ -19,7 +19,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import dedicated, dedicated_load, dedicated_writes, jumbo, metadata_indexes, redistribution
+from mongo80 import dedicated, dedicated_load, dedicated_ranges, dedicated_writes, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -415,6 +415,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
+                *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
                 *jumbo.recovery(),
                 *shard_transactions.histories(),
@@ -1054,6 +1055,7 @@ def validate(plans, rules, layer="wire"):
                                                owners.bootstrap(), owners.drain(), owners.drain(paused=True),
                                                *dedicated.histories(), *dedicated.recovery(),
                                                *dedicated_load.histories(), *dedicated_load.recovery(),
+                                               *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                                                *dedicated_writes.histories(), dedicated_writes.recovery(),
                                                transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
@@ -1146,6 +1148,7 @@ def validate(plans, rules, layer="wire"):
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
                                                      *dedicated_load.recovery(),
+                                                     *dedicated_ranges.recovery(),
                                                      *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
@@ -1707,6 +1710,8 @@ def _suites():
     plans.extend(conversions)
     loaded = dedicated_load.histories()
     plans.extend(loaded)
+    draining = dedicated_ranges.histories()
+    plans.extend(draining)
     first_writes = dedicated_writes.histories()
     plans.extend(first_writes)
     jumbo_wire = [*jumbo.histories(), *jumbo.mixed()]
@@ -1787,6 +1792,8 @@ def _suites():
     storage.extend(conversion_restarts)
     loaded_restarts = dedicated_load.recovery()
     storage.extend(loaded_restarts)
+    drain_restarts = dedicated_ranges.recovery()
+    storage.extend(drain_restarts)
     first_restart = dedicated_writes.recovery()
     storage.append(first_restart)
     jumbo_restart = jumbo.recovery()
@@ -2252,6 +2259,7 @@ def _suites():
             "owners": [*owners_wire, *owners_clients, owner_restart],
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             dedicated_load.SUITE: [owners.bootstrap(), *loaded, *loaded_restarts],
+            dedicated_ranges.SUITE: [owners.bootstrap(), *draining, *drain_restarts],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
             jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],

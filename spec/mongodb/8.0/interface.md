@@ -250,6 +250,35 @@ draining flag set, after the scratch drop or after the collection move.
 Recheck the outstanding work before continuing. These checks do not
 cover migrating sharded chunks or moving multiple collections at once.
 
+### Sharded ranges during config conversion
+
+The [range schedules](mongo80/dedicated_ranges.py) stop the balancer
+before starting a config drain. Keep one database assigned to config.
+The database holds a single sharded user collection with no zones,
+jumbo labels or active defragmentation. The application owns either
+one chunk on config or three chunks with the interior one on east.
+
+1. Require `started`, the outstanding primary and no manual collection
+   move. A sharded collection is drained by chunks. Check the
+   membership flag and stopped balancer. On restart keep the original
+   collection UUID, flush both members and verify the same conditions.
+2. With no concurrent migration, bind the positive result of a filtered
+   [count](https://www.mongodb.com/docs/v8.0/reference/command/count/)
+   of [chunk rows](https://www.mongodb.com/docs/v8.0/reference/config-database/#mongodb-data-config.chunks)
+   for the donor. This includes internal chunks. Require the next
+   [status](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/)
+   to be ongoing with that total, one primary, no jumbo chunks and
+   no unsharded collections to move. Verify the application interval
+   map by UUID and all private reads.
+3. For one chunk, drop the disposable collection and confirm the
+   primary still blocks completion. Move the primary, start the
+   balancer and check completion and the surviving membership.
+   For three chunks, update one row on each owner. Verify targeted
+   and merged reads, member data and unchanged boundaries. Require
+   [noncompliance](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/)
+   with reason `draining` and the integer default size. End this
+   schedule while the balancer is still stopped.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish
