@@ -252,7 +252,7 @@ impl Context {
                             }
                         }
                     }
-                    if request.ordered && !errors.is_empty() {
+                    if self.close_without_reply || (request.ordered && !errors.is_empty()) {
                         break;
                     }
                 }
@@ -292,6 +292,7 @@ impl Context {
             }
         }
         let mut retries = 0;
+        let mut interruption = None;
         loop {
             crate::session_cache::check_interrupt()?;
             let pending = store.begin_batch(&mut self.worker)?;
@@ -301,6 +302,25 @@ impl Context {
             let reply = reply?;
             if reply.contains_key("writeErrors") || !pending.changed() {
                 return Ok((reply, false));
+            }
+            // Check only a fresh mutation, never a stored reply or an internal
+            // retry of this same statement after a write conflict.
+            if retries == 0 && id >= 0 && !self.endpoint.routed() && !store.config_server() {
+                if let Some(points) = engine.test_commands.as_ref() {
+                    interruption = points.at(self.endpoint).commit_fault()?;
+                    if let Some(test_commands::CommitFault {
+                        before: Some(code),
+                        close,
+                    }) = interruption
+                    {
+                        self.close_without_reply = close;
+                        return Err(Error::new(
+                            code,
+                            "InternalError",
+                            "interrupted before write commit",
+                        ));
+                    }
+                }
             }
             let result = store.commit_batch(&mut self.worker, pending, |tx| {
                 if id >= 0 {
@@ -317,6 +337,9 @@ impl Context {
                     result?;
                     if id >= 0 {
                         stats.saved(insert, previous);
+                    }
+                    if interruption.is_some_and(|fault| fault.close) {
+                        self.close_without_reply = true;
                     }
                     return Ok((reply, false));
                 }

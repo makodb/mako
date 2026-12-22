@@ -1,5 +1,5 @@
 //! Observe registered fail points. A fresh server starts with zero entries.
-//! Only the opt-in test profile can advance the failCommand counter.
+//! Only an opt-in test profile can advance supported counters.
 use super::*;
 use std::{sync::OnceLock, time::Duration};
 
@@ -96,7 +96,7 @@ pub(super) fn execute(
         message.extend_from_slice(b" not found");
         return Err(Error::from_bytes(266, "FailPointSetFailed", message));
     }
-    let active = enabled.filter(|_| point == b"failCommand");
+    let active = enabled.and_then(|control| control.counter(point));
     if count <= 0 || active.is_some_and(|control| control.reached(count)) {
         return Ok(doc! {"ok":1.0});
     }

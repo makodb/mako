@@ -5,14 +5,17 @@ use crate::error::{Error, Result};
 use crate::router::Endpoint;
 use bson::{doc, Bson, Document};
 use std::collections::HashSet;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+mod point;
+use point::{Counter, Point};
 
 #[cfg(test)]
 mod tests;
 
 const COMMAND: &str = "configureFailPoint";
-const HELP: &str = "Configure failCommand on this test server.";
+const HELP: &str = "Configure a supported fail point on this test server.";
 
 pub(crate) fn listing() -> Document {
     doc! {"help": HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": true,
@@ -38,21 +41,54 @@ impl Endpoints {
 
 #[derive(Default)]
 pub(crate) struct Control {
-    state: Mutex<State>,
-    changed: Condvar,
+    command: Point<Selection>,
+    primary: Point<CommitFault>,
 }
 
-#[derive(Default)]
-struct State {
-    count: i64,
-    active: Option<Selection>,
+const PRIMARY: &str = "onPrimaryTransactionalWrite";
+
+#[derive(Clone, Copy)]
+pub(crate) struct CommitFault {
+    pub(crate) close: bool,
+    pub(crate) before: Option<i32>,
+}
+
+impl CommitFault {
+    fn parse(command: &Document) -> Result<Self> {
+        let mut fault = Self {
+            close: true,
+            before: None,
+        };
+        if let Some(data) = command.get("data") {
+            let data = data
+                .as_document()
+                .ok_or_else(|| invalid("data must be a document"))?;
+            for (key, value) in data {
+                match key.as_str() {
+                    Some("closeConnection") => {
+                        fault.close = value
+                            .as_bool()
+                            .ok_or_else(|| invalid("expected a boolean"))?;
+                    }
+                    Some("failBeforeCommitExceptionCode") => {
+                        let code = i32::try_from(integer(value)?)
+                            .map_err(|_| invalid("exception code outside int32"))?;
+                        if code <= 0 {
+                            return Err(invalid("exception code must be positive"));
+                        }
+                        fault.before = Some(code);
+                    }
+                    _ => return Err(invalid("unsupported onPrimaryTransactionalWrite option")),
+                }
+            }
+        }
+        Ok(fault)
+    }
 }
 
 struct Selection {
     names: Vec<String>,
     app: Option<String>,
-    remaining: Option<i64>,
-    skip: i64,
     action: Arc<Action>,
 }
 
@@ -71,7 +107,7 @@ pub(crate) enum Decision {
 }
 
 fn invalid(message: &str) -> Error {
-    Error::bad_value(format!("failCommand: {message}"))
+    Error::bad_value(format!("configureFailPoint: {message}"))
 }
 
 fn integer(value: &Bson) -> Result<i64> {
@@ -102,27 +138,7 @@ fn flag(data: &Document, key: &str) -> Result<bool> {
 }
 
 impl Selection {
-    fn parse(command: &Document) -> Result<Option<Self>> {
-        if command.get_str(COMMAND) != Ok("failCommand") {
-            return Err(Error::new(
-                266,
-                "FailPointSetFailed",
-                "unknown or unavailable fail point",
-            ));
-        }
-        let (remaining, skip) = match command.get("mode") {
-            Some(Bson::String(mode)) if mode == "off" => return Ok(None),
-            Some(Bson::String(mode)) if mode == "alwaysOn" => (None, 0),
-            Some(Bson::Document(mode)) if mode.len() == 1 => {
-                let (key, value) = mode.iter().next().unwrap();
-                match (key.as_str(), integer(value)?) {
-                    (Some("times"), n) if n > 0 => (Some(n), 0),
-                    (Some("skip"), n) if n >= 0 => (None, n),
-                    _ => return Err(invalid("invalid times or skip mode")),
-                }
-            }
-            _ => return Err(invalid("unsupported activation mode")),
-        };
+    fn parse(command: &Document) -> Result<Self> {
         let data = command
             .get_document("data")
             .map_err(|_| invalid("data must be a document"))?;
@@ -155,13 +171,11 @@ impl Selection {
                     .ok_or_else(|| invalid("appName must be a string"))
             })
             .transpose()?;
-        Ok(Some(Self {
+        Ok(Self {
             names,
             app,
-            remaining,
-            skip,
             action: Arc::new(Action::parse(data)?),
-        }))
+        })
     }
 
     fn matches(&self, name: &str, app: Option<&str>, command: &Document) -> bool {
@@ -343,37 +357,38 @@ impl Control {
             return Ok(doc! {"ok": 1.0, "help": HELP});
         }
         request.options(true)?;
-        let replacement = Selection::parse(command)?;
-        let mut state = self.state.lock().map_err(|_| poisoned())?;
-        state.active = replacement;
-        Ok(doc! {"ok": 1.0, "count": state.count})
+        let count = match command.get_str(COMMAND) {
+            Ok("failCommand") => self.command.configure(command, Selection::parse)?,
+            Ok(PRIMARY) if !crate::router::active() => {
+                self.primary.configure(command, CommitFault::parse)?
+            }
+            _ => {
+                return Err(Error::new(
+                    266,
+                    "FailPointSetFailed",
+                    "unknown or unavailable fail point",
+                ))
+            }
+        };
+        Ok(doc! {"ok": 1.0, "count": count})
+    }
+
+    pub(super) fn counter(&self, name: &[u8]) -> Option<&dyn Counter> {
+        match name {
+            b"failCommand" => Some(&self.command),
+            b"onPrimaryTransactionalWrite" => Some(&self.primary),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn commit_fault(&self) -> Result<Option<CommitFault>> {
+        self.primary.select(|fault| Some(*fault))
     }
 
     fn select(&self, command: &Document, app: Option<&str>) -> Result<Option<Arc<Action>>> {
         let name = crate::command::command_name(command)?;
-        let mut state = self.state.lock().map_err(|_| poisoned())?;
-        let Some(point) = &mut state.active else {
-            return Ok(None);
-        };
-        if !point.matches(name, app, command) {
-            return Ok(None);
-        }
-        if point.skip > 0 {
-            point.skip -= 1;
-            return Ok(None);
-        }
-        // Take one immutable action before releasing the lock. Reconfiguration
-        // must not change the action while its delay or write is in progress.
-        let action = point.action.clone();
-        if let Some(left) = &mut point.remaining {
-            *left -= 1;
-            if *left == 0 {
-                state.active = None;
-            }
-        }
-        state.count = state.count.saturating_add(1);
-        self.changed.notify_all();
-        Ok(Some(action))
+        self.command
+            .select(|s| s.matches(name, app, command).then(|| s.action.clone()))
     }
 
     pub(crate) fn before(
@@ -409,18 +424,5 @@ impl Control {
             Some(action) => action.apply(command),
             None => Ok(Decision::Proceed(None)),
         }
-    }
-
-    pub(super) fn reached(&self, count: i64) -> bool {
-        self.state.lock().is_ok_and(|state| state.count >= count)
-    }
-
-    pub(super) fn wait(&self, count: i64, delay: Duration) -> Result<bool> {
-        let state = self.state.lock().map_err(|_| poisoned())?;
-        let (state, _) = self
-            .changed
-            .wait_timeout_while(state, delay, |s| s.count < count)
-            .map_err(|_| poisoned())?;
-        Ok(state.count >= count)
     }
 }

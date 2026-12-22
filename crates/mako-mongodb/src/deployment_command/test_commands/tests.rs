@@ -36,6 +36,56 @@ fn only_a_test_engine_can_enable_a_fault_and_other_engines_are_independent() {
 }
 
 #[test]
+fn named_points_have_independent_settings_counters_and_waits() {
+    let point = Control::default();
+    let primary = doc! {"configureFailPoint":PRIMARY, "mode":{"skip":1}, "$db":"admin"};
+    let command = config(
+        bson::bson!({"times":1}),
+        doc! {"failCommands":["ping"],"errorCode":2},
+    );
+    for input in [&primary, &command] {
+        assert_eq!(
+            point
+                .configure(input, None, false)
+                .unwrap()
+                .get_i64("count"),
+            Ok(0)
+        );
+    }
+    for data in [
+        doc! {"closeConnection": "false"},
+        doc! {"failBeforeCommitExceptionCode":0},
+        doc! {"failBeforeCommitExceptionCode": i64::MAX},
+        doc! {"unrecognized":1},
+    ] {
+        let mut invalid = primary.clone();
+        invalid.insert("data", data);
+        assert!(point.configure(&invalid, None, false).is_err());
+    }
+    assert!(point.commit_fault().unwrap().is_none());
+    assert!(point.commit_fault().unwrap().unwrap().close);
+    assert!(point.primary.wait(1, Duration::ZERO).unwrap());
+    assert!(!point.command.wait(1, Duration::ZERO).unwrap());
+    assert_eq!(
+        point.select(&doc! {"ping":1}, None).unwrap().unwrap().error,
+        Some(2)
+    );
+    assert!(point.command.reached(1));
+    assert!(point.commit_fault().unwrap().is_some());
+    assert!(point.primary.reached(2));
+    let off = doc! {"configureFailPoint":PRIMARY, "mode":"off", "$db":"admin"};
+    {
+        let _router = crate::router::Scope::enter(true);
+        assert_eq!(point.configure(&off, None, false).unwrap_err().code, 266);
+    }
+    assert_eq!(
+        point.configure(&off, None, false).unwrap().get_i64("count"),
+        Ok(2)
+    );
+    assert!(point.commit_fault().unwrap().is_none());
+}
+
+#[test]
 fn each_listener_owns_its_faults_across_connections() {
     let server = engine(true);
     let connect = |endpoint| {
@@ -144,8 +194,8 @@ fn install_is_atomic_and_invalid_replacements_do_not_change_the_remaining_action
         .select(&doc! {"find": "items"}, Some("worker"))
         .unwrap()
         .is_none());
-    assert!(point.reached(1));
-    assert!(!point.reached(2));
+    assert!(point.command.reached(1));
+    assert!(!point.command.reached(2));
 }
 
 #[test]
@@ -157,7 +207,7 @@ fn concurrent_clients_spend_each_entry_once_and_wake_the_waiter() {
     );
     control.configure(&finite, None, false).unwrap();
     std::thread::scope(|threads| {
-        let pending = threads.spawn(|| control.wait(37, Duration::from_secs(5)).unwrap());
+        let pending = threads.spawn(|| control.command.wait(37, Duration::from_secs(5)).unwrap());
         let clients: Vec<_> = (0..6)
             .map(|_| {
                 threads.spawn(|| {
@@ -236,7 +286,7 @@ fn write_concern_faults_require_a_collection_output_before_consuming_a_skip_or_e
     }
     let skipped = doc! {"aggregate": "items", "pipeline": [{"$out": "tmp"}], "$db": "db"};
     assert!(control.select(&skipped, None).unwrap().is_none());
-    assert!(!control.reached(1));
+    assert!(!control.command.reached(1));
     for write in [
         skipped,
         doc! {"aggregate": "items", "pipeline": [{"$match": {}}, {"$merge": "tmp"}], "$db": "db"},
@@ -256,6 +306,6 @@ fn write_concern_faults_require_a_collection_output_before_consuming_a_skip_or_e
             Ok(79)
         );
     }
-    assert!(control.reached(6));
-    assert!(!control.reached(7));
+    assert!(control.command.reached(6));
+    assert!(!control.command.reached(7));
 }

@@ -341,6 +341,73 @@ fn maintenance_admission_covers_replicated_and_member_local_data() {
 }
 
 #[test]
+fn commit_faults_preserve_the_retry_record_only_after_publication() {
+    let startup = Startup::parse(
+        [
+            "mako-mongodb",
+            "--dbpath",
+            "unused",
+            "--replSet",
+            "rs",
+            "--setParameter",
+            "enableTestCommands=1",
+        ]
+        .map(String::from)
+        .to_vec(),
+    )
+    .unwrap()
+    .unwrap();
+    let server = Engine::for_listener(
+        Store::in_memory().unwrap(),
+        startup,
+        SocketAddr::from(([127, 0, 0, 1], 27018)),
+    )
+    .unwrap();
+    let mut ctx = Context::new(server).unwrap();
+    run(&mut ctx, doc! {"replSetInitiate":1});
+    let session = crate::session::Id::new().to_client();
+    let write =
+        doc! {"update":"items","updates":[{"q":{"_id":1},"u":{"$inc":{"n":1}},"upsert":true}]};
+    let point = "onPrimaryTransactionalWrite";
+    run(
+        &mut ctx,
+        doc! {"configureFailPoint":point,"mode":{"times":1},
+        "data":{"closeConnection":false,"failBeforeCommitExceptionCode":1}},
+    );
+    assert_eq!(
+        request(&mut ctx, &session, 1, write.clone()).get_i32("code"),
+        Ok(1)
+    );
+    assert!(!ctx.close_without_reply);
+    let published = request(&mut ctx, &session, 1, write.clone());
+    assert!(published.contains_key("upserted"));
+    assert!(!published.contains_key("retriedStmtIds"));
+    run(
+        &mut ctx,
+        doc! {"configureFailPoint":point,"mode":{"times":1}},
+    );
+    let replay = request(&mut ctx, &session, 1, write.clone());
+    assert!(replay.contains_key("retriedStmtIds"));
+    assert!(!ctx.close_without_reply);
+    request(&mut ctx, &session, 2, write.clone());
+    assert!(ctx.close_without_reply);
+    let replay = request(&mut ctx, &session, 2, write);
+    assert!(replay.contains_key("retriedStmtIds"));
+    assert!(!ctx.close_without_reply);
+    let total = run(&mut ctx, doc! {"configureFailPoint":point,"mode":"off"});
+    assert_eq!(total.get_i64("count"), Ok(2));
+    let actual = ctx.execute(&doc! {"find":"items","filter":{},"$db":"data"}, 1);
+    assert_eq!(
+        actual
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap(),
+        &[Bson::Document(doc! {"_id":1,"n":2})]
+    );
+}
+
+#[test]
 fn retry_is_per_session_and_statement_across_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let id = crate::session::Id::new().to_client();

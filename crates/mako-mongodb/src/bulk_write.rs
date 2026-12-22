@@ -233,7 +233,9 @@ impl Context {
                         Outcome::recover(row)
                     })
                 };
-                if replies.append(index, operation.kind, outcome)? && request.ordered {
+                if self.close_without_reply
+                    || (replies.append(index, operation.kind, outcome)? && request.ordered)
+                {
                     break;
                 }
                 continue;
