@@ -50,7 +50,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
-from mongo80 import heartbeat_modes, ordinary_connection, selection_outage, topology_events, topology_logs
+from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -1065,6 +1065,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "visibility": (private_events, {"authenticate", "createUser", "updateUser", "hello"}),
                  "log-redaction": (private_logs, {"authenticate", "createUser", "updateUser", "hello"}),
                  "selection-outage": (selection_outage, {"hello", "insert", "bulkWrite"}),
+                 "heartbeat-outage": (heartbeat_outage, {"hello"}),
                  "concern-events": (monitored_concern, {"insert", "endSessions"}),
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "count": (estimated, {"count"}),

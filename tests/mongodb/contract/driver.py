@@ -11,7 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
-from mongo80 import heartbeat_modes, ordinary_connection, selection_logs, topology_events, topology_logs
+from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -252,7 +252,9 @@ def connection_string(port, plan, trust):
             raise ValueError("invalid topology lifecycle")
         direct = "false"
     if type(plan) is topology_logs.Journal:
-        if plan.direct is not False or plan not in topology_logs.histories():
+        admitted = (topology_logs.histories() if plan.application is None
+                    else [case.compile()[0] for case in heartbeat_outage.CASES])
+        if plan.direct is not False or plan not in admitted:
             raise ValueError("invalid topology log profile")
         direct = "false"
     balance = ""
@@ -293,6 +295,8 @@ def connection_string(port, plan, trust):
         uri += "&serverMonitoringMode=" + plan.mode
         if plan.heartbeat_ms is not None:
             uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
+    if type(plan) is topology_logs.Journal and plan.application:
+        uri += "&appName=" + quote(plan.application, safe="")
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
     if type(plan) is monitored_batches.ClientDefault:

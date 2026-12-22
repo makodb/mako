@@ -3,7 +3,7 @@
 import json
 
 from examples import asserted
-from mongo80 import command_logs, heartbeat_modes, topology_logs as journal
+from mongo80 import command_logs, heartbeat_modes, heartbeat_outage, topology_logs as journal
 from mongo80 import topology_events as model
 from mongo80.terms import Bind, IfPresent, Kind, Ref
 from unified import eligible
@@ -224,3 +224,27 @@ def logs(root):
             test = logging_setup(data, name, i)
             yield {"suite": suite, "testIndex": i, "status": "checked", "history": plan.name,
                    "assertions": logging_program(test, name, i, plan)}
+    for case in heartbeat_outage.CASES:
+        suite = journal.ROOT + case.suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+        test = logging_setup(data, case.suite, 2)
+        plan, script = case.compile()
+        events = ["serverHeartbeatFailedEvent"]
+        if case.suite == "sharded":
+            events.insert(0, "serverHeartbeatStartedEvent")
+        client = {"id": "client", "observeLogMessages": {"topology": "debug"}, "observeEvents": events,
+                  "uriOptions": {"appname": plan.application}}
+        setup = {"configureFailPoint": "failCommand", "mode": "alwaysOn", "data": {
+            "failCommands": ["hello", "isMaster"], "appName": plan.application, "closeConnection": True}}
+        wait = plan.steps[-2]
+        expected = [{"name": "createEntities", "object": "testRunner", "arguments": {"entities": [{"client": client}]}},
+                    {"name": "failPoint", "object": "testRunner", "arguments": {
+                        "client": "setupClient", "failPoint": setup}},
+                    {"name": "waitForEvent", "object": "testRunner", "arguments": {
+                        "client": "client", "event": {"serverHeartbeatFailedEvent": {}}, "count": wait.request["count"]}}]
+        if (test["operations"] != expected or wait.request["waitFor"] != "failed"
+                or wait.expect.fields["matchedBeats"].minimum != wait.request["count"] or script
+                or case.hello() is not None):
+            raise ValueError("unexpected heartbeat failure example")
+        checks = ["createEntities", "faultPlacement", "waitForEvent", *verify_logs(test, plan)]
+        yield {"suite": suite, "testIndex": 2, "status": "checked", "history": plan.name, "assertions": checks}

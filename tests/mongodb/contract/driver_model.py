@@ -1,5 +1,6 @@
 """Run one pinned C driver against a closed, precompiled protocol script."""
 
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import select
 import socket
@@ -17,7 +18,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
-from mongo80 import private_logs, selection_outage
+from mongo80 import heartbeat_outage, private_logs, selection_outage
 from mongo80 import implicit_reads
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -266,31 +267,43 @@ class Unreachable(socketserver.BaseRequestHandler):
             self.server.errors.append(str(error))
 
 
-def unreachable(binary, case, plan, replies):
-    if case not in selection_outage.CASES or (plan, replies) != case.compile():
-        raise Violation("unreviewed discovery failure")
+@contextmanager
+def closed_seed(case):
     with socketserver.TCPServer(("127.0.0.1", 0), Unreachable) as peer:
         peer.handshake = case.greeting()
         peer.closed, peer.errors = 0, []
         server = threading.Thread(target=peer.serve_forever, args=(0.01,))
         server.start()
         try:
-            observations = driver.invoke(binary, peer.server_address[1], plan)
+            yield peer
         finally:
             peer.shutdown()
             server.join()
         if peer.errors:
             raise Violation(peer.errors[0])
-        if not peer.closed or select.select([peer], [], [], 0)[0]:
+        if select.select([peer], [], [], 0)[0]:
             raise Violation("incomplete greeting closures")
+
+
+def unreachable(binary, case, plan, replies):
+    if case not in (*selection_outage.CASES, *heartbeat_outage.CASES) or (plan, replies) != case.compile():
+        raise Violation("unreviewed discovery failure")
+    count = case.seeds if isinstance(case, heartbeat_outage.Case) else 1
+    with ExitStack() as sockets:
+        peers = [sockets.enter_context(closed_seed(case)) for _ in range(count)]
+        ports = tuple(p.server_address[1] for p in peers)
+        observations = driver.invoke(binary, ports[0] if len(ports) == 1 else ports, plan)
+    closed = sum(p.closed for p in peers)
+    if not closed:
+        raise Violation("missing greeting closure")
     bindings = {}
     for step, value in zip(plan.steps, observations, strict=True):
         check(step.expect, value, bindings, step.request["api"])
-    return {"greetingsClosed": peer.closed}
+    return {"greetingsClosed": closed}
 
 
 def exercise(binary, case, plan, replies):
-    if isinstance(case, selection_outage.Case):
+    if isinstance(case, (selection_outage.Case, heartbeat_outage.Case)):
         return unreachable(binary, case, plan, replies)
     events = [e for step in plan.steps for e in step.expect.fields["events"]]
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:

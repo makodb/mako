@@ -3752,6 +3752,13 @@ which can [omit an unknown server connection identifier](https://github.com/mong
 Keep the published presence assertions and their enclosing groups
 partial. The unrelated log entries retain their own status.
 
+[Three failed heartbeat programs](mongo80/heartbeat_outage.py)
+close every matching greeting on one or three private seeds. Require
+a non-awaited failure callback and the published debug prefix with
+failure details. The listeners validate the application name on each
+greeting. They cannot establish a live topology. Each installation of
+a server failpoint remains a partial check.
+
 ### Background heartbeat modes
 
 The [four ordinary 8.0 programs](mongo80/heartbeat_modes.py) use
