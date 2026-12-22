@@ -6042,6 +6042,33 @@ Commit `8d2a176dc` retains the exact checks and puts
 The new restart runs on durable Mako and on MongoDB 8.0.38 each
 passed 340/340 steps and both returned 3.
 
+### Full checkpoint with interrupted transfers
+
+Commit `a5a7ae647` froze 3,207 histories on contract `b38f3b4bd55a8d97`
+and harness `e911b866a941ab24`. All three runs passed 1,487 offline
+tests from 253 modules using six workers in 10.625 to 10.842 seconds.
+Each target matched all ten literal examples. Times include startup
+and exclude builds and offline tests. Specialist suites run separately.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,722 / 2,722 | 23,541 / 23,541 | 480.889 | 160 |
+| Durable Mako | 2,819 / 2,819 | 25,237 / 25,237 | 503.464 | 189 |
+| MongoDB 8.0.38 | 2,695 / 2,819 | 24,847 / 25,237 | 698.772 | 189 |
+
+Memory excluded 68 histories and retained 67 mandatory reviews and
+19 other questions. Durable Mako and MongoDB each retained 69 mandatory
+reviews and 20 other questions. Neither Mako profile has a clean verdict.
+The 124 failing MongoDB histories involved 62 mandatory reviews and
+blocked a further 266 steps. All 124 failure locations were also open
+in the preceding full source check. The [recovery counter review](#commit-retry-on-a-different-router)
+was introduced after this freeze.
+
+The C driver gate ran 136 programs in 34.155 seconds including 18.528
+seconds of preparation. Libmongoc 2.6.1 passed 17/17 local programs
+and 112/119 private peer programs. Three ordered batch cases, one
+exhaust case and three metadata cases still need review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
