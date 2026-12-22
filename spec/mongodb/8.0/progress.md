@@ -7147,6 +7147,22 @@ MongoDB 8.0.38 audit 19.153. The three programs cover omission,
 explicit denial and permission for partial results. Only the last
 permits iteration through both marked batches.
 
+### A missing owner between C calls
+
+Commit `51627ec3a` froze `63f7a7ed12ad1001` with 3,893 histories.
+The three new schedules issue one call at a time on a live cursor.
+They require a healthy first reply, the same public ID and the new
+batch size before interrupting the second owner. Each continuation
+requires a single consistent outcome for the monitored reply, rows
+and cursor status. No particular amount of buffering is assumed.
+
+All 1,685 offline checks passed. With both interruption points the
+C suite passed 12/12 histories including bootstraps and 203/203 steps
+per deployment. Memory took 0.381 seconds, durable storage 0.338 and
+the independent MongoDB 8.0.38 audit 19.359. These schedules do not
+force every legal continuation. The offline counterexamples check
+the distinction between buffered, partial and rejected replies.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
