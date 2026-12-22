@@ -3648,8 +3648,17 @@ An insert group may commit together. Updates and deletes advance
 the schedule per statement. Observe the paired command failure
 without attributing a reply to the lost attempt. The retried
 command must return the complete logical result, including any
-remaining suffix. On exhausted retries require only the successful
-prefix in storage.
+remaining suffix. Require a socket error from the C driver's
+[failure callback](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_apm_command_failed_get_error.rst).
+On exhausted retries require only the successful prefix in storage.
+Read the final documents before checking the disable counter.
+
+Keep the [permanent multi-insert exception](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_writes/unified/insertMany.json#L230-L289)
+under mandatory review. The two driver attempts and unchanged
+documents are required. The current counter rule also requires
+exactly two internal entries. The driver guide describes grouping
+inserts but leaves the number of entries during a failed grouped
+commit unspecified.
 
 For the [change stream cases](mongo80/server_watch.py), install a
 `getMore` failure before opening the watch. The feature cases use

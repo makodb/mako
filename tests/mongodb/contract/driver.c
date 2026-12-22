@@ -17,6 +17,7 @@ typedef struct {
     bool server_replies;
     bool snapshot;
     bool attempts;
+    bool attempt_errors;
     bool router;
 } monitor_t;
 
@@ -42,12 +43,18 @@ static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
 static void cursor_metadata(const bson_t *reply, bson_t *fields);
 
 static void attempt(monitor_t *monitor, const char *phase, const char *name, int64_t request_id,
-                    uint32_t server_id, const bson_t *reply) {
+                    uint32_t server_id, const bson_t *reply, const mongoc_apm_command_failed_t *failure) {
     if ((!monitor->attempts && !monitor->router) || !monitor->metadata) return;
     bson_t row = BSON_INITIALIZER;
     BSON_APPEND_UTF8(&row, "phase", phase);
     BSON_APPEND_UTF8(&row, "commandName", name);
     BSON_APPEND_INT64(&row, "requestId", request_id);
+    if (failure && monitor->attempt_errors) {
+        bson_error_t error = {0};
+        mongoc_apm_command_failed_get_error(failure, &error);
+        BSON_APPEND_BOOL(&row, "streamSocket",
+                         error.domain == MONGOC_ERROR_STREAM && error.code == MONGOC_ERROR_STREAM_SOCKET);
+    }
     if (monitor->router) {
         bson_iter_t token;
         BSON_APPEND_INT64(&row, "server", server_id);
@@ -65,13 +72,13 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
 static void failed(const mongoc_apm_command_failed_t *event) {
     attempt(mongoc_apm_command_failed_get_context(event), "failed",
             mongoc_apm_command_failed_get_command_name(event), mongoc_apm_command_failed_get_request_id(event),
-            mongoc_apm_command_failed_get_server_id(event), mongoc_apm_command_failed_get_reply(event));
+            mongoc_apm_command_failed_get_server_id(event), mongoc_apm_command_failed_get_reply(event), event);
 }
 
 static void started(const mongoc_apm_command_started_t *event) {
     monitor_t *monitor = mongoc_apm_command_started_get_context(event);
     attempt(monitor, "started", mongoc_apm_command_started_get_command_name(event),
-            mongoc_apm_command_started_get_request_id(event), mongoc_apm_command_started_get_server_id(event), NULL);
+            mongoc_apm_command_started_get_request_id(event), mongoc_apm_command_started_get_server_id(event), NULL, NULL);
     if (monitor->events) {
         bson_t row = BSON_INITIALIZER;
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
@@ -111,7 +118,7 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
     if (monitor->attempts || monitor->router) {
         attempt(monitor, "succeeded", mongoc_apm_command_succeeded_get_command_name(event),
                 mongoc_apm_command_succeeded_get_request_id(event), mongoc_apm_command_succeeded_get_server_id(event),
-                mongoc_apm_command_succeeded_get_reply(event));
+                mongoc_apm_command_succeeded_get_reply(event), NULL);
         return;
     }
     if (!monitor->metadata) {
@@ -799,6 +806,7 @@ int main(int argc, char **argv) {
         monitor.server_replies = bson_has_field(req, "observeServerReplies");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
         monitor.attempts = bson_has_field(req, "observeAttempts");
+        monitor.attempt_errors = bson_has_field(req, "observeAttemptErrors");
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
                            monitor.server_replies ||

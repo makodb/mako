@@ -71,12 +71,18 @@ class ServerFaultTests(unittest.TestCase):
             call, = [s for s in plan.steps if server_commit.RULE in s.rules]
             self.assertNotIn("writeFaults", call.request)
             self.assertNotIn("lostWriteReplies", call.expect.fields)
+            self.assertTrue(call.request["observeAttemptErrors"])
+            self.assertIs(plan.steps[-1], disable)
+            self.assertEqual(plan.steps[-2].command, "find")
+            self.assertEqual(server_commit.INSERT_COUNT in disable.rules,
+                             plan.suite.endswith("/insertMany") and plan.index == 2)
             events = call.expect.fields["attemptEvents"]
             self.assertEqual(len(events), 2 * len(call.expect.fields["events"]))
             for start, end in zip(events[::2], events[1::2]):
                 self.assertEqual(start["requestId"].name, end["requestId"].name)
                 self.assertEqual(start["commandName"], end["commandName"])
             losses = sum(e["phase"] == "failed" for e in events)
+            self.assertEqual(losses, sum(e.get("streamSocket", False) for e in events))
             self.assertGreater(losses, 0)
             observed = {"events": [], "success": True, "reply": {"ok": 1.0, "count": 50 + losses}}
             check(disable.expect, observed, {model.BASE: 50})

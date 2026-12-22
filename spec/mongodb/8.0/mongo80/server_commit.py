@@ -7,6 +7,7 @@ from .terms import Binary, Contains, Long, Number, ok, require
 
 
 RULE = "client.fault_commit"
+INSERT_COUNT = "client.fault_insert_entries"
 SAMPLE = "findOneAndUpdate"
 EXAMPLES = (*retry_writes.SINGLE, retry_batches.BULK)
 
@@ -72,6 +73,8 @@ def compile_program(row):
     require(len(receipts) == (0 if before else len(losses)), "one result per committed group")
     events = server_writes.callbacks(fields["events"], ["close" if a == "lose" else a for a in actions], [])
     for i, action in enumerate(actions):
+        if action != "send":
+            events[2 * i + 1]["streamSocket"] = True
         if action == "lose":
             end = events[2 * (i + 1) + 1]
             require(end["phase"] == "succeeded" and end["commandName"] == events[2 * i]["commandName"],
@@ -80,11 +83,18 @@ def compile_program(row):
     fields["attemptEvents"] = events
     rules = tuple(r for r in call.rules if r not in (retry_writes.BEFORE, retry_writes.AFTER))
     steps[target] = replace(call, rules=(*rules, RULE),
-                            request={**request, "observeAttempts": True, "observeServerReplies": True},
+                            request={**request, "observeAttempts": True, "observeServerReplies": True,
+                                     "observeAttemptErrors": True},
                             expect=replace(call.expect, fields=fields))
     steps, start = server_writes.seed_before_install(steps, target)
     first = next(s for s in steps[start:] if s.command is not None)
     require(RULE in first.rules, "install after all initial documents")
-    return server_faults.with_control(replace(plan, steps=tuple(steps)), retry_writes.PREFIX + suite,
-                                      row["testIndex"], 0, point, start, len(steps) - 1, len(losses),
-                                      shared=True, owner="client0")
+    require(steps[-1].command == "find", "read the final state before checking the control counter")
+    program = server_faults.with_control(replace(plan, steps=tuple(steps)), retry_writes.PREFIX + suite,
+                                         row["testIndex"], 0, point, start, len(steps), len(losses),
+                                         shared=True, owner="client0")
+    if suite == "insertMany" and point["mode"] == "alwaysOn":
+        cleanup = program.steps[-1]
+        checked = replace(cleanup, rules=(*cleanup.rules, INSERT_COUNT))
+        program = replace(program, steps=program.steps[:-1] + (checked,))
+    return program
