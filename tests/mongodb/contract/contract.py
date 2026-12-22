@@ -49,7 +49,7 @@ from mongo80 import collection_move, interval_moves, outage, owners, partition_b
 from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_distribution, partition_moves, partition_reduce
-from mongo80 import partition_drain, partition_pause
+from mongo80 import partition_cleanup, partition_drain, partition_pause
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -469,6 +469,7 @@ def paired_schedules(layer):
                 *partition_distribution.histories(),
                 *partition_drain.histories(), partition_drain.recovery(),
                 *partition_pause.histories(), partition_pause.recovery(),
+                *partition_cleanup.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1805,6 +1806,8 @@ def _suites():
     plans.extend(last_ranges)
     paused_ranges = partition_pause.histories()
     plans.extend(paused_ranges)
+    manual_ranges = partition_cleanup.histories()
+    plans.extend(manual_ranges)
     routed_atomic = partition_atomic.history()
     plans.append(routed_atomic)
     distributed_reads = partition_reduce.history()
@@ -2368,6 +2371,7 @@ def _suites():
             partition_distribution.SUITE: [owners.bootstrap(), *ownership_stats],
             partition_drain.SUITE: [owners.bootstrap(), *last_ranges, last_restart],
             partition_pause.SUITE: [owners.bootstrap(), *paused_ranges, pause_restart],
+            partition_cleanup.SUITE: [owners.bootstrap(), *manual_ranges],
             "partition-atomic": [routed_atomic, atomic_owner],
             "partition-results": [distributed_reads, reduce_client, reads_restart],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],

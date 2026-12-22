@@ -898,6 +898,33 @@ keep all its existing rows when it receives a neighboring range.
 The schedules do not include concurrent writes, reverse transfers,
 replica elections or a change to the shard key.
 
+### Cleanup after manual migration
+
+Use [equal-width records](mongo80/partition_cleanup.py) and stop balancing.
+With [moveChunk](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+the default and explicit false values of `_waitForDelete` permit
+asynchronous deletion. With true the selected donor range must be
+clean by the reply. The [moveRange](https://www.mongodb.com/docs/v8.0/reference/command/moveRange/)
+case cuts out the interior interval from 1 inclusive to 11 exclusive.
+The [range cleanup procedure](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#asynchronous-range-migration-cleanup)
+also applies to that transfer.
+
+At every placement, require the original UUID and all boundaries.
+Read the ordered union through the router and just the moved rows
+directly on the recipient. Check the result again after updating a
+moved record and adding one. Do not count retained copies in the
+routed read. Within the donor's delay, account for all pending
+intervals independently of its remaining live ranges. A blocking move
+of a different chunk leaves earlier pending intervals subject to their
+own minimum delay.
+
+In separate short-delay cases, reduce the donor delay to 15 seconds
+before the transfer and increase it to 240 after publication. Wait
+for [cleanupOrphaned](https://www.mongodb.com/docs/v8.0/reference/command/cleanupOrphaned/).
+Require at least 15 seconds on that donor's clock, no remaining
+orphans and unchanged live records. No open cursors, simultaneous
+writes, stepdowns or additional namespaces participate.
+
 ### Physical distribution on a pair of shards
 
 The [distribution checks](mongo80/partition_distribution.py) run

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import contract
-from mongo80 import configured, dedicated_auto, owners, partition_drain, replica
+from mongo80 import configured, dedicated_auto, owners, partition_cleanup, partition_drain, replica
 from mongo80.fields import values
 from mongo80.settings import Settings
 from mongo80.terms import Violation, check
@@ -28,7 +28,7 @@ class SettingsTests(unittest.TestCase):
         plans = contract.compile_plans("all")
         groups = list(run.deployments(plans))
         self.assertEqual(set(p.name for p in plans), {p.name for _, group in groups for p in group})
-        private = {p.name: p for p in (dedicated_auto.program("cleanup"),
+        private = {p.name: p for p in (*partition_cleanup.timed(), dedicated_auto.program("cleanup"),
                                       partition_drain.program("left", indexed=True, cleanup=True))}
         for profile, group in groups:
             if any(step.command == "setParameter" for h in group for step in h.steps):

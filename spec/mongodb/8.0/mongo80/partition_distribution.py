@@ -20,9 +20,12 @@ def counts(shard, owned, orphans):
                      "orphanedSizeBytes": Number(sum(map(octets, orphans)), True)})
 
 
-def inspect(m, ranges, *, retained=(), equal_sizes=False):
+def inspect(m, ranges, *, retained=(), equal_sizes=False, manual=False):
     require(set(ranges.shards) <= {LOCAL, EAST} and type(retained) is tuple, "one private pair")
-    require(not retained or set(ranges.shards) == {EAST}, "only the last donor range may await cleanup")
+    require(type(manual) is bool and (not manual or equal_sizes), "manual moves require fixed record sizes")
+    require(not retained or manual or set(ranges.shards) == {EAST}, "only the last donor range may await cleanup")
+    require(all(ranges.owner(d["_id"]) == EAST for d in retained) and
+            len({d["_id"] for d in retained}) == len(retained), "retained documents belong to distinct moved rows")
     ns = m.database + "." + m.collection
     entries = []
     for shard in (LOCAL, EAST):
@@ -37,7 +40,7 @@ def inspect(m, ranges, *, retained=(), equal_sizes=False):
         require(len({octets(d) for d in (*m.state.data.values(), *retained)}) == 1, "uniform BSON sizes")
     clauses = ("distribution.uniform" if equal_sizes else TOTALS,)
     if retained:
-        clauses += (ORPHANS,)
+        clauses += ("manual.retained" if manual else ORPHANS,)
     m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected))
 
 
