@@ -6357,6 +6357,17 @@ one match passed. With three matches the program checks the projection,
 sends both canonical deletes and verifies counts and surviving data.
 That program does not certify the multi-revision C wrapper.
 
+### Edits to reopened files
+
+Commit `9c9a3f20f` froze `ac6e0651cda03564` with eight single-writer
+edits. All 1,530 offline tests passed. Each independent run passed
+8/8 histories and 484/484 steps. Elapsed times were 0.651 seconds
+in memory, 0.791 on durable storage and 1.382 on MongoDB 8.0.38.
+The cases cover overwriting a partial page, spanning a page boundary,
+extending at the tail and zero filling across single and multiple
+pages. Each case reopened the result and checked chunk identity,
+both file attributes and data, and the unrelated control record.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
