@@ -11,6 +11,23 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_wiki_is_restricted_to_the_pinned_test_command_document(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "CACHE", Path(tmp)):
+            item = (sources.FAIL_COMMAND, sources.digest(b"page"))
+            with patch.object(sources.subprocess, "check_output", side_effect=[b"", b"", b"page"]) as git:
+                with self.assertRaises(ValueError):
+                    sources.fetch(item, True)
+                self.assertEqual(sources.fetch(item, False), "page")
+                self.assertIn(sources.ORIGINS["wiki"]["revision"], git.call_args_list[1].args[0])
+                self.assertEqual(sources.fetch(item, True), "page")
+                self.assertEqual(git.call_count, 3)
+            with self.assertRaises(ValueError):
+                sources.parse_manifest(item[1] + "  wiki/other.md")
+            with patch.object(sources.subprocess, "check_output", return_value=b"wrong"):
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                    sources.fetch((sources.FAIL_COMMAND, sources.digest(b"different")), False)
+            self.assertEqual(sources.fetch(item, True), "page")
+
     def test_offline_cache_uses_content_and_never_shares_mutable_results(self):
         path = "manual/reference/command/ping.txt"
         with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "SPEC", Path(tmp)), \

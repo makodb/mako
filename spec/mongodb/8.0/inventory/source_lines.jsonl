@@ -1335,6 +1335,7 @@
 {"source": "manual/tutorial/text-search-in-aggregation.txt", "lines": 147}
 {"source": "manual/tutorial/unshard-collection.txt", "lines": 122}
 {"source": "manual/tutorial/update-documents-with-aggregation-pipeline.txt", "lines": 444}
+{"source": "wiki/The-failCommand-fail-point.md", "lines": 78}
 {"source": "libmongoc/src/libbson/doc/bson_append_code.rst", "lines": 36}
 {"source": "libmongoc/src/libbson/doc/bson_append_code_with_scope.rst", "lines": 40}
 {"source": "libmongoc/src/libbson/doc/bson_append_date_time.rst", "lines": 36}

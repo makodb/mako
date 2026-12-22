@@ -86,7 +86,8 @@ def publish(plan, rules, case=None, exchanges=()):
 
 
 def models(name=None):
-    plans = [*contract.compile_plans("all"), *contract.compile_plans("pool-events")]
+    plans = [*contract.compile_plans("all"), *contract.compile_plans("pool-events"),
+             *contract.compile_plans("failpoints")]
     for plan in plans:
         if name is None or plan.name == name:
             yield None, plan, ()

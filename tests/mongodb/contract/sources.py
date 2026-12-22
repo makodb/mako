@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -21,6 +22,7 @@ C_DRIVER = ORIGINS["libmongoc"]
 MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
+FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
 
 
 def digest(data):
@@ -36,7 +38,8 @@ def parse_manifest(text):
     for row in text.splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
-                or not (path == VALIDATION or re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))
+                or not (path in (VALIDATION, FAIL_COMMAND) or
+                        re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))
                 or ".." in Path(path).parts):
             raise ValueError(f"bad source lock entry {row!r}")
         files[path] = checksum
@@ -67,8 +70,36 @@ def obtain(path, url, sha, offline=False):
     return path
 
 
+def wiki_page(path, sha, offline):
+    # GitHub's raw wiki endpoint serves only the latest edit. Fetch an
+    # immutable revision in a bare repository and read exactly one blob.
+    if path.is_file() and digest(path.read_bytes()) == sha:
+        return path.read_text()
+    if offline:
+        raise ValueError(f"missing or corrupt source {path}")
+    source = ORIGINS["wiki"]
+    revision = source["revision"]
+    if source["repository"] != "mongodb/mongo.wiki" or not re.fullmatch("[a-f0-9]{40}", revision):
+        raise ValueError("invalid failCommand documentation revision")
+    path.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=temp, timeout=60)
+        git("init", "--bare", "-q")
+        git("fetch", "--quiet", "--depth=1", "https://github.com/mongodb/mongo.wiki.git", revision)
+        data = git("show", revision + ":" + Path(FAIL_COMMAND).name)
+        if digest(data) != sha:
+            raise ValueError("failCommand documentation SHA-256 mismatch")
+        blob = Path(temp) / "page.md"
+        blob.write_bytes(data)
+        blob.replace(path)
+    return data.decode()
+
+
 def fetch(item, offline):
     name, sha = item
+    if name == FAIL_COMMAND:
+        return wiki_page(CACHE / "source" / name, sha, offline)
     if name == VALIDATION:
         return obtain(CACHE / "source" / name, ORIGINS["ietf"]["url"], sha, offline).read_text()
     group, path = name.split("/", 1)

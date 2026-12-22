@@ -1,0 +1,99 @@
+from contextlib import ExitStack
+from dataclasses import replace
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+import contract
+import failpoint_target
+from mongo80 import fail_points as model
+from mongo80.terms import Long, Unsupported, Violation, check
+import run
+import sources
+
+
+class ServerFaultTests(unittest.TestCase):
+    def test_controls_are_absent_from_ordinary_deployments(self):
+        cases = contract.compile_plans(model.SUITE)
+        self.assertEqual(cases, list(model.histories()))
+        self.assertEqual(len(cases), 14)
+        for profile, group in run.deployments(cases):
+            plan, = group
+            self.assertEqual(profile, "standalone" if plan.name == "failpoint_default" else model.PROFILE)
+            if profile == "standalone":
+                check(plan.steps[1].expect, {"ok": 0, "code": 59, "errmsg": "unknown"}, {})
+                with self.assertRaises(Violation):
+                    check(plan.steps[1].expect, {"ok": 1, "count": Long(0)}, {})
+        for plan in contract.compile_plans("all"):
+            self.assertNotEqual(plan.profile, model.PROFILE)
+            self.assertFalse(any(s.command == model.CONFIGURE for s in plan.steps))
+        with ExitStack() as stack:
+            for program in (replace(cases[-1], profile="standalone"), replace(cases[-1], steps=cases[-1].steps[:1])):
+                with self.assertRaises(ValueError):
+                    failpoint_target.Connections(stack, 27017, program)
+
+    def test_test_command_authority_cannot_leak_to_an_ordinary_command(self):
+        rules = contract.rulebook()
+        example = rules["failpoint.configure"]
+        for changes in ({"witness": "driver-model"}, {"commands": ["undeclared"]},
+                        {"id": "another.test"}, {"layer": "client"},
+                        {"evidence": ["manual/reference/command/ping.txt#L2"]}):
+            with self.assertRaises(ValueError):
+                contract.validate_rules(json.dumps([{**example, **changes}]), [], sources.manifest(), [])
+        rules["failpoint.unused"] = {**example, "id": "failpoint.unused"}
+        with self.assertRaisesRegex(ValueError, "unwitnessed"):
+            contract.test_control_programs(rules)
+
+    def test_unknown_actions_and_unsafe_delay_never_enter_a_history(self):
+        for mode, options in [(True, {}), ({"times": 0}, {}), ({"skip": True}, {}),
+                              ({"times": 2, "skip": 2}, {}), ("alwaysOn", {"unknown": 1}),
+                              ("alwaysOn", {"blockConnection": True, "blockTimeMS": 900000})]:
+            with self.assertRaises(Unsupported):
+                model.Point("bad").configure(mode, failCommands=["ping"], **options)
+
+    def test_count_is_cumulative_and_configuration_immune(self):
+        point = model.Point("cumulative")
+        point.configure({"times": 1}, failCommands=["ping", model.CONFIGURE], errorCode=2)
+        self.assertFalse(point.match(model.CONFIGURE, model.CONTROL))
+        self.assertFalse(point.match("insert", model.WORKER))
+        self.assertTrue(point.match("ping", model.WORKER))
+        self.assertFalse(point.match("ping", model.WORKER))
+        point.configure("alwaysOn", failCommands=["find"], errorCode=2)
+        self.assertFalse(point.match("ping", model.WORKER))
+        self.assertTrue(point.match("find", model.OTHER))
+        point.configure("off", errorCode=5)
+        self.assertFalse(point.match("find", model.OTHER))
+        check(point.steps[-1].expect, {"ok": 1, "count": Long(2)}, {})
+        for wrong in (Long(0), 1, True):
+            with self.assertRaises(Violation):
+                check(point.steps[-1].expect, {"ok": 1, "count": wrong}, {})
+
+    def test_dropped_write_is_distinct_from_concern_failure(self):
+        cases = {p.name: p for p in model.histories()}
+        concern = cases["failpoint_concern_insert"]
+        step = concern.steps[2]
+        expected = {"ok": 1, "n": 1, "writeConcernError": model.CONCERN, "errorLabels": [model.LABEL]}
+        check(step.expect, expected, {})
+        for broken in ({"n": 0}, {"ok": 0}, {"writeErrors": []}, {"errorLabels": []}):
+            with self.assertRaises(Violation):
+                check(step.expect, {**expected, **broken}, {})
+        for plan, batch in ((concern, [{"_id": 1}]), (cases["failpoint_disconnect"], [])):
+            read = plan.steps[-1]
+            self.assertEqual(read.lane, model.CONTROL)
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], batch)
+
+    def test_dropped_connection_requires_no_reply_octets(self):
+        plan = next(p for p in model.histories() if p.name == "failpoint_disconnect")
+        selected = plan.steps[1]
+        for read in (b"", b"x", ConnectionResetError(), TimeoutError()):
+            conn = Mock()
+            conn.recv.side_effect = [read]
+            with ExitStack() as stack, patch.object(failpoint_target.wire, "dispatch"):
+                adapter = failpoint_target.Connections(stack, 27017, plan)
+                adapter.connections[selected.lane] = conn
+                if read == b"" or isinstance(read, ConnectionResetError):
+                    adapter.check(2, selected)
+                    self.assertNotIn(selected.lane, adapter.connections)
+                else:
+                    with self.assertRaises((Violation, TimeoutError)):
+                        adapter.check(2, selected)

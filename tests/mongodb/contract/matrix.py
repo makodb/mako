@@ -331,6 +331,11 @@ def markdown(report):
     yield from table(["Page", "Notice", "Citing rules"],
                      ([f"`{name}`", ", ".join(notice_links(notices.get(name, {}))) or "—", len(ids)]
                       for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
+    yield "## Server test commands"
+    yield ""
+    yield (f"The [failpoint suite](README.md#test-commands) defines {len(report['testCommands'])} "
+           "separate histories. The public command table excludes this opt-in test interface.")
+    yield ""
     yield "## Published C driver tests"
     yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "

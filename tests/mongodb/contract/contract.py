@@ -24,7 +24,7 @@ from mongo80 import pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
-from mongo80 import scripting_cases
+from mongo80 import fail_points, scripting_cases
 from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
@@ -234,19 +234,25 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
     rules = {}
     for rule in json.loads(data):
         key = rule["id"]
+        controls = rule.get("witness") == fail_points.SUITE
+        admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
                 or rule["layer"] not in ("server", "wire", "client")
                 or not rule["obligation"].strip() or not rule["evidence"]
-                or set(rule["commands"]) - names):
+                or set(rule["commands"]) - admitted):
             raise ValueError(f"invalid rule {key}")
         domains = {ref.split("/")[0] for ref in rule["evidence"]}
         required = {"server": "manual", "client": "libmongoc", "wire": "manual"}
         if "mandatoryReview" in rule and (rule.get("sourceReview") or not rule["mandatoryReview"].strip()):
             raise ValueError(f"inconsistent mandatory review for {key}")
-        if "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events") or rule["layer"] != "client"
-                                  or "sourceReview" in rule):
+        if controls:
+            if (rule["layer"] != "server" or not key.startswith("failpoint.") or "sourceReview" in rule
+                    or not any(c.startswith(sources.FAIL_COMMAND + "#") for c in rule["evidence"])):
+                raise ValueError(f"invalid server test authority for {key}")
+        elif "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events") or rule["layer"] != "client"
+                                    or "sourceReview" in rule):
             raise ValueError(f"invalid witness profile for {key}")
-        if required[rule["layer"]] not in domains:
+        if not controls and required[rule["layer"]] not in domains:
             raise ValueError(f"missing authority for {key}")
         for citation in rule["evidence"]:
             check_evidence(citation, files, docs, driver, limits)
@@ -1179,6 +1185,28 @@ def unshards(plan):
                for s in plan.steps)
 
 
+def test_control_programs(rules):
+    plans = list(fail_points.histories())
+    active = set()
+    for plan in plans:
+        default = plan.name == "failpoint_default"
+        if plan.profile != ("standalone" if default else fail_points.PROFILE):
+            raise ValueError("invalid server test profile")
+        for step in plan.steps:
+            if type(step) is not fail_points.Probe or step.rules[:2] != ("wire.frame", "wire.body"):
+                raise ValueError("unexpected server test operation")
+            if len(step.rules) < 3 or (default and step.command == fail_points.CONFIGURE and
+                                       step.expect != fail_points.fail(59)):
+                raise ValueError("missing test command guard")
+            for key in step.rules[2:]:
+                if rules[key].get("witness") != fail_points.SUITE or step.command not in rules[key]["commands"]:
+                    raise ValueError(f"unregistered server test rule {key} on {step.command}")
+                active.add(key)
+    if active != {k for k, r in rules.items() if r.get("witness") == fail_points.SUITE}:
+        raise ValueError("unwitnessed server test rule")
+    return plans
+
+
 def pool_programs(rules):
     from mongo80 import pool_supplement
     programs = pool_events.histories() + pool_supplement.histories()
@@ -1877,7 +1905,7 @@ def _suites():
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
-            "fast": fast, "pool-events": pools,
+            "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2084,6 +2112,7 @@ def coverage(details=False, command=None):
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "driverModel": driver_cases(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
+              "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),

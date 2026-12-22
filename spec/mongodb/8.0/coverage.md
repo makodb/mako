@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `81b45676fb260740`. Regenerate with `coverage --matrix`.
+Snapshot `0fe4d25a0d5ec739`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -483,6 +483,10 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `aggregation/substr.txt` | [deprecated 3.4](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/substr.txt#L21) | 2 |
 | `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 3 |
 | `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 5 |
+
+## Server test commands
+
+The [failpoint suite](README.md#test-commands) defines 14 separate histories. The public command table excludes this opt-in test interface.
 
 ## Published C driver tests
 

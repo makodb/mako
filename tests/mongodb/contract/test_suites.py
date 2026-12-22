@@ -38,17 +38,20 @@ class SuiteTests(unittest.TestCase):
     def test_every_suite_uses_the_unique_plan_for_its_gate(self):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}
-        from mongo80 import pool_supplement
+        from mongo80 import fail_points, pool_supplement
         observers = {h.name: h for h in pool_events.histories() + pool_supplement.histories()}
         self.assertTrue(full.keys().isdisjoint(observers))
         self.assertEqual(len(observers), len(pool_events.CASES) + len(pool_supplement.histories()))
         self.assertCountEqual(observers.keys(), [p.name for p in suites["pool-events"]])
+        controls = {h.name: h for h in fail_points.histories()}
+        self.assertTrue((full.keys() | observers.keys()).isdisjoint(controls))
+        self.assertCountEqual(controls.keys(), [p.name for p in suites[fail_points.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         for name, plans in suites.items():
             with self.subTest(suite=name):
                 self.assertTrue(plans)
                 self.assertEqual(len({h.name for h in plans}), len(plans))
-                registry = observers if name == "pool-events" else full
+                registry = {"pool-events": observers, fail_points.SUITE: controls}.get(name, full)
                 for h in plans:
                     self.assertIn(h.name, registry, h.name)
                     self.assertEqual(h, registry[h.name], h.name)

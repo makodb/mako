@@ -66,7 +66,7 @@ def command_line():
                                           "topology-events",
                                           "heartbeat-modes",
                                           "topology-logs",
-                                          "monitor-recovery", "pool-events",
+                                          "monitor-recovery", "pool-events", "failpoints",
                                           "primary-change",
                                           "runner-programs", "runner-crud", "transaction-catalog",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",

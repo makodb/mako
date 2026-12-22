@@ -70,10 +70,14 @@ contract before addressing any implementation gap.
 
 ## Evidence
 
-[`origins.json`](origins.json) pins three upstream revisions. Follow the
+[`origins.json`](origins.json) pins the upstream revisions. Follow the
 source path and line number in an inventory record at the corresponding
 revision to review it.
 
+- The test-only [failCommand page](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point/e21c7d2c7c7fc3327280176518071f1f175b3d8b)
+  supplies the server test controls outside the public command index.
+  The extractor uses Git to fetch the pinned wiki revision and
+  verifies the raw page against the source digest.
 - The [manual source](https://github.com/mongodb/docs/tree/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source)
   supplies server behavior. The [command index](https://www.mongodb.com/docs/v8.0/reference/command/)
   includes two external tables. The extractor reads both and joins the
@@ -179,6 +183,17 @@ update, aggregate command and expected image or server failure.
 An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
+
+### Test commands
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite failpoints`.
+Choose `durable` or `mongodb` for another independent run. The
+[test protocol](interface.md#server-test-controls) first checks that
+ordinary startup rejects the administrative control. Each remaining
+history has a private server with `enableTestCommands=1`. Failures
+cannot carry state into the next history. The deployment counts,
+public command matrix and default server process exclude the test
+interface. The history manifest still covers every test step.
 
 ### Pool events
 

@@ -3515,6 +3515,53 @@ int64 and require the same value and tag on the remaining three rows.
 The [extracted examples](inventory/hashed_keys.jsonl) supply the
 inputs. Other keys remain outside the evaluator.
 
+## Server test controls
+
+The [test-only specification](mongo80/fail_points.py) uses the
+[server project's documentation](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point/e21c7d2c7c7fc3327280176518071f1f175b3d8b)
+and the [C runner's administrative call](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L2607-L2643).
+The page's first inline comment places an error in the example
+before the find. The following explicit assertions require a
+successful configuration and a failed find. Use those assertions
+and the count example to distinguish the two replies.
+
+In a fresh ordinary process, `listCommands` omits `configureFailPoint`
+and attempting to enable one fails with CommandNotFound. In a fresh
+test process the command is available in the admin database. Replace
+the `failCommand` settings atomically. Start the entry count at zero.
+Return the cumulative count on every reconfiguration, including
+`mode: "off"`. Ignore the data supplied when disabling. Configuration
+itself never consumes the point.
+
+1. Select external command names and, when supplied, the application
+   name from the connection's handshake. Include the first handshake
+   in selection. Another application or unrelated operation consumes
+   neither a skip nor an entry.
+2. In finite mode consume one entry per match. Disable immediately
+   after the last. Persistent mode lasts until replaced or disabled.
+   The C driver's [background population inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/minPoolSize-error.json#L33-L55)
+   also exercise a skip prefix. Count each fired action once.
+3. At entry wake waiters for the cumulative count. The test uses
+   `waitForFailPoint` with finite `maxTimeMS`. Verify success at a
+   reached threshold and expiry with code 50 at a higher threshold.
+   On a blocked command require the control socket's wait to finish
+   while the worker still has no reply. Measure the lower bound using
+   monotonic elapsed time at the worker socket.
+4. After any requested delay, close the selected connection without
+   a reply if instructed. Otherwise a command error precludes the
+   write. A concern error alone applies to acknowledged writes after
+   execution. Check the affected count and read the documents through
+   a separate connection. Explicit labels override automatic ones.
+   An empty label list permits omission or an empty array.
+5. Check disablement, then discard the private process. Keep real
+   installation and cleanup distinct from relay-based client tests.
+   These histories alone cannot complete individual published
+   failpoint assertions in other profiles.
+
+Scope is a deterministic external-client subset. Random activation,
+internal command selection, thread names and unrelated server failpoints
+remain outside this model.
+
 ## Server-side JavaScript
 
 The [value model](mongo80/terms.py) distinguishes String, Code and

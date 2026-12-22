@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import pool_events, routed_txn
+from mongo80 import fail_points, pool_events, routed_txn
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -89,7 +89,15 @@ def execute(target, plans, deployment, report, adapter):
         try:
             if logging:
                 log_target.ready(deployment)
-            if type(plan) is pool_events.Program:
+            if type(step) is fail_points.Probe:
+                import failpoint_target
+                with ExitStack() as sockets:
+                    test = failpoint_target.Connections(sockets, deployment.port, plan)
+                    for index, step in enumerate(plan.steps, 1):
+                        test.check(index, step)
+                        passed.update(step.rules)
+                        report["passedSteps"] += 1
+            elif type(plan) is pool_events.Program:
                 import pool_target
                 index = 1
                 port = deployment.ports if multi else deployment.port
@@ -263,6 +271,10 @@ def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile == fail_points.PROFILE:
+            for plan in group:
+                yield profile, [plan]
+            continue
         if profile == replica.X509:
             setup = [p for p in group if p.name == certificate_users.SETUP]
             if setup != [certificate_users.registration()]:
