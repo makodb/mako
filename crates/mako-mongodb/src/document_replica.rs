@@ -147,7 +147,7 @@ impl Context {
                 Ok(())
             })
             .and_then(|_| super::local::rename_boundary(name, command))
-            .and_then(|_| node.admit_write_time(store, name, command))
+            .and_then(|_| node.admit_write_time(store, &mut self.worker, name, command))
             .and_then(|_| {
                 if self.local_metadata_check(name, command)? {
                     return Ok(());
@@ -411,7 +411,13 @@ impl Context {
             crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(
                 concern,
             ))?;
-            node.admit_read(member, command, concern)?;
+            // The local database has a different, untimestamped worker.
+            node.admit_read(
+                member,
+                (!local).then_some(&mut self.worker),
+                command,
+                concern,
+            )?;
             if name != "count" && concern.get_str("level") == Ok("snapshot") {
                 Some(read_point(
                     &mut self.worker,

@@ -54,6 +54,31 @@ fn namespaces(name: &str, command: &Document) -> BTreeSet<Namespace> {
     BTreeSet::from([(command.get_str("$db").unwrap_or("admin").into(), coll)])
 }
 
+impl Peer {
+    /// Sample a verified voter. A lower bound must have been applied on
+    /// this node before it can justify a no-op on the other one.
+    pub(crate) fn applied(&self, node: &Node, lower: Option<Timestamp>) -> Result<Timestamp> {
+        let mut session = self.connect(&node.config_address()?.0)?;
+        let hello = session.checked(&doc! {"hello":1,"$db":"admin"})?;
+        let at = hello
+            .get_timestamp("operationTime")
+            .map_err(|_| invalid())?;
+        let Some(floor) = lower.filter(|t| *t > at) else {
+            return Ok(at);
+        };
+        node.check_time("afterClusterTime", floor)?;
+        let reply = session.checked(&doc! {
+            "appendOplogNote":1,"data":{"msg":"causal shard read"},
+            "$clusterTime":{"clusterTime":floor},"$db":"admin"
+        })?;
+        reply
+            .get_timestamp("operationTime")
+            .ok()
+            .filter(|t| *t >= floor)
+            .ok_or_else(invalid)
+    }
+}
+
 impl Route {
     pub(crate) fn resolve(
         store: &Store,
@@ -101,16 +126,11 @@ impl Route {
     /// time. Otherwise the two samples might never have coexisted.
     /// Keep single-participant transactions available when we cannot
     /// obtain this extra timestamp. A subsequent enlistment must fail.
-    pub(crate) fn pin(&mut self, node: &Node, local: Timestamp) {
+    pub(crate) fn pin(&mut self, node: &Node, local: Timestamp, lower: Option<Timestamp>) {
         let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config) else {
             return;
         };
-        let sample = || {
-            let mut session = peer.connect(&node.config_address()?.0)?;
-            let reply = session.checked(&doc! {"hello":1,"$db":"admin"})?;
-            reply.get_timestamp("operationTime").map_err(|_| invalid())
-        };
-        if let Ok(remote) = sample() {
+        if let Ok(remote) = peer.applied(node, lower) {
             if node.last() == local {
                 self.remote_at = Some(remote);
             }

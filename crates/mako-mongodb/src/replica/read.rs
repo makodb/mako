@@ -29,11 +29,42 @@ fn not_primary() -> Error {
 }
 
 impl Node {
+    /// An idle shard can lag a causal read on the other shard. Verify
+    /// the applied position over the configured connection, then use
+    /// a real journal entry to catch up. Gossip alone is insufficient.
+    fn catch_up_shard(
+        &self,
+        store: &Store,
+        worker: Option<&mut Worker>,
+        request: Timestamp,
+    ) -> Result<()> {
+        let (Some(peer), Some(worker)) = (&self.shard_peer, worker) else {
+            return Ok(());
+        };
+        if self.last() >= request
+            || request > self.logical_time()
+            || !self.writable_primary()
+            || !peer.applied(self, None).is_ok_and(|at| at >= request)
+        {
+            // Ordinary read admission still enforces the bound and deadline.
+            return Ok(());
+        }
+        crate::operation::check_wait()?;
+        store.transaction(worker, |tx| {
+            self.check_writable_term()?;
+            if self.last() < request {
+                tx.oplog_note(&doc! {"msg":"causal shard read"});
+            }
+            Ok(())
+        })
+    }
+
     /// Wait before checking out a retryable statement or acquiring document
     /// locks. Transactions admit their own first statement.
     pub(crate) fn admit_write_time(
         &self,
         store: &Store,
+        worker: &mut Worker,
         name: &str,
         command: &Document,
     ) -> Result<()> {
@@ -44,12 +75,13 @@ impl Node {
             return Err(uninitialized());
         }
         crate::read_metadata::default_concern(&crate::request_fields::Fields::borrowed(bound))?;
-        self.admit_read(store, command, bound)
+        self.admit_read(store, Some(worker), command, bound)
     }
 
     pub(crate) fn admit_read(
         &self,
         store: &Store,
+        worker: Option<&mut Worker>,
         command: &Document,
         concern: &Document,
     ) -> Result<()> {
@@ -110,6 +142,9 @@ impl Node {
                 if known.is_none_or(|time| time < request) {
                     self.check_time(field, request)?;
                 }
+            }
+            if field == "afterClusterTime" {
+                self.catch_up_shard(store, worker, request)?;
             }
             (request, -1)
         } else {

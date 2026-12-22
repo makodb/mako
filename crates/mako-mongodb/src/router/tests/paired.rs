@@ -67,6 +67,91 @@ fn paired_router(peer: &str) -> Context {
 }
 
 #[test]
+fn causal_shard_read_requires_an_applied_time_before_promoting_a_snapshot() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let member = listener.local_addr().unwrap().to_string();
+    let mut router = paired_router(&format!("data/{member}"));
+    let seed = ok(
+        &mut router,
+        doc! {"insert":"items","documents":[{"_id":1}],"$db":"shop"},
+    );
+    let at = seed.get_timestamp("operationTime").unwrap();
+    let floor = bson::Timestamp {
+        time: at.time + 20,
+        increment: 1,
+    };
+    let (sent, received) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        // First neither member has applied the time, then the remote
+        // voter has. Finally it needs to catch up to a newer local cut.
+        for (i, applied) in [at, floor, floor].into_iter().enumerate() {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut respond = |name: &str, reply, id| {
+                let req = wire::read_request(&mut socket).unwrap().unwrap();
+                assert_eq!(req.command.keys().next().unwrap().as_str(), Some(name));
+                wire::write_response(&mut socket, &req, id, &reply).unwrap();
+                req.command
+            };
+            respond(
+                "hello",
+                doc! {"ok":1.0,"isWritablePrimary":true,"setName":"data",
+                "me":&member,"hosts":[&member]},
+                10,
+            );
+            respond(
+                "getCmdLineOpts",
+                doc! {"ok":1.0,"parsed":{"sharding":{"clusterRole":"shardsvr",
+                "makoConfig":"cfg/localhost:27017"}}},
+                11,
+            );
+            respond("hello", doc! {"ok":1.0,"operationTime":applied}, 12);
+            if i == 2 {
+                let newer = bson::Timestamp {
+                    time: floor.time + 1,
+                    increment: 1,
+                };
+                let note = respond("appendOplogNote", doc! {"ok":1.0,"operationTime":newer}, 13);
+                sent.send(
+                    note.get_document("$clusterTime")
+                        .unwrap()
+                        .get_timestamp("clusterTime")
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    });
+    let mut find = doc! {"find":"items","$db":"shop","maxTimeMS":200,
+    "$clusterTime":{"clusterTime":floor},"readConcern":{"level":"majority","afterClusterTime":floor}};
+    let timeout = run(&mut router, find.clone());
+    assert_eq!(timeout.get_i32("code"), Ok(50), "{timeout:?}");
+    assert_eq!(timeout.get_timestamp("operationTime"), Ok(at));
+    find.insert("maxTimeMS", 2000);
+    let applied = ok(&mut router, find.clone())
+        .get_timestamp("operationTime")
+        .unwrap();
+    assert!(applied > floor);
+    let session = ok(&mut router, doc! {"startSession":1});
+    find.insert("lsid", session.get_document("id").unwrap().clone());
+    find.insert("autocommit", false);
+    find.insert("txnNumber", 1_i64);
+    find.insert("startTransaction", true);
+    find.insert("$clusterTime", doc! {"clusterTime":applied});
+    find.insert(
+        "readConcern",
+        doc! {"level":"snapshot","afterClusterTime":applied},
+    );
+    ok(&mut router, find);
+    assert_eq!(
+        received
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap(),
+        applied
+    );
+    worker.join().unwrap();
+}
+
+#[test]
 fn never_use_a_seed_from_the_command_to_choose_a_new_endpoint() {
     let candidate = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("other/{}", candidate.local_addr().unwrap());

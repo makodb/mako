@@ -261,11 +261,16 @@ impl Context {
         let first = (routed && start)
             .then(|| TransactionRoute::resolve(store, &mut self.worker, name, command))
             .transpose()?;
-        // Only the selected member waits for the causal dependency before
-        // choosing its initial view. A router's clock can lag the data member.
-        if start && !first.as_ref().is_some_and(TransactionRoute::remote) {
+        let snapshot = command.get_document("readConcern").ok().filter(|rc| {
+            rc.get_str("level") == Ok("snapshot")
+                && (rc.len() == 1 || rc.len() == 2 && rc.get_timestamp("afterClusterTime").is_ok())
+        });
+        // A routed snapshot can enlist either voter later. Establish the
+        // local causal bound before opening the private batch even if the
+        // first statement will be forwarded.
+        if start && (snapshot.is_some() || !first.as_ref().is_some_and(TransactionRoute::remote)) {
             if let Ok(concern) = command.get_document("readConcern") {
-                node.admit_read(store, command, concern)?;
+                node.admit_read(store, Some(&mut self.worker), command, concern)?;
                 node.check_writable_term()?;
             }
         }
@@ -286,11 +291,8 @@ impl Context {
             ));
         }
         if let Some(mut first) = first {
-            if command
-                .get_document("readConcern")
-                .is_ok_and(|rc| rc.len() == 1 && rc.get_str("level") == Ok("snapshot"))
-            {
-                first.pin(node, before);
+            if let Some(rc) = snapshot {
+                first.pin(node, before, rc.get_timestamp("afterClusterTime").ok());
             }
             active.route = Some(Box::new(first));
         }
