@@ -97,6 +97,7 @@ class PoolObserverTests(unittest.TestCase):
         self.assertEqual(len(names), len(plans))
         self.assertFalse(names.intersection(p.name for p in contract.compile_plans("all")))
         groups = list(run.deployments(run.selected("pool-events", None)))
+        self.assertTrue(all(len(g) == 1 for profile, g in groups if profile == "standalone"))
         self.assertEqual([len(g) for profile, g in groups if profile == "replica"], [2, 2, 2])
         rows = [row for row in sources.rows("unified") if row.get("history") in names]
         self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
@@ -120,6 +121,18 @@ class PoolObserverTests(unittest.TestCase):
         for bad in ({"activity": []}, {"before": 1}, {"after": 1}, {"control": False}):
             with self.assertRaises(Violation):
                 check(step.expect, {**observed, **bad}, {})
+
+    def test_plain_subscriptions_never_need_a_fault_schedule(self):
+        from unittest.mock import patch
+        from mongo80 import pool_supplement
+        import sys
+        driver = {"pymongo": SimpleNamespace(MongoClient=object),
+                  "pymongo.errors": SimpleNamespace(PyMongoError=RuntimeError)}
+        for plan in pool_supplement.histories():
+            if plan.suite.startswith("unified/"):
+                with patch.dict(sys.modules, driver), patch.object(pool_target, "runner") as observe:
+                    pool_target.observe(1234, plan)
+                    observe.assert_called_once_with(1234, plan.steps[0].request)
 
     def test_runner_readiness_is_bound_to_the_borrowed_connection(self):
         from mongo80 import pool_supplement as extra, runner_cases

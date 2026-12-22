@@ -361,7 +361,7 @@ def deployment_groups(plans):
                    "fsyncUnlock", "currentOp", "profile", "autoCompact", "setFeatureCompatibilityVersion",
                    "dropConnections"}
         for plan in group:
-            if any(s.command in private for s in plan.steps):
+            if type(plan) is pool_events.Program or any(s.command in private for s in plan.steps):
                 if shared:
                     yield profile, shared
                     shared = []

@@ -239,14 +239,14 @@ def observe(port, plan):
 
     step, = plan.steps
     req = step.request
-    log = Recording()
-    # A direct seed keeps application sockets on the relay. Polling gives
-    # each heartbeat a distinct request and an unambiguous timeout.
-    options = {"serverMonitoringMode": "poll", "serverSelectionTimeoutMS": 15000,
-               "socketTimeoutMS": 12000, **req["options"]}
     try:
         if plan.suite.startswith("unified/"):
             return runner(port, req)
+        log = Recording()
+        # A direct seed keeps application sockets on the relay. Polling gives
+        # each heartbeat a distinct request and an unambiguous timeout.
+        options = {"serverMonitoringMode": "poll", "serverSelectionTimeoutMS": 15000,
+                   "socketTimeoutMS": 12000, **req["options"]}
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
             if "collection" in req:
