@@ -38,6 +38,14 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if family == "unified":
+        if event and site.get("channel") == "command":
+            return evidence("commandEvents")
+        if kind == "success" and subject == "insertOne":
+            return evidence("operationStatus")
+        if kind == "result" and subject in ("find", "distinct"):
+            return evidence("rows" if subject == "find" else "values")
+        return "open", None
     if family == "server_discovery_and_monitoring" and "waitForPrimaryChange" in audited:
         if event:
             return evidence("commandEvents")

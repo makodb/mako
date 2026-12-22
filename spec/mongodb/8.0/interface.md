@@ -3895,6 +3895,30 @@ precondition under mandatory review. An independent manual case
 uses 31 seconds for stepdown and 30 seconds for catch-up. Only
 the equal-period case is counted as the published witness.
 
+### Unified runner event groups
+
+The [runner programs](mongo80/runner_cases.py) separate setup from
+monitored operations. Compare actual command events in order. Match
+the whole sequence unless the published group explicitly permits
+[extra events](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L982-L1000).
+Then require its prefix. The default event type is command.
+CMAP and command groups have independent verdicts. A successful
+insert cannot establish an unobserved connection event.
+
+The duplicate-key case observes the second submission while
+[ignoring its result and error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L4257-L4268).
+The first insert still requires acknowledgment. For the legacy
+1.2 event entity, copy the requested callbacks during the find
+and check both request IDs against the public command callbacks.
+This covers the named event array and result. The complete historical
+serialization format remains open.
+
+The [distinct cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1951-L1974)
+pass a string or a document as an option on the C read command.
+Observe the option in the transmitted command and check the
+published result on the three numeric keys. Other datasets have
+no ordering guarantee from this fixture.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

@@ -1,6 +1,7 @@
 """Compile the C adapter and exercise a history through private libmongoc clients."""
 
 from pathlib import Path
+from copy import deepcopy
 from dataclasses import replace
 import shlex
 import subprocess
@@ -11,7 +12,7 @@ import build_driver
 import client_frames
 import loss
 import monitor_relay
-from mongo80 import monitor_recovery, primary_change
+from mongo80 import monitor_recovery, primary_change, runner_cases
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
@@ -108,7 +109,27 @@ def watch_series(iterations, applied):
     iterations[-1].update(watchApplied=applied, reopens=trace[:len(applied)], tail=trace[len(applied):])
 
 
+def runner_observations(plan, results):
+    """Apply a runner's event scope to actual observations after setup."""
+    if plan.event_limit is not None:
+        remaining = plan.event_limit
+        for result in results[1:]:
+            result["events"] = result["events"][:remaining]
+            remaining -= len(result["events"])
+    if plan.store is not None:
+        target = results[-2]
+        names = {name.lower() for name in plan.event_types}
+        copied = [deepcopy(event) for event in target["callbacks"]
+                  if "command" + event["phase"].lower() + "event" in names]
+        target["eventEntities"] = {plan.store: copied}
+    return results
+
+
 def observe(binary, port, plan):
+    if type(plan) is runner_cases.Program:
+        if plan not in runner_cases.histories():
+            raise ValueError("unreviewed runner operation")
+        return runner_observations(plan, invoke(binary, port, plan))
     if type(plan) is primary_change.Election:
         if plan not in primary_change.histories():
             raise ValueError("unreviewed primary change")

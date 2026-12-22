@@ -51,7 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
-from mongo80 import monitor_recovery, primary_change
+from mongo80 import monitor_recovery, primary_change, runner_cases
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -616,7 +616,8 @@ def validate(plans, rules, layer="wire"):
                 rejections = {p.name: p for p in snapshot_rejections()}
             if plan != rejections.get(plan.name):
                 raise ValueError(f"invalid snapshot rejection in {plan.name}")
-        if layer == "client" and (isinstance(plan, (monitored_batches.ClientDefault, selection_logs.Selection)) or any(
+        if layer == "client" and (isinstance(plan, (monitored_batches.ClientDefault, selection_logs.Selection,
+                                                   runner_cases.Program)) or any(
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or s.request["api"].startswith(selection_logs.POOL) or "secondaryTag" in s.request
                 or "selectionCheck" in s.request
@@ -635,7 +636,8 @@ def validate(plans, rules, layer="wire"):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
-                                                 *command_log_cases(), *discovery_log_cases(), *pooled_clients())}
+                                                 *command_log_cases(), *discovery_log_cases(), *pooled_clients(),
+                                                 *runner_cases.histories())}
             if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
@@ -1530,6 +1532,8 @@ def _suites():
     clients.extend(monitor_recoveries)
     elections = primary_change.histories()
     clients.extend(elections)
+    runner_programs = runner_cases.histories()
+    clients.extend(runner_programs)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1962,6 +1966,7 @@ def _suites():
             "topology-logs": topology_messages,
             "monitor-recovery": monitor_recoveries,
             "primary-change": elections,
+            "runner-programs": runner_programs,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
