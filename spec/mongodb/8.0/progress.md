@@ -5384,6 +5384,41 @@ The Mako tree was `6af086df9ca0`. All 45 focused unit tests passed
 alongside formatting and clippy. These test controls do not certify
 real router loss or multi-shard commit recovery.
 
+### Retryable writes interrupted at commit
+
+Contract `fdd947d6ff7e24dd` at `0d67934ac` added 37 C programs for
+40 source sites. Both Mako profiles initially stopped at setup
+step 5. Mako now selects the [primary test point](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3380-L3396)
+only on new eligible mutations. An exception drops the staged change.
+A lost reply after publication leaves the result available on replay.
+All 11 focused Rust tests, formatting and clippy passed.
+
+The initial independent MongoDB run failed the permanent insert
+counter before the final documents were checked. Contract
+`8432dac00effca98` at `35c454f2a` keeps the counter exact, reads
+the documents first and requires a socket error on each failed
+attempt. Both exports matched on 3,019 histories and all 1,403 offline
+checks passed. Of 8,705 assertion sites, 4,694 are modeled, 165
+partial, 3,844 gated and two ignored.
+
+On tree `a63f4326b236` the [server-faults](README.md#server-faults)
+results were as follows.
+
+- Memory Mako passed 238 histories and 2,079 steps in 85.808 seconds.
+- Durable Mako passed 238 histories and 2,079 steps in 84.722 seconds.
+- Independent MongoDB validation passed 237 of 238 histories and
+  2,078 of 2,079 steps in 99.544 seconds. Only the final counter
+  failed on `native-driver-published_retry_insertmany_2`. Both
+  attempts failed with socket errors and the collection was
+  unchanged. No dependent step was skipped.
+- The memory failpoints regression passed 14 histories and 85 steps.
+  The durable router-faults regression passed 63 and 970.
+
+Keep `client.fault_insert_entries` mandatory on all three targets.
+The [insert grouping guidance](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L53-L63)
+does not specify a unique entry count for a repeatedly rejected
+group. This question is separate from the application result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
