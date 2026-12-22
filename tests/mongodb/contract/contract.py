@@ -286,6 +286,7 @@ def driver_events(plan, step, seen, drops):
     resume = "client.stream_resume" in step.rules
     stream = resume or bool({"client.stream_watch", "client.database_watch", "client.cluster_watch",
                              "client.stream_event", "client.stream_empty"}.intersection(step.rules))
+    routed_watch = plan.profile == replica.ROUTER and watch_catalog.SHARD in step.rules
     cursor = "client.series_cursor" in step.rules
     if (cursor != ("observeCursor" in step.request) or cursor and (
             stream or clock or step.request["observeCursor"] is not True
@@ -295,7 +296,7 @@ def driver_events(plan, step, seen, drops):
         raise ValueError(f"{plan.name} incomplete measurement cursor observations")
     if ((stream or cursor) != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
-                           or plan.profile != "replica" or clock)):
+                           or plan.profile != "replica" and not routed_watch or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
             or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
@@ -557,7 +558,8 @@ def validate(plans, rules, layer="wire"):
         snapshot_error = layer == "client" and not paired and any(snapshot_errors.RULE in s.rules
                                                    or (s.request["api"] == "mongoc_database_command_with_opts"
                                                        and overload.RUN not in s.rules
-                                                       and not (watch and watch_catalog.CATALOG in s.rules))
+                                                       and not (watch and {watch_catalog.CATALOG,
+                                                                          watch_catalog.SHARD}.intersection(s.rules)))
                                                    for s in plan.steps)
         if snapshot_error:
             if rejections is None:

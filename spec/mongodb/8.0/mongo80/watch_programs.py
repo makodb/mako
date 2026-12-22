@@ -47,13 +47,14 @@ def project(spec, namespace):
 
 
 class Program(WatchClient):
-    def __init__(self, row):
+    def __init__(self, row, *, seed_collection=True):
         family = row["suite"].lstrip("-").lower() or "base"
         super().__init__(f"published_{family}_{row['testIndex']}", seed=None)
         self.comment = None
         self.offsets = []
-        cmd = {"create": self.collection}
-        Client.call(self, "write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
+        if seed_collection:
+            cmd = {"create": self.collection}
+            Client.call(self, "write_command_with_opts", {"command": cmd}, ("client.write_command",), [cmd], reply=ok())
 
     def command(self, cmd, absent=()):
         if self.comment is not None and next(iter(cmd)) in ("aggregate", "getMore"):

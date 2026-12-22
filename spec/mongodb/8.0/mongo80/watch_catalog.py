@@ -2,19 +2,21 @@
 
 from dataclasses import replace
 
-from . import streams, watch_changes, watch_programs, watch_scope
+from . import replica, streams, watch_changes, watch_programs, watch_scope
 from .catalog_client import CatalogClient
 from .client import Call, Client, event
 from .terms import Bind, Contains, Elements, IfPresent, Kind, Long, OneOf, Ref, ok, require
 
 
-INDEX = {"": (6, 20, 21), watch_changes.EXPANDED: tuple(range(2, 8))}
+INDEX = {"": (6, 20, 21), watch_changes.EXPANDED: tuple(range(2, 9))}
 CLEAN = "client.watch_cleanup"
 CATALOG = "client.watch_catalog"
 RENAME = "client.watch_rename"
 NOTICE = "client.watch_ddl"
 INVALIDATE = "client.watch_invalidate"
-RULES = frozenset((CLEAN, CATALOG, RENAME, NOTICE, INVALIDATE))
+SHARD = "client.watch_shard"
+SHARD_EVENT = "client.watch_shard_event"
+RULES = frozenset((CLEAN, CATALOG, RENAME, NOTICE, INVALIDATE, SHARD, SHARD_EVENT))
 OTHER = ("foo", "collection1")
 DB = "database0"
 COLL = watch_changes.COLL
@@ -112,9 +114,56 @@ def stop(c, terminal):
         c.stream("change_stream_destroy", "client.stream_close", commands=[kill])
 
 
+def routed(row):
+    source = "shardedCollection"
+    key = {"_id": 1}
+    require(row["steps"] == [
+        {"actor": "shardedDb", "name": "dropCollection", "arguments": {"collection": source}},
+        {"actor": "shardedDb", "name": "createCollection", "arguments": {"collection": source}},
+        {"actor": source, "name": "createChangeStream", "arguments": {"pipeline": [], "showExpandedEvents": True}},
+        {"actor": "adminDb", "name": "runCommand", "arguments": {"commandName": "shardCollection",
+         "command": {"shardCollection": "shardedDb." + source, "key": key}}},
+        {"actor": "changeStream0", "name": ITERATE, "arguments": {}},
+    ] and row["steps"][2]["arguments"]["showExpandedEvents"] is True
+      and type(row["steps"][3]["arguments"]["command"]["key"]["_id"]) is int,
+      "one collection sharded by ascending _id on the router")
+    c = watch_programs.Program(row, seed_collection=False)
+    # The unrelated initialData namespace is in its own database.
+    seed = c.collection + "_seed"
+    initial = {"api": "mongoc_database_create_collection", "database": "contract_seed", "collection": seed}
+    observed = {**event({"create": seed}), "database": initial["database"]}
+    c.calls.append(Call((SHARD, "client.monitor"), "create", initial,
+                        Contains({"success": True, "name": seed, "events": [observed]}, ("error",))))
+    c.offsets.append(len(c.calls))
+    cleanup(c, c.collection)
+    c.offsets.append(len(c.calls))
+    record(c, "database_create_collection", {"create": c.collection},
+           args={"collection": c.collection}, name=c.collection)
+    watch_scope.opening(c, [], "collection", expanded=True)
+    step = c.calls[c.offsets[-1]]
+    c.calls[c.offsets[-1]] = replace(step, rules=(*step.rules, SHARD))
+    c.offsets.append(len(c.calls))
+    command = {"shardCollection": c.ns, "key": key}
+    req = {"api": "mongoc_database_command_with_opts", "database": "admin", "command": command}
+    start = {**event(command), "database": "admin"}
+    c.calls.append(Call((SHARD, "client.monitor"), "shardCollection", req,
+                        Contains({"success": True, "reply": ok(), "events": [start]}, ("error",))))
+    lookup(c, c.collection, ORIGINAL, new=True)
+    c.offsets.append(len(c.calls))
+    description = Contains({"shardKey": key, "unique": False, "presplitHashedZones": False})
+    expected = notice("shardCollection", c.collection, expanded=True, operationDescription=description)
+    c.stream("change_stream_next", SHARD_EVENT, request={"iterateWatch": True}, event=expected,
+             continuations=Elements(c.continuation(c.cursor), minimum=1))
+    c.status()
+    stop(c, False)
+    return replace(Client.finish(c), profile=replica.ROUTER), c.offsets
+
+
 def compile_program(row):
     require(set(row) == {"suite", "testIndex", "steps"} and type(row["testIndex"]) is int
             and row["testIndex"] in INDEX.get(row["suite"], ()), "published catalog watch")
+    if row["suite"] == watch_changes.EXPANDED and row["testIndex"] == 8:
+        return routed(row)
     c = watch_programs.Program(row)
     if any(s["actor"] == GLOBAL for s in row["steps"]):
         watch_scope.writer(c)

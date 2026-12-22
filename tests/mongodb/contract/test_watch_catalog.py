@@ -4,6 +4,7 @@ import unittest
 import contract
 import driver
 import sources
+import unified
 from mongo80 import watch_catalog as model, watch_changes
 from mongo80.terms import Bind, IfPresent, Kind, Long, Unsupported, Violation, check
 
@@ -70,6 +71,29 @@ class CatalogWatches(unittest.TestCase):
         self.assertEqual(ordinary["collectionUUID"], model.TARGET)
         first = self.programs[watch_changes.EXPANDED, 6].steps[1].expect.fields["rows"][0]
         self.assertEqual(first.fields["info"].fields["uuid"], Bind("original", Kind.UUID, fresh=True))
+
+    def test_sharded_source_requires_a_router_and_checks_the_post_command_identity(self):
+        plan = self.programs[watch_changes.EXPANDED, 8]
+        self.assertEqual(plan.profile, "router")
+        audit = next(r for r in sources.rows("unified") if r.get("history") == plan.name)
+        unified.validate_links([audit], {plan.name: plan.profile}, {})
+        for invalid in ("replica", "two-routers", "standalone"):
+            with self.assertRaisesRegex(ValueError, "invalid unified profile"):
+                unified.validate_links([audit], {plan.name: invalid}, {})
+        watch, = [s for s in plan.steps if s.command == "aggregate"]
+        admin, = [s for s in plan.steps if s.command == "shardCollection"]
+        self.assertEqual(admin.request["database"], "admin")
+        self.assertEqual(admin.request["command"]["shardCollection"], "contract." + watch.request["collection"])
+        lookup = plan.steps[plan.steps.index(admin) + 1]
+        uuid = lookup.expect.fields["rows"][0].fields["info"].fields["uuid"]
+        change, = self.events(watch_changes.EXPANDED, 8)
+        self.assertEqual(change["collectionUUID"].name, uuid.name)
+        self.assertEqual(change["operationDescription"].fields,
+                         {"shardKey": admin.request["command"]["key"], "unique": False, "presplitHashedZones": False})
+        row = deepcopy(self.rows[watch_changes.EXPANDED, 8])
+        row["steps"][3]["actor"] = "shardedDb"
+        with self.assertRaises(Unsupported):
+            model.compile_program(row)
 
     def test_unreviewed_command_and_target_changes_stop_offline(self):
         for i, op, args in ((7, "runCommand", {"command": {"dropDatabase": 1}}),

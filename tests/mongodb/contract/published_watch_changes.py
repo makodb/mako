@@ -16,9 +16,18 @@ def inputs(data, suite, index, *, catalog=False):
     gate = eligible(data, test)
     known = {next(iter(e.values()))["id"]: e for e in data["createEntities"]}
     client = {"id": "client0", "useMultipleMongoses": False}
+    routed = catalog and suite == model.EXPANDED and index == 8
+    if routed:
+        if (gate["ordinary"] != ["sharded"]
+                or known["shardedDb"] != {"database": {"id": "shardedDb", "client": "client0",
+                                                      "databaseName": "shardedDb"}}
+                or known["adminDb"] != {"database": {"id": "adminDb", "client": "client0", "databaseName": "admin"}}
+                or known["shardedCollection"] != {"collection": {"id": "shardedCollection", "database": "shardedDb",
+                                                                 "collectionName": "shardedCollection"}}):
+            raise ValueError("unreviewed routed watch profile")
     if suite != model.PATHS:
         client.update(observeEvents=["commandStartedEvent"], ignoreCommandMonitoringEvents=["killCursors"])
-    if (gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]
+    if (gate["gate"] != "candidate" or not routed and "replicaset" not in gate["ordinary"]
             or len(known) != len(data["createEntities"])
             or known["client0"] != {"client": client}
             or known[DB] != {"database": {"id": DB, "client": "client0", "databaseName": DB}}
@@ -31,13 +40,15 @@ def inputs(data, suite, index, *, catalog=False):
         name, owner = op["name"], op["object"]
         keys = {"name", "object", "arguments"}
         if name == "createChangeStream":
-            if owner not in ((DB, COLL) if catalog else (COLL,)) or op["saveResultAsEntity"] != STREAM:
+            allowed = ("shardedCollection",) if routed else (DB, COLL) if catalog else (COLL,)
+            if owner not in allowed or op["saveResultAsEntity"] != STREAM:
                 raise ValueError("expected a saved collection stream")
             keys.add("saveResultAsEntity")
         elif name == "iterateUntilDocumentOrError" and owner == STREAM:
             keys = {"name", "object", "expectResult"}
         elif catalog and name in ("dropCollection", "createCollection", "runCommand"):
-            if owner != DB:
+            database = ("adminDb" if name == "runCommand" else "shardedDb") if routed else DB
+            if owner != database:
                 raise ValueError("unrecognized database operation")
         elif (name in ("insertOne", "updateOne", "replaceOne", "deleteOne")
               or catalog and name in ("createIndex", "dropIndex", "rename")):

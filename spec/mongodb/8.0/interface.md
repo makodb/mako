@@ -1385,6 +1385,16 @@ Check the same closure after a published prefix ending at rename, as a
 separate probe. Database watches remain live after collection creation.
 Expanded creation of a view omits the collection UUID.
 
+The [published sharding case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-showExpandedEvents.json#L461-L514)
+requires a router. Create an empty collection, open its expanded watch,
+then issue shardCollection on admin with the ascending _id key. Bind the
+collection UUID from listCollections and check the
+[event fields](https://www.mongodb.com/docs/v8.0/reference/change-events/shardCollection/)
+against the command and the post-command catalog. The uniqueness option
+is false by default. A range key has no hashed zone pre-splitting.
+This schedule uses a single config shard. Fan-out across multiple shards,
+ordering during migration and resume through another router remain open.
+
 For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
 use the collectionless aggregate argument 1. The deployment watch
 runs on admin with `allChangesForCluster`. Require a cursor namespace
