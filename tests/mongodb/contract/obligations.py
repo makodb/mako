@@ -40,7 +40,7 @@ def disposition(row, site):
         return crud_disposition(site, audited, evidence)
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
             or (family == "server_discovery_and_monitoring"
-                and {"applicationError", "handshakeLabels", "shutdownError"}.intersection(audited))
+                and {"applicationError", "handshakeLabels", "shutdownError", "cancelledBeforeRetry"}.intersection(audited))
             or row["suite"] == "server_discovery_and_monitoring/unified/connectTimeoutMS.json"):
         if event:
             if "commandEvents" not in audited:
@@ -48,6 +48,8 @@ def disposition(row, site):
             return evidence("commandEvents")
         if kind == "error" and "shutdownError" in audited and subject in ("find", "insertOne"):
             return evidence("shutdownError")
+        if kind == "result" and subject == "insertOne":
+            return evidence("insertedId")
         if kind == "error" and subject in ("find", "insertMany"):
             return evidence("handshakeLabels" if "handshakeLabels" in audited else "applicationError")
         if kind == "outcome":

@@ -3829,6 +3829,25 @@ It cannot establish the count of CMAP notifications. The fixture
 installs the error at the relay and leaves server failpoint
 installation partial.
 
+### Monitor cancellation during write retry
+
+On the private replica, wait for an outstanding awaitable hello
+before closing the application socket on the second insert. The
+[cancellation rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L475-L478)
+requires the driver to cancel the active check and close that
+monitor connection. Record client-side EOF or a reset on the
+original monitoring socket. Require it after the injected failure
+and before the retry arrives. A close during pool teardown is too late.
+
+Use the [retryable write model](mongo80/retry_writes.py) to bind
+session UUIDs and transaction numbers. The two attempts for key 2
+must use the same identity on separate application connections.
+Check the public inserted identifiers for keys 2 and 3, one
+transition to Unknown and independent readback of keys 1 through 3.
+This covers the [replica case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/cancel-server-check.json).
+Cancellation in a routed deployment and direct observation of
+pool clearing remain open.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import crud_programs, stable_client, topology_events
+from . import crud_programs, retry_writes, stable_client, topology_events
 from .client import Client, ClientHistory
 from .terms import Bind, Contains, ElapsedMillis, Elements, Kind, Labels, Ref, require
 
@@ -25,6 +25,8 @@ SLOW = "client.application_timeout"
 POOL = "pool-clear-application-error"
 PRESSURE = "client.application_handshake"
 SHUTDOWN = "client.concurrent_shutdown"
+CANCEL = "client.cancel_probe"
+CANCEL_SUITE = "cancel-server-check"
 PAIRS = {"find-shutdown-error": ("shutdownErrorFindTest", "find"),
          "insert-shutdown-error": ("shutdownErrorInsertTest", "insert")}
 CHECKOUT = {f"backpressure-network-{failure}-fail-{topology}": (failure, topology)
@@ -55,6 +57,7 @@ class Recovery(ClientHistory):
     intercept: str = ""
     socket_ms: int = 0
     checkout: bool = False
+    cancel_check: bool = False
 
 
 def uri(app, connect_ms=250, heartbeat_ms=500):
@@ -278,7 +281,43 @@ def shutdown(suite):
                     intercept=command, after_insert=True)
 
 
+def retry_insert(c, number, previous, *, retry=False):
+    c.insert([{"_id": number}])
+    call = pooled(c, CANCEL)
+    event, = call.expect.fields["events"]
+    suffix = str(number)
+    attempts = [retry_writes.attempt(event, suffix=suffix, prior=previous)]
+    if retry:
+        attempts.append(retry_writes.attempt(event, reference=True, suffix=suffix, prior=previous))
+    previous.append((Ref("writeSession" + suffix, Kind.UUID4), Ref("writeNumber" + suffix)))
+    return replace(call, expect=replace(call.expect, fields={**call.expect.fields, "events": attempts}))
+
+
+def cancel():
+    """Close the second write while the replica monitor is awaiting hello."""
+    c = Client("monitor_cancel_server_check")
+    control = topology_events.control
+    server = {"type": Kind.NONEMPTY}
+    ready = {"descriptions": Elements(server, minimum=1, some={"type": "RSPrimary"})}
+    wait = {"descriptions": Elements(server, minimum=2, some={"type": "Unknown"})}
+    prior = []
+    calls = [prepare(c), control("new_with_error", READY), control("set_error_api", READY),
+             control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", READY, ready, waitFor="topology", count=2),
+             retry_insert(c, 1, prior), retry_insert(c, 2, prior, retry=True), control("push", CANCEL),
+             control("pop", CANCEL, wait, waitFor="unknown", count=1), retry_insert(c, 3, prior)]
+    operations = [{"command": "insert", "socket": socket}
+                  for socket in (Kind.POSITIVE, Bind("failed", Kind.POSITIVE),
+                                 Bind("replacement", Kind.POSITIVE, fresh=True), Kind.POSITIVE)]
+    snapshot = {"unknownCount": 1, "awaitedChecks": Kind.POSITIVE, "cancelledBeforeRetry": True,
+                "operations": operations, "applicationFaults": [{"closed": True}]}
+    calls.extend([control("push", CANCEL, snapshot, snapshotMonitor=True), control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), profile="replica", retry_writes=True,
+                    application="cancelServerCheckTest", times=1, action=(("closeConnection", True),),
+                    heartbeat_ms=10000, connect_ms=10000, intercept="insert", after_insert=True, cancel_check=True)
+
+
 def histories():
     return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
             + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT]
-            + [shutdown(suite) for suite in PAIRS])
+            + [shutdown(suite) for suite in PAIRS] + [cancel()])

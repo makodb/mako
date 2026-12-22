@@ -61,10 +61,47 @@ def reserve(server, *, streaming, command="", ordinal=None):
         return server.issued
 
 
+class Cancellation:
+    """Record the first awaitable hello until the client's side closes."""
+
+    def __init__(self):
+        self.ready = threading.Event()
+        self.lock = threading.Lock()
+        self.socket = None
+        self.fault = False
+        self.closed = False
+        self.before_retry = False
+
+    def pending(self, ordinal):
+        with self.lock:
+            if self.socket is None:
+                self.socket = ordinal
+                self.ready.set()
+
+    def arm(self):
+        if not self.ready.wait(3):
+            raise Violation("no active monitor at the application fault")
+        with self.lock:
+            if self.closed:
+                raise Violation("monitor closed before the application fault")
+            self.fault = True
+
+    def disconnected(self, ordinal):
+        with self.lock:
+            if self.socket == ordinal:
+                self.closed = True
+
+    def retry(self):
+        with self.lock:
+            self.before_retry = self.fault and self.closed
+
+
 class Monitor(socketserver.BaseRequestHandler):
     def interrupt(self, request, ordinal, *, response_to=None):
         action = dict(self.server.plan.action)
         observed = {}
+        if self.server.cancel is not None:
+            self.server.cancel.arm()
         if self.server.barrier is not None:
             try:
                 self.server.barrier.wait()
@@ -118,8 +155,13 @@ class Monitor(socketserver.BaseRequestHandler):
                 raise Violation("idle monitor relay")
             try:
                 if self.request in ready:
-                    request = loss.frame(self.request)
+                    try:
+                        request = loss.frame(self.request)
+                    except ConnectionResetError:
+                        request = None
                     if request is None:
+                        if self.server.cancel is not None:
+                            self.server.cancel.disconnected(ordinal)
                         return
                     command = loss.command(request)
                     streaming = command == "hello" and bool(struct.unpack_from("<I", request, 16)[0] & 65536)
@@ -131,6 +173,8 @@ class Monitor(socketserver.BaseRequestHandler):
                     if self.server.plan.intercept and command in ("insert", "find"):
                         with self.server.lock:
                             self.server.operations.append({"command": command, "socket": ordinal})
+                            if self.server.cancel is not None and len(self.server.operations) == 3:
+                                self.server.cancel.retry()
                         fault = reserve(self.server, streaming=False, command=command)
                         if fault is not None and self.interrupt(request, fault):
                             return
@@ -138,6 +182,8 @@ class Monitor(socketserver.BaseRequestHandler):
                         with self.server.lock:
                             self.server.writes.append(ordinal)
                     upstream.sendall(request)
+                    if streaming and self.server.cancel is not None:
+                        self.server.cancel.pending(ordinal)
                 if upstream in ready:
                     data = loss.frame(upstream)
                     if not data:
@@ -172,8 +218,9 @@ def observe(port, plan):
         relay.operations = []
         relay.rtt = threading.Event()
         relay.overlap = threading.Event()
+        relay.cancel = Cancellation() if plan.cancel_check else None
         relay.barrier = (threading.Barrier(2, action=relay.overlap.set, timeout=5)
-                         if plan.intercept and plan.after_insert else None)
+                         if plan.intercept and plan.after_insert and not plan.cancel_check else None)
         relay.accepted = 0
         relay.issued = 0
         relay.acknowledged = False

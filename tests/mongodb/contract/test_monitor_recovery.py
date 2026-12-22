@@ -10,7 +10,7 @@ import monitor_relay
 import sources
 import wire
 from mongo80 import monitor_recovery as model
-from mongo80.terms import Long, Violation, check
+from mongo80.terms import Binary, Long, Violation, check
 from test_client_compression import legacy
 
 
@@ -212,3 +212,39 @@ class MonitorRecovery(unittest.TestCase):
             for worker in (result, result["pairedResult"].fields):
                 with self.assertRaises(Violation):
                     check(worker["error"], {"domain": "server", "code": 90, "message": "other"}, {})
+
+    def test_cancelled_heartbeat_must_be_the_active_socket_before_retry(self):
+        for socket, early, passed in ((4, True, True), (5, True, False), (4, False, False)):
+            probe = monitor_relay.Cancellation()
+            probe.pending(4)
+            probe.arm()
+            probe.pending(5)
+            if early:
+                probe.disconnected(socket)
+            probe.retry()
+            probe.disconnected(4)
+            self.assertEqual(probe.before_retry, passed)
+        probe = monitor_relay.Cancellation()
+        probe.pending(4)
+        probe.disconnected(4)
+        with self.assertRaises(Violation):
+            probe.arm()
+
+    def test_cancel_retry_preserves_the_logical_statement(self):
+        plan = model.cancel()
+        self.assertIn("retryWrites=true", driver.connection_string(1234, plan, None))
+        previous, = plan.steps[5].expect.fields["events"]
+        first, retry = [event["command"] for event in plan.steps[6].expect.fields["events"]]
+        uuid = Binary(bytes.fromhex("11223344556647778899aabbccddeeff"), 4)
+        bindings = {}
+        def actual(command, n):
+            return {**command.fields, "lsid": {"id": uuid}, "txnNumber": Long(n)}
+        seed = previous["command"]
+        check(seed, actual(seed, 1), bindings)
+        check(first, actual(first, 2), bindings)
+        check(retry, actual(first, 2), bindings)
+        for changed in ({"txnNumber": Long(3)}, {"txnNumber": 2},
+                        {"documents": [{"_id": 3}]}, {"lsid": {"id": Binary(b"x" * 16, 4)}}):
+            with self.assertRaises(Violation):
+                check(retry, {**actual(first, 2), **changed}, bindings)
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": i} for i in range(1, 4)])

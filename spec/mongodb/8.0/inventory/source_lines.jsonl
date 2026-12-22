@@ -1778,6 +1778,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/backpressure-network-error-fail-single.json", "lines": 142}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/backpressure-network-timeout-fail-replicaset.json", "lines": 145}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/backpressure-network-timeout-fail-single.json", "lines": 145}
+{"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/cancel-server-check.json", "lines": 201}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/connectTimeoutMS.json", "lines": 221}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/find-network-error.json", "lines": 234}
 {"source": "libmongoc/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/find-network-timeout-error.json", "lines": 199}

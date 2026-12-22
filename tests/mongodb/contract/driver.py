@@ -122,6 +122,8 @@ def observe(binary, port, plan):
             snapshot.update(applicationFaults=faults, operations=relay.operations)
             if relay.barrier is not None:
                 snapshot["overlap"] = relay.overlap.is_set()
+            if relay.cancel is not None:
+                snapshot["cancelledBeforeRetry"] = relay.cancel.before_retry
         else:
             snapshot.update(greetingFaults=faults, writeConnections=relay.writes)
         if plan.checkout:

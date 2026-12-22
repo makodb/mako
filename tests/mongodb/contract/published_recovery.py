@@ -18,7 +18,7 @@ def setup(data, suite, index, plan):
     docs = plan.steps[0].request.get("documents", [])
     initial = {"collectionName": collection, "databaseName": model.DATABASE, "documents": docs}
     keys = {"description", "operations", "expectEvents"}
-    if suite in model.PAIRS:
+    if suite in model.PAIRS or suite == model.CANCEL_SUITE:
         keys.remove("expectEvents")
     if suite != model.POOL and not plan.checkout:
         keys.add("outcome")
@@ -41,9 +41,11 @@ def setup(data, suite, index, plan):
         if plan.socket_ms:
             options["socketTimeoutMS"] = plan.socket_ms
         client["uriOptions"] = options
-        if suite in model.PAIRS:
+        if suite in model.PAIRS or suite == model.CANCEL_SUITE:
             options["heartbeatFrequencyMS"] = plan.heartbeat_ms
             client["observeEvents"] = ["serverDescriptionChangedEvent", "poolClearedEvent"]
+        if suite == model.CANCEL_SUITE:
+            options["serverSelectionTimeoutMS"] = 5000
         if suite == model.POOL:
             client["observeEvents"] = ["poolClearedEvent", "connectionCheckedInEvent"]
     if plan.checkout:
@@ -67,6 +69,8 @@ def fault(plan):
     if plan.checkout:
         settings["data"]["failCommands"] = ["isMaster", "hello"]
         settings["mode"] = "alwaysOn"
+    if plan.cancel_check:
+        del settings["data"]["appName"]
     return {"name": "failPoint", "object": "testRunner", "arguments": {"client": "setupClient", "failPoint": settings}}
 
 
@@ -290,6 +294,42 @@ def shutdown(data, suite, plan):
             "shutdownError", "waitForEvent", "unknownCount", "readback", *pool_sites(expected)]
 
 
+def cancel(data, plan):
+    test, create = setup(data, model.CANCEL_SUITE, 0, plan)
+    seed, retry, _, wait, after, status, _, last = plan.steps[5:]
+    fields = status.expect.fields
+    if (not plan.after_insert or not plan.cancel_check or not plan.retry_writes
+            or plan.profile != "replica" or not fields["cancelledBeforeRetry"]
+            or not fields["operations"][2]["socket"].fresh
+            or fields["applicationFaults"] != [{"closed": True}]
+            or wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
+            or wait.expect.fields["descriptions"].some != {"type": "Unknown"}):
+        raise ValueError("invalid monitor cancellation schedule")
+
+    def insert(call, *, result=True):
+        outcome = call.expect.fields
+        op = {"name": "insertOne", "object": "collection", "arguments": {"document": call.request["document"]}}
+        if not outcome["success"] or len(outcome["events"]) != (2 if call is retry else 1):
+            raise ValueError("unverified retry attempts")
+        if result:
+            op["expectResult"] = {"insertedId": outcome["reply"].fields["insertedId"]}
+        return op
+
+    first, second = (event["command"].fields for event in retry.expect.fields["events"])
+    if (first["lsid"]["id"].name != second["lsid"]["id"].name
+            or first["txnNumber"].name != second["txnNumber"].name):
+        raise ValueError("missing retry identity")
+    expected = [create, insert(seed, result=False), fault(plan), insert(retry), count_event(UNKNOWN, 1, wait=True),
+                count_event(CLEAR, 1, wait=True), insert(after), count_event(UNKNOWN, fields["unknownCount"]),
+                count_event(CLEAR, 1)]
+    outcome = {"collectionName": model.CANCEL_SUITE, "databaseName": last.request["database"],
+               "documents": last.expect.fields["rows"]}
+    if test["operations"] != expected or test["outcome"] != [outcome]:
+        raise ValueError("unreviewed monitor cancellation operations")
+    return ["createEntities", "insertOne", "faultPlacement", "insertedId", "waitForEvent", "unknownCount",
+            "readback", "cancelledBeforeRetry", *pool_sites(expected)]
+
+
 def handshakes(root):
     for suite, index in model.CASES:
         name = model.ROOT + suite
@@ -321,3 +361,8 @@ def handshakes(root):
         plan = model.shutdown(suite)
         yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
                "assertions": shutdown(data, suite, plan)}
+    name = model.ROOT + model.CANCEL_SUITE
+    data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+    plan = model.cancel()
+    yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
+           "assertions": cancel(data, plan)}
