@@ -7022,6 +7022,79 @@ All 48 focused Rust tests and lint passed. Memory passed 12/12 and
 seconds. Both Mako backends still passed the cross-shard consistency
 diagnostics with 8/8 histories and 256/256 steps.
 
+### Full checkpoint with paired index builds and removal
+
+Commit `066b15936` ran 3,862 histories under contract
+`84e1d185c38c4487` with harness `ceefb337ea13deb4`. Six workers passed
+1,657 offline checks in 288 modules in 11.535 to 11.991 seconds.
+All deployments matched the ten exact example assertions. Each row
+comes from an independent run. Times include deployment startup and
+exclude offline checks and compilation.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,996 / 2,996 | 31,911 / 31,911 | 910.644 | 242 |
+| Durable Mako | 3,154 / 3,154 | 35,705 / 35,705 | 911.211 | 301 |
+| MongoDB 8.0.38 | 3,015 / 3,154 | 35,197 / 35,705 | 1,376.415 | 301 |
+
+Memory excluded 99 histories and retained 76 mandatory and 19 other
+reviews. Each persistent profile retained 78 mandatory and 20 other
+reviews. The MongoDB audit failed 139 histories involving 70 mandatory
+rules and left 369 subsequent steps unreached. The additional failures
+since its last full run involved explicit throttle settings, index name
+arrays starting with an asterisk and a lock report. All remain open.
+
+Libmongoc 2.6.1 passed 516/569 programs in 38.617 seconds with one
+17.382 second preparation. Local helpers passed 18/18, URI parsing
+277/313, URI settings 88/88, sockets 8/8, TLS 8/8 and private peers
+117/134. All 18 commit interruption schedules passed in 7.083 seconds.
+
+### Index selections on one or two owners
+
+Commit `69f4bc8a6` specified removal by name, pattern, array and
+wildcard, plus protection of the identifier and missing-name failures.
+On `39a11d61035afd16`, memory passed 19/26 histories and 465/528
+steps. Durable storage passed 20/28 and 509/594. The MongoDB audit
+passed 26/28 and 580/594. Two lists beginning with an asterisk
+succeeded despite containing an absent name. Commit `ce54f34a2`
+marked `catalog.drop_star_array` for mandatory review. The requirement
+for rejection and preservation stays unchanged.
+
+Commit `066b15936` verifies the peer identity and matching physical
+definitions before changing a paired catalog. A scalar wildcard selects
+every ready secondary. Lists resolve as names before ready index removal.
+All 50 focused Rust tests and lint passed. Memory passed 26/26 histories
+and 528/528 steps in 0.509 seconds. Durable storage passed 28/28 and
+594/594 in 0.600 seconds. An interruption between the two member commits,
+conflicting catalogs and in-progress builds need separate checks.
+
+### Direct discovery and a single missing index
+
+Commit `e63cbd523` froze `2dc065f389658d91` for four direct discovery
+histories. Each deployment passed 4/4 and 64/64 steps. Registration,
+heartbeat, topology, server and destruction checks bring the deployment
+inventory to 543 of 769 public functions, including all 79 in
+`mongoc-apm.h`. The interrupted handshake checks driver behavior at
+a relay before command delivery.
+
+Commit `183b91268` specified removal of an ordinary or expiry index
+present on one populated owner. Contract `d20786f2542b3799` added
+read-only diagnostics after explicit rejection and kept the original
+success predicate under mandatory review. MongoDB 8.0.38 passed 8/16
+histories and 372/482 steps in 13.732 seconds. Each of the eight
+rejections had four matching catalog diagnostics. They earn no credit.
+The [cleanup recommendation](https://www.mongodb.com/docs/v8.0/core/index-creation/#sharded-collections)
+does not resolve the router status for an absent definition.
+
+Before the implementation change, memory passed 6/12 histories and
+264/330 steps, durable storage 8/16 and 372/482. Commit `3ce0367e5`
+limits single-owner removal to a verified name or unambiguous key
+when every other definition agrees. It passed 52 focused Rust tests
+and lint. Memory passed 12/12 histories and 330/330 steps in 0.573
+seconds. Durable storage passed 16/16 and 482/482 in 0.712 seconds.
+The existing removal suite still passed 26/26 and 28/28 respectively.
+The combined status remains under review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
