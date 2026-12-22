@@ -4518,10 +4518,13 @@ impl Context {
             cursor: Some(cursor),
         };
         drop(cursors);
-        crate::operation::attach_cursor(
-            id,
-            &pin.cursor.as_ref().expect("pinned cursor").diagnostic,
-        )?;
+        let checked_out = pin.cursor.as_ref().expect("pinned cursor");
+        crate::operation::attach_cursor(id, &checked_out.diagnostic)?;
+        if let Some(points) = &engine.test_commands {
+            points
+                .at(self.endpoint)
+                .after_checkout(matches!(checked_out.source, CursorSource::Changes(_)))?;
+        }
         let (batch, more) = self.continue_cursor(
             pin.cursor.as_mut().expect("pinned cursor"),
             batch_size,

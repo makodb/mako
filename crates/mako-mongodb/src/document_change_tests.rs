@@ -2,13 +2,17 @@
 use super::super::*;
 
 fn primary(store: Arc<Store>) -> Arc<Engine> {
-    let options = crate::startup::Startup::parse(
-        ["mako-mongodb", "--dbpath", "unused", "--replSet", "rs"]
-            .map(String::from)
-            .to_vec(),
-    )
-    .unwrap()
-    .unwrap();
+    member(store, false)
+}
+
+fn member(store: Arc<Store>, controls: bool) -> Arc<Engine> {
+    let mut args = vec!["mako-mongodb", "--dbpath", "unused", "--replSet", "rs"];
+    if controls {
+        args.extend(["--setParameter", "enableTestCommands=1"]);
+    }
+    let options = crate::startup::Startup::parse(args.into_iter().map(String::from).collect())
+        .unwrap()
+        .unwrap();
     let engine = Engine::for_listener(store, options, "127.0.0.1:27018".parse().unwrap()).unwrap();
     let mut ctx = Context::new(engine.clone()).unwrap();
     let r = ctx.execute(&doc! {"replSetInitiate":1,"$db":"admin"}, 1);
@@ -39,6 +43,40 @@ fn pinned(engine: &Engine, id: i64) {
         assert!(Instant::now() < until, "getMore did not acquire a pin");
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn interruptions_require_a_checked_out_cursor_and_only_label_change_streams() {
+    let engine = member(Store::in_memory().unwrap(), true);
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    let stream = open(&mut ctx);
+    let point = "failGetMoreAfterCursorCheckout";
+    let mut arm = doc! {"configureFailPoint":point,"mode":{"times":2},
+    "data":{"errorCode":6,"closeConnection":false},"$db":"admin"};
+    assert_eq!(ctx.execute(&arm, 1).get_i64("count"), Ok(0));
+    arm.insert("data", doc! {"errorCode":6,"closeConnection":true});
+    assert_eq!(ctx.execute(&arm, 1).get_i32("code"), Ok(2));
+    assert_eq!(get(&mut ctx, stream + 1).get_i32("code"), Ok(43));
+    let wrong = doc! {"getMore":stream,"collection":"other","$db":"db"};
+    assert_eq!(ctx.execute(&wrong, 1).get_i32("code"), Ok(13));
+    let failed = get(&mut ctx, stream);
+    assert_eq!(failed.get_i32("code"), Ok(6));
+    assert_eq!(
+        failed.get_array("errorLabels").unwrap(),
+        &[Bson::from("ResumableChangeStreamError")]
+    );
+    assert!(!engine.cursors.lock().unwrap().pinned.contains_key(&stream));
+    let insert = doc! {"insert":"c","documents":[{"_id":1}],"$db":"db"};
+    assert_eq!(ctx.execute(&insert, 1).get_f64("ok"), Ok(1.0));
+    let start = ctx.execute(&doc! {"find":"c","filter":{},"batchSize":0,"$db":"db"}, 1);
+    let cursor = start.get_document("cursor").unwrap().get_i64("id").unwrap();
+    assert_ne!(cursor, 0);
+    let failed = ctx.execute(&doc! {"getMore":cursor,"collection":"c","$db":"db"}, 1);
+    assert_eq!(failed.get_i32("code"), Ok(6));
+    assert!(!failed.contains_key("errorLabels"));
+    assert!(!engine.cursors.lock().unwrap().pinned.contains_key(&cursor));
+    let off = doc! {"configureFailPoint":point,"mode":"off","$db":"admin"};
+    assert_eq!(ctx.execute(&off, 1).get_i64("count"), Ok(2));
 }
 
 #[test]

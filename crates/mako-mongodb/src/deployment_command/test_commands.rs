@@ -43,9 +43,54 @@ impl Endpoints {
 pub(crate) struct Control {
     command: Point<Selection>,
     primary: Point<CommitFault>,
+    checkout: Point<CheckoutFault>,
 }
 
 const PRIMARY: &str = "onPrimaryTransactionalWrite";
+const CHECKOUT: &str = "failGetMoreAfterCursorCheckout";
+
+#[derive(Clone, Copy)]
+struct CheckoutFault {
+    code: i32,
+    name: &'static str,
+}
+
+impl CheckoutFault {
+    fn parse(command: &Document) -> Result<Self> {
+        let data = command
+            .get_document("data")
+            .map_err(|_| invalid("data must be a document"))?;
+        if data.len() != 2 || data.get_bool("closeConnection") != Ok(false) {
+            return Err(invalid("expected errorCode and closeConnection false"));
+        }
+        let code = integer(
+            data.get("errorCode")
+                .ok_or_else(|| invalid("missing errorCode"))?,
+        )?;
+        let name = match code {
+            6 => "HostUnreachable",
+            7 => "HostNotFound",
+            89 => "NetworkTimeout",
+            91 => "ShutdownInProgress",
+            133 => "FailedToSatisfyReadPreference",
+            150 => "StaleEpoch",
+            189 => "PrimarySteppedDown",
+            234 => "RetryChangeStream",
+            262 => "ExceededTimeLimit",
+            9001 => "SocketException",
+            10107 => "NotWritablePrimary",
+            11600 => "InterruptedAtShutdown",
+            11602 => "InterruptedDueToReplStateChange",
+            13435 => "NotPrimaryNoSecondaryOk",
+            13436 => "NotPrimaryOrSecondary",
+            _ => return Err(invalid("unsupported cursor checkout error")),
+        };
+        Ok(Self {
+            code: code as i32,
+            name,
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct CommitFault {
@@ -359,6 +404,7 @@ impl Control {
         request.options(true)?;
         let count = match command.get_str(COMMAND) {
             Ok("failCommand") => self.command.configure(command, Selection::parse)?,
+            Ok(CHECKOUT) => self.checkout.configure(command, CheckoutFault::parse)?,
             Ok(PRIMARY) if !crate::router::active() => {
                 self.primary.configure(command, CommitFault::parse)?
             }
@@ -377,12 +423,25 @@ impl Control {
         match name {
             b"failCommand" => Some(&self.command),
             b"onPrimaryTransactionalWrite" => Some(&self.primary),
+            b"failGetMoreAfterCursorCheckout" => Some(&self.checkout),
             _ => None,
         }
     }
 
     pub(crate) fn commit_fault(&self) -> Result<Option<CommitFault>> {
         self.primary.select(|fault| Some(*fault))
+    }
+
+    pub(crate) fn after_checkout(&self, change_stream: bool) -> Result<()> {
+        let Some(fault) = self.checkout.select(|fault| Some(*fault))? else {
+            return Ok(());
+        };
+        let error = Error::new(fault.code, fault.name, "interrupted after cursor checkout");
+        Err(if change_stream {
+            error.with_details(doc! {"errorLabels":["ResumableChangeStreamError"]})
+        } else {
+            error
+        })
     }
 
     fn select(&self, command: &Document, app: Option<&str>) -> Result<Option<Arc<Action>>> {
