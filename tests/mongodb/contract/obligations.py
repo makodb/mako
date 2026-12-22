@@ -232,6 +232,13 @@ def disposition(row, site):
             return evidence("commandEvents")
         if kind in ("success", "result"):
             return evidence("commandResults")
+    if row["suite"].startswith("command-logging-and-monitoring/logging/"):
+        if kind in ("expectLogMessages", "messages"):
+            return evidence("commandLogs")
+        if kind in ("success", "error"):
+            return evidence("operationStatus")
+        if kind == "result" and subject == "find":
+            return evidence("rows")
     if family == "command_monitoring" or row["suite"].startswith("command-logging-and-monitoring/monitoring/"):
         if event:
             return evidence("commandEvents")

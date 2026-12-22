@@ -388,6 +388,9 @@ programs](interface.md#monitored-writes). Run
 write results and stored effects in isolation.
 Use `run memory --suite monitored-batches` for [ping, mixed groups
 and unacknowledged bulks](interface.md#monitored-batches).
+Use `run memory --suite command-logs` for [structured log
+messages](interface.md#structured-command-logs). The adapter reads
+the handler's public getters during the callback.
 
 Use `driver-model --offline --suite implicit-reads` for
 [implicit retry sessions](interface.md#implicit-retry-sessions).

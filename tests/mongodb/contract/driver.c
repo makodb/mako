@@ -699,6 +699,7 @@ int main(int argc, char **argv) {
     actors[0].client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
     command_probe_t probe = {0};
+    command_log_t logs = {0};
     if (!monitor_client(actors[0].client, &monitor)) {
         return 2;
     }
@@ -729,6 +730,12 @@ int main(int argc, char **argv) {
         monitor.metadata_count = 0;
         monitor.events = &events;
         monitor.count = 0;
+        bson_t messages = BSON_INITIALIZER;
+        if (bson_has_field(req, "observeLogs")) {
+            if (!logs.installed || actor != actors) return 2;
+            logs.messages = &messages;
+            logs.count = 0;
+        }
         if (bson_has_field(req, "observeApm")) {
             if (monitor.metadata || actor != actors || !actor->client) {
                 return 2;
@@ -767,6 +774,7 @@ int main(int argc, char **argv) {
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
         } else if (!invoke_apm(actor->client, &probe, req, &result) &&
+                   !invoke_logging(actor->client, &logs, req, &result) &&
                    !uri_operation(actor, req, &result, &monitor) &&
                    !invoke_owner(actor->client, &actor->copy, actor->settings, req, &result) &&
                    !invoke_settings(actor->client, actor->settings, req, &result) &&
@@ -779,6 +787,11 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
+        if (logs.messages) {
+            BSON_APPEND_ARRAY(&result, "logs", &messages);
+            logs.messages = NULL;
+        }
+        bson_destroy(&messages);
         if (probe.events) {
             BSON_APPEND_ARRAY(&result, "callbacks", probe.events);
             probe.started = probe.events = NULL;
@@ -807,6 +820,10 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    if (logs.options) {
+        mongoc_structured_log_opts_destroy(logs.options);
+        return 2;
+    }
     if (probe.table) {
         mongoc_apm_callbacks_destroy(probe.table);
         return 2;

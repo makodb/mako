@@ -59,6 +59,7 @@ def command_line():
                                           "monitored-reads",
                                           "monitored-writes",
                                           "monitored-batches",
+                                          "command-logs",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

@@ -3639,6 +3639,38 @@ requires that the two possible write orders have the same effect
 before checking this particular readback. Unacknowledged dispatch
 alone establishes no such guarantee.
 
+### Structured command logs
+
+The [logging specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/logging/logging.md)
+and [command fields](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L365-L425)
+govern the [handler model](mongo80/command_logs.py). The
+[input rows](inventory/command_logs.jsonl) contain only published
+operations and fixtures. Install a debug command handler on the
+single-threaded client. Check the level and 4,096-byte document
+setting. Destroy the caller's options before logging to exercise
+the [client's copy](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_structured_log_opts.rst#L15-L26).
+Hold the callback context until the client has finished using it.
+
+The [adapter](../../../tests/mongodb/contract/driver_logging.c) captures
+level and component values and names, message text and BSON fields
+inside the callback. Each operation supplies two ordered observations,
+the application events and the structured logs. Within the operation
+require the same request, operation and server connection identifiers.
+The application event can express a request id in a wider integer
+type. The host must be nonempty and the port positive. Require the
+database and command names, no service id and a finite nonnegative
+duration on completion. A rejected find supplies an error document.
+Each message retains the original Extended JSON string when present.
+Parse small complete strings for the published document predicates.
+The synthetic unacknowledged reply has exactly one field. For a
+generated key, read back the inserted document after disabling logs.
+
+This window excludes client setup and teardown. It makes no claim
+about discovery traffic, truncation, non-command components or pooled
+clients. A driver connection identifier requires its own evidence.
+The [pinned runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L68-L76)
+skips tests requiring this identifier.
+
 ### Private monitoring peers
 
 The [visibility programs](mongo80/private_events.py) select only the

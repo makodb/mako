@@ -1,0 +1,5 @@
+{"suite": "command", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "operations": [{"name": "runCommand", "arguments": {"command": {"ping": 1}, "commandName": "ping"}}]}
+{"suite": "command", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "operations": [{"name": "find", "arguments": {"filter": {"$or": true}}}]}
+{"suite": "server-connection-id", "testIndex": 0, "documents": [], "operations": [{"name": "insertOne", "arguments": {"document": {"x": 1}}}, {"name": "find", "arguments": {"filter": {"$or": true}}}]}
+{"suite": "service-id", "testIndex": 1, "documents": [], "operations": [{"name": "insertOne", "arguments": {"document": {"x": 1}}}, {"name": "find", "arguments": {"filter": {"$or": true}}}]}
+{"suite": "unacknowledged-write", "testIndex": 0, "documents": [{"_id": 1}], "operations": [{"name": "insertOne", "arguments": {"document": {"_id": 2}}}, {"name": "find", "arguments": {"filter": {}}}]}

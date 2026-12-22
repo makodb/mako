@@ -15,6 +15,15 @@ typedef struct {
 bool invoke_apm(mongoc_client_t *client, command_probe_t *probe, const bson_t *req, bson_t *output);
 
 typedef struct {
+    mongoc_structured_log_opts_t *options;
+    bson_t *messages;
+    uint32_t count;
+    bool installed;
+} command_log_t;
+
+bool invoke_logging(mongoc_client_t *client, command_log_t *probe, const bson_t *req, bson_t *out);
+
+typedef struct {
     mongoc_optional_t flag;
     bool initialized;
     mongoc_server_api_t *server_api;
