@@ -3732,6 +3732,25 @@ its command event and a successful reply. These cases leave a live
 load balancer, service identifiers, generation changes and connection
 pinning open.
 
+### Background heartbeat modes
+
+The [four ordinary 8.0 programs](mongo80/heartbeat_modes.py) use
+pooled monitoring on a standalone. A child process omits the environment
+variables used by the [C environment detector](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-handshake.c#L436-L454).
+The [C runner exclusion](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L106-L107)
+remains visible. This adapter registers public background heartbeat
+callbacks on a pool before checkout.
+
+For [auto, stream and poll](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L71-L97)
+check a successful ping and the exact first three callbacks. The
+initial start and success are non-awaited. The next start must be
+awaited in auto and stream mode, and non-awaited in poll mode. Only
+the suffix may be ignored. The [long polling case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/serverMonitoringMode.json#L449-L512)
+uses a frequency of one million milliseconds. Wait for the first
+success, then observe at least 500 milliseconds on a monotonic clock.
+Require exactly one start up to that point. The condition wait releases
+the callback lock throughout the observation interval.
+
 ### Topology callback lifetime
 
 Each [lifecycle](mongo80/topology_events.py) registers callbacks before

@@ -1000,6 +1000,7 @@ def inventory(offline, write):
         selection_logs = list(vectors(published_selection))
         audited.extend(published_selection.ordinary(root))
         audited.extend(published_topology.lifecycles(root))
+        audited.extend(published_topology.modes(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))

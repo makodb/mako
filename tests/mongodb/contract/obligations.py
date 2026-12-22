@@ -38,6 +38,13 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "server_discovery_and_monitoring/unified/serverMonitoringMode.json":
+        if event:
+            return evidence("heartbeatEvents")
+        if kind == "success" and subject in ("createEntities", "waitForEvent", "wait", "assertEventCount"):
+            return evidence(subject)
+        if kind == "result" and subject == "runCommand":
+            return evidence("commandResult")
     if family == "server_discovery_and_monitoring" and row["suite"].endswith("-emit-topology-changed-before-close.json"):
         if kind == "success" and subject in ("createEntities", "waitForEvent", "close"):
             return evidence(subject)

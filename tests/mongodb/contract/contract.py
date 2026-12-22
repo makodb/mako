@@ -50,7 +50,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
-from mongo80 import ordinary_connection, selection_outage, topology_events
+from mongo80 import heartbeat_modes, ordinary_connection, selection_outage, topology_events
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -614,6 +614,7 @@ def validate(plans, rules, layer="wire"):
                 or s.request["api"].startswith(selection_logs.POOL) or "secondaryTag" in s.request
                 or "selectionCheck" in s.request
                 or "observeLifecycle" in s.request
+                or "observeHeartbeats" in s.request or "deferWait" in s.request
                 or s.request["api"].startswith(command_logs.OPTIONS) or s.request["api"] == command_logs.SET
                 or "observeLogs" in s.request or "logs" in s.expect.fields
                 or "observeDiscovery" in s.request or "discovery" in s.expect.fields
@@ -624,7 +625,7 @@ def validate(plans, rules, layer="wire"):
                 monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
                                                  *command_log_cases(), *discovery_log_cases(), *selection_cases(),
-                                                 *topology_events.histories())}
+                                                 *topology_events.histories(), *heartbeat_modes.histories())}
             if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
@@ -1510,6 +1511,8 @@ def _suites():
     clients.extend(ordinary_clients)
     topology_callbacks = topology_events.histories()
     clients.extend(topology_callbacks)
+    heartbeat_callbacks = heartbeat_modes.histories()
+    clients.extend(heartbeat_callbacks)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1939,6 +1942,7 @@ def _suites():
             "selection-logs": selection_messages,
             "ordinary-connection": balance_probes + ordinary_clients,
             "topology-events": topology_callbacks,
+            "heartbeat-modes": heartbeat_callbacks,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

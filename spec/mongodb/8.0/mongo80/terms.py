@@ -243,6 +243,15 @@ class DateInterval:
 
 
 @dataclass(frozen=True)
+class ElapsedMillis:
+    """Lower bound on an elapsed interval reported by a monotonic clock."""
+    minimum: int
+
+    def __post_init__(self):
+        require(type(self.minimum) is int and self.minimum > 0, "positive observation interval")
+
+
+@dataclass(frozen=True)
 class WallDelay:
     """Minimum elapsed time between two dates on the same member."""
     initial: Ref
@@ -624,6 +633,10 @@ def _match(pattern, value, env, path):
         if Kind.WALL_TIME.accepts(value) and pattern.low < value.value < pattern.high:
             return
         raise Violation(f"{path} outside the required date interval")
+    if type(pattern) is ElapsedMillis:
+        if Kind.COUNTER.accepts(value) and value >= pattern.minimum:
+            return
+        raise Violation(f"{path} requires an elapsed interval of at least {pattern.minimum} ms")
     if type(pattern) is WallDelay:
         initial = resolve(pattern.initial, env)
         if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:

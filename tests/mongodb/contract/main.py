@@ -64,6 +64,7 @@ def command_line():
                                           "selection-logs",
                                           "ordinary-connection",
                                           "topology-events",
+                                          "heartbeat-modes",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

@@ -11,7 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
-from mongo80 import ordinary_connection, selection_logs, topology_events
+from mongo80 import heartbeat_modes, ordinary_connection, selection_logs, topology_events
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -283,6 +283,12 @@ def connection_string(port, plan, trust):
         uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
         if application:
             uri += "&appName=" + quote(application, safe="")
+    if type(plan) is heartbeat_modes.Monitor:
+        if plan not in heartbeat_modes.histories():
+            raise ValueError("invalid monitoring mode profile")
+        uri += "&serverMonitoringMode=" + plan.mode
+        if plan.heartbeat_ms is not None:
+            uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
     if type(plan) is monitored_batches.ClientDefault:
@@ -335,9 +341,14 @@ def invoke(binary, port, plan, *, trust=None):
     batch = b"".join(inputs(plan))
     try:
         args = [binary, uri]
-        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle):
+        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor):
             args.append("--pool")
-        result = subprocess.run(args, env=build_driver.env(), input=batch,
+        env = build_driver.env()
+        if type(plan) is heartbeat_modes.Monitor:
+            # The published cases require a non-serverless process.
+            for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
+                env.pop(key, None)
+        result = subprocess.run(args, env=env, input=batch,
                                 capture_output=True, timeout=wait + 25)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
