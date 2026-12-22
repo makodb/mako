@@ -3956,6 +3956,26 @@ precondition under mandatory review. An independent manual case
 uses 31 seconds for stepdown and 30 seconds for catch-up. Only
 the equal-period case is counted as the published witness.
 
+### Application greeting visibility
+
+The [four greeting programs](mongo80/runner_sensitive.py) use three
+independent unauthenticated clients. Each issues the same command
+sequence with the spelling in the [published operations](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/observeSensitiveCommands.json#L165-L706).
+An inert speculative marker selects the sensitive variant. Require
+a successful application reply with the public role flag. In that
+variant, require the driver's started command and succeeded reply
+to be empty documents. For a plain greeting require both bodies,
+including the original command spelling and the appropriate role flag.
+Correlate callbacks within each client.
+
+Apply the [runner visibility rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3099-L3104)
+to each actual callback. The adapter implements the
+[C runner filter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/entity-map.c#L409-L411)
+over these payloads. Only the client with explicit opt-in observes
+the redacted pair. Both an omitted option and explicit false require
+empty event groups. All three clients observe ordinary pairs in order.
+No credential is sent and these examples make no authentication claim.
+
 ### Unified runner event groups
 
 The [runner programs](mongo80/runner_cases.py) separate setup from

@@ -95,6 +95,8 @@ def collect(plans, fields):
                 for event in step.expect.fields["events"]:
                     optional = isinstance(event, IfPresent)
                     name = (event.pattern if optional else event)["name"]
+                    if name in ("isMaster", "ismaster") and step.command == "hello":
+                        name = step.command
                     group = "optionalEvents" if optional else "events"
                     rows[name][group][profile] += 1
                     counts[group] += 1

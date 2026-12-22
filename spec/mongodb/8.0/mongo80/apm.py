@@ -19,11 +19,11 @@ def registration(api, **options):
                 Contains({"events": [], "success": True}, ("error",)))
 
 
-def pair(event, i, reply, failure, index=0, *, peer_connection=None):
-    request_id = f"request{i}" if not index else f"request{i}_{index}"
-    operation = f"operation{i}"
-    connection = Ref("connection", Kind.POSITIVE)
-    server = Ref("server", Kind.POSITIVE)
+def pair(event, i, reply, failure, index=0, *, peer_connection=None, scope=""):
+    request_id = scope + (f"request{i}" if not index else f"request{i}_{index}")
+    operation = scope + f"operation{i}"
+    connection = Ref(scope + "connection", Kind.POSITIVE)
+    server = Ref(scope + "server", Kind.POSITIVE)
 
     def phase(label):
         first = label == "started"

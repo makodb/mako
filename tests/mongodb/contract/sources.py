@@ -952,6 +952,7 @@ def inventory(offline, write):
         import published_runner_crud
         import published_runner_grid
         import published_runner_retries
+        import published_runner_sensitive
         import published_runner_sessions
         import published_runner_transactions
         import published_runner_watches
@@ -1018,6 +1019,7 @@ def inventory(offline, write):
         audited.extend(published_runner_callbacks.extract(root))
         audited.extend(published_runner_grid.extract(root))
         audited.extend(published_runner_retries.extract(root))
+        audited.extend(published_runner_sensitive.extract(root))
         audited.extend(published_runner_sessions.extract(root))
         audited.extend(published_runner_transactions.extract(root))
         audited.extend(published_runner_watches.extract(root))

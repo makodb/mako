@@ -38,6 +38,12 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "unified/observeSensitiveCommands.json":
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject == "runCommand":
+            return evidence("operationStatus")
+        return "open", None
     if row["suite"] == "unified/poc-crud.json":
         if event:
             return evidence("noEvents" if subject == "client0" and "noEvents" in audited else "startedFields")

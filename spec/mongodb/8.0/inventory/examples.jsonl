@@ -318,6 +318,10 @@
 {"suite": "unified/poc-retryable-writes", "testIndex": 3, "history": "driver-published_retry_runner_3", "status": "checked", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
 {"suite": "unified/poc-retryable-writes", "testIndex": 4, "history": "driver-published_retry_runner_4", "status": "checked", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
 {"suite": "unified/poc-retryable-writes", "testIndex": 5, "history": "driver-published_retry_runner_5", "status": "checked", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
+{"suite": "unified/observeSensitiveCommands", "testIndex": 3, "history": "driver-runner_sensitive_3", "status": "checked", "assertions": ["operationStatus", "commandEvents"]}
+{"suite": "unified/observeSensitiveCommands", "testIndex": 4, "history": "driver-runner_sensitive_4", "status": "checked", "assertions": ["operationStatus", "commandEvents"]}
+{"suite": "unified/observeSensitiveCommands", "testIndex": 5, "history": "driver-runner_sensitive_5", "status": "checked", "assertions": ["operationStatus", "commandEvents"]}
+{"suite": "unified/observeSensitiveCommands", "testIndex": 6, "history": "driver-runner_sensitive_6", "status": "checked", "assertions": ["operationStatus", "commandEvents"]}
 {"suite": "unified/poc-sessions", "testIndex": 0, "history": "driver-runner_session_0", "status": "checked", "assertions": ["assertSessionNotDirty", "insertOne", "endSession", "find", "assertSameLsidOnLastTwoCommands", "commandEvents", "finalDocuments"]}
 {"suite": "unified/poc-sessions", "testIndex": 1, "history": "driver-runner_session_1", "status": "checked", "assertions": ["insertOne", "find", "assertSameLsidOnLastTwoCommands", "commandEvents", "finalDocuments"]}
 {"suite": "unified/poc-sessions", "testIndex": 2, "history": "driver-runner_session_2", "status": "checked", "assertions": ["faultPlacement", "assertSessionNotDirty", "insertOne", "assertSessionDirty", "endSession", "find", "assertDifferentLsidOnLastTwoCommands", "commandEvents", "finalDocuments"]}

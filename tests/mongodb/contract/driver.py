@@ -12,7 +12,7 @@ import build_driver
 import client_frames
 import loss
 import monitor_relay
-from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sessions
+from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
@@ -125,7 +125,36 @@ def runner_observations(plan, results):
     return results
 
 
+def greeting_events(callbacks, setting):
+    """Apply entity-map.c's greeting filter to the actual callback payloads."""
+    events = []
+    for cb in callbacks:
+        phase = cb["phase"]
+        field = {"started": "command", "succeeded": "reply"}[phase]
+        prefix = "mongoc_apm_command_" + phase + "_get_"
+        name = cb["calls"][prefix + "command_name"]
+        body = cb["calls"][prefix + field]
+        if name.lower() not in ("hello", "ismaster") or type(body) is not dict:
+            raise ValueError("expected greeting callback")
+        if setting is True or body and "speculativeAuthenticate" not in body:
+            events.append({"command" + phase.title() + "Event": {"commandName": name, field: body}})
+    return events
+
+
 def observe(binary, port, plan):
+    if type(plan) is runner_sensitive.Program:
+        if plan not in runner_sensitive.histories():
+            raise ValueError("unreviewed greeting program")
+        results = []
+        for i, setting in enumerate(plan.settings):
+            start = i * plan.width
+            app = ClientHistory(plan.name, plan.steps[start:start + plan.width])
+            segment = invoke(binary, port, app)
+            for step, output in zip(app.steps, segment, strict=True):
+                if step.request.get("observeApm"):
+                    output["observed"] = {f"client{i}": greeting_events(output["callbacks"], setting)}
+            results.extend(segment)
+        return results
     if type(plan) is runner_sessions.Program:
         if plan not in runner_sessions.histories():
             raise ValueError("unreviewed session lifetime")
