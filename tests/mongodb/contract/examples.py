@@ -90,6 +90,38 @@ def implies(published, modeled, path):
         raise ValueError(f"{path} disagrees with published driver assertion")
 
 
+def asserted(expected, actual, path="result", *, root=True):
+    if expected == {"$$exists": True} and type(actual) is not IfPresent:
+        return
+    if expected == {"$$type": "int"} and type(actual) is int and -(2**31) <= actual < 2**31:
+        return
+    if expected == {"$$type": "array"} and type(actual) is list:
+        return
+    if type(expected) is list:
+        if type(actual) is not list:
+            raise ValueError(path + " needs an exact array")
+        for i, (x, y) in enumerate(zip(expected, actual, strict=True)):
+            asserted(x, y, f"{path}[{i}]", root=False)
+    elif type(expected) is dict:
+        if root and type(actual) is Contains:
+            actual = actual.fields
+        if type(actual) is not dict or not root and set(actual) - set(expected):
+            raise ValueError(path + " must constrain every nested field")
+        for key, value in expected.items():
+            if value == {"$$unsetOrMatches": {"$$exists": True}} and not root:
+                continue  # This admits both absence and every present value.
+            if key not in actual or key.startswith("$$"):
+                raise ValueError(path + "." + key + " missing or unrecognized")
+            if (type(value) is dict and set(value) == {"$$unsetOrMatches"}
+                    and value["$$unsetOrMatches"] is False and type(actual[key]) is IfPresent):
+                if actual[key].pattern is not False:
+                    raise ValueError(path + "." + key + " must be absent or false")
+                continue
+            asserted(value, actual[key], path + "." + key, root=False)
+    else:
+        implies(expected, actual, path)
+
+
 def require_success(call):
     """Most helpers return a boolean. A collection bulk returns a server ID."""
     fields = call.expect.fields

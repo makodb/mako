@@ -381,6 +381,12 @@ examples and `driver-model --offline --suite concern-events` for the
 acknowledgement error and retry. The remaining six source examples
 require earlier server versions.
 
+The `command-logging-and-monitoring/monitoring` directory repeats the
+read and private peer sources. It also supplies [13 collection write
+programs](interface.md#monitored-writes). Run
+`run memory --suite monitored-writes` to check their event sequences,
+write results and stored effects in isolation.
+
 Use `driver-model --offline --suite implicit-reads` for
 [implicit retry sessions](interface.md#implicit-retry-sessions).
 These five programs check two distinct read error codes and three

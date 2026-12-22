@@ -3,8 +3,8 @@
 from copy import deepcopy
 import json
 
-from examples import implies
-from mongo80 import client_metadata, monitored_concern, monitored_reads, private_events
+from examples import asserted, implies
+from mongo80 import client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
 
@@ -149,6 +149,66 @@ def extract(root):
                 assertion(published, event, initial, measured[0].request["collection"])
             yield vector, {**meta, "status": "checked", "assertions": ["operationStatus", "commandEvents"],
                            "events": len(callbacks), "history": plan.name}
+
+
+def audit_write(call, group, initial):
+    if set(group) != {"client", "events"} or group["client"] != "client":
+        raise ValueError("unreviewed write observer")
+    for raw, callback in zip(group["events"], call.expect.fields["callbacks"], strict=True):
+        phase = callback["phase"]
+        prefix = "mongoc_apm_command_" + phase + "_get_"
+        calls = callback["calls"]
+        key = "command" if phase == "started" else "reply"
+        labels = {"commandName": calls[prefix + "command_name"]}
+        if phase == "started":
+            labels["databaseName"] = initial["databaseName"]
+        (event, details), = raw.items()
+        if (event != "command" + phase.capitalize() + "Event" or calls[prefix + "database_name"] != "contract"
+                or {k: v for k, v in details.items() if k != key} != labels):
+            raise ValueError("unreviewed monitored write event")
+        doc = dict(details[key])
+        if phase == "started":
+            if doc[call.command] != initial["collectionName"]:
+                raise ValueError("wrong write collection")
+            doc[call.command] = call.request["collection"]
+        asserted(doc, calls[prefix + key], event + "." + key)
+
+
+def writes(root):
+    for name in monitored_writes.METHODS:
+        suite = "command-logging-and-monitoring/monitoring/" + name
+        data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+        initial, = data["initialData"]
+        events = ["commandStartedEvent", "commandSucceededEvent", "commandFailedEvent"]
+        if set(initial) != {"databaseName", "collectionName", "documents"} or data["createEntities"] != [
+                {"client": {"id": "client", "observeEvents": events}},
+                {"database": {"id": "database", "client": "client", "databaseName": initial["databaseName"]}},
+                {"collection": {"id": "collection", "database": "database",
+                                "collectionName": initial["collectionName"]}}]:
+            raise ValueError("unreviewed monitored write inputs")
+        for i, test in enumerate(data["tests"]):
+            gate = eligible(data, test)
+            op, = test["operations"]
+            group, = test["expectEvents"]
+            if (gate["gate"] != "candidate" or "single" not in gate["ordinary"]
+                    or set(test) != {"description", "operations", "expectEvents"}
+                    or op["object"] != "collection" or op["name"] != name
+                    or set(op) - {"object", "name", "arguments", "expectError"}):
+                raise ValueError("unreviewed monitored write")
+            vector = {"suite": name, "testIndex": i, "documents": initial["documents"],
+                      "arguments": op["arguments"]}
+            plan = monitored_writes.published(vector)
+            call, = (s for s in plan.steps if monitored_writes.RULE in s.rules)
+            result = call.expect.fields
+            if "expectError" in op:
+                if (op["expectError"] != {"isClientError": False} or result["success"] is not False
+                        or result["error"].fields["domain"] != "server"):
+                    raise ValueError("expected a server write error")
+            elif result["success"] is not True:
+                raise ValueError("expected successful monitored write")
+            audit_write(call, group, initial)
+            yield vector, {"suite": suite, "testIndex": i, "status": "checked", "history": plan.name,
+                           "assertions": ["commandEvents", "operationStatus"], "events": len(group["events"])}
 
 
 def visibility(root):

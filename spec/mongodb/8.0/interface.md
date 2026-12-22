@@ -3586,6 +3586,33 @@ The five-row `returnKey` and `showRecordId` example projects the
 primary index keys in ascending order. This case sends no hint and
 does not settle which access path other plans should choose.
 
+### Monitored writes
+
+The [13 inputs](inventory/monitored_writes.jsonl) contain only a suite
+name, index, seed documents and operation arguments from the pinned
+[C monitoring examples](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/monitoring).
+The [model](mongo80/monitored_writes.py) seeds an isolated collection
+before installing callbacks and identifies its connection with hello.
+For each one-item operation, require exactly one started event and one
+succeeded event. The [driver requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L72-L98)
+classify a successful command with an item error as a command success.
+Observe the OP_MSG document sequence as an ordered array. Extra root
+fields are permitted. The nested write statement is closed. Optional
+false defaults can be absent. An integer upsert key must preserve its
+BSON type in both the command reply and the public C result.
+
+For duplicate keys, an unsupported modifier and an unsupported selector,
+require zero accepted writes and one item error at index zero. The
+public call must fail with a server error. Correlate the numeric code
+with the item error without guessing a code for an unsupported operator.
+The following sorted read is outside the published event sequence.
+Require the seed rows unchanged on failure. For an unsorted single
+write, enumerate each matching document as the possible sole target.
+Keep the original predicate on the wire. The callback batch and the
+public cursor must identify the same complete outcome. Multiple writes
+apply to the entire matching set. This group excludes batching, retries
+and concurrent writers.
+
 ### Private monitoring peers
 
 The [visibility programs](mongo80/private_events.py) select only the

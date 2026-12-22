@@ -3,9 +3,9 @@
 from copy import deepcopy
 import json
 
-from examples import implies, require_success
+from examples import asserted, require_success
 from mongo80 import watch_catalog, watch_changes as model, watch_programs
-from mongo80.terms import Bind, Contains, IfPresent, Kind, Ref
+from mongo80.terms import Bind, Contains, Kind, Ref
 from published_watch_scope import actors
 from published_watches import COLL, DB, STREAM, audit_started
 from unified import eligible
@@ -60,31 +60,6 @@ def inputs(data, suite, index, *, catalog=False):
             raise ValueError("unknown watch operation field")
         steps.append({"name": name, "actor": owner, "arguments": op.get("arguments", {})})
     return {"suite": suite, "testIndex": index, "steps": steps}
-
-
-def asserted(expected, actual, path="watch.result", *, root=True):
-    if expected == {"$$exists": True} and type(actual) is not IfPresent:
-        return
-    if expected == {"$$type": "int"} and type(actual) is int and -(2**31) <= actual < 2**31:
-        return
-    if type(expected) is list:
-        if type(actual) is not list:
-            raise ValueError(path + " needs an exact array")
-        for i, (x, y) in enumerate(zip(expected, actual, strict=True)):
-            asserted(x, y, f"{path}[{i}]", root=False)
-    elif type(expected) is dict:
-        if root and type(actual) is Contains:
-            actual = actual.fields
-        if type(actual) is not dict or not root and set(actual) - set(expected):
-            raise ValueError(path + " must constrain every nested field")
-        for key, value in expected.items():
-            if value == {"$$unsetOrMatches": {"$$exists": True}} and not root:
-                continue  # This admits both absence and every present value.
-            if key not in actual or key.startswith("$$"):
-                raise ValueError(path + "." + key + " missing or unrecognized")
-            asserted(value, actual[key], path + "." + key, root=False)
-    else:
-        implies(expected, actual, path)
 
 
 def audit(plan, offsets, test):

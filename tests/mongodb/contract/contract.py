@@ -2,6 +2,7 @@
 
 import ast
 from collections import Counter
+from copy import deepcopy
 from dataclasses import fields, is_dataclass, replace
 from functools import cache, lru_cache
 import hashlib
@@ -47,7 +48,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, private_events
+from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -395,6 +396,24 @@ def collection_choice(step, index, agreements):
     return replace(step.expect, fields={**step.expect.fields, key: replace(choice, agreement=None)})
 
 
+def monitored_write_predicate(step):
+    """Validate both observations of one ground choice within a single C call."""
+    predicate = deepcopy(step.expect)
+    rows = predicate.fields["rows"]
+    if type(rows) is not OneOf:
+        return predicate
+    _, done = predicate.fields["callbacks"]
+    reply = done["calls"]["mongoc_apm_command_succeeded_get_reply"]
+    cursor = reply.fields["cursor"]
+    if (rows.agreement != monitored_writes.CHOICE or cursor.fields["firstBatch"] != rows
+            or list(handles(rows, allow_agreement=True))):
+        raise ValueError("invalid monitored write agreement")
+    # Leave the actual execution predicate intact. Only these two positions
+    # have been checked, so the ordinary handle audit still rejects any other.
+    cursor.fields["firstBatch"] = predicate.fields["rows"] = replace(rows, agreement=None)
+    return predicate
+
+
 def published_api_cases():
     programs = api_programs.histories(sources.rows("api_programs"), sources.rows("stable"))
     return programs + [api_programs.transaction(v) for v in sources.rows("api_transactions")]
@@ -402,6 +421,10 @@ def published_api_cases():
 
 def monitored_cases():
     return [monitored_reads.published(v) for v in sources.rows("monitored_reads")]
+
+
+def monitored_write_cases():
+    return [monitored_writes.published(v) for v in sources.rows("monitored_writes")]
 
 
 def causal_cases():
@@ -478,6 +501,7 @@ def validate(plans, rules, layer="wire"):
     overload_plans = None
     paired_plans = None
     published_watches = None
+    monitored = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -570,7 +594,9 @@ def validate(plans, rules, layer="wire"):
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps):
-            if not snapshot_error and plan not in apm.histories() and plan not in monitored_cases():
+            if monitored is None:
+                monitored = {p.name: p for p in apm.histories() + monitored_cases() + monitored_write_cases()}
+            if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
@@ -950,6 +976,8 @@ def validate(plans, rules, layer="wire"):
                 used[key] += 1
             predicate = (collection_choice(step, index, agreements)
                          if layer == "client" and "client.collection_choice" in step.rules else step.expect)
+            if layer == "client" and monitored_writes.READ in step.rules:
+                predicate = monitored_write_predicate(step)
             for term in (*handles(step.request), *handles(predicate, allow_agreement=layer == "wire")):
                 if type(term) is Ref:
                     if term.name not in bound:
@@ -1428,6 +1456,8 @@ def _suites():
     clients.extend(command_callbacks)
     observed_reads = monitored_cases()
     clients.extend(observed_reads)
+    observed_writes = monitored_write_cases()
+    clients.extend(observed_writes)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1849,6 +1879,7 @@ def _suites():
             "api-ping": api_pings,
             "apm": command_callbacks,
             "monitored-reads": observed_reads,
+            "monitored-writes": observed_writes,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,
