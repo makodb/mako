@@ -1115,6 +1115,8 @@ def inventory(offline, write):
         import obligations
         obligations.summarize(unified_rows, sites)
         import published_uri
+        if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
+            raise ValueError("libmongoc release file disagrees with the archive pin")
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "inconsistencies": inconsistency_rows(docs),

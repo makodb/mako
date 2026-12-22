@@ -971,6 +971,9 @@ int main(int argc, char **argv) {
     if (argc != 2 && !pooled && !error_api && !x509_client) {
         return 2;
     }
+    if (argc == 2 && !strcmp(argv[1], "--driver-runtime")) {
+        return driver_runtime_main();
+    }
     mongoc_init();
     if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {
         /* Reserve stdout for BSON. The server can log its SNI callback

@@ -51,7 +51,7 @@ def compile_adapter(directory, offline):
     sources = [
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
-        HOME / "driver_logging.c", HOME / "driver_pool.c",
+        HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
@@ -169,6 +169,16 @@ def greeting_events(callbacks, setting):
         if setting is True or body and "speculativeAuthenticate" not in body:
             events.append({"command" + phase.title() + "Event": {"commandName": name, field: body}})
     return events
+
+
+def invoke_runtime(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import driver_runtime
+    from sources import C_DRIVER
+    expected = driver_runtime.program(C_DRIVER["version"])
+    if canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered C driver runtime program")
+    return _invoke_direct(binary, expected, "--driver-runtime", "driver runtime")
 
 
 def invoke_parser(binary, plan):

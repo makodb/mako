@@ -3659,6 +3659,29 @@ on that same socket. These checks grant no support for ordinary
 OP_QUERY commands and no command-table credit. The server exception
 does not instruct new drivers to send hello using a legacy opcode.
 
+### C driver runtime and release
+
+The [release history](mongo80/driver_runtime.py) has its own process.
+Call [init and cleanup](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/includes/init_cleanup.txt#L1-L5)
+exactly once, enclosing the version queries. Require a normal return
+from each void function and a clean process exit. No client, URI,
+server connection or command event is involved. Resource reclamation
+after exit is outside the observation.
+
+The source check reads [VERSION_CURRENT](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/VERSION_CURRENT)
+from the verified archive and checks it against the release pin.
+Require the loaded library to return that string and its three
+numeric components, following the [C driver version test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-version.c#L6-L16).
+For a requested version `(a,b,c)` the
+[minimum check](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-version.h.in#L89-L101)
+returns the boolean value of `(major,minor,micro) >= (a,b,c)` in
+lexicographic order. Exercise equality and both sides at each component.
+
+When a deployment requires the C adapter, verify the release history
+digest and check the compiled adapter in a separate process before
+starting the deployment. A mismatch stops setup. This precondition
+gets its own report entry and contributes no server steps or witnesses.
+
 ### Local connection string parser
 
 The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L382-L486)

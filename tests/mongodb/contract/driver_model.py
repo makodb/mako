@@ -405,7 +405,9 @@ def local_plans():
 
 
 def exercise_local(binary, plan):
-    if plan in contract.local_cases()[contract.socket_calls.SUITE]:
+    if plan.name == contract.driver_runtime.NAME:
+        values = driver.invoke_runtime(binary, plan)
+    elif plan in contract.local_cases()[contract.socket_calls.SUITE]:
         values = driver.invoke_sockets(binary, plan)
     elif plan in contract.local_cases()[contract.tls_streams.SUITE]:
         values = driver.invoke_tls(binary, plan)

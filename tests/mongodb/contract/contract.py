@@ -68,7 +68,7 @@ from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_trans
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
-from mongo80 import client_compression, socket_calls, tls_streams, uri_parser, uri_settings, wire_compression
+from mongo80 import client_compression, driver_runtime, socket_calls, tls_streams, uri_parser, uri_settings, wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
@@ -243,7 +243,7 @@ def check_evidence(citation, files, docs=None, driver=None, limits=None):
             raise ValueError(f"source bounds missing for {path}, regenerate the inventory")
         if end > limits[path]:
             raise ValueError(f"source lines missing {citation}")
-    if path.startswith(("libmongoc/src/libmongoc/", "libmongoc/src/libbson/")):
+    if path == "libmongoc/VERSION_CURRENT" or path.startswith(("libmongoc/src/libmongoc/", "libmongoc/src/libbson/")):
         if driver is None:
             return
         content = (driver / path.split("/", 1)[1]).read_text()
@@ -1456,12 +1456,13 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
-LOCAL_SUITES = (uri_parser.SUITE, uri_settings.SUITE, socket_calls.SUITE, tls_streams.SUITE)
+LOCAL_SUITES = (driver_runtime.SUITE, uri_parser.SUITE, uri_settings.SUITE, socket_calls.SUITE, tls_streams.SUITE)
 
 
 @cache
 def local_cases():
-    return {uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
+    return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
+            uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
             uri_settings.SUITE: uri_settings.histories(sources.rows("uri_option_types")),
             socket_calls.SUITE: socket_calls.histories(), tls_streams.SUITE: tls_streams.histories()}
 

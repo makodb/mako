@@ -23,7 +23,7 @@ from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, 
 from mongo80 import cursor_outage_client
 from mongo80.client import PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
-from sources import CACHE
+from sources import CACHE, C_DRIVER
 import targets
 import shell_client
 import rust_observer
@@ -711,6 +711,19 @@ def evaluate_groups(target, binary, groups, adapter):
     return summary
 
 
+def verify_runtime(adapter):
+    plan, = contract.local_cases()[contract.driver_runtime.SUITE]
+    hashes = contract_export.verify([(None, plan, ())])
+    try:
+        results = driver.invoke_runtime(adapter, plan)
+        for step, actual in zip(plan.steps, results, strict=True):
+            check(step.expect, actual, {}, step.request["api"])
+    except Violation as error:
+        raise ValueError(f"libmongoc runtime precondition failed: {error}") from error
+    return {"history": plan.name, "historySHA256": hashes[plan.name],
+            "libmongoc": C_DRIVER["version"], "calls": len(plan.steps)}
+
+
 def run(args):
     version = contract.contract_id()
     harness = contract.harness_id()
@@ -755,6 +768,7 @@ def run(args):
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
+            report["driverRuntime"] = verify_runtime(adapter)
         shell = rust = legacy = None
         if any(type(s) is shard_analysis.Analyze for h in plans for s in h.steps):
             shell = shell_client.prepare(tools, args.offline)

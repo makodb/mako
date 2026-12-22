@@ -594,6 +594,12 @@ The check does not require a particular number of pushed messages.
 
 ### Driver tests without a database
 
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite driver-runtime`
+to check the [loaded C library](interface.md#c-driver-runtime-and-release)
+and its process lifetime. Deployment runs that use the C adapter also
+record a separate `driverRuntime` preflight with the release, history
+name, digest and call count.
+
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite all`
 to check the local cases and all private peers in one invocation. The
 runner compiles the contract once, verifies the entire selected manifest

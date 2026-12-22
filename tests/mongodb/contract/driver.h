@@ -114,6 +114,7 @@ void destroy_grid(grid_state_t *grid);
 
 const char *text(const bson_t *req, const char *name);
 int driver_uri_main(void);
+int driver_runtime_main(void);
 int driver_socket_main(bool tls);
 bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);
 void subdoc(const bson_t *req, const char *name, bson_t *out);

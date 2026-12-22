@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `63f7a7ed12ad1001`. Regenerate with `coverage --matrix`.
+Snapshot `332be7247b4365ed`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -587,10 +587,11 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 ## C driver entry points
 
-Local C programs select 64 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 71 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
+| driver-runtime | 1 | 13 | 7 |
 | socket-calls | 8 | 234 | 27 |
 | tls-streams | 8 | 286 | 24 |
 | uri-parser | 313 | 1057 | 21 |
