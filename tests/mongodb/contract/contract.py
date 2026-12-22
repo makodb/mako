@@ -52,7 +52,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
-from mongo80 import runner_sessions
+from mongo80 import runner_sessions, runner_transactions
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -542,7 +542,12 @@ def validate(plans, rules, layer="wire"):
         names.add(plan.name)
         watch_rules = (watch_programs.RULES | watch_resume.RULES | watch_changes.RULES | watch_catalog.RULES
                        | {watch_failures.OPEN, watch_failures.TOKEN, watch_scope.ACTOR, watch_scope.SCOPE})
-        watch = layer == "client" and (plan.name.startswith("driver-stream_published_")
+        catalog_txn = layer == "client" and (plan.name.startswith("driver-txn_runner_catalog_") or any(
+            {runner_transactions.INVALID, runner_transactions.CREATE, runner_transactions.OBSERVER}.intersection(s.rules)
+            for s in plan.steps))
+        if catalog_txn and plan not in runner_transactions.histories():
+            raise ValueError(f"invalid catalog transaction in {plan.name}")
+        watch = layer == "client" and not catalog_txn and (plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
                                                   "watchSeries", "observeCleanup",
@@ -927,7 +932,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
-                if watch:
+                if catalog_txn:
+                    if type(slot) is not int or slot != 1 or runner_transactions.OBSERVER not in step.rules:
+                        raise ValueError(f"invalid catalog observer in {plan.name}")
+                elif watch:
                     if type(slot) is not int or slot != 1 or watch_scope.ACTOR not in step.rules:
                         raise ValueError(f"invalid watch writer in {plan.name}")
                 elif (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
@@ -1663,6 +1671,8 @@ def _suites():
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
+    catalog_transactions = runner_transactions.histories()
+    txn_clients.extend(catalog_transactions)
     callbacks = [*callback_client.histories(), *runner_callbacks.histories()]
     txn_clients.extend(callbacks)
     clients.extend(txn_clients)
@@ -1938,6 +1948,7 @@ def _suites():
             "sessions": session_wire + session_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
+            "transaction-catalog": catalog_transactions,
             "concern-errors": [map_reduce.increment(), *concern_failures],
             "write-retries": published_writes,
             "backpressure": overload_programs,

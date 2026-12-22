@@ -1651,6 +1651,27 @@ timeout or 10 seconds if omitted. The commit time limit is distinct
 from the write timeout. The next ordinary operation resets the public
 state. Automatic retry under transport failure remains open.
 
+### First statements and catalog visibility
+
+The [three transaction examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-transactions.json)
+distinguish local validation from dispatch. A replacement document
+passed to updateOne fails in the C client. Require no command event,
+state STARTING, and a local abort with no server work.
+
+The [catalog programs](mongo80/runner_transactions.py) use the
+[single-participant creation rules](https://www.mongodb.com/docs/v8.0/core/transactions-operations/#explicit-create-operations)
+with the default local transaction read concern. Remove a preexisting
+empty collection. Start a transaction and either recreate that
+collection or create a named index on the absent collection. Observe
+the start flag on that command alone. On a separate client require
+absence before commit and availability afterward. For the index,
+require both the primary and secondary definitions. In two additional
+abort controls, require absence after the transaction ends.
+
+This scope excludes a build on an existing nonempty collection and
+creation during a cross-shard write. It establishes visibility at
+the terminal command boundary without prescribing a lock strategy.
+
 ### Published commit sequences
 
 The [commit model](mongo80/commit_programs.py) reads the ten

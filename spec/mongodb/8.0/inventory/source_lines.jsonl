@@ -1838,6 +1838,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-sessions.json", "lines": 466}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-transactions-convenient-api.json", "lines": 505}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-transactions-mongos-pin-auto.json", "lines": 409}
+{"source": "libmongoc/src/libmongoc/tests/json/unified/poc-transactions.json", "lines": 323}
 {"source": "libmongoc/src/libmongoc/tests/json/versioned_api/crud-api-version-1-strict.json", "lines": 1109}
 {"source": "libmongoc/src/libmongoc/tests/json/versioned_api/crud-api-version-1.json", "lines": 1181}
 {"source": "libmongoc/src/libmongoc/tests/json/versioned_api/runcommand-helper-no-api-version-declared.json", "lines": 127}
