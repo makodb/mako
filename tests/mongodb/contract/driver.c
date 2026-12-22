@@ -789,10 +789,20 @@ int main(int argc, char **argv) {
         if (pooled && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
         } else if (!strcmp(text(req, "api"), "mongoc_client_new")) {
-            if (actor != actors + 1 || actor->client || bson_count_keys(req) != 2) {
+            const bool defaults = bson_has_field(req, "defaultClient");
+            if (actor != actors + 1 || actor->client || bson_count_keys(req) != (defaults ? 3u : 2u)) {
                 return 2;
             }
-            actor->client = mongoc_client_new(argv[1]);
+            if (defaults) {
+                /* Do not copy the application's disabled retries to another named entity. */
+                const mongoc_host_list_t *host = mongoc_uri_get_hosts(mongoc_client_get_uri(actors[0].client));
+                if (!host || host->next || strcmp(host->host, "127.0.0.1")) return 2;
+                char *uri = bson_strdup_printf("mongodb://%s/?directConnection=true", host->host_and_port);
+                actor->client = mongoc_client_new(uri);
+                bson_free(uri);
+            } else {
+                actor->client = mongoc_client_new(argv[1]);
+            }
             if (!monitor_client(actor->client, &monitor)) return 2;
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {

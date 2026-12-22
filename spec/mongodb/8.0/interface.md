@@ -3589,6 +3589,23 @@ state, attempt bounds and readback wherever required by the source.
 At disablement require the starting count plus exactly the scheduled
 entries. Stop reusing the deployment after a missing disable reply.
 
+For [GridFS downloads](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_reads/unified/gridfs-download.json)
+place the interruption after setup and before the metadata lookup.
+Both ID and filename downloads must preserve the requested bytes on
+recovery. An exhausted or disabled retry stops before any chunk query.
+When the case creates a client with retries disabled, use it for both
+control and application calls. The
+[runner read cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-retryable-reads.json)
+always use `client0` for control, even when `client1` reads.
+
+For [explicit session interruption](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-sessions.json#L256-L466),
+seed and inspect from a separate client. Check the dirty bit before
+and after the interruption. The two attempts use the same transaction
+number. The next insert advances it. Destroying that session discards
+its lease. In a transaction a first statement interrupted by a closed
+connection receives a transient transaction label and no retry.
+Check the abort, dirty session retirement and absence of visible writes.
+
 The published operation, control document, source gate, actor and
 program name must agree before recording a `serverInstallation`
 witness. A distinct pool observer can apply to the same case on

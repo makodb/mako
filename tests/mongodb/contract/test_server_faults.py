@@ -21,7 +21,7 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 112)
+        self.assertEqual(len(self.plans), 152)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertCountEqual(names, [r["serverFault"]["history"] for r in self.rows])
@@ -36,12 +36,57 @@ class ServerFaultTests(unittest.TestCase):
             self.assertEqual(len(controls), 2)
             install, disable = controls
             self.assertEqual(disable.request["command"], model.OFF)
-            slot = None if plan.suite.startswith("transactions/") else 1
+            separate = plan.suite.startswith("backpressure/") or (
+                plan.suite == "unified/poc-retryable-reads" and not plan.retry_reads)
+            slot = 1 if separate else None
             self.assertEqual([s.request.get("clientSlot") for s in controls], [slot, slot])
             for call in controls:
                 self.assertEqual(call.expect.fields["events"], [])
                 self.assertEqual(call.request["database"], "admin")
                 self.assertTrue(call.request["failPointControl"])
+
+    def test_retry_clients_and_lookup_limits(self):
+        programs = list(native_links.retry_programs().values())
+        self.assertEqual(len(programs), 40)
+        for p in programs:
+            for s in p.steps:
+                self.assertFalse({"readFaults", "findFaults", "interruptSession", "closeRequest"} & s.request.keys())
+                self.assertFalse({"readFaultsApplied", "findFaultsApplied", "interruptedCommand", "closedRequest"}
+                                 & s.expect.fields.keys())
+        grids = [p for p in programs if p.suite.startswith("retryable_reads/")]
+        self.assertEqual(len(grids), 32)
+        for p in grids:
+            install, disable = [s for s in p.steps if model.CONTROL in s.rules]
+            self.assertEqual(install.request["command"]["data"]["failCommands"], ["find"])
+            self.assertEqual(p.position, int(not p.retry_reads))
+            self.assertEqual(p.owner, "client0" if p.retry_reads else "client1")
+            self.assertEqual(disable.expect.fields["reply"].fields["count"].delta,
+                             install.request["command"]["mode"]["times"])
+        disabled, = [p for p in programs if p.suite == "unified/poc-retryable-reads" and not p.retry_reads]
+        self.assertEqual(disabled.owner, "client0")
+        self.assertEqual(disabled.steps[0].request, {"api": "mongoc_client_new", "clientSlot": 1,
+                                                    "defaultClient": True})
+        self.assertNotIn("clientSlot", disabled.steps[-2].request)
+
+    def test_dirty_session_setup_does_not_consume_the_first_application_number(self):
+        plan = next(p for p in self.plans if p.suite == "unified/poc-sessions")
+        self.assertEqual([s.request["api"] for s in plan.steps if s.request.get("clientSlot")],
+                         ["mongoc_client_new", "mongoc_collection_insert_one", "mongoc_collection_find_with_opts"])
+        controls = [i for i, s in enumerate(plan.steps) if model.CONTROL in s.rules]
+        self.assertEqual(plan.steps[controls[0] + 1].request["api"], "mongoc_client_session_get_dirty")
+        self.assertEqual(controls[1], len(plan.steps) - 2)
+
+    def test_supplemental_source_names_the_control_actor(self):
+        plan = next(p for p in self.plans if p.suite == "unified/poc-retryable-reads" and p.index == 2)
+        row = next(r for r in self.rows if r["serverFault"]["history"] == plan.name)
+        install = next(s for s in plan.steps if model.CONTROL in s.rules)
+        operation = {"name": "failPoint", "object": "testRunner",
+                     "arguments": {"client": "client0", "failPoint": install.request["command"]}}
+        data = {"tests": [{}, {}, {"operations": [operation]}]}
+        self.assertEqual(native_links.describe(row, plan, data), row["serverFault"])
+        operation["arguments"]["client"] = "client1"
+        with self.assertRaises(ValueError):
+            native_links.describe(row, plan, data)
 
     def test_count_is_a_delta_and_getmore_skips_the_initial_find(self):
         plan = next(p for p in self.plans if p.suite.endswith("getMore-retried") and p.index == 0)

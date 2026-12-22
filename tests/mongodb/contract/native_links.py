@@ -1,14 +1,25 @@
 """Check the extra server witness against the same published case as the C program."""
 
 import json
+from functools import cache
 
-from mongo80 import overload, overload_txn, server_faults as model
+from mongo80 import grid_retries, overload, overload_txn, server_faults as model, server_retries
+
+
+@cache
+def retry_programs():
+    plans = list(server_retries.histories())
+    linked = {(p.suite + ".json", p.index): p for p in plans}
+    if len(plans) != len(linked):
+        raise ValueError("duplicate native retry program")
+    return linked
 
 
 def registered():
     import sources
     programs = [model.backpressure(row) for row in sources.rows("overload")]
     programs.extend(model.backpressure(row, transaction=True) for row in sources.rows("overload_txn"))
+    programs.extend(retry_programs().values())
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -17,8 +28,14 @@ def registered():
 
 def binding(row):
     ops = row["operations"]
+    suite = row["suite"]
+    audit = "faultPlacement"
+    if suite.startswith(grid_retries.SUITE):
+        audit = "interceptFind"
+    elif suite.startswith(server_retries.TRANSACTIONS) and not suite.startswith(overload_txn.PREFIX):
+        audit = "closeRequest"
     if (row.get("gate") != "candidate" or "replicaset" not in row["ordinary"] or not row.get("history")
-            or "faultPlacement" not in row.get("checked", []) or ops.count("failPoint") != 1):
+            or audit not in row.get("checked", []) or ops.count("failPoint") != 1):
         raise ValueError("missing primary fault placement audit")
     return {"history": "native-" + row["history"],
             "path": f"/tests/{row['testIndex']}/operations/{ops.index('failPoint')}"}
@@ -36,9 +53,8 @@ def describe(row, program, data=None):
         raise ValueError("server control must disable on the designated client")
     if data is not None:
         source = data["tests"][program.index]["operations"][program.position]
-        actor = source["arguments"]["client"]
         expected = {"name": "failPoint", "object": "testRunner",
-                    "arguments": {"client": actor, "failPoint": install.request["command"]}}
+                    "arguments": {"client": program.owner, "failPoint": install.request["command"]}}
         if json.dumps(source, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("server control command differs from the published operation")
     return link
@@ -54,7 +70,9 @@ def extract(row, data):
         from published_overload_txn import inputs
         program = model.backpressure(inputs(data, suite.removeprefix(overload_txn.PREFIX), index), transaction=True)
     else:
-        return
+        program = retry_programs().get((row["suite"], index))
+        if program is None:
+            return
     row["serverFault"] = describe(row, program, data)
 
 

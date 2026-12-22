@@ -21,6 +21,7 @@ class Native(ClientHistory):
     suite: str = ""
     index: int = 0
     position: int = 0
+    owner: str = ""
 
 
 def bootstrap():
@@ -37,16 +38,22 @@ def control(command, count, shared):
     return Call((CONTROL, ACTOR), fail_points.CONFIGURE, request, reply)
 
 
-def with_control(plan, suite, index, position, command, start, end, count, *, shared):
+def actor():
+    create = {"api": "mongoc_client_new", "clientSlot": 1, "defaultClient": True}
+    return Call((ACTOR,), None, create, Contains({"events": [], "success": True}, ("error",)))
+
+
+def with_control(plan, suite, index, position, command, start, end, count, *, shared, owner):
     require(0 <= start < end <= len(plan.steps) and count > 0, "bounded control interval")
+    require(command.get(fail_points.CONFIGURE) == fail_points.POINT and command.get("mode") != "off",
+            "only failCommand installation is admitted")
     steps = list(plan.steps)
     steps.insert(end, control(OFF, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
     steps.insert(start, control(command, Bind(BASE, Kind.NONNEGATIVE), shared))
     if not shared:
-        create = {"api": "mongoc_client_new", "clientSlot": 1}
-        steps.insert(0, Call((ACTOR,), None, create, Contains({"events": [], "success": True}, ("error",))))
+        steps.insert(0, actor())
     return Native("native-" + plan.name, tuple(steps), PROFILE, plan.retry_writes, plan.retry_reads,
-                  suite, index, position)
+                  suite, index, position, owner)
 
 
 def server_errors(pattern, failure):
@@ -65,12 +72,15 @@ def server_errors(pattern, failure):
 def backpressure(row, *, transaction=False):
     if transaction:
         plan, offsets = overload_txn.compile_program(row)
+        owner = "client0"
         suite = overload_txn.PREFIX + row["suite"]
         position = 0 if row["suite"] in ("abort", "commit") else row["position"]
         start, end = offsets[position], offsets[-1] + 1
     else:
         plan = overload.compile_program(row)
         suite = overload.PREFIX + row["suite"]
+        owner = {overload.LOOP: "internal_client", overload.MORE: "failPointClient"}.get(
+            row["suite"], "fail_point_client")
         position = int("setup" in row)
     plan, = stable_client.ordinary([plan])
     target, = (i for i, s in enumerate(plan.steps) if "overloadFaults" in s.request)
@@ -93,4 +103,4 @@ def backpressure(row, *, transaction=False):
     for i in range(target, end):
         steps[i] = replace(steps[i], expect=server_errors(steps[i].expect, errors[0]))
     return with_control(replace(plan, steps=tuple(steps)), suite, row["testIndex"], position,
-                        row["fault"], start, end, len(errors), shared=transaction)
+                        row["fault"], start, end, len(errors), shared=transaction, owner=owner)
