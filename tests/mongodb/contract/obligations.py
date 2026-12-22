@@ -232,7 +232,7 @@ def disposition(row, site):
             return evidence("commandEvents")
         if kind in ("success", "result"):
             return evidence("commandResults")
-    if family == "command_monitoring":
+    if family == "command_monitoring" or row["suite"].startswith("command-logging-and-monitoring/monitoring/"):
         if event:
             return evidence("commandEvents")
         if kind in ("success", "error"):

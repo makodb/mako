@@ -9,6 +9,22 @@ from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
 
 
+def identical_suites(root, audits):
+    """Reuse an existing audit only for a byte-identical published suite."""
+    base = root / "src/libmongoc/tests/json"
+    for name in ("find", "server-connection-id", "redacted-commands", "writeConcernError"):
+        suite = "command_monitoring/unified/" + name
+        duplicate = "command-logging-and-monitoring/monitoring/" + name
+        source = (base / (suite + ".json")).read_bytes()
+        if source != (base / (duplicate + ".json")).read_bytes():
+            raise ValueError("monitoring suites have diverged: " + name)
+        reviewed = [a for a in audits if a["suite"] == suite]
+        if [a["testIndex"] for a in reviewed] != list(range(len(json.loads(source)["tests"]))):
+            raise ValueError("incomplete monitoring audit: " + name)
+        for row in reviewed:
+            yield {**row, "suite": duplicate}
+
+
 def metadata(root):
     suite = "mongodb-handshake/metadata-not-propagated"
     data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())

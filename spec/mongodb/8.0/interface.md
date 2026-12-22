@@ -3559,6 +3559,15 @@ original row remains. A strict rejection of `distinct` requires a
 failed event, the server error and the failed reply. These schedules
 exclude connection replacement, pooling and load balancing.
 
+The pinned C distribution also publishes these read, connection-id,
+redaction and write concern examples in the
+[command logging and monitoring directory](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/monitoring).
+The [source audit](../../../tests/mongodb/contract/published_monitor.py)
+requires byte equality of each complete file and a review for every
+index before sharing an existing history. Each source retains its own
+assertion locations and gates. The 16 applicable copies add no new
+executions. The pre-4.2 connection-id case stays version gated.
+
 The [monitored read inputs](inventory/monitored_reads.jsonl) cover
 the five applicable [find examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/find.json)
 and the [connection-id example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/server-connection-id.json).

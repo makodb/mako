@@ -1,8 +1,11 @@
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import contract
 import contract_export
+import published_monitor
 import sources
 from mongo80 import apm, monitored_concern, private_events
 from mongo80.terms import Binary, Kind, Long, Ref, Violation, check
@@ -13,6 +16,33 @@ def getter(item, key):
 
 
 class MonitorPeerTests(unittest.TestCase):
+    def test_republished_suites_preserve_profiles_and_share_the_same_history(self):
+        rows = sources.rows("unified")
+        index = {(r["suite"], r["testIndex"]): r for r in rows}
+        reviewed = 0
+        for row in rows:
+            if not row["suite"].startswith("command_monitoring/unified/"):
+                continue
+            other = row["suite"].replace("command_monitoring/unified/", "command-logging-and-monitoring/monitoring/")
+            self.assertEqual(index[other, row["testIndex"]], {**row, "suite": other})
+            reviewed += int("history" in row)
+        self.assertEqual(reviewed, 16)
+
+    def test_monitoring_equivalence_needs_equal_bytes_and_a_complete_audit(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "src/libmongoc/tests/json"
+            first = path / "command_monitoring/unified/find.json"
+            second = path / "command-logging-and-monitoring/monitoring/find.json"
+            for file in (first, second):
+                file.parent.mkdir(parents=True)
+                file.write_text('{"tests":[{}]}')
+            with self.assertRaisesRegex(ValueError, "incomplete monitoring audit"):
+                next(published_monitor.identical_suites(root, []))
+            second.write_text('{"tests":[{},{}]}')
+            with self.assertRaisesRegex(ValueError, "diverged"):
+                next(published_monitor.identical_suites(root, []))
+
     def test_source_links_never_install_peer_commands_in_deployments(self):
         rows = [r for r in sources.rows("unified") if r["suite"].startswith("command_monitoring/")]
         eligible = {r["history"] for r in rows if r["gate"] == "candidate"}

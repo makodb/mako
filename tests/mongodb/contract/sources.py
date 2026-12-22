@@ -1016,6 +1016,7 @@ def inventory(offline, write):
         audited.extend(published_txn_faults.extract(root))
         audited.extend(published_monitor.visibility(root))
         audited.append(published_monitor.concern(root))
+        audited.extend(published_monitor.identical_suites(root, tuple(audited)))
         audited.append(published_monitor.metadata(root))
         management = root / "src/libmongoc/tests/json/collection-management"
         clustered = list(clustered_rows((management / "clustered-indexes.json").read_text()))

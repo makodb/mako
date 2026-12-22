@@ -608,6 +608,27 @@
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 11, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_11"}
 {"suite": "command_monitoring/unified/redacted-commands", "testIndex": 12, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_12"}
 {"suite": "command_monitoring/unified/writeConcernError", "testIndex": 0, "status": "checked", "history": "monitor_concern_retry", "events": 4, "assertions": ["commandEvents", "writeConcernError"]}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 0, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_0"}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 1, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_1"}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 2, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_2"}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 3, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 4, "history": "driver-observed_find_3"}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 4, "status": "other-version"}
+{"suite": "command-logging-and-monitoring/monitoring/find", "testIndex": 5, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 2, "history": "driver-observed_find_5"}
+{"suite": "command-logging-and-monitoring/monitoring/server-connection-id", "testIndex": 0, "status": "checked", "assertions": ["operationStatus", "commandEvents"], "events": 4, "history": "driver-observed_server-connection-id_0"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 0, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_0"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 1, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_1"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 2, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_2"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 3, "status": "other-version"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 4, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_4"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 5, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 1, "history": "monitor_visibility_5"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 6, "status": "other-version"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 7, "status": "other-version"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 8, "status": "other-version"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 9, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_9"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 10, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_10"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 11, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 2, "history": "monitor_visibility_11"}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands", "testIndex": 12, "status": "checked", "assertions": ["commandEvents", "operationStatus"], "events": 4, "history": "monitor_visibility_12"}
+{"suite": "command-logging-and-monitoring/monitoring/writeConcernError", "testIndex": 0, "status": "checked", "history": "monitor_concern_retry", "events": 4, "assertions": ["commandEvents", "writeConcernError"]}
 {"suite": "mongodb-handshake/metadata-not-propagated", "testIndex": 0, "status": "checked", "history": "metadata_not_propagated", "assertions": ["commandResults", "commandEvents", "singleSocket"]}
 {"suite": "collection-management/clustered-indexes", "testIndex": 0, "status": "checked", "history": "driver-clustered_0", "assertions": ["commandEvents", "operationStatus", "collectionExists"]}
 {"suite": "collection-management/clustered-indexes", "testIndex": 1, "status": "checked", "history": "driver-clustered_1", "assertions": ["commandEvents", "operationStatus", "rows"]}
