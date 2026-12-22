@@ -766,6 +766,14 @@ require a case in this profile. The checker rejects them in deployment
 plans. `coverage` lists them under `driverModel`, outside all database
 totals. A client issue cannot grant or revoke a server witness.
 
+For the audited Rust implementation tests run
+`scripts/mongodb_container.sh bash scripts/test_mongodb.sh units`.
+It selects the [reviewed names](../../../tests/mongodb/contract/rust_units.txt)
+with libtest's exact filter in offline mode. It covers paired routing,
+cursor results and index changes. Pass one or more names from that list
+to narrow the run. Review the test body before adding a new entry.
+The command rejects unknown names, missing tests and ignored tests.
+These checks carry no interface conformance credit.
 For Rust formatting, Clippy and the production server build use `native`.
 The [tools](../../../tests/mongodb/contract/) keep the source extractor,
 model checks and target adapters separate.

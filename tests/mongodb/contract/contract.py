@@ -164,7 +164,7 @@ def harness_id(home=sources.HOME):
     files = [p for p in home.iterdir() if p.suffix in (".py", ".h", ".c") and p.is_file()]
     files.extend((home / "rust-observer").glob("Cargo.*"))
     files.extend((home / "rust-observer/src").rglob("*.rs"))
-    files.extend([home.parent / "reference.json", root / "scripts/mongodb_in_container.sh",
+    files.extend([home / "rust_units.txt", home.parent / "reference.json", root / "scripts/mongodb_in_container.sh",
                   root / "scripts/test_mongodb.sh"])
     for path in sorted(files):
         sha.update(path.relative_to(root).as_posix().encode() + b"\0")

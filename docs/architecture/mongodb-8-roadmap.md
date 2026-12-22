@@ -362,6 +362,10 @@ inventory after each slice. Leave a failing rule visible with its ID, profile
 and reason if the current slice cannot close it. No accuracy percentage can be
 inferred from the number of passing examples.
 
+For Rust regressions, `units` runs an [explicit list](../../tests/mongodb/contract/rust_units.txt)
+of implementation tests with exact names. Substring filters can also
+match retired tests that use recorded replies. Keep those out of this workflow.
+
 For iteration, run `check`, a focused `run memory --suite <family>`
 and `run memory --suite fast`. Each invocation runs the offline tests
 after compiling the contract. Up to six test workers share the

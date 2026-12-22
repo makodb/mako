@@ -28,7 +28,7 @@ class HarnessDigestTests(unittest.TestCase):
                 home.mkdir(parents=True)
                 (home / "rust-observer/src").mkdir(parents=True)
                 (root / "scripts").mkdir()
-                for path in ("run.py", "driver.c", "adapter.h", "test_case.py", "../reference.json",
+                for path in ("run.py", "driver.c", "adapter.h", "test_case.py", "rust_units.txt", "../reference.json",
                              "rust-observer/Cargo.toml", "rust-observer/Cargo.lock", "rust-observer/src/main.rs",
                              "../../../scripts/mongodb_in_container.sh", "../../../scripts/test_mongodb.sh"):
                     (home / path).write_text(path)

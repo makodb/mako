@@ -11,6 +11,10 @@ case "${1:-check}" in
     echo 'This mode is retired. Use check or see docs/architecture/mongodb-8-roadmap.md.' >&2
     exit 2
     ;;
+  units)
+    shift
+    exec python3 -B tests/mongodb/contract/rust_units.py "$@"
+    ;;
   native)
     # Structural Rust checks only. Historical captured-reply tests have no
     # role in assessing conformance to a source-derived specification.
