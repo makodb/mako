@@ -152,6 +152,41 @@ fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
 }
 
 #[test]
+fn discovery_controls_match_only_the_legacy_hello_alias_and_named_application() {
+    for (configured, actual) in [("isMaster", "ismaster"), ("ismaster", "isMaster")] {
+        let point = Control::default();
+        let setup = config(
+            bson::bson!({"times":1}),
+            doc! {"failCommands":[configured],"appName":"loggingClient","closeConnection":true},
+        );
+        point.configure(&setup, None, false).unwrap();
+        let greeting = |name: &str, app: &str| {
+            doc! {name:1,"client":{"application":{"name":app}},"$db":"admin"}
+        };
+        for excluded in [
+            greeting(actual, "different"),
+            greeting("hello", "loggingClient"),
+            greeting("ISMASTER", "loggingClient"),
+            doc! {actual:1,"$db":"admin"},
+        ] {
+            assert!(matches!(
+                point.before(&excluded, None, false).unwrap(),
+                Decision::Proceed(None)
+            ));
+        }
+        let request = greeting(actual, "loggingClient");
+        assert!(matches!(
+            point.before(&request, None, false).unwrap(),
+            Decision::Disconnect
+        ));
+        assert!(matches!(
+            point.before(&request, None, false).unwrap(),
+            Decision::Proceed(None)
+        ));
+    }
+}
+
+#[test]
 fn install_is_atomic_and_invalid_replacements_do_not_change_the_remaining_action() {
     let point = Control::default();
     let data = doc! {"failCommands":["find"],"appName":"worker","errorCode":2};

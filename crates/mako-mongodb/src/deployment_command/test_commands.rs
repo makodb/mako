@@ -224,11 +224,18 @@ impl Selection {
     }
 
     fn matches(&self, name: &str, app: Option<&str>, command: &Document) -> bool {
-        self.names.iter().any(|key| key == name)
-            && self
-                .app
-                .as_deref()
-                .is_none_or(|required| app == Some(required))
+        // The handshake specification admits precisely two legacy spellings.
+        // hello remains a distinct command for failCommand selection.
+        self.names.iter().any(|key| {
+            key == name
+                || matches!(
+                    (key.as_str(), name),
+                    ("isMaster", "ismaster") | ("ismaster", "isMaster")
+                )
+        }) && self
+            .app
+            .as_deref()
+            .is_none_or(|required| app == Some(required))
             && (self.action.close
                 || self.action.error.is_some()
                 || self.action.concern.is_none()
