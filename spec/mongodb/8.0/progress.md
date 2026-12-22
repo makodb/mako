@@ -5748,6 +5748,21 @@ published error checks. The command event alone cannot establish
 this public exception. The full C session and server installation
 histories remain independent.
 
+### Public map-reduce method
+
+On commit `e5c7570b2`, contract `909169bd9582d87d` and harness
+`10f321ee5355e17`, each of three independent driver helper runs
+passed 1,441 offline checks and all 769 steps in 67 histories.
+Mako memory, Mako durable and MongoDB 8.0.38 each exercised the
+legacy method. The isolated PyMongo 3.13.0 observer checked the
+error and a separate current client verified the input and output.
+
+The Rust observer built in 0.76–0.77 seconds for the two Mako runs
+after filtering the private PCRE2 and ICU search paths. Switching
+between build environments had previously triggered a dependency
+rebuild of about 34 seconds. These timings use a warm registry and
+target cache and exclude the offline suite.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
