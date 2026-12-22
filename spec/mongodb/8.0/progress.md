@@ -6387,6 +6387,22 @@ rejected the three-match request and event for duplicate BSON key
 `0`. The deployment coverage inventory now contains a call for 501 of
 769 public declarations. A call does not certify all argument combinations.
 
+### Errors after a successful prefix
+
+Commit `444f831c6` froze `c8c96f48b43a27db` with five source failures,
+three destination failures and four private peer cases. Both exports
+agreed on 3,295 histories. All 1,539 offline tests passed. The eight
+deployment cases passed 211/211 steps in memory in 0.454 seconds, on
+durable storage in 0.656 seconds, and on MongoDB 8.0.38 in 1.155 seconds.
+An aborted upload left its own file and chunks absent, preserved the
+control file and allowed reuse of the same id. Every interrupted
+download preserved the prefix and allowed a full retry.
+
+The private peer's full-write control passed. The three short-write
+checks failed. The C driver supplied 2 of 5, 256 of 257 and 258 of 513
+bytes. Keep `client.grid_short_write` mandatory. These observations
+exercise application callbacks in libmongoc and confer no storage credit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
