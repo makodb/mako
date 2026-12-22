@@ -4857,6 +4857,17 @@ for the replica set. No live server was part of those conversations.
 Each server fault installation and the required driver connection
 identifier remain partial.
 
+### Initial monitor errors and readback
+
+Contract `9a120d41b7b9d4a3` adds four recovery histories. The pool
+must recover from four greeting command errors, two closed greetings
+or two delayed greetings. A healthy streaming case requires a two-second
+observation interval. Each history ends with an independent readback.
+All 1,294 offline tests passed. Each focused deployment passed four
+histories and 37 steps. Memory took 8.800 seconds, durable Mako 8.764
+seconds and MongoDB 9.600 seconds. The three server fault installations
+and a zero pool-clear count are partial.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
