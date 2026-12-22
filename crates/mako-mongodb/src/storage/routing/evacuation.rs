@@ -12,7 +12,7 @@ pub(crate) struct Plan {
 
 mod image;
 use image::ready_indexes;
-pub(crate) use image::Image;
+pub(crate) use image::{supported_index, Image};
 
 fn changed() -> Error {
     Error::new(

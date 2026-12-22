@@ -12,7 +12,7 @@ pub(crate) struct Image {
 
 /// Send canonical definitions, never source tree ids or unfinished builds.
 /// Each ready tree is created locally before its first row is inserted.
-fn supported_index(spec: &Document) -> bool {
+pub(crate) fn supported_index(spec: &Document) -> bool {
     spec.get_i32("v") == Ok(2)
         && spec.keys().all(|k| {
             matches!(

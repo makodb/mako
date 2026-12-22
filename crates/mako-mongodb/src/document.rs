@@ -1682,9 +1682,14 @@ impl Context {
                         "Must specify at least one index to create",
                     ));
                 }
-                self.engine
-                    .store
-                    .create_indexes_command(&mut self.worker, db, &request)
+                crate::router::peer::create_indexes(
+                    &self.engine.store,
+                    &mut self.worker,
+                    db,
+                    &request,
+                    command,
+                    raw,
+                )
             }
             "dropIndexes" => {
                 let request = crate::index_command::Drop::parse(command)?;

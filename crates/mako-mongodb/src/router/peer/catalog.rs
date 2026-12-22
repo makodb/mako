@@ -35,7 +35,7 @@ pub(crate) fn read_indexes(
     data_session(node, host)?.indexes(db, name, 101)
 }
 
-fn data_session(node: &Node, host: &str) -> Result<Session> {
+pub(super) fn data_session(node: &Node, host: &str) -> Result<Session> {
     let peer = node
         .shard_peer
         .as_ref()

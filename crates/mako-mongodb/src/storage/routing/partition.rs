@@ -49,6 +49,10 @@ fn locate(map: &ChunkMap, id: &Bson) -> Result<usize> {
 }
 
 impl Distributed {
+    pub(crate) fn uuid(&self) -> Result<Uuid> {
+        round::uuid(&self.map.row).map(Uuid::from_bytes)
+    }
+
     pub(crate) fn remote(&self, id: &Bson) -> Result<bool> {
         let i = locate(&self.map, id)?;
         Ok(self.map.chunks[i].get_str("shard").map_err(|_| invalid())? != "config")

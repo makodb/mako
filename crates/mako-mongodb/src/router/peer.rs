@@ -12,9 +12,11 @@ mod catalog;
 pub(crate) use catalog::{read_distribution, read_indexes};
 mod decision;
 mod evacuation;
+mod indexes;
 pub(crate) use batches::Batch;
 pub(crate) use decision::{coordinate, recover, Outcome};
 pub(super) use evacuation::evacuate;
+pub(crate) use indexes::create_indexes;
 mod ranges;
 mod transaction;
 pub(crate) use transaction::Route as TransactionRoute;
@@ -87,6 +89,7 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
             | "removeShard"
             | "transitionToDedicatedConfigServer"
             | "transitionFromDedicatedConfigServer"
+            | "createIndexes"
             | "moveChunk"
             | "moveRange"
             | "commitTransaction"
