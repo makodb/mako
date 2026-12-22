@@ -5829,6 +5829,33 @@ It retains the mandatory review of `owners.wait_balancer`.
 Multiple participants, interrupted publication and recovery after
 router loss require separate evidence.
 
+### Two participants with at most one writer
+
+The fast regression on `159e68209` passed 2,615 histories, 21,696 steps
+and ten literal examples in memory. Source reviews still block release.
+
+Commit `c6b33bd00` froze 3,154 histories on contract
+`c2af0de54a870f16`. All 1,455 offline tests passed. Six
+[shared snapshot histories](interface.md#a-snapshot-across-two-primary-shards)
+interleave an outside update before the transaction first reads the
+second database. Two read-only commits, two commits after writing
+and two aborts cover both shard orders.
+
+The independent MongoDB 8.0.38 run passed 13/13 histories and
+338/338 steps in 4.580 seconds. Mako initially rejected the second
+participant. With `08278104d` memory passed 13/13 and 338/338 in
+1.379 seconds. Durable Mako passed 13/13 and 338/338 in 1.606 seconds.
+The gate also passed eleven Rust tests and Clippy. The memory
+transaction suite passed 87/87 and 1,139/1,139. Two catalog rules
+remain under mandatory review. The interruption suite passed
+3/3 and 38/38.
+
+The Mako implementation checks that the local snapshot remains current
+while sampling the data member's applied time. It requires a simple
+snapshot concern for a second participant. It rejects a second writer
+until a durable decision protocol is available. No two-writer or crash
+recovery credit follows from the single-writer checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
