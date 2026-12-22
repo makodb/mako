@@ -36,10 +36,13 @@ def delay(milliseconds):
     return Long((time.monotonic_ns() - start) // 1000000)
 
 
-def identify(first, app):
+def identify(first, app, *, allow_control=False):
     observed = client_frames.greeting(first, metadata=True)
+    if allow_control and "application" not in observed["client"]:
+        return False
     if observed["client"].get("application") != {"name": app}:
         raise Violation("unregistered monitor application")
+    return True
 
 
 def reserve(server, *, streaming, command="", ordinal=None):
@@ -131,11 +134,15 @@ class Monitor(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing monitor greeting")
-            identify(first, server.plan.application)
-            with server.lock:
-                server.accepted += 1
-                ordinal = server.accepted
-            fault = reserve(server, streaming=False, ordinal=ordinal)
+            application = identify(first, server.plan.application, allow_control=server.passive)
+            ordinal = 0
+            if application:
+                with server.lock:
+                    server.accepted += 1
+                    ordinal = server.accepted
+                if server.passive and ordinal >= 3 and not server.rtt.is_set():
+                    raise Violation("application connection before initial RTT response")
+            fault = None if server.passive else reserve(server, streaming=False, ordinal=ordinal)
             if fault is not None and self.interrupt(first, fault):
                 return
             with wire.connect(server.port) as upstream:
@@ -169,7 +176,7 @@ class Monitor(socketserver.BaseRequestHandler):
                         if command not in ("hello", "isMaster", "ismaster", None) or streaming:
                             raise Violation("expected a polling hello on the RTT connection")
                         poll = True
-                    write = command == "insert"
+                    write = ordinal > 0 and command == "insert"
                     if self.server.plan.intercept and command in ("insert", "find"):
                         with self.server.lock:
                             self.server.operations.append({"command": command, "socket": ordinal})
@@ -207,12 +214,15 @@ class Monitor(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, plan):
+def observe(port, plan, *, passive=False):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not monitor_recovery.Recovery
             or plan not in monitor_recovery.histories()):
         raise ValueError("invalid private monitor program")
+    if passive and (not plan.checkout or plan.after_insert or plan.intercept):
+        raise ValueError("passive gate requires a polling checkout")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Monitor) as relay:
         relay.plan = plan
+        relay.passive = passive
         relay.port = port
         relay.errors, relay.applied, relay.writes = [], {}, []
         relay.operations = []

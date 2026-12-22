@@ -19,6 +19,13 @@ class MonitorRecovery(unittest.TestCase):
         plan = model.history(model.NETWORK, 0)
         doc = {"isMaster": 1, "client": {"application": {"name": plan.application}}}
         monitor_relay.identify(legacy(doc), plan.application)
+        controller = legacy({"isMaster": 1, "client": {"driver": {"name": "controller"}}})
+        self.assertFalse(monitor_relay.identify(controller, plan.application, allow_control=True))
+        with self.assertRaises(Violation):
+            monitor_relay.identify(controller, plan.application)
+        with self.assertRaisesRegex(ValueError, "passive"):
+            with monitor_relay.observe(1234, plan, passive=True):
+                self.fail("unexpected passive observer")
         with self.assertRaises(Violation):
             monitor_relay.identify(legacy(doc), "other")
         with self.assertRaises(Violation):

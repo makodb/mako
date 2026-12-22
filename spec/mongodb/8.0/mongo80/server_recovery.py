@@ -12,9 +12,9 @@ ESTABLISHED = "client.fault_monitor_check"
 APPLICATION = "client.fault_application"
 CHECKOUT = "client.fault_pool_checkout"
 WORKERS = "client.fault_pool_workers"
-# These fields are collected by the separately executed socket relay only.
+# These fields are collected by the separately executed fault-injecting relay only.
 RELAY = frozenset(("applicationFaults", "greetingFaults", "operations", "writeConnections",
-                   "accepted", "rttPoll", "cancelledBeforeRetry", "overlap"))
+                   "cancelledBeforeRetry", "overlap"))
 
 
 def cases():

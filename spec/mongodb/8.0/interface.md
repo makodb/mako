@@ -3769,9 +3769,13 @@ Keep setup and readback outside the application callback stream.
   two entries before teardown, no unknown transition and a second
   successful write. The other checks wait for an unknown description
   before the next write.
-- For four polling cases, wait for discovery before enabling the
-  handshake failure. Require one interrupted application handshake,
-  both overload labels and no dispatched insert.
+- For four polling cases, wait for discovery and the first poll by
+  the [separate round-trip monitor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-monitor.c#L1282-L1351)
+  before enabling the handshake failure. A passive observer forwards
+  frames unchanged and releases the installation only after the poll
+  response. Exclude the setup client from the socket count. Require
+  three named sockets, one interrupted application handshake, both
+  overload labels and no dispatched insert.
 - For two simultaneous shutdown failures, a cancellation and a
   queue of borrowers, arm after the first insert. Check individual
   application results, retry identities, description counts and all

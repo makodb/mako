@@ -70,7 +70,7 @@ class DiscoveryControls(unittest.TestCase):
         groups = list(run.deployments(run.selected(model.SUITE, None)))
         self.assertEqual(sum(len(group) for _, group in groups), len(self.suite) + 2)
 
-    def test_recovery_lifetime_preserves_public_observations_without_a_relay(self):
+    def test_recovery_lifetime_preserves_public_observations_without_relay_faults(self):
         cases = server_recovery.CASES
         self.assertEqual(len(cases), 19)
         for p in self.suite:
@@ -89,6 +89,8 @@ class DiscoveryControls(unittest.TestCase):
                 self.assertEqual(steps[arm - 1].command, "insert")
             elif source.checkout:
                 self.assertEqual(steps[arm - 1].request["api"], "mongoc_client_pool_pop")
+                with self.assertRaisesRegex(ValueError, "missing RTT"):
+                    driver.invoke(None, 27131, p)
             else:
                 self.assertEqual(steps[arm + 1].request["api"], "mongoc_client_pool_new_with_error")
             snapshot, = (s for s in steps if s.request.get("snapshotMonitor"))

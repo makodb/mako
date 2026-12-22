@@ -17,7 +17,7 @@ import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
-from mongo80 import server_discovery, server_faults, server_routers
+from mongo80 import server_discovery, server_faults, server_recovery, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
@@ -165,6 +165,17 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     if type(plan) is server_faults.Native:
+        if any(server_recovery.CHECKOUT in s.rules for s in plan.steps):
+            if (not server_discovery.matches(plan)
+                    or plan != server_recovery.compile_program(plan.suite, plan.index)):
+                raise ValueError("unreviewed polling checkout")
+            source = server_recovery.CASES[plan.suite, plan.index]
+            with monitor_relay.observe(port, source, passive=True) as relay:
+                observations = invoke(binary, relay.server_address[1], plan, rtt=relay.rtt)
+            snapshot, = (value for step, value in zip(plan.steps, observations, strict=True)
+                         if step.request.get("snapshotMonitor"))
+            snapshot.update(accepted=relay.accepted, rttPoll=relay.rtt.is_set())
+            return observations
         observations = invoke(binary, port, plan)
         series = []
         for call, result in zip(plan.steps, observations, strict=True):
@@ -552,15 +563,15 @@ def project_topology(step, observed):
         observed["logs"] = rows[:step.request.get("prefixMessages")]
 
 
-def after_rtt(args, env, calls, rtt, timeout):
+def after_rtt(args, env, calls, rtt, timeout, *, prefix=4):
     """Send only setup and pool checkout until the separate RTT monitor has polled."""
     with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
-            child.stdin.write(b"".join(calls[:4]))
+            child.stdin.write(b"".join(calls[:prefix]))
             child.stdin.flush()
             if not rtt.wait(5):
                 raise Violation("C round-trip monitor did not finish its initial poll")
-            stdout, stderr = child.communicate(b"".join(calls[4:]), timeout=timeout)
+            stdout, stderr = child.communicate(b"".join(calls[prefix:]), timeout=timeout)
         finally:
             if child.poll() is None:
                 child.kill()
@@ -588,10 +599,12 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
             # The published cases require a non-serverless process.
             for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
                 env.pop(key, None)
-        if type(plan) is monitor_recovery.Recovery and plan.checkout:
+        native_poll = server_discovery.matches(plan) and any(server_recovery.CHECKOUT in s.rules for s in steps)
+        if native_poll or type(plan) is monitor_recovery.Recovery and plan.checkout:
             if rtt is None:
                 raise ValueError("missing RTT observation gate")
-            result = after_rtt(args, env, batch, rtt, wait + 25)
+            prefix = next(i for i, s in enumerate(steps) if s.request.get("failPointControl")) if native_poll else 4
+            result = after_rtt(args, env, batch, rtt, wait + 25, prefix=prefix)
         else:
             result = subprocess.run(args, env=env, input=b"".join(batch),
                                     capture_output=True, timeout=wait + 25)
