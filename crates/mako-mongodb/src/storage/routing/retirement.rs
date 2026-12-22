@@ -36,19 +36,36 @@ impl DocumentTransaction<'_> {
 
     pub(super) fn pending_retirements(&mut self, uuid: Option<[u8; 16]>) -> Result<i64> {
         let mut count = 0;
+        self.visit_retirements(|id, _| {
+            if uuid.is_none_or(|requested| requested == id) {
+                count += 1;
+            }
+        })?;
+        Ok(count)
+    }
+
+    /// The first id in cleanup::trees identifies the BSON records. The
+    /// other ids are indexes, which never contribute to document sizes.
+    pub(super) fn visit_retirements(
+        &mut self,
+        mut visit: impl FnMut([u8; 16], [u8; 12]),
+    ) -> Result<()> {
         let mut start = PREFIX.to_vec();
         let upper = prefix_successor(PREFIX);
         loop {
             crate::session_cache::check_interrupt()?;
             let entries = self.inner.scan(self.table, &start, Some(&upper), 64)?;
-            for (key, _) in &entries {
+            for (key, marker) in &entries {
                 let (_, id) = decode(key)?;
-                if uuid.is_none_or(|requested| requested == id) {
-                    count += 1;
+                let (phase, ids) = marker.split_first().ok_or_else(invalid)?;
+                if !matches!(*phase, WAITING | RECLAIMING) || ids.is_empty() || ids.len() % 12 != 0
+                {
+                    return Err(invalid());
                 }
+                visit(id, ids[..12].try_into().map_err(|_| invalid())?);
             }
             if entries.len() < 64 {
-                return Ok(count);
+                return Ok(());
             }
             start = exclusive_after(&entries.last().ok_or_else(invalid)?.0);
         }

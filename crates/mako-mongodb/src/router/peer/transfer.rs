@@ -164,7 +164,7 @@ impl Peer {
 }
 
 impl Session {
-    fn identity(&mut self, db: &str, coll: &str) -> Result<Option<Uuid>> {
+    pub(super) fn identity(&mut self, db: &str, coll: &str) -> Result<Option<Uuid>> {
         let reply =
             self.checked(&doc! {"listCollections":1,"filter":{"name":coll},"cursor":{},"$db":db})?;
         let rows = first_batch(&reply)?;

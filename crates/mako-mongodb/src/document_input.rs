@@ -14,6 +14,8 @@ impl DocumentInput {
         if let Self::Statistics(stage) = self {
             let row = std::mem::take(stage).read(store, worker, db, name)?;
             *self = Self::Single(Some(row));
+        } else if let Self::ShardedDistribution = self {
+            *self = Self::Snapshot(Box::new(store.sharded_distribution(worker)?));
         }
         Ok(())
     }
@@ -26,7 +28,6 @@ impl DocumentInput {
         let snapshot = match self {
             Self::ClusterCatalog(stage) => stage.open(tx, db)?,
             Self::SampledQueries(ns) => tx.sampled_queries(ns.as_deref())?,
-            Self::ShardedDistribution => tx.sharded_distribution()?,
             Self::ListCatalog(name) => crate::storage::list_catalog::open(tx, db, name.as_ref())?,
             Self::CollectionStats(kind, collection) => kind.open(tx, db, collection)?,
             _ => return Ok(()),

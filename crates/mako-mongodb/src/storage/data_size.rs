@@ -187,9 +187,18 @@ pub(super) fn record_sizes(
     transaction: &mut Transaction<'_>,
     table: u64,
     metadata: &Collection,
+    visitor: impl FnMut(i64) -> Result<bool>,
+) -> Result<()> {
+    tree_sizes(transaction, table, &metadata.id, visitor)
+}
+
+pub(super) fn tree_sizes(
+    transaction: &mut Transaction<'_>,
+    table: u64,
+    id: &[u8; 12],
     mut visitor: impl FnMut(i64) -> Result<bool>,
 ) -> Result<()> {
-    let prefix = identifier_index::prefix(1, &metadata.id);
+    let prefix = identifier_index::prefix(1, id);
     let mut failure = None;
     transaction.visit_read_only(
         table,
