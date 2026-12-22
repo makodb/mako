@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `909169bd9582d87d`. Regenerate with `coverage --matrix`.
+Snapshot `b31155a1f0cfb302`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -539,15 +539,15 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
 | success | 2269 | 1333 | 0 | 0 | 936 | 0 |
-| result | 921 | 499 | 9 | 0 | 413 | 0 |
+| result | 921 | 508 | 0 | 0 | 413 | 0 |
 | error | 698 | 346 | 0 | 0 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 679 | 0 | 0 | 522 | 0 |
 | events | 2953 | 1503 | 0 | 0 | 1450 | 0 |
 | expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
 | messages | 144 | 123 | 0 | 0 | 21 | 0 |
-| outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4849 | 10 | 0 | 3844 | 2 |
+| outcome | 467 | 323 | 0 | 0 | 144 | 0 |
+| Total | 8705 | 4859 | 0 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -559,7 +559,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 319 | 270 | 0 | 0 | 49 | 0 |
 | command_monitoring | 99 | 73 | 0 | 0 | 26 | 0 |
-| crud | 1248 | 832 | 2 | 0 | 414 | 0 |
+| crud | 1248 | 834 | 0 | 0 | 414 | 0 |
 | gridfs | 21 | 21 | 0 | 0 | 0 | 0 |
 | index-management | 39 | 39 | 0 | 0 | 0 | 0 |
 | load_balancers | 492 | 2 | 0 | 0 | 489 | 1 |
@@ -569,11 +569,11 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | retryable_writes | 497 | 220 | 0 | 0 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 431 | 0 | 0 | 103 | 0 |
 | server_selection | 64 | 59 | 0 | 0 | 5 | 0 |
-| sessions | 191 | 180 | 8 | 0 | 3 | 0 |
+| sessions | 191 | 188 | 0 | 0 | 3 | 0 |
 | transactions | 715 | 683 | 0 | 0 | 32 | 0 |
 | unified | 312 | 290 | 0 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4849 | 10 | 0 | 3844 | 2 |
+| Total | 8705 | 4859 | 0 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

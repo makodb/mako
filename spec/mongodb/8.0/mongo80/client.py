@@ -16,6 +16,21 @@ class Call:
 
 
 @dataclass(frozen=True)
+class PublishedCall(Call):
+    """A literal example can select one of several legal API results."""
+    suite: str
+    path: str
+    example_rule: str
+    example: Contains
+
+    @classmethod
+    def alongside(cls, call, suite, path, rule, **fields):
+        require(type(call) is Call and fields and rule not in call.rules, "one specific published result")
+        return cls((*call.rules, rule), call.command, call.request, call.expect,
+                   suite + ".json", path, rule, Contains(fields))
+
+
+@dataclass(frozen=True)
 class ClientHistory:
     name: str
     steps: tuple[Call, ...]

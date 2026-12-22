@@ -348,9 +348,9 @@ def disposition(row, site):
         if event:
             return evidence("commandEvents")
         if kind == "result":
-            label = "unorderedResults/" + site["path"].split("/")[4]
+            label = "publishedOrder/" + site["path"].split("/")[4]
             if label in audited:
-                return evidence(label, partial=True)
+                return evidence(label)
         if kind in OPERATION:
             return evidence({"result": "results", "error": "transactionError", "success": "operationStatus"}[kind])
     if family == "versioned_api":
@@ -468,12 +468,15 @@ def crud_disposition(site, audited, evidence):
             return evidence("viewCreated")
         return evidence("operationStatus")
     if kind == "outcome":
-        if "alternativeMatch" in audited:
-            return evidence("alternativeMatch", partial=True)
+        if "publishedChoice" in audited:
+            evidence("finalDocuments")
+            return evidence("publishedChoice")
         return evidence("finalDocuments")
     if kind == "result":
-        if "alternativeMatch" in audited:
-            return evidence("alternativeMatch", partial=True)
+        if "publishedChoice" in audited:
+            evidence("resultCounts")
+            evidence("resultIdentifiers")
+            return evidence("publishedChoice")
         if "resultIdentifiers" in audited:
             evidence("resultCounts")
             return evidence("resultIdentifiers")

@@ -91,15 +91,17 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `909169bd9582d87d`, all 910 ordinary 8.0 candidates and four conditional
+On contract `b31155a1f0cfb302`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,849 have a complete source mapping,
-10 have a partial check, zero are open, 3,844 are gated and two explicitly
-ignore both result and error. These numbers measure traceability.
+Of 8,705 individual assertion sites, 4,859 have a complete source mapping,
+3,844 are gated and two explicitly ignore both result and error. No
+currently selected site is partial or open. These numbers measure
+traceability. Ten sites have [additional example checks](../../spec/mongodb/8.0/README.md#exact-published-examples)
+for a specific order or choice among permitted matches.
 An execution verdict belongs to a specific contract, adapter and profile.
 
 1. **Protect stored effects.** The [retryable write cases](../../spec/mongodb/8.0/interface.md#published-writes-with-implicit-sessions)
@@ -156,7 +158,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    require a separate execution on a driver with pool monitoring.
 
    All 52 ordinary [runner examples](../../spec/mongodb/8.0/interface.md#unified-runner-event-groups)
-   have a witness. One statement label check remains partial in that family.
+   have a witness. Of their 312 sites, 290 have a source mapping,
+   21 are gated and one explicitly ignores both result and error.
    All 43 ordinary discovery cases have a witness. Run the
    [public pool suite](../../spec/mongodb/8.0/README.md#pool-events)
    separately to observe background population, interruption, overload

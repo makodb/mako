@@ -3,6 +3,7 @@
 import json
 
 from mongo80 import collection_bulk
+from mongo80.client import PublishedCall
 from mongo80.terms import Violation, check
 from examples import applicable, implies, require_success
 
@@ -91,7 +92,16 @@ def audit(suite, data, index):
             errors.append(str(error))
     if len(matches) != 1:
         raise ValueError(f"{suite}[{index}] requires exactly one published outcome, {errors}")
-    return vector, matches[0] + (["alternativeMatch"] if len(branches) > 1 else [])
+    if len(branches) > 1:
+        # Independently verify the literal example and both legal API
+        # alternatives. Neither the branch nor its index is an input.
+        predicate = collection_bulk.published(vector)
+        write, final = (s for s in predicate.steps if type(s) is PublishedCall)
+        result = collection_bulk.unified_result(write.example.fields["reply"])
+        implies(operation["expectResult"], result, "published summary")
+        check(test["outcome"][0]["documents"], final.example.fields["rows"], {}, "published final state")
+        return vector, [*matches[0], "publishedChoice"]
+    return vector, matches[0]
 
 
 def extract(root):

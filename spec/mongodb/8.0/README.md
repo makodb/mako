@@ -427,6 +427,29 @@ the [totals by family](coverage.md#published-assertions) separately
 from command coverage. An entry with all sites modeled may still have
 open setup, helper, server or operating profile requirements.
 
+### Exact published examples
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-examples`.
+Use `durable` or `mongodb` in separate runs. This selects four existing
+C histories with ten narrower assertions. The same assertions also
+run in their ordinary suites and full checks.
+
+For each [snapshot array](interface.md#published-snapshot-reads) the API
+requires the right multiset. The example also specifies a particular
+sequence. For the unsorted [array update](mongo80/collection_bulk.py),
+the modified count and final documents must agree on one legal match.
+The example also singles out one of the two choices.
+
+After checking the API result, evaluate the stricter predicate on
+that same observation. The report records its suite, JSON Pointer,
+history, step, rule and a Boolean in `publishedExamples`. It saves
+no values. The aggregate `publishedExampleVerdict` is `matched`,
+`different` or `incomplete`. A permitted variation keeps the API
+step successful and sends the run to source review (exit 3). An
+API failure fails the run (exit 1). A missing check on an otherwise
+successful run is a harness error. A match establishes only this
+execution of the example.
+
 ### Public C declarations
 
 The [header extractor](../../../tests/mongodb/contract/c_headers.py)

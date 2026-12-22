@@ -30,9 +30,9 @@ class SnapshotPrograms(unittest.TestCase):
             self.assertEqual(set(row), {"testIndex", "documents", "steps"})
             self.assertTrue(all(set(x) == {"name", "arguments"} for x in row["steps"]))
         sites = [s for e in sources.rows("assertions") if e["suite"] == model.SUITE + ".json"
-                 for s in e["sites"] if s["status"] != "modeled"]
+                 for s in e["sites"] if s.get("basis", "").startswith("publishedOrder/")]
         self.assertEqual(len(sites), 8)
-        self.assertTrue(all(s["kind"] == "result" and s["status"] == "partial" for s in sites))
+        self.assertTrue(all(s["kind"] == "result" and s["status"] == "modeled" for s in sites))
 
     def test_two_views_and_current_collection_are_independent(self):
         plan = self.plans[0]

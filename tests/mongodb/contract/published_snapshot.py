@@ -5,7 +5,8 @@ import json
 
 from examples import implies, require_success
 from mongo80 import snapshot_programs as model
-from mongo80.terms import Bag, Ref, TextIncludes
+from mongo80.client import PublishedCall
+from mongo80.terms import Bag, Ref, TextIncludes, check
 from unified import eligible
 
 
@@ -62,7 +63,12 @@ def outcome(op, step):
         raise ValueError("unexpected snapshot result")
     implies(op["expectResult"], actual, name + ".result")
     if type(actual) is Bag and len(actual.members) > 1:
-        return "unorderedResults"
+        if type(step) is not PublishedCall or step.example_rule != model.EXAMPLE:
+            raise ValueError("missing ordered example")
+        exact = step.example.fields
+        ordered = exact["rows"] if name == "find" else exact["reply"].fields["values"]
+        check(op["expectResult"], ordered, {}, "ordered example")
+        return "publishedOrder"
     return "results"
 
 
@@ -109,7 +115,7 @@ def extract(root):
         item = inputs(data, test, i)
         plan, offsets = model.compile_program(item)
         checks = [outcome(op, plan.steps[k]) for op, k in zip(test["operations"], offsets, strict=True)]
-        checks = [f"unorderedResults/{pos}" if label == "unorderedResults" else label
+        checks = [f"publishedOrder/{pos}" if label == "publishedOrder" else label
                   for pos, label in enumerate(checks)]
         checks += events(source, test, plan, offsets)
         yield item, {"suite": model.SUITE, "testIndex": i, "status": "checked", "history": plan.name,

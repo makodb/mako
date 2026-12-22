@@ -1618,7 +1618,14 @@ pair (T, V) per explicit session.
 All started events within the published observation window undergo the
 source filters. The isolated seed and final sorted read stay outside it.
 The eight multi-value distinct or unsorted find assertions have multiset
-checks. Order remains open. No clock value comes from a different run.
+checks. For the [published array matcher](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2626-L2632),
+also check equal lengths and the value at each position. Generate
+this sequence in input order, keeping only the first occurrence
+of each distinct value. Verify that sequence against the pinned
+examples at extraction. Record [both verdicts](README.md#exact-published-examples)
+without sorting any observation. A different legal permutation
+requires review of the example. The API imposes no order on
+these reads. No clock value comes from a different run.
 
 ### Snapshot rejections
 
@@ -6577,8 +6584,13 @@ Its branch requires one modification and a changed element. The
 other branch requires zero modifications and unchanged data. The
 write summary and readback must pick the same branch. The branch
 index is private to the checker and never enters an operation.
-One permitted branch must satisfy the published example. The
-execution contract retains both.
+Exactly one permitted branch must satisfy the published example.
+Check both branches during extraction. The [additional predicates](README.md#exact-published-examples)
+require the count summary and final state of the branch that
+selects the lower identifier. Check each on the actual C observation
+after the API predicate. A consistent selection of the other
+document satisfies the API and differs from the example. A mixed
+selection always violates the API.
 
 #### Bulk options
 

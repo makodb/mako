@@ -5,11 +5,14 @@ from dataclasses import replace
 
 from . import query
 from .atomic_client import AtomicClient
+from .client import PublishedCall
 from .session_client import SessionClient
 from .terms import Bag, Bind, Contains, Kind, Ref, TextIncludes, ok, require
 
 
 SUITE = "sessions/unified/snapshot-sessions"
+EXAMPLE = "client.snapshot_example"
+ORDERED_SITES = {1: (2, 4, 6), 8: (0, 4, 5, 6), 9: (6,)}
 READS = ("find", "aggregate", "countDocuments", "distinct")
 WRITES = ("insertOne", "updateOne", "findOneAndUpdate")
 MAJORITY = {"w": "majority"}
@@ -189,4 +192,17 @@ def compile_program(item):
         c.apply(operation)
     c.close()
     c.find({}, sort={"_id": 1})
+    for position in ORDERED_SITES.get(item["testIndex"], ()):
+        index = c.operations[position]
+        step = c.calls[index]
+        require(step.command in ("distinct", "find"), "published array result")
+        fields = step.expect.fields
+        value = fields["rows"] if step.command == "find" else fields["reply"].fields["values"]
+        require(type(value) is Bag and len(value.members) > 1, "multi-element published result")
+        # Enumerate the view in input order, retaining the first occurrence
+        # of each distinct value. Check this sequence alongside the multiset.
+        ordered = list(value.members)
+        exact = {"rows": ordered} if step.command == "find" else {"reply": Contains({"values": ordered})}
+        path = f"/tests/{item['testIndex']}/operations/{position}/expectResult"
+        c.calls[index] = PublishedCall.alongside(step, SUITE, path, EXAMPLE, **exact)
     return c.finish(), c.operations

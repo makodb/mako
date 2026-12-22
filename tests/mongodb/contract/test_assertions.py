@@ -26,7 +26,7 @@ class PublishedAssertionTests(unittest.TestCase):
         for row in self.rows:
             count.update(row["expectations"])
         self.assertEqual(Counter(s["kind"] for s in self.sites), count)
-        self.assertEqual({s["status"] for s in self.sites}, set(obligations.STATES) - {"open"})
+        self.assertEqual({s["status"] for s in self.sites}, set(obligations.STATES) - {"open", "partial"})
         self.assertEqual(summary["total"].get("open", 0), 0)
 
     def test_thread_and_transaction_pointers_address_the_nested_operation(self):
@@ -103,8 +103,8 @@ class PublishedAssertionTests(unittest.TestCase):
             suite = f"crud/unified/bulkWrite-{name}.json"
             entry, = [e for e in self.entries if e["suite"] == suite and e["testIndex"] == 0]
             if name == "arrayFilters":
-                self.assertEqual([s["kind"] for s in entry["sites"] if s["status"] == "partial"],
-                                 ["result", "outcome"])
+                self.assertEqual([(s["kind"], s["status"]) for s in entry["sites"]
+                                  if s["basis"] == "publishedChoice"], [("result", "modeled"), ("outcome", "modeled")])
             else:
                 events = [s for s in entry["sites"] if "channel" in s]
                 self.assertEqual([s["status"] for s in events], ["modeled"] * 3)

@@ -83,7 +83,7 @@ from mongo80 import fusion_cases
 from mongo80 import angle_cases
 from mongo80 import sampling_cases
 from mongo80 import redaction_cases
-from mongo80.client import histories as client_histories
+from mongo80.client import PublishedCall, histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
@@ -412,6 +412,34 @@ def silent_hint_cases():
 
 def preferred_outputs():
     return list(stable_client.ordinary(preferred_output.histories(sources.rows("preferred_outputs"))))
+
+
+def published_examples(clients, programs, entries):
+    """Bind every extra predicate to one source pointer and one public call."""
+    wanted = Counter()
+    for row, entry in zip(programs, entries, strict=True):
+        for site in entry["sites"]:
+            basis = site.get("basis", "").partition("/")[0]
+            key = {"publishedOrder": snapshot_programs.EXAMPLE, "publishedChoice": collection_bulk.EXAMPLE}.get(basis)
+            if key:
+                wanted[row["history"], entry["suite"], site["path"], key] += 1
+    actual, plans = Counter(), []
+    for plan in clients:
+        selected = False
+        for step in plan.steps:
+            keys = {snapshot_programs.EXAMPLE, collection_bulk.EXAMPLE}.intersection(step.rules)
+            if type(step) is PublishedCall:
+                if keys != {step.example_rule} or list(handles(step.example)):
+                    raise ValueError("expected a ground published predicate with one rule")
+                actual[plan.name, step.suite, step.path, step.example_rule] += 1
+                selected = True
+            elif keys:
+                raise ValueError("published rule missing its separate predicate")
+        if selected:
+            plans.append(plan)
+    if actual != wanted or any(n != 1 for n in actual.values()):
+        raise ValueError("missing or duplicate published example predicate")
+    return plans
 
 
 def collection_choice(step, index, agreements):
@@ -1936,6 +1964,7 @@ def _suites():
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
     validate(clients, rules, "client")
+    examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
@@ -1961,7 +1990,8 @@ def _suites():
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
-            "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
+            "fast": fast, "published-examples": examples,
+            "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
             server_faults.SUITE: native, server_routers.SUITE: targets,
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,

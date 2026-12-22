@@ -5,13 +5,14 @@ from dataclasses import replace
 from itertools import groupby
 
 from . import bulk_client, descriptions, stable_client, writes
-from .client import Call, Client, ClientHistory, event, with_write_reply
+from .client import Call, Client, ClientHistory, PublishedCall, event, with_write_reply
 from .session_client import SessionClient
 from .terms import Contains, Kind, Long, OneOf, require
 
 
 PREFIX = "mongoc_bulk_operation_"
 CREATE = "mongoc_collection_create_bulk_operation_with_opts"
+EXAMPLE = "client.collection_example_choice"
 INVALID = {"invalidArgument": True, "message": Kind.NONEMPTY}
 CLEAN = ("invalidArgument", "message")
 METHODS = {
@@ -343,6 +344,12 @@ def published(vector):
             values = {**call.expect.fields, field: OneOf(choices, agreement=CHOICE)}
             call = replace(call, rules=(*call.rules, "client.collection_choice"),
                            expect=replace(call.expect, fields=values))
+            # Only this published case chooses between two documents.
+            # Audit the branch for the first identifier independently
+            # of the general requirement for consistent reply and rows.
+            path = "/operations/0/expectResult" if field == "reply" else "/outcome/0"
+            call = PublishedCall.alongside(call, "crud/unified/" + vector["suite"],
+                                           f"/tests/{vector['testIndex']}" + path, EXAMPLE, **{field: choices[0]})
         else:
             require(all(step == group[0] for step in group), "only write summary and rows can vary")
         steps.append(call)

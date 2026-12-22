@@ -20,6 +20,7 @@ import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers
+from mongo80.client import PublishedCall
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -81,6 +82,39 @@ def member_bindings(deployment):
         env[owners.HOST.name] = f"localhost:{deployment.data_port}"
         env[owners.ADDRESS.name] = f"{owners.SET}/{env[owners.HOST.name]}"
     return env
+
+
+def example_site(plan, index, step):
+    return {"history": plan.name, "step": index, "suite": step.suite, "path": step.path, "rule": step.example_rule}
+
+
+def check_public_result(plan, index, step, actual, env, report, passed):
+    # A failed API obligation always fails this history. An exact
+    # published example has an additional, narrower predicate.
+    check(step.expect, actual, env, "libmongoc")
+    rules = step.rules
+    if type(step) is PublishedCall:
+        try:
+            check(step.example, actual, {}, "published")
+            matched = True
+        except Violation:
+            matched = False
+            rules = tuple(k for k in rules if k != step.example_rule)
+        report["publishedExamples"].append({**example_site(plan, index, step), "matched": matched})
+    passed.update(rules)
+
+
+def example_verdict(plans, report):
+    planned = [example_site(plan, i, step) for plan in plans for i, step in enumerate(plan.steps, 1)
+               if type(step) is PublishedCall]
+    if not planned and not report["publishedExamples"]:
+        return None
+    checked = [{k: v for k, v in result.items() if k != "matched"} for result in report["publishedExamples"]]
+    if checked != planned:
+        if not report["failures"] or any(site not in planned for site in checked):
+            raise ValueError("missing or unexpected published example verdict")
+        return "incomplete"
+    return "matched" if all(result["matched"] for result in report["publishedExamples"]) else "different"
 
 
 def execute(target, plans, deployment, report, adapter):
@@ -145,10 +179,9 @@ def execute(target, plans, deployment, report, adapter):
                     safe_to_reuse = (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
                                      and cleanup["reply"].get("ok") == 1)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
-                    check(step.expect, actual, env, "libmongoc")
                     if logging:
                         rotation.verify(step, before, log_target.capture(deployment))
-                    passed.update(step.rules)
+                    check_public_result(plan, index, step, actual, env, report, passed)
                     report["passedSteps"] += 1
             else:
                 with ExitStack() as sockets:
@@ -466,7 +499,7 @@ def run_group(target, binary, profile, group, report, adapter):
 
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
-            "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": []}
+            "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [], "publishedExamples": []}
 
 
 def private_replacement(plan):
@@ -522,7 +555,8 @@ def evaluate_groups(target, binary, groups, adapter):
     summary = empty_counts()
     witnesses = Counter()
     for result in results:
-        for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams"):
+        for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
+                      "publishedExamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
@@ -598,8 +632,17 @@ def run(args):
     print(f"{args.target} {report['passedHistories']}/{len(scheduled)} histories, "
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
     reviews = report["sourceReviews"]
+    examples = example_verdict(scheduled, report)
+    if examples:
+        report["publishedExampleVerdict"] = examples
+        results = report["publishedExamples"]
+        matched = sum(r["matched"] for r in results)
+        print(f"Published examples {examples}, {matched}/{len(results)} exact among checked assertions.")
+        for result in results:
+            if not result["matched"]:
+                print(f"Permitted API result differs from {result['suite']}#{result['path']}.")
     report["verdict"] = ("failed" if report["failures"] else
-                         "source-review" if reviews or mandatory_reviews else "passed")
+                         "source-review" if reviews or mandatory_reviews or examples == "different" else "passed")
     for key in mandatory_reviews:
         print(f"Mandatory rule {key} remains under source review. No clean verdict.")
     for rule in sorted({entry["rule"] for entry in reviews}):
@@ -609,5 +652,5 @@ def run(args):
     record(report)
     if report["failures"]:
         raise SystemExit(1)
-    if reviews or mandatory_reviews:
+    if report["verdict"] == "source-review":
         raise SystemExit(3)
