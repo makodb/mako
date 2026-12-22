@@ -5932,6 +5932,19 @@ preparation. Libmongoc 2.6.1 passed 17/17 local programs and
 112/119 private peer programs. Three ordered batch cases, one
 exhaust case and three metadata cases still need review.
 
+### Direct collection functions
+
+Contract `879694c1cd12e3b8` at `70acb2ee2` adds six client programs
+for ten more public C declarations. All 43 functions from the collection
+header now have a modeled call. Across public headers, 443 of 769
+declarations have an explicit call or a checked callback value.
+
+On the `collection-api` suite, each independent run passed 1,467 offline
+tests, seven histories including router setup and all 59 steps.
+Execution took 0.269 seconds in memory, 0.197 seconds on durable Mako
+and 2.695 seconds on MongoDB 8.0.38. This covers only the documented
+choices of flags, indexes, inputs and return values.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
