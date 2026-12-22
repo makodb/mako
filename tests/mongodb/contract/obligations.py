@@ -85,7 +85,8 @@ def disposition(row, site):
         if kind in ("success", "result", "error"):
             return evidence({"success": "operationStatus", "result": "rows", "error": "readError"}[kind])
     if family == "unified" and row["suite"] not in (
-            "unified/poc-transactions-mongos-pin-auto.json", "unified/poc-retryable-writes.json"):
+            "unified/poc-transactions-mongos-pin-auto.json", "unified/poc-retryable-writes.json",
+            "unified/poc-change-streams.json"):
         if kind == "error" and subject == "find":
             return evidence("operationError")
         if kind == "success" and subject in ("createFindCursor", "close"):
@@ -302,7 +303,8 @@ def disposition(row, site):
             return evidence("started")
         if kind in OPERATION:
             return evidence("operationStatus" if kind == "success" else kind)
-    if row["suite"] in ("change_streams/unified/change-streams-pre_and_post_images.json",
+    if row["suite"] in ("unified/poc-change-streams.json",
+                        "change_streams/unified/change-streams-pre_and_post_images.json",
                         "change_streams/unified/change-streams.json",
                         "change_streams/unified/change-streams-errors.json",
                         "change_streams/unified/change-streams-disambiguatedPaths.json",

@@ -100,6 +100,10 @@ def readback(c, docs):
 def compile_program(row):
     require(set(row) == {"suite", "testIndex", "steps"} and type(row["testIndex"]) is int
             and row["testIndex"] in INDEX.get(row["suite"], ()), "published watch with separate writer")
+    return scoped(row)
+
+
+def scoped(row):
     head, *tail = row["steps"]
     require(all(set(s) == {"name", "actor", "arguments"} for s in row["steps"])
             and head["name"] == "createChangeStream" and head["actor"] in SCOPES

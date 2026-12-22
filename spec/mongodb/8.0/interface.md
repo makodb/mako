@@ -1231,6 +1231,17 @@ short histories exclude expiration and truncation of retained history.
 
 ### Published watch programs
 
+The [runner examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-change-streams.json)
+create three empty collections in two databases before opening
+the watch. A second C client writes all three documents. For the
+cluster stream preserve write order across namespaces, including
+the two collections with the same name. For consecutive resumes
+use one collection, a batch size of one and two dropped getMore
+requests. Audit the three aggregate starts and their resume positions.
+The runner ignores getMore and killCursors in its event group. The
+[underlying model](mongo80/runner_watches.py) also checks the
+continuation sequence, generated IDs and final contents.
+
 Bind the collection and session privately. Start with an empty
 collection. Use the [published C driver inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams.json)
 to open a watch, record its creation status, then deliver the matching

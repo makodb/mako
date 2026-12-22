@@ -52,7 +52,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
-from mongo80 import runner_sessions, runner_transactions
+from mongo80 import runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -497,6 +497,7 @@ def watch_cases():
     programs.extend(watch_resume.compile_program(row)[0] for row in sources.rows("watch_resume"))
     programs.extend(watch_changes.compile_program(row)[0] for row in sources.rows("watch_changes"))
     programs.extend(watch_catalog.compile_program(row)[0] for row in sources.rows("watch_catalog"))
+    programs.extend(runner_watches.program(i)[0] for i in (0, 1))
     return list(stable_client.ordinary(programs))
 
 
