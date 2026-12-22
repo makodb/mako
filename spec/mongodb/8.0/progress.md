@@ -4773,6 +4773,17 @@ The family has 256 modeled, 14 partial and 49 gated assertion sites.
 Across the 8,705 sites, 3,679 are modeled, 391 partial, 789 open,
 3,844 gated and two ignored.
 
+### Pooled server selection
+
+Contract `83b5f2b9df1ff75f` names five ordinary successful selections
+and one unsatisfiable tagged read. The focused suite includes setup.
+All 1,270 offline tests passed. The in-memory run passed five histories
+and 43 steps in 1.691 seconds. The three-member cases require durable
+storage. Durable Mako passed eight histories and 67 steps in 5.497
+seconds. Independent MongoDB validation passed eight histories and
+67 steps in 29.227 seconds. The unreachable-server cases and the
+load-balanced topology remain outside these runs.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
