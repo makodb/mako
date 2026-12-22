@@ -761,6 +761,20 @@ impl DocumentTransaction<'_> {
                 });
             }
         }
+        // Only a ready, matching index is an existence check. A session
+        // transaction may build indexes only on a new, still-empty target.
+        // Reject the whole group before installing any definitions.
+        if self.touched.is_some()
+            && (!joining.is_empty()
+                || existing.len() > before
+                    && (populated || self.existed_before(database, collection)?))
+        {
+            return Err(Error::new(
+                263,
+                "OperationNotSupportedInTransaction",
+                format!("Cannot build indexes on {database}.{collection} in a transaction unless the collection is new and empty."),
+            ));
+        }
         if existing.len() > before
             && self
                 .routing_entry(database, collection)?

@@ -313,18 +313,8 @@ impl Context {
                     "Cannot create a time-series collection in a multi-document transaction.",
                 ));
             }
-            let db = string(command, "$db")?;
-            let coll = string(command, name)?;
-            if store.existed_before(&mut self.worker, &active.pending, db, coll)? {
-                if name == "create" {
-                    return Err(Error::new(
-                        48,
-                        "NamespaceExists",
-                        format!("Collection {db}.{coll} already exists."),
-                    ));
-                }
-                return Err(unsupported(format!("Cannot create new indexes on existing collection {db}.{coll} in a multi-document transaction.")));
-            }
+            // Let the catalog distinguish identical declarations from
+            // actual creation after resolving the transaction's own writes.
         }
         if name == "find" && command.get_bool("tailable") == Ok(true) {
             return Err(invalid(
@@ -340,9 +330,6 @@ impl Context {
         active.pending = self.worker.take_batch();
         let mut reply = result?;
         if succeeded(&reply) {
-            if name == "createIndexes" {
-                reply.insert("createdCollectionAutomatically", true);
-            }
             if active.pending.changed()
                 && matches!(
                     name,

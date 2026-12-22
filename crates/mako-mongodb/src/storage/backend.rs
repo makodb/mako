@@ -341,6 +341,12 @@ impl Transaction<'_> {
                 }
             }
         }
+        self.get_snapshot(table, key)
+    }
+
+    // The underlying transaction reads the batch's original snapshot.
+    // Call directly only to distinguish prior state from private writes.
+    pub(super) fn get_snapshot(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         dispatch!(self, get_read_only, table, key)
     }
     // Catalog and document records, database epochs and the private

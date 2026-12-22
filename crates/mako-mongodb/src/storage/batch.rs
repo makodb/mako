@@ -140,30 +140,19 @@ impl DocumentTransaction<'_> {
         }
         Ok(self.catalog_entry(db, coll)?.is_some_and(|c| c.capped()))
     }
+
+    pub(super) fn existed_before(&mut self, db: &str, coll: &str) -> Result<bool> {
+        let key = catalog_key(db, coll)?;
+        let Some(bytes) = self.inner.get_snapshot(self.table, &key)? else {
+            return Ok(false);
+        };
+        let metadata = Collection::decode(&bytes)?;
+        let epoch = self.inner.get_snapshot(self.table, &database_key(db)?)?;
+        Ok(metadata.database_epoch.as_slice() == epoch.as_deref().unwrap_or(&[0; 12]))
+    }
 }
 
 impl Store {
-    pub(crate) fn existed_before(
-        &self,
-        worker: &mut Worker,
-        pending: &Pending,
-        db: &str,
-        coll: &str,
-    ) -> Result<bool> {
-        self.database.check_worker(worker)?;
-        let mut tx = worker.begin_snapshot_read()?;
-        tx.replace_read_snapshot(Some(pending.view.snapshot.clone()))?;
-        let key = catalog_key(db, coll)?;
-        let current = if let Some(bytes) = tx.get_read_only(self.table, &key)? {
-            let metadata = Collection::decode(&bytes)?;
-            let epoch = tx.get_read_only(self.table, &database_key(db)?)?;
-            metadata.database_epoch.as_slice() == epoch.as_deref().unwrap_or(&[0; 12])
-        } else {
-            false
-        };
-        tx.complete_read_only()?;
-        Ok(current)
-    }
     pub(crate) fn begin_batch(&self, worker: &mut Worker) -> Result<Box<Pending>> {
         self.database.check_worker(worker)?;
         if worker.1.is_some() {
@@ -306,6 +295,58 @@ mod tests {
                 .map(|(_, d)| d.get_i32("_id").unwrap())
                 .collect())
         })
+    }
+
+    #[test]
+    fn transactional_index_checks_use_the_original_and_private_catalog() {
+        both(|store, worker| {
+            let x = crate::index_spec::normalize(&doc! {"key":{"x":1},"name":"x_1"})?;
+            let y = crate::index_spec::normalize(&doc! {"key":{"y":1},"name":"y_1"})?;
+            let first = std::slice::from_ref(&x);
+            let second = std::slice::from_ref(&y);
+            store.transaction(worker, |tx| tx.create_collection("db", "prior"))?;
+            store.create_indexes(worker, "db", "indexed", first)?;
+            store.transaction(worker, |tx| tx.insert("db", "indexed", &doc! {"_id":1}))?;
+
+            let mut pending = store.begin_batch(worker)?;
+            pending.number = Some(1);
+            worker.attach_batch(pending);
+            let check = store.create_indexes(worker, "db", "indexed", first)?;
+            assert_eq!(check.get_i32("numIndexesAfter"), Ok(2));
+            for (coll, specs) in [("prior", first), ("indexed", &[x.clone(), y.clone()][..])] {
+                let error = store.create_indexes(worker, "db", coll, specs).unwrap_err();
+                assert_eq!(error.code, 263);
+            }
+            assert!(!worker.take_batch().changed());
+
+            let mut pending = store.begin_batch(worker)?;
+            pending.number = Some(2);
+            worker.attach_batch(pending);
+            store.transaction(worker, |tx| tx.create_collection("db", "new"))?;
+            let built = store.create_indexes(worker, "db", "new", first)?;
+            assert_eq!(built.get_bool("createdCollectionAutomatically"), Ok(false));
+            store.transaction(worker, |tx| tx.insert("db", "new", &doc! {"_id":1}))?;
+            store.create_indexes(worker, "db", "new", first)?;
+            assert_eq!(
+                store
+                    .create_indexes(worker, "db", "new", second)
+                    .unwrap_err()
+                    .code,
+                263
+            );
+            let implicit = store.create_indexes(worker, "db", "implicit", second)?;
+            assert_eq!(
+                implicit.get_bool("createdCollectionAutomatically"),
+                Ok(true)
+            );
+            drop(worker.take_batch());
+            store.read_transaction(worker, |tx| {
+                assert!(tx.catalog_entry("db", "new")?.is_none());
+                assert!(tx.catalog_entry("db", "implicit")?.is_none());
+                assert_eq!(tx.catalog_entry("db", "indexed")?.unwrap().indexes.len(), 1);
+                Ok(())
+            })
+        });
     }
 
     #[test]
