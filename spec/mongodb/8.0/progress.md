@@ -5444,6 +5444,25 @@ version gate still excludes the older StaleShardVersion example.
 Cross-shard resumption and disposal on the server remain separate
 questions.
 
+### Standalone CRUD failures and readback
+
+The nine [CRUD controls](mongo80/server_crud.py) at `d8c8dea28`
+include collection writes, collection and client bulk requests,
+a labeled result channel for acknowledgment failure, and disabled
+count retries. Check the real application result, command callbacks
+and stored documents independently. Contract `499f68d96d9dbe33`
+locked 3,043 histories. All 1,407 offline checks passed.
+
+- Memory Mako passed 262 histories and 2,326 steps in 88.412 seconds.
+- Durable Mako passed 262 histories and 2,326 steps in 85.912 seconds.
+- Independent MongoDB validation passed 261 histories and 2,325
+  steps in 107.768 seconds. The grouped insert count remains under
+  mandatory review. Every CRUD control passed.
+
+Of 1,248 CRUD assertion sites, 825 are mapped, 414 gated and nine
+partial. Review the remaining view setup, alternative matches and
+bulk event replies separately.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
