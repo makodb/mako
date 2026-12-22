@@ -6484,6 +6484,29 @@ three metadata cases, the legacy insert error domain, a duplicate key in
 a GridFS removal array, two GridFS stream statuses and three short
 destination writes. The checkpoint predates the jumbo label histories.
 
+### Marking and clearing an indivisible range
+
+Contract `77431eca3dda9502` at `d483370b2` added two histories for a
+total of 3,309. Both hash seeds agreed. The inventory verified 1,342
+source documents and libmongoc 2.6.1. The 1,551 offline tests cover
+wrong owners and bounds, duplicate observations, an unmarked selector,
+missing observations and the timeout. The number of command pages with
+a required success is 146/161.
+
+The initial memory check expired before a label appeared. Mako now checks
+the shard key index endpoints, stops counting logical bytes at the
+migration threshold and rechecks both data and shard availability before
+publishing a versioned flag. The focused `jumbo` runs passed 4/4 histories
+and 86/86 steps independently on memory (20.705 seconds), durable storage
+(20.431) and MongoDB 8.0.38 (26.026). Three Rust placement tests passed,
+including stale plans after deletion, a new distinct key, a stopped
+balancer and a draining recipient. Formatting and Clippy passed.
+
+This marking path covers a single key across an unzoned collection whose
+chunks all reside on the config shard. Mixed-key collections, remote
+owners, automatic migration of divisible ranges and the hashed selector
+question remain open. The private catalog flag is a profile assumption.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
