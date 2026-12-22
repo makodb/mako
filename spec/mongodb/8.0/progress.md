@@ -6207,6 +6207,34 @@ through the remaining notifications and required the completed
 transfer. These checks provide additional Mako durability evidence
 outside ordinary deployment totals.
 
+### Full checkpoint with a surviving voter
+
+Commit `3b613ba2b` froze 3,245 histories on contract `8570e098a4f75ed3`
+and harness `6a7d18bcf2f65030`. All three runs passed 1,515 offline
+tests from 259 modules using six workers in 9.952 to 10.824 seconds.
+Each target matched all ten literal examples. Times include startup
+and exclude builds and offline tests. Specialist suites run separately.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,746 / 2,746 | 23,746 / 23,746 | 481.416 | 160 |
+| Durable Mako | 2,867 / 2,867 | 26,154 / 26,154 | 500.753 | 201 |
+| MongoDB 8.0.38 | 2,743 / 2,867 | 25,764 / 26,154 | 685.924 | 201 |
+
+Memory excluded 80 histories and retained 68 mandatory reviews and
+19 other questions. Durable Mako and MongoDB each retained 70 mandatory
+reviews and 20 other questions. Neither Mako profile has a clean verdict.
+The 124 failing MongoDB histories involved 62 mandatory reviews and
+blocked a further 266 steps. All 124 failure locations were also open
+in the preceding full source check. This freeze predates the two-shard
+router handoff and the review of tokens in successful commit replies.
+
+The C driver gate ran 138 programs in 36.483 seconds including 20.791
+seconds of preparation. Libmongoc 2.6.1 passed 17/17 local programs
+and 113/121 private peer programs. Three ordered batch cases, one
+exhaust case, three metadata cases and the legacy insert error domain
+still need review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
