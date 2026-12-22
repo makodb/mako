@@ -5532,6 +5532,23 @@ passed all 16 published bulk histories with 327 steps and all
 | Durable Mako | 0.401 | 0.397 |
 | Independent MongoDB | 1.142 | 6.846 |
 
+### Discovery controls before checkout
+
+Contract `5ffb9f8138fa2c48` at `94c987c8e` separates [server
+installation](interface.md#installed-discovery-faults) from the
+published selection and heartbeat peers. Mako at `9dd805f54`
+recognizes the two legacy greeting spellings in the application
+filter. Nine Rust control tests, formatting and Clippy passed.
+The manifest contains 3,056 histories. All 1,414 offline tests
+passed, including the distinction between primary peer checks and
+secondary server evidence.
+
+The opt-in `discovery-faults` suite includes two private bootstraps
+and seven pool programs. All nine histories and 125 steps passed
+on each independent target. Memory Mako took 8.881 seconds, durable
+Mako 8.406 seconds and MongoDB 17.664 seconds. No profile was blocked.
+Keep the optional connection identifier checks separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
