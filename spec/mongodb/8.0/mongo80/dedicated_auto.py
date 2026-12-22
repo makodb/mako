@@ -2,15 +2,18 @@
 
 from dataclasses import replace
 
-from . import dedicated, dedicated_ranges, owners, partitions, placement, replica, routing
+from . import dedicated, dedicated_ranges, metadata_cluster, metadata_indexes, owners, partitions, placement, replica, routing
 from .model import Model
-from .terms import Contains, History, Kind, Ref, Step, ok, require
+from .terms import Bag, Contains, History, IfPresent, Kind, Ref, Step, ok, require
 
 
 SUITE = "dedicated-auto"
 WAIT = "dedicated.migrate"
 UUID = Ref("partitionId", Kind.UUID)
 DATA = "dedicated.migrated_data"
+INDEX = "dedicated.range_indexes"
+RANK = metadata_cluster.Index("rank_asc", "rank")
+TTL = metadata_indexes.SHORT
 
 
 def identity(m, shard):
@@ -32,45 +35,80 @@ def data(m, request):
     m.steps[-1] = replace(m.steps[-1], rules=(*m.steps[-1].rules, DATA))
 
 
-def verify(m, ranges):
+def build(m):
+    # The router need only acknowledge the builds. Check the actual
+    # definitions on the owner, independent of per-shard result fields.
+    for index in (RANK, TTL):
+        request = {"createIndexes": m.collection, "indexes": [index.specification()], "$db": m.database}
+        m.state.catalog.create_indexes(request["indexes"], m.state.data, set())
+        require(m.state.catalog.indexes.get(index.name) == index.specification(), "ready source index")
+        m.steps.append(Step((*routing.WIRE, INDEX), request, ok()))
+
+
+def ready_index(index):
+    spec = metadata_indexes.index_pattern(index)
+    if index == metadata_indexes.PRIMARY:
+        return spec
+    options = {k: IfPresent(False) for k in ("hidden", "sparse", "unique")}
+    absent = ("partialFilterExpression",) + (("expireAfterSeconds",) if index.seconds is None else ())
+    return Contains({**spec.fields, **options}, absent)
+
+
+def check_indexes(m, shard):
+    require(shard in (routing.SHARD, owners.SHARD), "one physical index owner")
+    query = {"listIndexes": m.collection, "cursor": {}, "$db": m.database}
+    entries = Bag([ready_index(i) for i in (metadata_indexes.PRIMARY, RANK, TTL)])
+    args = ((*routing.WIRE, INDEX), query, placement.cursor(entries, m.database + "." + m.collection))
+    m.steps.append(owners.DataStep(*args) if shard == owners.SHARD else Step(*args, on_member=True))
+    m.issue({"find": m.collection, "filter": {"rank": {"$gte": 5}}, "hint": RANK.name, "sort": {"_id": 1}})
+    m.steps[-1] = replace(m.steps[-1], rules=(*m.steps[-1].rules, INDEX))
+
+
+def verify(m, ranges, indexed):
     partitions.catalog(m, ranges)
     m.steps.append(identity(m, owners.SHARD))
+    if indexed:
+        check_indexes(m, owners.SHARD)
     data(m, {"find": m.collection, "sort": {"_id": 1}})
     recipient = next(owners.resident(m, owners.SHARD))
     m.steps.append(replace(recipient, rules=(*routing.WIRE, DATA)))
 
 
-def program(phase):
-    require(phase in ("move", "restart", "complete"), "one evacuation schedule")
-    name = "dedicated_auto_" + phase
+def program(phase, *, indexed=False):
+    require(type(indexed) is bool and (phase in ("move", "restart") or phase == "complete" and not indexed),
+            "one evacuation schedule")
+    name = "dedicated_auto_" + phase + ("_indexed" if indexed else "")
     m = Model(name, "items", "route_" + name)
     db = m.database
     ranges = dedicated_ranges.single(m)
+    if indexed:
+        build(m)
+        check_indexes(m, routing.SHARD)
     m.steps.extend((identity(m, routing.SHARD), dedicated_ranges.start(db), dedicated.listing("draining"),
                     *dedicated_ranges.pending(db), routing.admin("balance.toggle", {"balancerStart": 1}, ok()),
                     moved()))
     ranges.move(owners.SHARD, point=0)
-    verify(m, ranges)
+    verify(m, ranges, indexed)
     data(m, {"update": m.collection, "updates": [{"q": {"_id": 0}, "u": {"$inc": {"rank": 9}}}]})
     if phase == "restart":
         m.steps.extend(replace(s, preserve=(UUID.name,)) if s.reopen_before else s
                        for s in dedicated.restart("draining"))
-    verify(m, ranges)
+    verify(m, ranges, indexed)
     m.steps.extend((owners.primary_row(db, routing.SHARD),
                     routing.admin("dedicated.migrated_primary", {"movePrimary": db, "to": owners.SHARD}, ok()),
                     owners.primary_row(db, owners.SHARD)))
     data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
-    verify(m, ranges)
+    verify(m, ranges, indexed)
     if phase == "complete":
         m.steps.extend((dedicated.completion(), dedicated.listing("only"), dedicated.catalog(),
                         owners.primary_row(db, owners.SHARD)))
-        verify(m, ranges)
+        verify(m, ranges, indexed)
     return History(name, m.finish().steps, replica.SHARDS)
 
 
 def histories():
-    return (program("move"), program("complete"))
+    return (program("move"), program("complete"), program("move", indexed=True))
 
 
 def recovery():
-    return program("restart")
+    return (program("restart"), program("restart", indexed=True))

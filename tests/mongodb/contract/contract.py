@@ -417,7 +417,7 @@ def paired_schedules(layer):
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
-                *dedicated_auto.histories(), dedicated_auto.recovery(),
+                *dedicated_auto.histories(), *dedicated_auto.recovery(),
                 *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
                 *jumbo.recovery(),
                 *shard_transactions.histories(),
@@ -1058,7 +1058,7 @@ def validate(plans, rules, layer="wire"):
                                                *dedicated.histories(), *dedicated.recovery(),
                                                *dedicated_load.histories(), *dedicated_load.recovery(),
                                                *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
-                                               *dedicated_auto.histories(), dedicated_auto.recovery(),
+                                               *dedicated_auto.histories(), *dedicated_auto.recovery(),
                                                *dedicated_writes.histories(), dedicated_writes.recovery(),
                                                transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
@@ -1152,7 +1152,7 @@ def validate(plans, rules, layer="wire"):
                                                      session_store.synced(True), owners.recovery(),
                                                      *dedicated_load.recovery(),
                                                      *dedicated_ranges.recovery(),
-                                                     dedicated_auto.recovery(),
+                                                     *dedicated_auto.recovery(),
                                                      *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
@@ -1804,7 +1804,7 @@ def _suites():
     drain_restarts = dedicated_ranges.recovery()
     storage.extend(drain_restarts)
     auto_restart = dedicated_auto.recovery()
-    storage.append(auto_restart)
+    storage.extend(auto_restart)
     first_restart = dedicated_writes.recovery()
     storage.append(first_restart)
     jumbo_restart = jumbo.recovery()
@@ -2272,7 +2272,7 @@ def _suites():
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             dedicated_load.SUITE: [owners.bootstrap(), *loaded, *loaded_restarts],
             dedicated_ranges.SUITE: [owners.bootstrap(), *draining, *drain_restarts],
-            dedicated_auto.SUITE: [owners.bootstrap(), *evacuated, auto_restart],
+            dedicated_auto.SUITE: [owners.bootstrap(), *evacuated, *auto_restart],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
             jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],

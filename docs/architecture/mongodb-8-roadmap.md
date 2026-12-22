@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `b732ed5e54d72d09`, all 910 ordinary 8.0 candidates and four conditional
+On contract `584b8476f5ed3ec3`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -122,7 +122,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Check [unsharded collection moves](../../spec/mongodb/8.0/interface.md#draining-unsharded-collections-from-config)
    and [outstanding chunks](../../spec/mongodb/8.0/interface.md#sharded-ranges-during-config-conversion)
    independently. Require [one automatic migration](../../spec/mongodb/8.0/interface.md#automatic-evacuation-of-one-range)
-   to preserve the physical UUID and all data before allowing concurrent changes.
+   to preserve the physical UUID, all data, ready indexes and TTL options.
+   Use a hinted read to check an indexed update across restart.
    For [indivisible ranges](../../spec/mongodb/8.0/interface.md#oversized-ranges-with-neighboring-records),
    check the document limit against the collection average and verify
    status under a range size change. Keep the integer field requirement

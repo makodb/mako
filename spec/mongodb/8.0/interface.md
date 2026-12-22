@@ -297,14 +297,27 @@ collection move, a range move or a drop.
 * Require the original UUID in the [physical catalog](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/)
   of the receiving shard. Require identical ordered payloads from the
   router and directly from the new owner. Update a row by its key.
-  One schedule restarts both members here and checks the row and UUID
-  again while the database primary still belongs to config.
+  Restart schedules reopen both members here and check the row and
+  UUID again while the database primary still belongs to config.
 * Move the primary to east on a quiet database, verify the assignment,
   insert a new row and recheck identity, placement and every row.
   A longer schedule waits through conversion and any pending cleanup
   and repeats the checks with only east available for application data.
 
-The domain excludes additional indexes, overlapping writes, zones
+The indexed schedules create a regular ascending index on `rank` and
+a [TTL index](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#std-label-cmd-createIndexes-expireAfterSeconds)
+on `reviewed` with a 600-second interval. No row has that expiry field.
+The migration procedure requires the recipient to build missing indexes
+before receiving the documents. Check the observable result with the
+empty cursor options used in [libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L1101-L1122).
+Require the identifier index and both ready secondary definitions
+in any order in each [owner catalog](https://www.mongodb.com/docs/v8.0/reference/command/listIndexes/).
+A [hinted query](https://www.mongodb.com/docs/v8.0/reference/command/find/)
+selects ranks of at least five. The matching identifiers in order are
+`[4]` before and after the move, `[0, 4]` after the update and
+`[0, 4, 11]` after the insert.
+
+The domain excludes concurrent builds, overlapping writes, zones
 and a recipient already holding a range of this namespace.
 
 ### First writes with a dedicated config server

@@ -1228,7 +1228,9 @@ at least five minutes and has its own fresh two-shard deployment.
 Use `dedicated-ranges` for [chunk counts with balancing stopped](interface.md#sharded-ranges-during-config-conversion).
 Use `dedicated-auto` for [automatic migration](interface.md#automatic-evacuation-of-one-range).
 Select `--case dedicated_auto_move` to verify the payload and UUID
-without waiting for final range deletion. The full suite also requires
+without waiting for final range deletion. Select `--case dedicated_auto_move_indexed`
+to include index definitions and hinted reads or `--case dedicated_auto_restart_indexed`
+to cover those checks across restart. The full suite also requires
 conversion to finish after any pending cleanup.
 Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
 when config stores only cluster metadata.
