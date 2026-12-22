@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `cc75f0f2920089f9`. Regenerate with `coverage --matrix`.
+Snapshot `9de9df37225a4ebf`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -108,7 +108,8 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `maint.immediate_stop` remains mandatory during review. The manual prescribes a stop before changing configuration and gives no readiness signal following a successful enable. A stop immediately after re-enabling on a restarted 8.0.38 process failed with ObjectIsBusy. Preserve the successful stop requirement independently of the next start.
 - `maint.restart` remains mandatory during review. The manual permits restarting after background compaction is disabled. It gives no completion signal or timing guarantee for a successful stop reply. The immediate restart requirement failed in an 8.0.38 recovery check. Keep success mandatory until a documented boundary is available.
 - `maint.same` remains mandatory during review. The 8.0 blocking rule covers a call made during active compaction. It gives no exception for an identical continuous configuration. The rejection did not validate independently on 8.0.38. Keep the rule open pending clarification of the meaning of active and the treatment of repeated enable requests.
-- `migration.throttle` remains mandatory during review. The 8.0 manual requires enabled throttling for a migration concern. The same-owner validation prediction failed independent 8.0.38 testing. Keep the requirement. The source does not specify whether a no-op is recognized before validating the options. Exercise a distinct recipient separately.
+- `manual.throttle` remains mandatory during review. The moveChunk option table says writeConcern requires _secondaryThrottle true. A distinct recipient did not establish either required rejection with false in the independent 8.0.38 audit. The two enabled cases passed. Keep the explicit dependency while reviewing possible command-level and migration-level concern distinctions.
+- `migration.throttle` remains mandatory during review. The 8.0 manual requires enabled throttling for a migration concern. The same-owner rejection failed independent 8.0.38 testing. Validation order for no-op requests is unspecified. Distinct-recipient checks in manual.throttle also require review.
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
