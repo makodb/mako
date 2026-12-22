@@ -226,6 +226,7 @@ def validate_links(rows, deployed, peers, guards=None):
     import pool_links
     observers = pool_links.registered()
     native = native_links.registered()
+    native.update(native_links.routers())
     ordinary = {"standalone": "single", "historical-series": "single",
                 "replica": "replicaset", "session-store": "replicaset", "two-routers": "sharded"}
     pending = dict(guards or {})

@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured, fail_points, lifecycle, measurements, owners, replica, rotation, server_faults
+from mongo80 import configured, fail_points, lifecycle, measurements, owners, replica, rotation, server_faults, server_routers
 
 
 def build_mako(memory, offline):
@@ -201,14 +201,15 @@ class Deployment:
 
     @property
     def router_port(self):
-        if self.profile not in replica.ROUTED:
+        if self.profile not in server_routers.ROUTED:
             raise ValueError("no router in this profile")
         if self.endpoint.router_port is None:
             if self.target != "mongodb":
                 raise StartupError("missing embedded router")
             # Start the router only after the member has passed its
             # initiation, primary election and feature version checks.
-            child = mongos(self.binary.with_name("mongos"), self.data, self.port)
+            child = mongos(self.binary.with_name("mongos"), self.data, self.port,
+                           controls=self.profile == server_routers.PROFILE)
             try:
                 self.router_stack = self.stack.enter_context(ExitStack())
                 self.endpoint.router_port = self.router_stack.enter_context(child)
@@ -218,7 +219,7 @@ class Deployment:
 
     @property
     def router_ports(self):
-        if self.profile != replica.ROUTERS:
+        if self.profile not in server_routers.PAIRS:
             raise ValueError("a router pair requires its own topology")
         first = self.router_port
         if self.endpoint.second_router is None:
@@ -227,7 +228,8 @@ class Deployment:
             try:
                 directory = self.data / "second-router"
                 directory.mkdir(exist_ok=True)
-                child = mongos(self.binary.with_name("mongos"), directory, self.port)
+                child = mongos(self.binary.with_name("mongos"), directory, self.port,
+                               controls=self.profile == server_routers.PROFILE)
                 self.endpoint.second_router = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
                 raise StartupError("second private router did not start") from error
@@ -292,13 +294,15 @@ class Deployment:
 
 
 @contextmanager
-def mongos(binary, data, member):
+def mongos(binary, data, member, *, controls=False):
     """Route only to the owned config server on the loopback interface."""
     port = available_port()
     args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member}",
             "--setParameter", "mongosShutdownTimeoutMillisForSignaledShutdown=250",
             "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket",
             "--logpath", data / "mongos.log", "--logappend"]
+    if controls:
+        args.extend(["--setParameter", "enableTestCommands=1"])
     with (data / "router-startup.log").open("wb") as output, subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT) as proc:
         try:
@@ -337,7 +341,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             raise ValueError("expected owned peer listener")
     elif data_member or peer_port is not None:
         raise ValueError("second data member outside two-shard profile")
-    if profile in replica.SETUPS or profile == server_faults.PROFILE:
+    if profile in replica.SETUPS or profile in (server_faults.PROFILE, server_routers.PROFILE):
         args.extend(["--replSet", owners.SET if data_member else replica.SET_NAME,
                      "--oplogSize", str(replica.OPLOG_MB)])
         if profile == server_faults.PROFILE:
@@ -348,10 +352,12 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.append("--shardsvr")
             if target != "mongodb":
                 args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
-        elif profile in replica.ROUTED:
+        elif profile in server_routers.ROUTED:
             args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
-            if profile == replica.ROUTERS and target != "mongodb":
+            if profile in server_routers.PAIRS and target != "mongodb":
                 args.extend(["--makoSecondRouter", "127.0.0.1:0"])
+                if profile == server_routers.PROFILE:
+                    args.extend(["--setParameter", "enableTestCommands=1"])
             if profile == replica.SHARDS and target != "mongodb":
                 args.extend(["--makoShard", f"{owners.SET}/localhost:{peer_port}"])
         elif profile == replica.STORE:
@@ -385,9 +391,9 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         try:
             try:
                 router = (port_for_mako(proc, "ROUTER")
-                          if profile in replica.ROUTED and not data_member and target != "mongodb" else None)
+                          if profile in server_routers.ROUTED and not data_member and target != "mongodb" else None)
                 second = (port_for_mako(proc, "SECOND_ROUTER")
-                          if profile == replica.ROUTERS and target != "mongodb" else None)
+                          if profile in server_routers.PAIRS and target != "mongodb" else None)
                 ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
                 if router == ready or second is not None and second in (ready, router):
                     raise RuntimeError("the member and router require distinct listeners")

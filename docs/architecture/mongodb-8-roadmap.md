@@ -97,8 +97,8 @@ sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,590 have a complete source mapping,
-269 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,654 have a complete source mapping,
+205 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -112,8 +112,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    ownership, router selection, [backpressure](../../spec/mongodb/8.0/interface.md#client-backpressure)
    and [transaction pinning](../../spec/mongodb/8.0/interface.md#published-pin-transitions).
    The two-address profile exercises all 66 ordinary pinning programs
-   with one transaction participant. Multiple participants, server fault
-   installation and independent router loss still need dedicated histories.
+   with one transaction participant. The separate
+   [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)
+   links 64 targeted operations to 62 distinct transactions.
+   Multiple participants and independent router loss still need dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
    assertion sites, 15 remain partial and 154 are gated. Extend fault

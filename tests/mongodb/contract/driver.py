@@ -16,7 +16,8 @@ import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
-from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica, server_faults
+from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
+from mongo80 import server_faults, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
@@ -384,12 +385,13 @@ def command_timeout(plan):
 
 
 def connection_string(port, plan, trust):
-    if (type(plan) is server_faults.Native or plan.profile == server_faults.PROFILE or
+    if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
             any({"failPointControl", "defaultClient", "observeServerReplies"}.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):
         import contract
         import contract_export
-        allowed = next((p for p in contract.compile_plans(server_faults.SUITE) if p.name == plan.name), None)
+        suite = server_routers.SUITE if plan.profile == server_routers.PROFILE else server_faults.SUITE
+        allowed = next((p for p in contract.compile_plans(suite) if p.name == plan.name), None)
         if (type(plan) is not server_faults.Native or plan != allowed or trust is not None or
                 contract_export.canonical(contract_export.term(plan)) !=
                 contract_export.canonical(contract_export.term(allowed))):
@@ -404,7 +406,7 @@ def connection_string(port, plan, trust):
             raise ValueError("primary change requires a reviewed private election")
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
-    direct = "false" if plan.profile in (*replica.ROUTED, replica.VOTERS) else "true"
+    direct = "false" if plan.profile in (*server_routers.ROUTED, replica.VOTERS) else "true"
     if type(plan) is topology_events.Lifecycle:
         if plan.direct is not False or plan not in topology_events.histories():
             raise ValueError("invalid topology lifecycle")
@@ -428,7 +430,7 @@ def connection_string(port, plan, trust):
                 or any(type(p) is not int or not 0 < p < 65536 for p in port)):
             raise ValueError("three distinct private voter ports required")
         seeds = ",".join(f"localhost:{p}" for p in port)
-    elif plan.profile == replica.ROUTERS:
+    elif plan.profile in server_routers.PAIRS:
         if (type(port) is not tuple or len(port) != 2 or port[0] == port[1]
                 or any(type(p) is not int or not 0 < p < 65536 for p in port)):
             raise ValueError("two distinct private router ports required")

@@ -630,6 +630,7 @@ typedef struct {
     settings_slot_t settings[2];
     mongoc_client_session_t *session;
     mongoc_client_session_t *alternate;
+    uint32_t fault_server;
     bool saved_time;
     uint32_t saved_seconds, saved_increment;
     mongoc_change_stream_t *stream;
@@ -639,7 +640,40 @@ typedef struct {
     grid_state_t grid;
 } actor_t;
 
+static void targeted_control(actor_t *actor, const bson_t *req, bson_t *result) {
+    bson_t command, reply;
+    bson_iter_t mode;
+    bson_error_t error = {0};
+    subdoc(req, "command", &command);
+    if (!bson_has_field(req, "failPointControl") || strcmp(text(req, "database"), "admin") ||
+        strcmp(text(&command, "configureFailPoint"), "failCommand") ||
+        !bson_iter_init_find(&mode, &command, "mode")) {
+        exit(2);
+    }
+    const bool disable = BSON_ITER_HOLDS_UTF8(&mode) && !strcmp(bson_iter_utf8(&mode, NULL), "off");
+    if (!disable) {
+        if (!actor->session || actor->fault_server || !BSON_ITER_HOLDS_DOCUMENT(&mode)) exit(2);
+        actor->fault_server = mongoc_client_session_get_server_id(actor->session);
+    }
+    /* The interrupted statement can unpin the session. Keep its original server for cleanup. */
+    if (!actor->fault_server) exit(2);
+    mongoc_read_prefs_t *primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
+    bool success = mongoc_client_command_simple_with_server_id(
+        actor->client, "admin", &command, primary, actor->fault_server, &reply, &error);
+    mongoc_read_prefs_destroy(primary);
+    BSON_APPEND_BOOL(result, "success", success);
+    BSON_APPEND_INT64(result, "server", actor->fault_server);
+    BSON_APPEND_DOCUMENT(result, "reply", &reply);
+    bson_destroy(&reply);
+    if (disable && success) actor->fault_server = 0;
+}
+
 static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
+    if (!strcmp(text(req, "api"), "mongoc_client_command_simple_with_server_id") &&
+        bson_has_field(req, "failPointControl")) {
+        targeted_control(actor, req, result);
+        return;
+    }
     bool other = bson_has_field(req, "alternateSession");
     mongoc_client_session_t **session = other ? &actor->alternate : &actor->session;
     if (bson_has_field(req, "snapshotTime") || (other && !actor->session)) exit(2);

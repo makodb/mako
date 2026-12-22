@@ -3648,6 +3648,32 @@ program name must agree before recording a `serverInstallation`
 witness. A distinct pool observer can apply to the same case on
 different assertion paths. Each needs its own execution verdict.
 
+### Pinned router faults
+
+The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)
+requires a pinned session. The [router histories](mongo80/server_routers.py)
+use two private routers and one config shard. First arm a single
+ping failure on one router. Ping and disable on the other router.
+Require the first router to retain its failure and its own entry
+count. Reverse the roles. Only then allow application sessions.
+
+After the first successful transaction statement, bind the nonzero
+server ID from the application events and require the session getter
+to match it. Use the [C driver's server-specific call](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L2652-L2706)
+with primary read preference on admin. Control calls use the
+associated client outside the transaction. Interrupt the published
+statement or completion on that server only. Check the failed event,
+error identity, session pin, transaction number, recovery token,
+subsequent completion and visible state as required by each case.
+For a socket failure the C driver reports its own diagnostic.
+
+Save the selected server separately. Cleanup must disable that
+server's point and observe one additional entry even after the
+driver releases the session pin. Two runner examples have identical
+inputs to the corresponding pinning cases. Verify the source
+equality, retain all four assertion links and execute each distinct
+program once. The proof concerns one transaction participant.
+
 ## Server-side JavaScript
 
 The [value model](mongo80/terms.py) distinguishes String, Code and

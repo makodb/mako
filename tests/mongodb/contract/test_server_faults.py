@@ -18,7 +18,7 @@ class ServerFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.plans = contract.compile_plans(model.SUITE)[1:]
-        cls.rows = [r for r in sources.rows("unified") if "serverFault" in r]
+        cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and not native_links.targeted(r)]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
         self.assertEqual(len(self.plans), 200)

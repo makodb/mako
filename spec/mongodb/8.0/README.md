@@ -211,6 +211,16 @@ names a supplemental program. The primary C history keeps its own
 fast relay check. A relay alone cannot verify server installation.
 The default run and command page counts exclude these programs.
 
+### Router faults
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router-faults`.
+The `durable` and `mongodb` targets take the same option independently.
+This [two-router test](interface.md#pinned-router-faults) isolates
+each control from the other router and checks cleanup against the
+original server ID. A bootstrap failure blocks dependent transactions.
+Use `--case test-routers-init` to check isolation alone. This opt-in
+profile is separate from ordinary router and transaction coverage.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

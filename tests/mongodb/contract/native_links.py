@@ -5,6 +5,7 @@ from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
+from mongo80 import pinning, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -37,6 +38,28 @@ def registered():
     return table
 
 
+def routers():
+    import sources
+    plans = [server_routers.compile_program(row) for key in ("pinning", "pin_statements")
+             for row in sources.rows(key) if "fault" in row]
+    table = {(p.suite + ".json", p.index): p for p in plans}
+    if len(table) != len(plans) or len({p.name for p in plans}) != len(plans):
+        raise ValueError("duplicate targeted program")
+    # The C runner examples explicitly reuse the first two pin-auto inputs.
+    # published_pin_statements checks their source equality before linking them.
+    for index in (0, 1):
+        table[server_routers.RUNNER + ".json", index] = table[server_routers.BODY + ".json", index]
+    return table
+
+
+def targeted(row):
+    return row["suite"].removesuffix(".json") in (server_routers.BODY, server_routers.TERMINAL, server_routers.RUNNER)
+
+
+def operation(row):
+    return "targetedFailPoint" if targeted(row) else "failPoint"
+
+
 def binding(row):
     ops = row["operations"]
     suite = row["suite"]
@@ -50,28 +73,39 @@ def binding(row):
         audit, required = "injectConcern", "single"
     if suite.startswith(watch_programs.PREFIX) or suite == server_watch.RUNNER + ".json":
         audit = "getMoreFault"
+    if targeted(row):
+        audit, required = "targetedFault", "sharded"
+    op = operation(row)
     if (row.get("gate") != "candidate" or required not in row["ordinary"] or not row.get("history")
-            or audit not in row.get("checked", []) or ops.count("failPoint") != 1):
+            or audit not in row.get("checked", []) or ops.count(op) != 1):
         raise ValueError("missing primary fault placement audit")
     return {"history": "native-" + row["history"],
-            "path": f"/tests/{row['testIndex']}/operations/{ops.index('failPoint')}"}
+            "path": f"/tests/{row['testIndex']}/operations/{ops.index(op)}"}
 
 
 def describe(row, program, data=None):
     link = binding(row)
     profile = fail_points.PROFILE if row["suite"].startswith(concern_errors.PREFIX) else model.PROFILE
+    suite = row["suite"].removesuffix(".json")
+    if targeted(row):
+        profile = server_routers.PROFILE
+        if suite == server_routers.RUNNER and row["testIndex"] in (0, 1):
+            suite = server_routers.BODY
+    op = operation(row)
     if (type(program) is not model.Native or program.profile != profile
-            or (row["suite"], row["testIndex"]) != (program.suite + ".json", program.index)
-            or link["history"] != program.name or row["operations"].index("failPoint") != program.position):
+            or (suite, row["testIndex"]) != (program.suite, program.index)
+            or link["history"] != program.name or row["operations"].index(op) != program.position):
         raise ValueError("incorrect server fault case or operation")
-    install, disable = [s for s in program.steps if model.CONTROL in s.rules]
+    control = server_routers.CONTROL if targeted(row) else model.CONTROL
+    install, disable = [s for s in program.steps if control in s.rules]
     if (install.request.get("clientSlot") != disable.request.get("clientSlot")
             or disable.request["command"] != model.OFF):
         raise ValueError("server control must disable on the designated client")
     if data is not None:
         source = data["tests"][program.index]["operations"][program.position]
-        expected = {"name": "failPoint", "object": "testRunner",
-                    "arguments": {"client": program.owner, "failPoint": install.request["command"]}}
+        entity = "session" if targeted(row) else "client"
+        expected = {"name": op, "object": "testRunner",
+                    "arguments": {entity: program.owner, "failPoint": install.request["command"]}}
         if json.dumps(source, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("server control command differs from the published operation")
     return link
@@ -80,7 +114,13 @@ def describe(row, program, data=None):
 def extract(row, data):
     # Read the verified source bytes again here. Generated inventory may not yet exist.
     suite, index = row["suite"].removesuffix(".json"), row["testIndex"]
-    if suite.startswith(overload.PREFIX):
+    if targeted(row) and "targetedFailPoint" in row["operations"]:
+        import published_pinning
+        import published_pin_statements
+        vector = (published_pinning.inputs(data, pinning.UNPIN, index) if suite == server_routers.TERMINAL
+                  else published_pin_statements.inputs(data, index))
+        program = server_routers.compile_program(vector)
+    elif suite.startswith(overload.PREFIX):
         from published_overload import inputs
         program = model.backpressure(inputs(data, suite.removeprefix(overload.PREFIX), index))
     elif suite.startswith(overload_txn.PREFIX):

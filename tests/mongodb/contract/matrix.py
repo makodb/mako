@@ -342,6 +342,9 @@ def markdown(report):
            "published libmongoc cases with a private standalone or replica set. Each installation has a separate "
            "assertion link. The default suite excludes these controls.")
     yield ""
+    yield (f"The [router fault suite](README.md#router-faults) targets {len(report['routerFaults'])} "
+           "transactions on two private routers. Two equivalent runner examples share declared histories.")
+    yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "
            "and libmongoc totals exclude those programs.")

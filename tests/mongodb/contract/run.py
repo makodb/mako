@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import fail_points, pool_events, routed_txn, server_faults
+from mongo80 import fail_points, pool_events, routed_txn, server_faults, server_routers
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -48,9 +48,9 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if (suite == server_faults.SUITE and plans[0].profile == server_faults.PROFILE
-            and plans[0].name != server_faults.INIT):
-        plans = [server_faults.bootstrap(), *plans]
+    for model in (server_faults, server_routers):
+        if suite == model.SUITE and plans[0].profile == model.PROFILE and plans[0].name != model.INIT:
+            plans = [model.bootstrap(), *plans]
     if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
         setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)
         plans = [setup, *plans]
@@ -65,10 +65,10 @@ def member_bindings(deployment):
     profile = deployment.profile
     if profile == replica.VOTERS:
         return deployment.bindings()
-    if profile not in replica.SETUPS and profile != server_faults.PROFILE:
+    if profile not in replica.SETUPS and profile not in (server_faults.PROFILE, server_routers.PROFILE):
         return {}
     env = {"member": f"localhost:{deployment.port}"}
-    if profile in replica.ROUTED:
+    if profile in server_routers.ROUTED:
         env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
     if profile == replica.SHARDS:
         env[owners.HOST.name] = f"localhost:{deployment.data_port}"
@@ -84,7 +84,7 @@ def execute(target, plans, deployment, report, adapter):
             raise ValueError(f"wrong deployment for {plan.name}")
         multi = plan.profile == replica.VOTERS
         env = member_bindings(deployment)
-        routed = plan.profile in replica.ROUTED
+        routed = plan.profile in server_routers.ROUTED
         secure = plan.profile in replica.TLS
         logging = plan.profile in rotation.MODES
         step = plan.steps[0]
@@ -112,7 +112,7 @@ def execute(target, plans, deployment, report, adapter):
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
-                if plan.profile == replica.ROUTERS:
+                if plan.profile in server_routers.PAIRS:
                     port = deployment.router_ports
                 if type(plan) is descriptions.View:
                     env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
@@ -240,7 +240,7 @@ def execute(target, plans, deployment, report, adapter):
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
-            if (not safe_to_reuse or plan.name == server_faults.INIT
+            if (not safe_to_reuse or plan.name in (server_faults.INIT, server_routers.INIT)
                     or plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
                     or isinstance(error, targets.StartupError)):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
@@ -283,8 +283,9 @@ def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
-        if profile == server_faults.PROFILE:
-            if group[0] != server_faults.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
+        if profile in (server_faults.PROFILE, server_routers.PROFILE):
+            model = server_faults if profile == server_faults.PROFILE else server_routers
+            if group[0] != model.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
                 raise ValueError("private server fault bootstrap missing or invalid program")
             yield profile, group
             continue
@@ -527,7 +528,7 @@ def run(args):
         if args.target != "mongodb":
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
-        if any(plan.profile in replica.ROUTED for plan in plans):
+        if any(plan.profile in server_routers.ROUTED for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
         if any(type(h) is pool_events.Program for h in plans):

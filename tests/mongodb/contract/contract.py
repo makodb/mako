@@ -24,7 +24,7 @@ from mongo80 import pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
-from mongo80 import fail_points, scripting_cases, server_faults
+from mongo80 import fail_points, scripting_cases, server_faults, server_routers
 from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
@@ -234,8 +234,9 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
     rules = {}
     for rule in json.loads(data):
         key = rule["id"]
-        controls = rule.get("witness") == fail_points.SUITE
-        native = rule.get("witness") == server_faults.SUITE
+        router = rule.get("witness") == server_routers.SUITE
+        controls = rule.get("witness") == fail_points.SUITE or router and key == server_routers.ISOLATION
+        native = rule.get("witness") == server_faults.SUITE or router and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if native:
             admitted = names.union([fail_points.CONFIGURE])
@@ -1215,25 +1216,27 @@ def test_control_programs(rules):
     return plans
 
 
-def native_programs(rules, rows):
+def native_programs(rules, rows, *, routers=False):
     import native_links
-    programs = native_links.registered()
-    links = [(r["suite"], r["testIndex"]) for r in rows if "serverFault" in r]
+    model = server_routers if routers else server_faults
+    programs = native_links.routers() if routers else native_links.registered()
+    links = [(r["suite"], r["testIndex"]) for r in rows if "serverFault" in r and native_links.targeted(r) == routers]
     if len(links) != len(programs) or set(links) != programs.keys():
         raise ValueError("unmatched published server control")
+    result = [model.bootstrap(), *{p.name: p for p in programs.values()}.values()]
     active = set()
-    for program in programs.values():
+    for program in result:
         for step in program.steps:
             for key in step.rules:
                 rule = rules[key]
                 if "witness" not in rule:
                     continue
-                if rule["witness"] != server_faults.SUITE or (rule["commands"] and step.command not in rule["commands"]):
+                if rule["witness"] != model.SUITE or (rule["commands"] and step.command not in rule["commands"]):
                     raise ValueError("unregistered native control rule " + key)
                 active.add(key)
-    if active != {k for k, r in rules.items() if r.get("witness") == server_faults.SUITE}:
+    if active != {k for k, r in rules.items() if r.get("witness") == model.SUITE}:
         raise ValueError("unwitnessed native control rule")
-    return [server_faults.bootstrap(), *programs.values()]
+    return result
 
 
 def pool_programs(rules):
@@ -1919,7 +1922,8 @@ def _suites():
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
     native = native_programs(rules, programs)
-    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native}
+    targets = native_programs(rules, programs, routers=True)
+    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -1936,7 +1940,7 @@ def _suites():
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
-            server_faults.SUITE: native,
+            server_faults.SUITE: native, server_routers.SUITE: targets,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2145,6 +2149,8 @@ def coverage(details=False, command=None):
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
+                               if type(p) is server_faults.Native},
+              "routerFaults": {p.name: p.profile for p in compile_plans(server_routers.SUITE)
                                if type(p) is server_faults.Native},
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),

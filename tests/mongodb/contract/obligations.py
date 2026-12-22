@@ -29,7 +29,7 @@ def disposition(row, site):
         return "open", None
     if "serverFault" in row and site["path"] == row["serverFault"]["path"]:
         import native_links
-        if row["serverFault"] != native_links.binding(row) or (kind, subject) != ("success", "failPoint"):
+        if row["serverFault"] != native_links.binding(row) or (kind, subject) != ("success", native_links.operation(row)):
             raise ValueError("unverified server control operation")
         return "modeled", "serverInstallation"
     if "poolObserver" in row and site["path"] in row["poolObserver"]["paths"]:
