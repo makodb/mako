@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from . import owners, partitions, replica, router_options, stable_client
-from .client import Call, Client, ClientHistory, simple_commands
+from .client import Call, Client, ClientHistory
 from .terms import Bind, Contains, Kind, Long, Number, Ref, Step, fail, ok, require
 
 
@@ -76,7 +76,7 @@ def program(allow):
     c.insert([partitions.row(35)])
     calls.extend(owners.in_database(c.calls, db))
     flush = Step(("outage.flush",), {"fsync": 1, "$db": "admin"}, ok())
-    calls.extend(simple_commands("flush", FLUSH, (flush,)).steps)
+    calls.extend(replica.simple_admin("flush", FLUSH, (flush,)).steps)
     calls.extend(application(c, db, allow))
     return Program("driver-" + c.name, tuple(calls), profile=replica.SHARDS)
 

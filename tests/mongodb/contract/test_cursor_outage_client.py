@@ -32,6 +32,28 @@ class ClientCursorOutage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "separate setup"):
                 driver.connection_string(node.router_port, plan, None)
 
+    def test_direct_flush_has_a_driver_supplied_replica_preference(self):
+        for plan in model.histories():
+            _, flush, _ = model.segments(plan)
+            step, = flush.steps
+            self.assertEqual(step.request["command"], {"fsync": 1})
+            event = {"name": "fsync", "database": "admin"}
+
+            def observed(extra):
+                command = {"fsync": 1, **extra}
+                return {"events": [{**event, "command": command}], "success": True, "reply": {"ok": 1}}
+
+            pref = {"$readPreference": {"mode": "primaryPreferred"}}
+            check(step.expect, observed(pref), {})
+            for bad in ({}, {"$readPreference": {"mode": "primary"}},
+                        {**pref, "writeConcern": {"w": 1}}, {**pref, "readConcern": {}}):
+                with self.assertRaises(Violation):
+                    check(step.expect, observed(bad), {})
+            changed = deepcopy(plan)
+            model.segments(changed)[1].steps[0].request["command"].update(pref)
+            with self.assertRaisesRegex(ValueError, "invalid C cursor outage"):
+                contract.verify_cursor_outage(changed)
+
     def test_failed_flush_prevents_the_application_and_interruption(self):
         plan = model.histories()[0]
         setup, flush, _ = model.segments(plan)

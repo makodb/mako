@@ -1172,8 +1172,13 @@ continuation establishes no new contact with the unavailable shard.
 
 The [client histories](mongo80/cursor_outage_client.py) use separate
 clients for routed setup, a direct flush of the second owner and
-application iteration on the router. Validate all setup calls and the
-flush before stopping the data process. Keep retries disabled. Open
+application iteration on the router. Pass only `{fsync: 1}` to the
+direct admin helper. On this [direct replica connection](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L794-L810),
+[libmongoc](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799)
+adds `$readPreference: {mode: "primaryPreferred"}` to the monitored
+OP_MSG command. Require that field and no inherited concerns. Validate
+all setup calls and the flush before stopping the data process.
+Keep retries disabled. Open
 one [find cursor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_find_with_opts.rst#L111-L130)
 with batch size two. Require no command and a zero ID before the first
 advance.
