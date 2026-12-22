@@ -21,7 +21,8 @@ def declaration(state, existed, level, request):
     require(level in LEVELS and command in ("create", "createIndexes"), "explicit creation")
     if command == "create":
         require(set(request) == {"create"}, "plain collection declaration")
-        return ("txn.catalog_create", True) if level == LOCAL else ("txn.catalog_level", False)
+        rule = "txn.catalog_recreate" if state.catalog.exists else "txn.catalog_create"
+        return (rule, True) if level == LOCAL else ("txn.catalog_level", False)
     require(set(request) == {"createIndexes", "indexes"} and request["indexes"]
             and all(i in (INDEX, OTHER) for i in request["indexes"]), "named ascending index set")
     found = all(state.catalog.indexes.get(i["name"]) == i for i in request["indexes"])
@@ -118,6 +119,8 @@ class CatalogTransaction:
             counts = {"numIndexesAfter": IfPresent(step.expect.fields["numIndexesAfter"])}
             if existed:
                 counts["numIndexesBefore"] = IfPresent(step.expect.fields["numIndexesBefore"])
+                if not self.public.state.catalog.exists:
+                    rules.append("txn.catalog_automatic")
             step = replace(step, expect=ok(createdCollectionAutomatically=IfPresent(not existed), **counts))
         require(self.private.state.catalog.exists and not self.private.state.live, "complete statement on new collection")
         self.steps.append(replace(step, rules=(*step.rules, *rules), request={**step.request, **params}))

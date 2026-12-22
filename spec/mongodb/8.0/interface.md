@@ -1703,6 +1703,13 @@ the command. Check the reported index count after a successful
 operation and the initial count for a previously present collection.
 Listing after commit verifies the actual set independently.
 
+Two readings need source review. The [identical options rule](https://www.mongodb.com/docs/v8.0/reference/command/create/)
+does not discuss a transaction on an existing collection. The
+[automatic creation field](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output)
+does not explain a create earlier in the same transaction.
+Keep both predicates mandatory. A failure on either leaves later
+observations in that history unverified.
+
 Commit publishes P and abort discards P. After a rejected statement,
 explicitly abort and accept either acknowledgment or NoSuchTransaction
 if the server already [ended the transaction](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L813-L816).

@@ -6,6 +6,15 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class CatalogTransactionTests(unittest.TestCase):
+    def test_catalog_review_questions_are_limited_to_their_conditions(self):
+        reviews = {p.name: {k for s in p.steps for k in s.rules
+                            if k in ("txn.catalog_automatic", "txn.catalog_recreate")}
+                   for p in histories()}
+        self.assertEqual(reviews["txn-catalog-explicit_commit"], {"txn.catalog_automatic"})
+        self.assertEqual(reviews["txn-catalog-existing_collection_commit"], {"txn.catalog_recreate"})
+        self.assertFalse(reviews["txn-catalog-existing_index_commit"])
+        self.assertFalse(reviews["txn-catalog-implicit_index_abort"])
+
     def test_preexisting_and_fresh_empty_collections_are_distinct(self):
         for existing in (False, True):
             m = CatalogTransaction("target", existing=existing)

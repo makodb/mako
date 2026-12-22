@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f7e77a41779ccc80`. Regenerate with `coverage --matrix`.
+Snapshot `9054f4decfb9bad4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -121,6 +121,8 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `text.replace_pattern` remains mandatory during review. The pinned 8.0 page explicitly permits a regex and gives a whole-word example. Its independent validation failed on 8.0.38. Retain this narrower requirement pending version-specific clarification.
 - `text.split_null` remains mandatory during review. The behavior section explicitly requires an error for non-string inputs. Neither explicit null probe validated independently on 8.0.38. Preserve both assertions while reviewing whether the constraint has a null exception.
 - `text.substring_type` remains mandatory during review. The included text for both operators explicitly prescribes errors. The numeric-input rejection did not validate independently on 8.0.38. Retain rejection while reviewing the scope of scalar conversions.
+- `txn.catalog_automatic` remains mandatory during review. The command page ties true to a collection created as part of this index command. The independent check did not validate that reading after an explicit create earlier in the transaction. Keep the field constraint distinct from index eligibility and atomicity.
+- `txn.catalog_recreate` remains mandatory during review. The 8.0 create reference prescribes success with identical options. The single-participant transaction check did not validate that result. The transaction page explicitly discusses repeated index definitions and does not resolve repeated plain create. Retain the documented success as a mandatory question.
 - `voter.sync_status` remains mandatory during review. Source selection can be re-evaluated on oplog fetch and the documented override can expire on disconnect. A separate 8.0.38 run did not establish the requested source within 30 seconds after a replicated write. The status check cannot establish continuity of the internal sync connection. Keep both convergence checks mandatory.
 - `window.single_deviation` remains mandatory during review. The window result-type include specifies double and the single-value paragraph specifies zero. The independent 8.0.38 check failed the double-type requirement for a bounded frame. Preserve the explicit type for review.
 
