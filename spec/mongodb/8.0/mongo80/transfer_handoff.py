@@ -10,6 +10,7 @@ SUITE = "transfer-handoff"
 READY = "owners.router_pair"
 RECOVER = "client.transfer_handoff"
 REPIN = "client.transfer_repin"
+REPEAT = "client.handoff_repeat"
 DESTINATION = Ref("replacementRouter")
 SCRIPTS = tuple(pair for pair in transfer_loss.SCRIPTS if pair[0] == "lose")
 
@@ -53,6 +54,8 @@ def program(debit, actions):
     initial, repeat = [i for i, s in enumerate(steps) if s.command == "commitTransaction"]
     steps[initial] = handoff(steps[initial])
     steps[repeat] = explicit(steps[repeat])
+    if steps[initial].expect.fields["success"]:
+        steps[repeat] = replace(steps[repeat], rules=(*steps[repeat].rules, REPEAT))
     for i in range(initial + 1, len(steps)):
         step = steps[i]
         if step.request["api"] == "mongoc_client_session_get_server_id":

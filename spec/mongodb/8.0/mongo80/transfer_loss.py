@@ -51,7 +51,7 @@ def dirty(value):
 
 def program(first, actions, *, suffix=""):
     require(actions in SCRIPTS, "known transfer interruption")
-    base = tx.client_transfer(first, True, suffix="_" + "_".join(actions) + suffix)
+    base = tx.transfer_calls(first, True, suffix="_" + "_".join(actions) + suffix)
     steps = list(base.steps)
     i, j = [n for n, step in enumerate(steps) if step.command == "commitTransaction"]
     steps[i] = attempts(steps[i], steps[j], actions)
@@ -72,7 +72,7 @@ def program(first, actions, *, suffix=""):
         outside.append(replace(read, rules=(*read.rules, WINDOW), expect=expect))
     steps[j:j] = [dirty(True), *outside]
     steps.insert(i, dirty(False))
-    return replace(base, steps=tuple(steps), retry_writes=exhausted)
+    return tx.commit_tokens(replace(base, steps=tuple(steps), retry_writes=exhausted))
 
 
 def histories():

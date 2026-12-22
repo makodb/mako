@@ -38,7 +38,12 @@ class TransferInterruption(unittest.TestCase):
             self.assertTrue(all_dbs.isdisjoint(dbs))
             all_dbs.update(dbs)
             initial, retry = first.expect.fields["events"]
-            self.assertEqual([retry], repeat.expect.fields["events"])
+            explicit, = repeat.expect.fields["events"]
+            updated = first.expect.fields["reply"].fields.get("recoveryToken",
+                                                              retry["command"].fields["recoveryToken"])
+            fields = {**retry["command"].fields, "recoveryToken": updated}
+            self.assertEqual(explicit, {**retry, "command": replace(retry["command"], fields=fields)})
+            self.assertEqual(updated.name == "transferToken4", actions[-1] != "send")
             self.assertEqual(initial["command"].fields["writeConcern"], {"w": "majority"})
             self.assertEqual(retry["command"].fields["writeConcern"],
                              {"w": "majority", "wtimeout": Number(10000, True)})
@@ -85,6 +90,8 @@ class TransferInterruption(unittest.TestCase):
                 return row
             last = "succeeded" if target.expect.fields["success"] else "failed"
             rows = [event("started", 100), event("failed", 100), event("started", 101), event(last, 101)]
+            if last == "succeeded":
+                rows[-1]["recoveryToken"] = {}
             env = {routed_txn.SERVER.name: Long(17)}
             check(expected, rows, env.copy())
             for i in range(4):

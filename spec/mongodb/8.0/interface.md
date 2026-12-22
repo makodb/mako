@@ -291,8 +291,16 @@ one change per update. Check the selected database and router
 on both handles, session identity, first-statement concern and
 the new token on each successful callback. Match both halves of
 each callback pair by request ID. On the terminal call check the
-latest token and write concern. Repeat a successful commit with
-the retry timeout. Check state and router pin after each terminal
+latest token and write concern. A public commit moves through the
+[ending state](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L1291-L1301).
+The [driver's token update](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L743-L752)
+applies to this state. For each successful delivered commit, bind
+the recovery document from its succeeded callback and check the
+same value in the public reply. Follow the
+[latest token rule](https://specifications.readthedocs.io/en/latest/transactions/transactions/#recoverytoken-field)
+on explicit retry, including when the token changes to an empty
+document. Keep the session and transaction number and apply the
+retry timeout. Check state and router pin after each terminal
 call. Destroy the session and read both balances independently.
 Run both directions with commit or abort.
 
@@ -323,7 +331,8 @@ interruption. Pair each started callback to its completion and use a
 new request id for the retry. Keep the session id, transaction number,
 autocommit flag and latest recovery token. Use majority with a ten
 second write concern timeout on every retry. Check the session's dirty
-flag. After two failures require the public failure, the unknown commit
+flag. A lost response cannot advance the client's recovery token even
+if the relay received a complete success. After two failures require the public failure, the unknown commit
 and retryable write labels, no transient transaction label, a cleared
 pin and the committed client state. An explicit retry must succeed.
 Read both balances again and require one transfer. The relay only
@@ -354,7 +363,9 @@ unknown commit outcome. Read both balances, explicitly retry the
 commit on the surviving route and read both balances again. Require
 a single transfer and a pin to the replacement on final success.
 Repeat in each direction. No router process is terminated by this
-client-side experiment.
+client-side experiment. The explicit retry after successful recovery
+on the second router remains under mandatory review. A server rejecting
+that retry does not grant the driver permission to reuse an older token.
 
 ### Transaction accounting by role
 

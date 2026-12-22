@@ -25,6 +25,7 @@ RETRY = "owners.recover_commit"
 OPTIONS = "client.transfer_concerns"
 BODY = "client.transfer_statements"
 END = "client.transfer_decision"
+REFRESH = "client.commit_refresh"
 
 
 def statement(m, owner, request, position, rule=STATEMENT):
@@ -206,7 +207,8 @@ def client(commit):
     return replace(base, name="driver-participant-" + db, steps=tuple(steps), profile=replica.SHARDS)
 
 
-def client_transfer(first, commit, *, suffix=""):
+def transfer_calls(first, commit, *, suffix=""):
+    """Assemble the calls before accounting for any lost replies."""
     require(first in (routing.SHARD, owners.SHARD) and type(commit) is bool, "transfer choices")
     second = owners.SHARD if first == routing.SHARD else routing.SHARD
     name = "pair_" + first + ("_save" if commit else "_undo") + suffix
@@ -255,6 +257,39 @@ def client_transfer(first, commit, *, suffix=""):
         read, = owners.in_database(reader.calls, db)
         c.calls.append(mark(read, BODY))
     return replace(c.finish(), profile=replica.SHARDS)
+
+
+def commit_tokens(plan):
+    """Track tokens from delivered successes only, after inserting network faults."""
+    steps = []
+    latest = None
+    for step in plan.steps:
+        if step.command != "commitTransaction":
+            steps.append(step)
+            continue
+        fields = dict(step.expect.fields)
+        if latest is not None:
+            event, = fields["events"]
+            command = event["command"]
+            body = replace(command, fields={**command.fields, "recoveryToken": latest})
+            fields["events"] = [{**event, "command": body}]
+        if fields["success"]:
+            *earlier, last = fields["routerEvents"]
+            require(last.fields["phase"] == "succeeded", "delivered commit success")
+            name = "commitToken" + str(len(steps))
+            latest = Ref(name, Kind.DOCUMENT)
+            bound = {**last.fields, "recoveryToken": Bind(name, latest.kind)}
+            fields["routerEvents"] = [*earlier, replace(last, fields=bound)]
+            # Match the callback before the caller-owned reply.
+            reply = fields.pop("reply")
+            fields["reply"] = replace(reply, fields={**reply.fields, "recoveryToken": latest})
+            step = replace(step, rules=(*step.rules, REFRESH))
+        steps.append(replace(step, expect=replace(step.expect, fields=fields)))
+    return replace(plan, steps=tuple(steps))
+
+
+def client_transfer(first, commit):
+    return commit_tokens(transfer_calls(first, commit))
 
 
 def clients():

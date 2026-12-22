@@ -2138,6 +2138,8 @@ def _suites():
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             transfer_handoff.SUITE: [two_routers, *handoff_clients],
+            "transfer-clients": [owners.bootstrap(), *shard_txn_clients, *interrupted_transfers,
+                                 two_routers, *handoff_clients],
             transfer_restart.SUITE: [owners.bootstrap(), *interrupted_restarts],
             transfer_restart.SINGLE: [owners.bootstrap(), *member_restarts],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],

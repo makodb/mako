@@ -44,13 +44,15 @@ class TransferHandoff(unittest.TestCase):
                       "requestId": Long(request)}
             if phase == "failed":
                 result.update(streamSocket=True, failure={})
+            if phase == "succeeded":
+                result["recoveryToken"] = {"generation": request}
             return result
         for plan in self.plans[1:]:
             first, again = [s for s in plan.steps if s.command == "commitTransaction"]
             self.assertTrue(first.request["disableFirstRouter"])
             self.assertEqual(first.request["transferFaults"][0], "lose")
             self.assertEqual(first.expect.fields["commitRoutes"], ["original", "replacement", "replacement"])
-            self.assertEqual(first.expect.fields["events"][1:], again.expect.fields["events"])
+            self.assertEqual(model.REPEAT in again.rules, first.expect.fields["success"])
             last = "succeeded" if first.expect.fields["success"] else "failed"
             wanted = first.expect.fields["routerEvents"]
             trace = [event("started", 71, 12), event("failed", 71, 12), event("started", 72, 23), event(last, 72, 23)]
@@ -62,6 +64,12 @@ class TransferHandoff(unittest.TestCase):
                     check(wanted, wrong, initial.copy())
             check(wanted, trace, initial)
             self.assertEqual(initial[model.DESTINATION.name], Long(23))
+            initial["transferToken4"] = {"generation": 4}
+            token = again.expect.fields["events"][0]["command"].fields["recoveryToken"]
+            delivered = first.expect.fields["success"]
+            check(token, {"generation": 72 if delivered else 4}, initial)
+            with self.assertRaises(Violation):
+                check(token, {"generation": 4 if delivered else 72}, initial)
             repeat = again.expect.fields["routerEvents"]
             check(repeat, [event("started", 73, 23), event("succeeded", 73, 23)], initial.copy())
             with self.assertRaises(Violation):

@@ -203,6 +203,32 @@ class ShardTransactions(unittest.TestCase):
                     self.assertEqual(fields["txnNumber"], Long(1))
                     self.assertEqual("wtimeout" in fields["writeConcern"], bool(i))
                     self.assertEqual(s.expect.fields["routerEvents"][0]["server"], routed_txn.SERVER)
+                    if commit:
+                        self.assertIn(model.REFRESH, s.rules)
+                        saved = s.expect.fields["routerEvents"][-1].fields["recoveryToken"]
+                        self.assertEqual(saved.name, s.expect.fields["reply"].fields["recoveryToken"].name)
+
+    def test_commit_token_replaces_the_statement_token_even_for_an_empty_document(self):
+        calls = model.client_transfer(owners.SHARD, True).steps
+        first, repeat = [step for step in calls if step.command == "commitTransaction"]
+        capture = first.expect.fields["routerEvents"][-1].fields["recoveryToken"]
+        event, = repeat.expect.fields["events"]
+        sent = event["command"].fields["recoveryToken"]
+        self.assertEqual(sent.name, capture.name)
+        reply = first.expect.fields["reply"]
+        for updated in ({}, {"token": 2}, {"member": {"name": "private"}}):
+            state = {"transferToken4": {"token": 1}}
+            check(capture, updated, state)
+            check(reply, {"ok": 1, "recoveryToken": updated}, state)
+            check(sent, updated, state)
+            for wrong in (None, 7, {"token": 1}):
+                with self.assertRaises(Violation):
+                    check(reply, {"ok": 1, "recoveryToken": wrong}, state)
+                with self.assertRaises(Violation):
+                    check(sent, wrong, state)
+        for invalid in (None, [], 123):
+            with self.assertRaises(Violation):
+                check(capture, invalid, {})
 
     def test_public_router_observations_and_terminal_database(self):
         for plan in contract.compile_plans(model.SUITE)[-2:]:
