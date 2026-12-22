@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `754144e75eac8127`, all 910 ordinary 8.0 candidates and four conditional
+On contract `499f68d96d9dbe33`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,709 have a complete source mapping,
-150 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,718 have a complete source mapping,
+141 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -152,7 +152,7 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Run [server-faults](../../spec/mongodb/8.0/README.md#server-faults)
    for 112 backpressure programs, 32 GridFS downloads, five runner
    reads, three interrupted session or transaction programs and
-   28 standalone write concern cases, 13 retryable writes, 37
+   28 standalone write concern cases, nine CRUD controls, 13 retryable writes, 37
    [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py)
    and 22 change stream cases, including 15 after cursor checkout.
    Require installation, an exact entry count and cleanup for each

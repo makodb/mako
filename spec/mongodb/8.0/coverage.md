@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `754144e75eac8127`. Regenerate with `coverage --matrix`.
+Snapshot `499f68d96d9dbe33`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -490,7 +490,7 @@ The [failpoint suite](README.md#test-commands) defines 14 separate histories. Th
 
 ## Published C driver tests
 
-The [server fault suite](README.md#server-faults) exercises 252 published libmongoc cases with a private standalone or replica set. Each installation has a separate assertion link. The default suite excludes these controls.
+The [server fault suite](README.md#server-faults) exercises 261 published libmongoc cases with a private standalone or replica set. Each installation has a separate assertion link. The default suite excludes these controls.
 
 The [router fault suite](README.md#router-faults) targets 62 transactions on two private routers. Two equivalent runner examples share declared histories.
 
@@ -532,7 +532,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 1253 | 80 | 0 | 936 | 0 |
+| success | 2269 | 1262 | 71 | 0 | 936 | 0 |
 | result | 921 | 486 | 22 | 0 | 413 | 0 |
 | error | 698 | 328 | 18 | 0 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
@@ -541,7 +541,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | expectLogMessages | 50 | 36 | 8 | 0 | 6 | 0 |
 | messages | 144 | 110 | 13 | 0 | 21 | 0 |
 | outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4709 | 150 | 0 | 3844 | 2 |
+| Total | 8705 | 4718 | 141 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -553,7 +553,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 319 | 256 | 14 | 0 | 49 | 0 |
 | command_monitoring | 99 | 72 | 1 | 0 | 26 | 0 |
-| crud | 1248 | 816 | 18 | 0 | 414 | 0 |
+| crud | 1248 | 825 | 9 | 0 | 414 | 0 |
 | gridfs | 21 | 19 | 2 | 0 | 0 | 0 |
 | index-management | 39 | 39 | 0 | 0 | 0 | 0 |
 | load_balancers | 492 | 2 | 0 | 0 | 489 | 1 |
@@ -567,7 +567,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 682 | 1 | 0 | 32 | 0 |
 | unified | 312 | 289 | 1 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4709 | 150 | 0 | 3844 | 2 |
+| Total | 8705 | 4718 | 141 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

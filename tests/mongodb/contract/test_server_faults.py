@@ -10,7 +10,7 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import concern_errors, fail_points, server_commit, server_faults as model, server_writes
+from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,13 +21,14 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and not native_links.targeted(r)]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 252)
+        self.assertEqual(len(self.plans), 261)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
-        self.assertEqual(len(self.rows), 255)
+        self.assertEqual(len(self.rows), 264)
         self.assertEqual(names, {r["serverFault"]["history"] for r in self.rows})
         for plan in self.plans:
-            expected = fail_points.PROFILE if plan.suite.startswith(concern_errors.PREFIX) else model.PROFILE
+            standalone = plan.suite.startswith((concern_errors.PREFIX, server_crud.PREFIX))
+            expected = fail_points.PROFILE if standalone else model.PROFILE
             self.assertEqual(plan.profile, expected)
             self.assertNotIn("overloadFaults", str(plan.steps))
             self.assertNotIn("overloadApplied", str(plan.steps))
@@ -129,6 +130,63 @@ class ServerFaultTests(unittest.TestCase):
         self.assertEqual(disabled.steps[0].request, {"api": "mongoc_client_new", "clientSlot": 1,
                                                     "defaultClient": True})
         self.assertNotIn("clientSlot", disabled.steps[-2].request)
+
+    def test_crud_errors_keep_the_dispatch_result_and_stored_effect_independent(self):
+        plans = [p for p in self.plans if p.suite.startswith(server_crud.PREFIX)]
+        self.assertEqual(len(plans), 9)
+        self.assertEqual(list(run.deployments(plans)), [(fail_points.PROFILE, [p]) for p in plans])
+        for plan in plans:
+            install, off = [s for s in plan.steps if model.CONTROL in s.rules]
+            call, = [s for s in plan.steps if server_crud.RULE in s.rules]
+            data = install.request["command"]["data"]
+            self.assertEqual(data["failCommands"], [call.command])
+            self.assertEqual(off.expect.fields["reply"].fields["count"].delta, 1)
+            self.assertIs(plan.steps[-2], off)
+            read = plan.steps[-1]
+            self.assertEqual(read.command, "find")
+            start, end = call.expect.fields["attemptEvents"]
+            self.assertEqual(start["requestId"].name, end["requestId"].name)
+            state = read.expect.fields["rows"]
+            database, _ = server_crud.setup(plan.suite.removeprefix(server_crud.PREFIX))
+            initial = server_crud.SEED if database else []
+            if initial:
+                self.assertEqual(plan.steps[1].request["documents"], initial)
+                self.assertEqual(plan.steps[1].request["clientSlot"], 1)
+                self.assertIs(plan.steps[2], install)
+            if "writeConcernError" in data:
+                self.assertEqual(end["phase"], "succeeded")
+                self.assertEqual(end["reply"].fields["writeConcernError"].fields, data["writeConcernError"])
+                self.assertEqual(state, [*initial, {"_id": 10}])
+                self.assertFalse(call.expect.fields["exception"]["topLevelError"])
+            else:
+                self.assertEqual(end["phase"], "failed")
+                self.assertEqual(state, initial)
+                if "errorCode" in data:
+                    self.assertEqual(end["failure"].fields["code"].value, 8)
+                else:
+                    self.assertFalse(plan.retry_reads)
+                    self.assertTrue(end["streamSocket"])
+                    self.assertEqual(call.expect.fields["count"], Long(-1))
+
+    def test_count_setup_cannot_invent_initial_data_or_enable_a_retry(self):
+        plan = next(p for p in self.plans if p.name == "native-count_socket")
+        row = next(r for r in self.rows if r["serverFault"]["history"] == plan.name)
+        install, _ = [s for s in plan.steps if model.CONTROL in s.rules]
+        op = {"name": "failPoint", "object": "testRunner",
+              "arguments": {"client": "client0", "failPoint": install.request["command"]}}
+        data = {"initialData": [{"databaseName": "edc-tests", "collectionName": "coll0",
+                                 "documents": deepcopy(server_crud.SEED)}],
+                "createEntities": [{"client": {"id": "client0", "uriOptions": {"retryReads": False}}}],
+                "tests": [{} for _ in range(4)] + [{"operations": [op]}]}
+        self.assertEqual(native_links.describe(row, plan, data), row["serverFault"])
+        for key in ("initialData", "createEntities"):
+            changed = deepcopy(data)
+            if key == "initialData":
+                changed[key][0]["documents"].pop()
+            else:
+                changed[key][0]["client"]["uriOptions"]["retryReads"] = True
+            with self.assertRaisesRegex(ValueError, "standalone CRUD setup"):
+                native_links.describe(row, plan, changed)
 
     def test_write_concerns_match_the_server_receipt_and_original_operation(self):
         plans = [p for p in self.plans if p.suite.startswith(concern_errors.PREFIX)]

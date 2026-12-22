@@ -5,7 +5,7 @@ from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
-from mongo80 import pinning, server_commit, server_routers
+from mongo80 import pinning, server_commit, server_crud, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -34,6 +34,7 @@ def registered():
                         if row.get("fault", {}).get("configureFailPoint") == model.PRIMARY)
     programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume"))
     programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
+    programs.extend(server_crud.compile_program(*key) for key in server_crud.CASES)
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -80,6 +81,9 @@ def binding(row):
     required = "replicaset"
     if suite.startswith(concern_errors.PREFIX):
         audit, required = "injectConcern", "single"
+    if suite.startswith(server_crud.PREFIX):
+        name = suite.removeprefix(server_crud.PREFIX).removesuffix(".json")
+        audit, required = server_crud.audit(name, row["testIndex"]), "single"
     if suite.startswith(watch_programs.PREFIX) or suite == server_watch.RUNNER + ".json":
         audit = "getMoreFault"
     if targeted(row):
@@ -96,7 +100,8 @@ def binding(row):
 
 def describe(row, program, data=None):
     link = binding(row)
-    profile = fail_points.PROFILE if row["suite"].startswith(concern_errors.PREFIX) else model.PROFILE
+    standalone = row["suite"].startswith((concern_errors.PREFIX, server_crud.PREFIX))
+    profile = fail_points.PROFILE if standalone else model.PROFILE
     suite = row["suite"].removesuffix(".json")
     if member_example(row):
         suite = retry_writes.PREFIX + server_commit.SAMPLE
@@ -115,6 +120,14 @@ def describe(row, program, data=None):
             or disable.request["command"] != model.disable(install.request["command"])):
         raise ValueError("server control must disable on the designated client")
     if data is not None:
+        if suite.startswith(server_crud.PREFIX):
+            database, options = server_crud.setup(suite.removeprefix(server_crud.PREFIX))
+            client, = [e["client"] for e in data["createEntities"] if "client" in e]
+            initial = [] if not database else [{"databaseName": database, "collectionName": "coll0",
+                                                "documents": server_crud.SEED}]
+            if (data.get("initialData", []) != initial or client["id"] != program.owner
+                    or client.get("uriOptions", {}) != options):
+                raise ValueError("published standalone CRUD setup changed")
         source = data["tests"][program.index]["operations"][program.position]
         entity = "session" if targeted(row) else "client"
         expected = {"name": op, "object": "testRunner",
@@ -133,6 +146,8 @@ def extract(row, data):
         vector = (published_pinning.inputs(data, pinning.UNPIN, index) if suite == server_routers.TERMINAL
                   else published_pin_statements.inputs(data, index))
         program = server_routers.compile_program(vector)
+    elif suite.startswith(server_crud.PREFIX) and (suite.removeprefix(server_crud.PREFIX), index) in server_crud.CASES:
+        program = server_crud.compile_program(suite.removeprefix(server_crud.PREFIX), index)
     elif suite.startswith(overload.PREFIX):
         from published_overload import inputs
         program = model.backpressure(inputs(data, suite.removeprefix(overload.PREFIX), index))

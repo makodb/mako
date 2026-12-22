@@ -3617,6 +3617,22 @@ In the [metadata upload case](https://github.com/mongodb/mongo-c-driver/blob/278
 skip one chunk insert. Require its successful acknowledgment before
 the metadata error. The cumulative counter advances only once.
 
+The [standalone CRUD checks](mongo80/server_crud.py) exercise nine
+published cases. Install one matching fault after any initial data.
+On a rejected write require a failed callback and the exposed
+[command error](#raw-write-error-documents). A failed collection
+bulk returns server ID zero. A rejected client bulk exposes the
+exception without a partial result. For the
+[acknowledgment case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-errors.json#L373-L437),
+require command success with the concern error, a verbose result for
+the insert and its stored document. For the
+[estimated counts](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/estimatedDocumentCount.json#L149-L272),
+disable retryable reads. Exactly one count attempt must return a
+server error or lose the socket, with minus one from the C helper.
+Bind the request ID of each command and read the collection after
+disabling the point. Keep literal synthetic error text confined
+to the separate peer programs.
+
 For [retryable writes](mongo80/server_writes.py), load each nonempty
 [initial data set](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3055-L3072)
 in a fresh namespace through a separate client with majority write
