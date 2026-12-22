@@ -4990,6 +4990,17 @@ a bound getMore and destruction of a live cursor. Command failure
 and stored command events have separate observations. Forty ordinary
 runner examples still need a witness.
 
+### GridFS generated uploads and partial reads
+
+On contract `db697e11b4ba9791` (tree `dcb050aac3e0`), 1,329 offline
+tests passed. The [five runner bucket examples](interface.md#generated-gridfs-identifiers)
+account for ten mapped assertions. Independent `--suite gridfs`
+runs passed 58 histories and 744 steps on memory Mako, 59 histories
+and 780 steps on durable Mako, and 59 histories and 780 steps on
+MongoDB 8.0. The reopen case needs persistent storage. The upload
+and download histories use libmongoc 2.6.1 with a fresh bucket
+prefix for each case.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
