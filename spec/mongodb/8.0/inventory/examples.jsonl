@@ -521,6 +521,16 @@
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 56, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_56", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 57, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_57", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 58, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_58", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 1, "status": "checked", "history": "driver-stream_published_base_1", "assertions": ["operationStatus", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 3, "status": "checked", "history": "driver-stream_published_base_3", "assertions": ["operationStatus", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 4, "status": "checked", "history": "driver-stream_published_base_4", "assertions": ["operationStatus", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 7, "status": "checked", "history": "driver-stream_published_base_7", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 8, "status": "checked", "history": "driver-stream_published_base_8", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 9, "status": "checked", "history": "driver-stream_published_base_9", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 10, "status": "checked", "history": "driver-stream_published_base_10", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 12, "status": "checked", "history": "driver-stream_published_base_12", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 23, "status": "checked", "history": "driver-stream_published_base_23", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams-clusterTime", "testIndex": 0, "status": "checked", "history": "driver-stream_published_clustertime_0", "assertions": ["operationStatus", "resultFields"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}

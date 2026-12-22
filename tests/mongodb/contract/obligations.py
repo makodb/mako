@@ -175,7 +175,9 @@ def disposition(row, site):
             return evidence("started")
         if kind in OPERATION:
             return evidence("operationStatus" if kind == "success" else kind)
-    if row["suite"] == "change_streams/unified/change-streams-pre_and_post_images.json":
+    if row["suite"] in ("change_streams/unified/change-streams-pre_and_post_images.json",
+                        "change_streams/unified/change-streams.json",
+                        "change_streams/unified/change-streams-clusterTime.json"):
         if event:
             return evidence("startedFields")
         if kind == "success":

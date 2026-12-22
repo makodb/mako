@@ -93,7 +93,7 @@ from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
-from mongo80 import stream_catalog, stream_client, streams
+from mongo80 import stream_catalog, stream_client, streams, watch_programs
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -438,6 +438,11 @@ def pinning_cases():
     return list(stable_client.ordinary(programs))
 
 
+def watch_cases():
+    programs = [watch_programs.compile_program(row)[0] for row in sources.rows("watch_programs")]
+    return list(stable_client.ordinary(programs))
+
+
 def published_retry_cases():
     programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
     programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
@@ -464,6 +469,7 @@ def validate(plans, rules, layer="wire"):
     published_retries = None
     overload_plans = None
     paired_plans = None
+    published_watches = None
     rejections = None
     api_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -471,6 +477,12 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if layer == "client" and (plan.name.startswith("driver-stream_published_")
+                                  or any(watch_programs.RULES.intersection(s.rules) for s in plan.steps)):
+            if published_watches is None:
+                published_watches = {p.name: p for p in watch_cases()}
+            if plan != published_watches.get(plan.name):
+                raise ValueError(f"invalid published watch in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
@@ -1529,6 +1541,8 @@ def _suites():
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
     split_clients = list(stable_client.ordinary(stream_split.clients()))
     event_clients.extend(split_clients)
+    published_streams = watch_cases()
+    event_clients.extend(published_streams)
     clients.extend(event_clients)
     plan_clients = list(stable_client.ordinary(explain.clients()))
     meta_clients = list(stable_client.ordinary(metadata.clients()))
@@ -1785,6 +1799,7 @@ def _suites():
             "causal": causal_wire + causal_clients + causal_examples,
             "causal-programs": causal_examples,
             "streams": events + event_clients,
+            "watch-programs": published_streams,
             "split-events": split_wire + split_clients,
             "image-expiry": expiration,
             "diagnostics": diagnostic + diag_clients,

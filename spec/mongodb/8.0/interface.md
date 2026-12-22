@@ -1196,6 +1196,27 @@ pre-image missing at delete time fails delivery. Account for the
 cursor during cleanup, allowing the error itself to close it. These
 short histories exclude expiration and truncation of retained history.
 
+### Published watch programs
+
+Bind the collection and session privately. Start with an empty
+collection. Use the [published C driver inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams.json)
+to open a watch, record its creation status, then deliver the matching
+insert if the program contains one. The harness requests a one-event
+batch and a bounded await time. Preserve the requested string or
+document comment on both aggregate and getMore. Require the cursor ID
+and session bound by the opening command. Check the cached resume token
+and close a live cursor even when the published observer ignores cleanup.
+
+Apply [projection rules](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/project/)
+to the insert event before the C application receives it. The default
+identifier remains a nonempty token. Projected operation names, new
+fields and one level of namespace fields can be arbitrary strings.
+The driver must return them unchanged. An unprojected event has a
+logical cluster timestamp and a wall-clock BSON date. The audit checks
+the published field constraints separately from the predicted result.
+
+### Image expiry
+
 The [image expiry history](mongo80/expiry.py) sets a positive four-second
 lifetime, records one delete and reads its exact pre-image. Bind the
 token, logical time and UTC wall time. Require one document in

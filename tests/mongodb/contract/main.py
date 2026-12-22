@@ -70,7 +70,7 @@ def command_line():
                                           "callbacks", "retry", "snapshot", "concern-errors", "write-retries",
                                           "backpressure", "transaction-overload",
                                           "snapshot-programs", "snapshot-errors",
-                                          "causal", "causal-programs", "streams",
+                                          "causal", "causal-programs", "streams", "watch-programs",
                                           "split-events",
                                           "bson-decimal", "schema", "text-search",
                                           "map-reduce",
