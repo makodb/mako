@@ -49,10 +49,13 @@ def concern():
     plan, _ = monitored_concern.Case().compile()
     db = monitored_concern.DB
     client, seed = fixture(db, monitored_concern.COLL, [{"_id": 1, "x": 11}])
-    client.insert([{"_id": 2, "x": 22}], ordered=True)
+    client.insert([{"_id": 2, "x": 22}])
     call = crud_programs.located(client.calls.pop(), db)
     fields = dict(call.expect.fields)
     event, = fields["events"]
+    # insertOne takes only the document. The driver adds ordered to the command.
+    command = event["command"]
+    event = {**event, "command": replace(command, fields={**command.fields, "ordered": True})}
     starts = [retry_writes.attempt(event), retry_writes.attempt(event, reference=True)]
     extra = {"writeConcernError": {"code": 91}, "errorLabels": ["RetryableWriteError"]}
     point = {"configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {"failCommands": ["insert"], **extra}}

@@ -55,6 +55,9 @@ class ImplicitReadTests(unittest.TestCase):
         with self.assertRaises(Violation):
             check(first["reply"], reply, {})
         start, retry = [item["command"].fields for item in action.expect.fields["events"]]
+        self.assertNotIn("ordered", action.request.get("opts", {}))
+        self.assertIs(start["ordered"], True)
+        self.assertIs(retry["ordered"], True)
         self.assertEqual(start["txnNumber"].name, retry["txnNumber"].name)
         self.assertEqual(start["lsid"]["id"].name, retry["lsid"]["id"].name)
         self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}])

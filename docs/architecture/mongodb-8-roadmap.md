@@ -86,12 +86,12 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with public pool coverage](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-public-pool-coverage)
+Use the [full checkpoint with checked out streams](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-checked-out-streams)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `c220ad30fd30be01`, all 910 ordinary 8.0 candidates and four conditional
+On contract `e1b462c71adaccfd`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -153,7 +153,7 @@ An execution verdict belongs to a specific contract, adapter and profile.
    for 112 backpressure programs, 32 GridFS downloads, five runner
    reads, three interrupted session or transaction programs and
    28 standalone write concern cases, nine CRUD controls, 13 retryable writes, 37
-   [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py)
+   [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py),
    22 change stream cases, including 15 after cursor checkout,
    five implicit reads and one monitored acknowledgment retry.
    Require installation, an exact entry count and cleanup for each
