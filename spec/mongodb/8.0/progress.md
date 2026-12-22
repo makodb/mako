@@ -4977,6 +4977,19 @@ The [pinned C runner exclusions](https://github.com/mongodb/mongo-c-driver/blob/
 and missing public pool events prevent an unqualified CMAP claim.
 The ledger still has 51 partial and 100 open discovery assertions.
 
+### Unified runner examples
+
+On contract `5184b590c171cd22` (tree `ea06835749e5`), the pinned source
+audit and 1,320 offline tests passed. The 12 histories in
+`--suite runner-programs` passed all 55 steps in each independent run
+with libmongoc 2.6.1 on memory Mako, durable Mako and MongoDB 8.0.
+The source maps 41 assertions in this family. It excludes one ignored
+outcome and leaves unavailable pool events open. The cursor case
+checks the fixture database at allocation, the buffered first row,
+a bound getMore and destruction of a live cursor. Command failure
+and stored command events have separate observations. Forty ordinary
+runner examples still need a witness.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
