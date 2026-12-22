@@ -1,4 +1,4 @@
-use crate::{command, document, wire};
+use crate::{command, document, router::Endpoint, wire};
 use std::io;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{
@@ -155,8 +155,9 @@ pub fn serve_with_routers(
                 listener.accept()?;
             }
             let mut idle = true;
-            for (listener, routed) in std::iter::once((&listener, false))
-                .chain(router.iter().chain(&second_router).map(|r| (r, true)))
+            for (listener, endpoint) in std::iter::once((&listener, Endpoint::Member))
+                .chain(router.iter().map(|r| (r, Endpoint::FirstRouter)))
+                .chain(second_router.iter().map(|r| (r, Endpoint::SecondRouter)))
             {
                 match listener.accept() {
                     Ok((stream, peer)) => {
@@ -188,7 +189,7 @@ pub fn serve_with_routers(
                                     &responses,
                                     engine,
                                     operation_connection,
-                                    routed,
+                                    endpoint,
                                 ) {
                                     if !matches!(
                                         error.kind(),
@@ -244,9 +245,9 @@ fn connection(
     responses: &AtomicI32,
     engine: Option<Arc<document::Engine>>,
     operations: crate::operation::Connection,
-    routed: bool,
+    endpoint: Endpoint,
 ) -> io::Result<()> {
-    let _endpoint = crate::router::Scope::enter(routed);
+    let _endpoint = crate::router::Scope::enter(endpoint.routed());
     let mut compression = crate::compression::Negotiation::default();
     let peer = stream.peer_addr()?;
     let local = stream.local_addr()?;
@@ -259,7 +260,7 @@ fn connection(
         .transpose()
         .map_err(io::Error::other)?;
     if let Some(context) = &mut context {
-        context.routed = routed;
+        context.endpoint = endpoint;
         context.authentication.socket(peer, local);
         context.authentication.certificate(subject);
     }

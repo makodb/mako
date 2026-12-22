@@ -2,6 +2,7 @@
 //! only when enableTestCommands was set at startup.
 use super::{fail_point, lookup, Request};
 use crate::error::{Error, Result};
+use crate::router::Endpoint;
 use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,6 +17,23 @@ const HELP: &str = "Configure failCommand on this test server.";
 pub(crate) fn listing() -> Document {
     doc! {"help": HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": true,
     "apiVersions": [], "deprecatedApiVersions": []}
+}
+
+#[derive(Default)]
+pub(crate) struct Endpoints {
+    member: Control,
+    first: Control,
+    second: Control,
+}
+
+impl Endpoints {
+    pub(crate) fn at(&self, endpoint: Endpoint) -> &Control {
+        match endpoint {
+            Endpoint::Member => &self.member,
+            Endpoint::FirstRouter => &self.first,
+            Endpoint::SecondRouter => &self.second,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -255,6 +273,30 @@ impl Action {
         if let Some(code) = self.error {
             let mut reply =
                 doc! {"ok": 0.0, "code": code, "errmsg": "command failed by failCommand"};
+            let name = match code {
+                24 => Some("LockTimeout"),
+                91 => Some("ShutdownInProgress"),
+                11601 => Some("Interrupted"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                reply.insert("codeName", name);
+            }
+            // A router labels statement and completion failures differently.
+            // An explicit errorLabels (even an empty array) overrides this.
+            if crate::router::active()
+                && command.get_bool("autocommit") == Ok(false)
+                && command.contains_key("lsid")
+                && command.contains_key("txnNumber")
+            {
+                let terminal = matches!(
+                    crate::command::command_name(command)?,
+                    "commitTransaction" | "abortTransaction"
+                );
+                if code == 24 || (code == 91 && !terminal) {
+                    reply.insert("errorLabels", vec!["TransientTransactionError"]);
+                }
+            }
             self.labels(&mut reply);
             return Ok(Decision::Reply(reply));
         }

@@ -28,6 +28,22 @@ mod tests;
 pub(crate) mod version;
 pub(crate) mod zone;
 
+/// Each listening socket represents one server. Routers share a catalog
+/// and transaction participants, but a server control belongs to its socket.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Endpoint {
+    #[default]
+    Member,
+    FirstRouter,
+    SecondRouter,
+}
+
+impl Endpoint {
+    pub(crate) fn routed(self) -> bool {
+        !matches!(self, Self::Member)
+    }
+}
+
 thread_local! {
     static ROUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static UNREGISTERED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

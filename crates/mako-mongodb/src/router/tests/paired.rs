@@ -61,7 +61,7 @@ fn paired_router(peer: &str) -> Context {
         doc! {"replSetInitiate":{"_id":"cfg","configsvr":true,
         "members":[{"_id":0,"host":"localhost:27017"}]}},
     );
-    router.routed = true;
+    router.endpoint = Endpoint::FirstRouter;
     ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
     router
 }
@@ -203,7 +203,7 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
         96,
     );
     code(&mut router, doc! {"find":"items","$db":"inventory"}, 96);
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
 }
 
@@ -441,7 +441,7 @@ fn chunk_publication_revalidates_the_map_and_rolls_back_documents_and_history() 
         doc! {"insert":"parts","documents":[{"_id":2}],"$db":"db"},
         96,
     );
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     assert_eq!(first_batch(&mut router, "db", "parts", doc! {}).len(), 2);
 }
 

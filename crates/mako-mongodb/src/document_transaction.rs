@@ -349,7 +349,7 @@ impl Context {
                     }else{err}
                 })?;
             }
-            if self.routed {
+            if self.endpoint.routed() {
                 // The embedded router admits only local, single-participant
                 // transactions. Keep the writer across subsequent reads.
                 let token = if active.pending.changed() {

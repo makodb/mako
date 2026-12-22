@@ -34,7 +34,7 @@ fn context(store: Arc<Store>, fresh: bool) -> Context {
     if fresh {
         ok(&mut router, doc! {"replSetInitiate":1});
     }
-    router.routed = true;
+    router.endpoint = Endpoint::FirstRouter;
     router
 }
 
@@ -88,7 +88,7 @@ fn routed_parameters_and_help_stay_local_to_the_listener() {
     let help = doc! {"collMod":"orders","help":true,"validator":{"key":7},"$db":"shop"};
     ok(&mut ctx, doc! {"create":"orders","$db":"shop"});
     assert!(ok(&mut ctx, help.clone()).contains_key("help"));
-    ctx.routed = false;
+    ctx.endpoint = Endpoint::Member;
     let direct = ok(&mut ctx, get);
     for name in ["allowDiskUseByDefault", "writePeriodicNoops", parameter] {
         assert_eq!(direct.get_bool(name), Ok(true));
@@ -164,7 +164,7 @@ fn config_shard_registration_is_idempotent_and_never_dials_unknown_seeds() {
         before["shards"],
         ok(&mut router, doc! {"listShards":1})["shards"]
     );
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     code(&mut router, doc! {"addShard":address}, 59);
     code(&mut router, doc! {"netstat":1}, 59);
 }
@@ -172,13 +172,13 @@ fn config_shard_registration_is_idempotent_and_never_dials_unknown_seeds() {
 #[test]
 fn separate_listener_identity_and_catalog_visibility() {
     let mut router = context(Store::in_memory_config().unwrap(), true);
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     assert_eq!(
         ok(&mut router, doc! {"hello":1}).get_i32("configsvr"),
         Ok(2)
     );
     code(&mut router, doc! {"listShards":1}, 59);
-    router.routed = true;
+    router.endpoint = Endpoint::FirstRouter;
     let hello = ok(&mut router, doc! {"hello":1});
     assert_eq!(hello.get_str("msg"), Ok("isdbgrid"));
     assert!(!hello.contains_key("setName"));
@@ -215,7 +215,11 @@ fn separate_listener_identity_and_catalog_visibility() {
     );
     for routed in [false, true] {
         let ctx = &mut router;
-        ctx.routed = routed;
+        ctx.endpoint = if routed {
+            Endpoint::FirstRouter
+        } else {
+            Endpoint::Member
+        };
         code(ctx, doc! {"drop":"shards","$db":"config"}, 20);
         code(ctx, doc! {"dropDatabase":1,"$db":"config"}, 20);
         let r = run(
@@ -471,7 +475,7 @@ fn routed_transaction_reports_the_writer_until_completion() {
             .unwrap();
         assert_eq!(rows, &vec![Bson::Document(doc! {"_id":1_i64})]);
     }
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     let direct = ok(&mut router, statement(3, true, find));
     assert!(!direct.contains_key("recoveryToken"));
     ok(
@@ -622,7 +626,11 @@ fn shard_key_constraints_survive_bypass_and_direct_writes() {
         doc! {"shardCollection":"shop.nested","key":{"user.name":1,"region":1}},
     );
     for routed in [true, false] {
-        router.routed = routed;
+        router.endpoint = if routed {
+            Endpoint::FirstRouter
+        } else {
+            Endpoint::Member
+        };
         let reply = ok(
             &mut router,
             doc! {"insert":"nested","bypassDocumentValidation":true,"ordered":false,
@@ -643,7 +651,7 @@ fn shard_key_constraints_survive_bypass_and_direct_writes() {
             Bson::Int32(20)
         );
     }
-    router.routed = true;
+    router.endpoint = Endpoint::FirstRouter;
     let rows = first_batch(&mut router, "shop", "nested", doc! {});
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r["region"] == Bson::Null));
@@ -685,7 +693,7 @@ fn ranged_size_and_count_use_the_router_view() {
     );
     assert_eq!(size.get_i64("numObjects"), Ok(3));
     assert!(!size.contains_key("maxReached") && !size.contains_key("estimate"));
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     let size = ok(
         &mut router,
         doc! {"dataSize":"shop.log","maxObjects":2,"$db":"shop"},
@@ -696,7 +704,7 @@ fn ranged_size_and_count_use_the_router_view() {
 #[test]
 fn routing_does_not_mutate_an_unregistered_member_database() {
     let mut ctx = config_shard();
-    ctx.routed = false;
+    ctx.endpoint = Endpoint::Member;
     let db = "unregistered";
     let ns = "unregistered.rows";
     let row = doc! {"_id":10, "k":3};
@@ -722,7 +730,7 @@ fn routing_does_not_mutate_an_unregistered_member_database() {
         })
     );
 
-    ctx.routed = true;
+    ctx.endpoint = Endpoint::FirstRouter;
     code(&mut ctx, doc! {"create":"new","capped":true,"$db":db}, 72);
     code(
         &mut ctx,
@@ -761,12 +769,12 @@ fn routing_does_not_mutate_an_unregistered_member_database() {
     ok(&mut ctx, doc! {"drop":"rows","$db":db});
     ok(&mut ctx, doc! {"dropDatabase":1,"$db":db});
     code(&mut ctx, database.clone(), 26);
-    ctx.routed = false;
+    ctx.endpoint = Endpoint::Member;
     assert_eq!(
         first_batch(&mut ctx, db, "rows", doc! {}),
         vec![Bson::Document(row)]
     );
-    ctx.routed = true;
+    ctx.endpoint = Endpoint::FirstRouter;
     let reply = ok(
         &mut ctx,
         doc! {"update":"rows","updates":[{"q":{"_id":10},"u":{"$set":{"k":4}}}],"$db":db},
@@ -775,7 +783,7 @@ fn routing_does_not_mutate_an_unregistered_member_database() {
     let db_version = ok(&mut ctx, database.clone());
     ok(&mut ctx, doc! {"shardCollection":ns,"key":{"_id":1}});
     let before = version(&mut ctx, ns);
-    ctx.routed = false;
+    ctx.endpoint = Endpoint::Member;
     let info = ok(&mut ctx, placement);
     assert_eq!(info["global"], before["version"]);
     assert_eq!(info["metadata"]["chunks"], before["chunks"]);
@@ -784,7 +792,7 @@ fn routing_does_not_mutate_an_unregistered_member_database() {
         ok(&mut ctx, database.clone())["dbVersion"],
         db_version["dbVersion"]
     );
-    ctx.routed = true;
+    ctx.endpoint = Endpoint::FirstRouter;
     let result = ok(&mut ctx, doc! {"checkMetadataConsistency":1,"$db":db});
     assert_eq!(
         result["cursor"]["firstBatch"].as_array().unwrap()[0]["type"].as_str(),
@@ -792,7 +800,7 @@ fn routing_does_not_mutate_an_unregistered_member_database() {
     );
     ok(&mut ctx, doc! {"dropDatabase":1,"$db":db});
     code(&mut ctx, database, 26);
-    ctx.routed = false;
+    ctx.endpoint = Endpoint::Member;
     assert_eq!(
         ok(&mut ctx, doc! {"getShardVersion":ns}).get_str("global"),
         Ok("UNKNOWN")
@@ -971,18 +979,18 @@ fn placement_waits_for_balancer_start_and_last_backup_unlock() {
     balance(&store);
     assert_eq!(version(&mut router, ns), before);
     ok(&mut router, doc! {"balancerStart":1});
-    router.routed = false;
+    router.endpoint = Endpoint::Member;
     for _ in 0..2 {
         ok(&mut router, doc! {"fsync":1,"lock":true});
     }
     for _ in 0..2 {
         balance(&store);
-        router.routed = true;
+        router.endpoint = Endpoint::FirstRouter;
         assert_eq!(version(&mut router, ns), before);
-        router.routed = false;
+        router.endpoint = Endpoint::Member;
         ok(&mut router, doc! {"fsyncUnlock":1});
     }
-    router.routed = true;
+    router.endpoint = Endpoint::FirstRouter;
     balance(&store);
     let after = version(&mut router, ns);
     assert_eq!(after.get_timestamp("version").unwrap().increment, 4);

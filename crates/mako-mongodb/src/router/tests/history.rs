@@ -62,9 +62,9 @@ fn history_repair_and_reset_roll_back_with_chunk_writes() {
     assert_eq!(log, first_batch(&mut router, "config", HISTORY, doc! {}));
     for name in ["rangeDeletions", HISTORY] {
         code(&mut router, doc! {"drop":name,"$db":"config"}, 20);
-        router.routed = false;
+        router.endpoint = Endpoint::Member;
         code(&mut router, doc! {"drop":name,"$db":"config"}, 20);
-        router.routed = true;
+        router.endpoint = Endpoint::FirstRouter;
     }
 }
 

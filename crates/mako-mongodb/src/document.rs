@@ -62,7 +62,7 @@ pub struct Engine {
     cursors: Arc<Mutex<Cursors>>,
     sessions: Arc<crate::session_cache::Cache>,
     parameters: Arc<crate::parameters::Parameters>,
-    test_commands: Option<Arc<test_commands::Control>>,
+    test_commands: Option<Arc<test_commands::Endpoints>>,
 }
 
 #[derive(Default)]
@@ -1011,7 +1011,7 @@ pub struct Context {
     output_ack: Option<Document>,
     forwarded_time: Option<bson::Timestamp>,
     pub(crate) authentication: crate::authorization::Connection,
-    pub(crate) routed: bool,
+    pub(crate) endpoint: crate::router::Endpoint,
     pub(crate) close_without_reply: bool,
     embedded: Option<crate::operation::Connection>,
 }
@@ -1021,7 +1021,7 @@ impl Context {
         let worker = engine.store.attach_worker()?;
         Ok(Self {
             authentication: crate::authorization::Connection::new(engine.authentication().clone()),
-            routed: false,
+            endpoint: crate::router::Endpoint::Member,
             close_without_reply: false,
             engine,
             worker,
@@ -1052,7 +1052,7 @@ impl Context {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
-        let _router = crate::router::Scope::enter(self.routed);
+        let _router = crate::router::Scope::enter(self.endpoint.routed());
         self.authentication.begin(connection_id);
         let _authorization =
             match self
@@ -1065,7 +1065,8 @@ impl Context {
         if self.engine.authentication().enabled {
             crate::operation::set_owner(crate::authorization::access::owner());
         }
-        let injected = if let Some(control) = &self.engine.test_commands {
+        let injected = if let Some(controls) = &self.engine.test_commands {
+            let control = controls.at(self.endpoint);
             match control.before(command, raw, has_document_sequences) {
                 Ok(test_commands::Decision::Proceed(after)) => after,
                 Ok(test_commands::Decision::Reply(reply)) => return reply,
@@ -1207,7 +1208,7 @@ impl Context {
                 .unwrap_or_else(|error| error.response());
         }
         if name == "compact" {
-            if self.routed {
+            if self.endpoint.routed() {
                 return if command.get_bool("help") == Ok(true) {
                     doc! {"help":"help for: compact no help defined","ok":1.0}
                 } else {
@@ -1727,7 +1728,7 @@ impl Context {
             .expression_context()
             .with_database(database);
         let context = aggregation_context.for_query();
-        if self.routed {
+        if self.endpoint.routed() {
             if let crate::index_catalog::Target::Name(name) = &target {
                 if let Some(values) = crate::distinct::Request::distributed(
                     &self.engine.store,
@@ -1808,7 +1809,7 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let context = aggregation_context.for_query();
-        if self.routed {
+        if self.endpoint.routed() {
             if let crate::index_catalog::Target::Name(name) = &target {
                 if let Some(result) = crate::count::Request::distributed(
                     &self.engine.store,
@@ -1849,7 +1850,7 @@ impl Context {
             })?;
         let count = i64::try_from(count)
             .map_err(|_| Error::new(15, "Overflow", "count exceeds signed 64-bit range"))?;
-        if self.routed {
+        if self.endpoint.routed() {
             return Ok(
                 doc! {"shards":{"config":crate::capped::number(count)},"n":crate::capped::number(count.saturating_sub(skip as i64).max(0)),"ok":1.0},
             );
@@ -1905,7 +1906,7 @@ impl Context {
             return Err(Error::new(
                 20,
                 "IllegalOperation",
-                if self.routed {
+                if self.endpoint.routed() {
                     "Cannot drop the admin database"
                 } else {
                     "dropping the admin database is prohibited"
@@ -2975,7 +2976,9 @@ impl Context {
         // Materialize a bounded-memory input stream for the existing pipeline.
         // Never hold a local storage transaction across a remote getMore.
         let mut distributed_generation = None;
-        let distributed = if let Some(name) = collection.filter(|_| self.routed && !empty_source) {
+        let distributed = if let Some(name) =
+            collection.filter(|_| self.endpoint.routed() && !empty_source)
+        {
             let predicate = values
                 .first()
                 .and_then(Bson::as_document)
@@ -3024,7 +3027,7 @@ impl Context {
                     options,
                 )?)
             } else if let Ok(options) = stage.get_document(crate::query_source::SAMPLED) {
-                if self.engine.store.config_server() && !self.routed {
+                if self.engine.store.config_server() && !self.endpoint.routed() {
                     return Err(Error::unsupported(
                         "list sampled queries through the router",
                     ));
@@ -4456,7 +4459,7 @@ impl Context {
         if cursors
             .pinned
             .get(&id)
-            .is_some_and(|p| p.routed == self.routed)
+            .is_some_and(|p| p.routed == self.endpoint.routed())
         {
             return Err(Error::new(
                 143,
@@ -4467,7 +4470,7 @@ impl Context {
         let cursor = cursors
             .active
             .get_mut(&id)
-            .filter(|c| c.diagnostic.routed == self.routed)
+            .filter(|c| c.diagnostic.routed == self.endpoint.routed())
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
         cursor.diagnostic.authorize()?;
         crate::session::Id::validate_continuation(
@@ -4568,13 +4571,13 @@ impl Context {
             let owner = cursors
                 .active
                 .get(id)
-                .filter(|c| c.diagnostic.routed == self.routed)
+                .filter(|c| c.diagnostic.routed == self.endpoint.routed())
                 .map(|c| c.diagnostic.owner.as_ref())
                 .or_else(|| {
                     cursors
                         .pinned
                         .get(id)
-                        .filter(|c| c.routed == self.routed)
+                        .filter(|c| c.routed == self.endpoint.routed())
                         .map(|c| c.owner.as_ref())
                 });
             if owner
@@ -4588,14 +4591,14 @@ impl Context {
         }
         for id in ids {
             if cursors.active.get(&id).is_some_and(|cursor| {
-                cursor.diagnostic.routed == self.routed
+                cursor.diagnostic.routed == self.endpoint.routed()
                     && cursor.database == database
                     && cursor.collection == collection
             }) {
                 cursors.active.remove(&id);
                 killed.push(Bson::Int64(id));
             } else if let Some(cursor) = cursors.pinned.get(&id).filter(|cursor| {
-                cursor.routed == self.routed
+                cursor.routed == self.endpoint.routed()
                     && cursor.database == database
                     && cursor.collection == collection
             }) {

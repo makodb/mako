@@ -8,7 +8,7 @@ impl Context {
     // no usable placement. Only decide where to execute here. Normal cursor
     // processing still enforces the namespace, session and owner.
     fn local_metadata_check(&self, name: &str, command: &Document) -> Result<bool> {
-        if !self.routed {
+        if !self.endpoint.routed() {
             return Ok(false);
         }
         if name == crate::router::consistency::NAME {
@@ -116,7 +116,7 @@ impl Context {
                             ))
                         }
                         "compact"
-                            if !self.routed
+                            if !self.endpoint.routed()
                                 && node.writable_primary()
                                 && command.get_bool("force") != Ok(true) =>
                         {
@@ -238,7 +238,7 @@ impl Context {
         } else {
             let mut reply = self.run_command(command, raw, sequences, connection);
             if matches!(name, "hello" | "isMaster" | "ismaster") && reply.get_f64("ok") == Ok(1.0) {
-                if let Err(e) = node.hello(command, name, &mut reply, self.routed) {
+                if let Err(e) = node.hello(command, name, &mut reply, self.endpoint.routed()) {
                     reply = e.response();
                 }
             }
@@ -248,7 +248,7 @@ impl Context {
             reply = target.reply(reply);
         }
         if store.config_server() && reply.get_f64("ok") == Ok(1.0) && !reply.contains_key("help") {
-            node.observed.record(command, name, self.routed);
+            node.observed.record(command, name, self.endpoint.routed());
         }
         if let Some(error) = self
             .output_ack
@@ -281,7 +281,11 @@ impl Context {
             node.state_labels(name, command, &mut reply);
             node.append_times(
                 &mut reply,
-                write && !self.routed && !local && !private && !command.contains_key("autocommit"),
+                write
+                    && !self.endpoint.routed()
+                    && !local
+                    && !private
+                    && !command.contains_key("autocommit"),
                 self.forwarded_time.take(),
             );
         }
@@ -369,7 +373,7 @@ impl Context {
                 registry
                     .active
                     .get(&id)
-                    .filter(|c| c.diagnostic.routed == self.routed)?
+                    .filter(|c| c.diagnostic.routed == self.endpoint.routed())?
                     .diagnostic
                     .point
                     .clone()

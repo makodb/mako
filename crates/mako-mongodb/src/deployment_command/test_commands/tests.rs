@@ -36,6 +36,72 @@ fn only_a_test_engine_can_enable_a_fault_and_other_engines_are_independent() {
 }
 
 #[test]
+fn each_listener_owns_its_faults_across_connections() {
+    let server = engine(true);
+    let connect = |endpoint| {
+        let mut context = Context::new(server.clone()).unwrap();
+        context.endpoint = endpoint;
+        context
+    };
+    let ping = doc! {"ping":1,"$db":"admin"};
+    let off = doc! {"configureFailPoint":"failCommand","mode":"off","$db":"admin"};
+    let endpoints = [
+        Endpoint::Member,
+        Endpoint::FirstRouter,
+        Endpoint::SecondRouter,
+    ];
+    for (endpoint, code) in endpoints.into_iter().zip([2, 24, 91]) {
+        let arm = config(
+            bson::bson!({"times":1}),
+            doc! {"failCommands":["ping"], "errorCode":code},
+        );
+        assert_eq!(connect(endpoint).execute(&arm, 1).get_i64("count"), Ok(0));
+    }
+    for (endpoint, code) in endpoints.into_iter().zip([2, 24, 91]) {
+        assert_eq!(
+            connect(endpoint).execute(&ping, 2).get_i32("code"),
+            Ok(code)
+        );
+        assert_eq!(connect(endpoint).execute(&ping, 3).get_f64("ok"), Ok(1.0));
+        assert_eq!(connect(endpoint).execute(&off, 4).get_i64("count"), Ok(1));
+    }
+}
+
+#[test]
+fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
+    let mut ctx = Context::new(engine(true)).unwrap();
+    ctx.endpoint = Endpoint::SecondRouter;
+    let transient = vec![Bson::String("TransientTransactionError".into())];
+    for (command, code, name, labeled) in [
+        ("insert", 91, "ShutdownInProgress", true),
+        ("insert", 11601, "Interrupted", false),
+        ("abortTransaction", 91, "ShutdownInProgress", false),
+        ("abortTransaction", 24, "LockTimeout", true),
+        ("commitTransaction", 24, "LockTimeout", true),
+    ] {
+        let request =
+            doc! {command:1, "lsid":{}, "txnNumber":1_i64, "autocommit":false, "$db":"admin"};
+        let mut data = doc! {"failCommands":[command],"errorCode":code};
+        for explicit in [false, true] {
+            if explicit {
+                data.insert("errorLabels", Vec::<String>::new());
+            }
+            let arm = config("alwaysOn".into(), data.clone());
+            assert_eq!(ctx.execute(&arm, 1).get_f64("ok"), Ok(1.0));
+            let reply = ctx.execute(&request, 1);
+            assert_eq!(reply.get_i32("code"), Ok(code));
+            assert_eq!(reply.get_str("codeName"), Ok(name));
+            assert_eq!(
+                reply.get_array("errorLabels").ok(),
+                (labeled && !explicit).then_some(&transient)
+            );
+            let plain = doc! {command:1,"$db":"admin"};
+            assert!(!ctx.execute(&plain, 1).contains_key("errorLabels"));
+        }
+    }
+}
+
+#[test]
 fn install_is_atomic_and_invalid_replacements_do_not_change_the_remaining_action() {
     let point = Control::default();
     let data = doc! {"failCommands":["find"],"appName":"worker","errorCode":2};
