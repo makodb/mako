@@ -42,7 +42,9 @@ def download(port, req):
     from pymongo import MongoClient
     from pymongo.errors import AutoReconnect, NotPrimaryError, OperationFailure, ServerSelectionTimeoutError
 
-    address = {"host": "127.0.0.1", "port": port, "directConnection": True,
+    # Bound the monitor interval in private retry tests. Discovery programs
+    # use their own source-specified monitoring options.
+    address = {"host": "127.0.0.1", "port": port, "directConnection": True, "heartbeatFrequencyMS": 500,
                "serverSelectionTimeoutMS": 10000, "socketTimeoutMS": 10000}
     listener = observer()
     with ExitStack() as stack:

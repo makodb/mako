@@ -259,7 +259,11 @@ Choose `durable` or `mongodb` for an independent run. This suite
 uses the same verified Python archives as [pool events](#pool-events).
 Each [GridFS download](interface.md#metadata-retries-and-file-revisions)
 has its own replica. Programs with a server control use a private test
-process. Run `--offline` once all sources and drivers are cached.
+process. The private download clients use a 500 ms heartbeat
+interval to limit detection latency after a failure. The
+[monitoring options](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md)
+of the discovery examples stay independent. Run `--offline`
+once all sources and drivers are cached.
 
 The inventory links each operation to its helper history and retains
 the primary C history. A passing helper can establish the result of
