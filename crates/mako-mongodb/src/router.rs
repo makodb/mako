@@ -284,6 +284,8 @@ impl Balancer {
         let mut rounds = self.lock()?;
         if store.balance_round(worker, &address, &node.limits)? {
             *rounds = rounds.saturating_add(1);
+            drop(rounds);
+            peer::evacuate(node, store, worker, &address)?;
         }
         Ok(())
     }

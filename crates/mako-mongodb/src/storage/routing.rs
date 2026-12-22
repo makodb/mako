@@ -11,6 +11,7 @@ pub(super) use balancing::catalog_balancing;
 mod chunks;
 mod consistency;
 mod distribution;
+pub(crate) mod evacuation;
 mod history;
 mod jumbo;
 pub(crate) mod movement;

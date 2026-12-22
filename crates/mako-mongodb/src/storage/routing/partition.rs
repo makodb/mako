@@ -16,7 +16,7 @@ fn unsupported() -> Error {
     )
 }
 
-fn validate(map: &ChunkMap) -> Result<()> {
+pub(super) fn validate(map: &ChunkMap) -> Result<()> {
     if map.key()? != &doc! {"_id":1} || map.chunks.is_empty() {
         return Err(unsupported());
     }
@@ -69,6 +69,11 @@ impl DocumentTransaction<'_> {
             return Ok(None);
         };
         let chunks = self.routing_chunks(&row)?;
+        if chunks.len() == 1 {
+            // A sole remote owner is routed as a complete collection.
+            // There is no local generation for a distributed cursor.
+            return Ok(None);
+        }
         let mut owner = None;
         for chunk in &chunks {
             let name = chunk.get_str("shard").map_err(|_| invalid())?;

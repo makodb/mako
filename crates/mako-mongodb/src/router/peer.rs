@@ -11,8 +11,10 @@ mod batches;
 mod catalog;
 pub(crate) use catalog::read_indexes;
 mod decision;
+mod evacuation;
 pub(crate) use batches::Batch;
-pub(crate) use decision::{coordinate, internal, recover, Outcome};
+pub(crate) use decision::{coordinate, recover, Outcome};
+pub(super) use evacuation::evacuate;
 mod ranges;
 mod transaction;
 pub(crate) use transaction::Route as TransactionRoute;
@@ -25,7 +27,19 @@ pub(crate) struct Peer {
     socket: SocketAddr,
     changes: RwLock<()>,
     decisions: decision::Decisions,
+    offers: evacuation::Offers,
     transfer: transfer::Transfer,
+}
+
+pub(crate) fn internal(
+    node: &Node,
+    store: &Store,
+    worker: &mut Worker,
+    name: &str,
+    command: &Document,
+) -> Option<Result<Document>> {
+    decision::internal(node, store, worker, name, command)
+        .or_else(|| evacuation::internal(node, store, worker, name, command))
 }
 
 pub(crate) enum Admission<'a> {
@@ -160,6 +174,7 @@ impl Peer {
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             changes: RwLock::new(()),
             decisions: decision::Decisions::default(),
+            offers: evacuation::Offers::default(),
             transfer: transfer::Transfer::default(),
         })
     }

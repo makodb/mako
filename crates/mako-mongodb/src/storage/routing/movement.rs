@@ -3,6 +3,9 @@
 use super::*;
 use crate::{codec, router::replacement::OPERATIONS};
 
+pub(super) const COPY_ROWS: usize = 256;
+pub(super) const COPY_BYTES: usize = 4 * 1024 * 1024;
+
 pub(crate) struct Source<'a> {
     pub db: &'a str,
     pub coll: &'a str,
@@ -26,27 +29,31 @@ impl DocumentTransaction<'_> {
         &mut self,
         row: &Document,
     ) -> Result<Option<(String, String)>> {
-        if row.get_bool("unsplittable") != Ok(true) {
-            return Ok(None);
-        }
+        // A fully evacuated sharded collection can also have a single
+        // owner. It still takes precedence over the database primary.
+        let unsharded = row.get_bool("unsplittable") == Ok(true);
         let chunks = self.routing_chunks(row)?;
         let [chunk] = chunks.as_slice() else {
-            return Err(invalid());
+            return if unsharded { Err(invalid()) } else { Ok(None) };
         };
-        let name = chunk.get_str("shard").map_err(|_| invalid())?;
+        let name = chunk.get_str("shard").map_err(|_| invalid())?.to_owned();
         if name == "config" {
             return Ok(None);
         }
+        if !unsharded {
+            let map = crate::router::chunk::ChunkMap::from_sorted(row.clone(), chunks)?;
+            partition::validate(&map)?;
+        }
         let shard = self
-            .get("config", "shards", &Bson::String(name.into()))?
+            .get("config", "shards", &Bson::String(name.clone()))?
             .ok_or_else(invalid)?;
         Ok(Some((
-            name.into(),
+            name,
             shard.get_str("host").map_err(|_| invalid())?.into(),
         )))
     }
 
-    /// An explicitly placed unsharded collection takes precedence over
+    /// An explicitly placed collection takes precedence over
     /// the database primary. An invalid or missing owner is an error.
     pub(crate) fn remote_target(
         &mut self,
@@ -128,7 +135,7 @@ impl DocumentTransaction<'_> {
             crate::operation::check_wait()?;
             let encoded = codec::encode(&row)?;
             bytes += encoded.len();
-            if bytes > 4 * 1024 * 1024 || rows.len() >= 256 {
+            if bytes > COPY_BYTES || rows.len() >= COPY_ROWS {
                 return Err(Error::unsupported(
                     "Collection exceeds the paired shard copy limit",
                 ));

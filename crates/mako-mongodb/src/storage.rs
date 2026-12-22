@@ -1216,6 +1216,17 @@ impl DocumentTransaction<'_> {
         create: bool,
         timeseries: bool,
     ) -> Result<Option<Collection>> {
+        self.metadata_with_identity(database, collection, create, timeseries, None)
+    }
+
+    fn metadata_with_identity(
+        &mut self,
+        database: &str,
+        collection: &str,
+        create: bool,
+        timeseries: bool,
+        identity: Option<bson::Uuid>,
+    ) -> Result<Option<Collection>> {
         if create {
             self.writable(database, collection)?;
         } else if crate::router::unregistered(database) {
@@ -1242,6 +1253,9 @@ impl DocumentTransaction<'_> {
         }
         self.route_database(database)?;
         let mut metadata = Collection::new();
+        if let Some(uuid) = identity {
+            metadata.uuid = uuid;
+        }
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
         Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
@@ -1493,20 +1507,32 @@ impl DocumentTransaction<'_> {
         } else {
             self.drop_routing_collection(database, collection)?;
         }
+        self.retire_physical(database, collection, &metadata)?;
+        if self.journal.enabled(database, collection) {
+            self.log_drop(database, collection, &metadata)?;
+        }
+        Ok(Some(metadata.index_count(collection)))
+    }
+
+    // Moving the last range off this member retires its local storage.
+    // The sharded collection itself survives with the original UUID.
+    fn retire_physical(
+        &mut self,
+        database: &str,
+        collection: &str,
+        metadata: &Collection,
+    ) -> Result<()> {
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.remove_sampling(database, collection)?;
-        self.queue_collection_cleanup(&metadata)?;
-        self.forget_indexes(database, &metadata);
+        self.queue_collection_cleanup(metadata)?;
+        self.forget_indexes(database, metadata);
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Drop(
                 database.into(),
                 collection.into(),
             ));
-        if self.journal.enabled(database, collection) {
-            self.log_drop(database, collection, &metadata)?;
-        }
-        Ok(Some(metadata.index_count(collection)))
+        Ok(())
     }
 
     pub fn rename_collection(
