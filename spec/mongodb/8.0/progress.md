@@ -5419,6 +5419,31 @@ The [insert grouping guidance](https://github.com/mongodb/specifications/blob/49
 does not specify a unique entry count for a repeatedly rejected
 group. This question is separate from the application result.
 
+### Failures after change stream cursor checkout
+
+Contract `754144e75eac8127` at `878cb8527` locks 3,034 histories
+and passed 1,405 offline checks. It links the remaining 15 ordinary
+change stream installation sites to the [server checks](interface.md#published-server-faults).
+Of 537 change stream assertion sites, 383 are mapped and 154 gated.
+Across all families, 4,709 are modeled and 150 partial.
+
+Both Mako profiles initially failed replica setup at step 22.
+On tree `c11ef8d8d40e` at `836ebba23`, 15 focused tests passed with
+formatting and clippy. The private [server-faults](README.md#server-faults)
+suite checked a missing cursor, the error on the first valid continuation,
+the matching failed callback and recovery from the saved position.
+
+- Memory Mako passed 253 histories and 2,279 steps in 87.741 seconds.
+- Durable Mako passed 253 histories and 2,279 steps in 86.220 seconds.
+- Independent MongoDB validation passed 252 histories and 2,278 steps
+  in 102.217 seconds. The only failure was the
+  [grouped insert counter](#retryable-writes-interrupted-at-commit).
+
+The insert review remains mandatory for all targets. The 8.0
+version gate still excludes the older StaleShardVersion example.
+Cross-shard resumption and disposal on the server remain separate
+questions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
