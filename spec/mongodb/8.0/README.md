@@ -270,6 +270,11 @@ the primary C history. A passing helper can establish the result of
 one published operation even if the C driver offers only the underlying
 steps. Report these results separately from C API coverage.
 
+The suite also checks [literal file identifiers](interface.md#literal-gridfs-identifiers),
+bucket write concern errors, and plural index drops in a causal
+session and after a write concern fault. Expect a private standalone
+or replica for each of these checks.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

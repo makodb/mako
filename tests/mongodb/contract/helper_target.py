@@ -14,8 +14,12 @@ def native(document):
     return BSON(bsoncodec.encode(document)).decode()
 
 
-def observer():
+def symbolic(document):
     from bson import BSON
+    return bsoncodec.decode(BSON.encode(document))
+
+
+def observer():
     from pymongo import monitoring
 
     class Commands(monitoring.CommandListener):
@@ -25,9 +29,7 @@ def observer():
 
         def started(self, event):
             if self.active:
-                command = {k: event.command[k] for k in ("find", "filter") if k in event.command}
-                self.events.append({"databaseName": event.database_name,
-                                    "command": bsoncodec.decode(BSON.encode(command))})
+                self.events.append({"databaseName": event.database_name, "command": symbolic(event.command)})
 
         def succeeded(self, event):
             pass
@@ -86,12 +88,96 @@ def download(port, req):
                 "bytes": Binary(stream.getvalue()), "result": result}
 
 
+def seed(db, documents):
+    for name, rows in documents.items():
+        if not rows:
+            db.create_collection(name)
+        elif not db[name].insert_many([native(d) for d in rows]).acknowledged:
+            raise Violation("unacknowledged public helper setup")
+
+
+def file_operation(db, req, listener):
+    from gridfs import GridFSBucket
+    from gridfs.errors import NoFile
+    from pymongo.errors import WriteConcernError
+    seed(db, req["seed"])
+    bucket = GridFSBucket(db)
+    args = native(req["arguments"])
+    control = pool_target.Control(db.client, req)
+    if "install" in req:
+        control.enable(True)
+    try:
+        listener.active = True
+        if req["operation"] == "rename":
+            bucket.rename(args["id"], args["newFilename"])
+        elif req["operation"] == "renameByName":
+            bucket.rename_by_name(args["filename"], args["newFilename"])
+        elif req["operation"] == "deleteByName":
+            bucket.delete_by_name(args["filename"])
+        else:
+            raise ValueError("invalid public file operation")
+        result = "success"
+    except NoFile:
+        result = "missing"
+    except WriteConcernError as error:
+        result = {"writeConcern": error.code}
+    finally:
+        listener.active = False
+        if "install" in control.results:
+            control.enable(False)
+    documents = {name[3:]: [symbolic(row) for row in db[name].find().sort("_id", 1)]
+                 for name in driver_helpers.BUCKET}
+    activity = {} if "install" in req else {"events": listener.events}
+    return {"result": result, **activity, **control.results, **documents}
+
+
+def drop_indexes(db, req, listener):
+    from pymongo.errors import WriteConcernError
+    collection = db[req["collection"]]
+    if "documents" in req:
+        seed(db, {req["collection"]: req["documents"]})
+    index = req["index"]
+    observed = {"created": collection.create_index(list(index["keys"].items()), name=index["name"])}
+    if "session" in req:
+        with db.client.start_session(causal_consistency=req["session"]["causalConsistency"]) as session:
+            listener.active = True
+            try:
+                observed["rows"] = list(collection.find(req["filter"], session=session))
+                collection.drop_indexes(session=session)
+            finally:
+                listener.active = False
+            observed.update(result="success", events=listener.events)
+    else:
+        control = pool_target.Control(db.client, req)
+        control.enable(True)
+        try:
+            collection.drop_indexes()
+            observed["result"] = "success"
+        except WriteConcernError as error:
+            observed["result"] = {"writeConcern": error.code}
+        finally:
+            control.enable(False)
+        observed.update(control.results)
+    observed["indexes"] = sorted(index["name"] for index in collection.list_indexes())
+    return observed
+
+
 def observe(port, plan):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not driver_helpers.Program
             or plan not in driver_helpers.histories()):
         raise ValueError("unreviewed public helper program")
+    from pymongo import MongoClient
     from pymongo.errors import PyMongoError
     try:
-        return download(port, plan.steps[0].request)
+        step, = plan.steps
+        req = step.request
+        if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):
+            return download(port, req)
+        listener = observer()
+        with MongoClient("127.0.0.1", port, directConnection=True, heartbeatFrequencyMS=500,
+                         serverSelectionTimeoutMS=10000, socketTimeoutMS=10000,
+                         event_listeners=[listener], **req.get("options", {})) as client:
+            call = drop_indexes if step.command == "dropIndexes" else file_operation
+            return call(client[req["database"]], req, listener)
     except PyMongoError as error:
         raise Violation(f"helper raised {type(error).__name__} outside the measured operation") from error

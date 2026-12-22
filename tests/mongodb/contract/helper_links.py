@@ -3,7 +3,8 @@
 from functools import cache
 import json
 
-from mongo80 import driver_helpers as helpers, server_faults
+from mongo80 import causal_programs, concern_catalog, concern_files, driver_helpers as helpers
+from mongo80 import fail_points, grid_ids, server_faults
 from mongo80.terms import check
 
 
@@ -60,11 +61,75 @@ def download(program, data):
     return primary.name, paths
 
 
+def rename(program, data):
+    from published_grid_ids import decode
+    step, = program.steps
+    req = step.request
+    case = grid_ids.CASES[program.index]
+    if data is not None:
+        test = data["tests"][program.index]
+        check({s["collectionName"]: decode(s["documents"]) for s in data["initialData"]}, req["seed"], {})
+        op = {"name": "rename", "object": "bucket0", "arguments": req["arguments"]}
+        if case.missing:
+            op["expectError"] = {"isError": True}
+        check([op], decode(test["operations"]), {})
+        for item in test["outcome"]:
+            check(decode(item["documents"]), step.expect[item["collectionName"][3:]], {})
+    paths = {"/operations/0/expectError": ("error", "rename")} if case.missing else {
+        "/operations/0": ("success", "rename")}
+    return case.compile().name, paths
+
+
+def concern(program, data):
+    import published_concern_errors as reviewed
+    from published_grid_ids import decode
+    step, = program.steps
+    req = step.request
+    catalog = program.index == 2
+    suite = concern_catalog.INDEXES if catalog else concern_files.GRID
+    args = req.get("arguments", {})
+    if data is not None:
+        ops = data["tests"][program.index]["operations"]
+        vector = (reviewed.inputs if catalog else reviewed.file_inputs)(data, suite, program.index)
+        if catalog:
+            check(ops[0]["arguments"], req["index"], {})
+        else:
+            check({s["collectionName"]: decode(s["documents"]) for s in data["initialData"]}, req["seed"], {})
+        check(decode(vector["arguments"]), args, {})
+        check(ops[-2]["arguments"], {"client": "client0", "failPoint": req["install"]}, {})
+        if (req["operation"] != vector["operation"] or step.command != vector["command"]
+                or ops[-1]["expectError"] != {"errorCode": step.expect["result"]["writeConcern"]}):
+            raise ValueError("changed public write concern helper")
+    primary = "driver-ack_" + ("catalog_index_" if catalog else "files_") + str(program.index)
+    return primary, {f"/operations/{2 if catalog else 1}/expectError": ("error", req["operation"])}
+
+
+def causal(program, data):
+    import published_causal as reviewed
+    req = program.steps[0].request
+    ops = [{"name": "find", "arguments": {"filter": req["filter"]}}, {"name": "dropIndexes", "arguments": {}}]
+    if data is not None:
+        test = data["tests"][program.index]
+        check(reviewed.entities(data), req["documents"], {})
+        check(list(reviewed.operations(test, "dropIndexes", False)), ops, {})
+        check(data["createEntities"][0]["client"]["uriOptions"], req["options"], {})
+        check(data["createEntities"][3]["session"]["sessionOptions"], req["session"], {})
+        check(test["operations"][0]["expectResult"], program.steps[0].expect["rows"], {})
+    vector = {"suite": program.suite, "testIndex": program.index, "collection": req["collection"],
+              "namespace": req["database"] + "." + req["collection"], "documents": req["documents"],
+              "operations": ops}
+    return causal_programs.program(vector).name, {"/operations/1": ("success", "dropIndexes")}
+
+
 def describe(row, program, data=None):
-    primary, operations = download(program, data)
+    rule = program.steps[0].rules[0]
+    reader = {helpers.DOWNLOAD: download, helpers.DISABLED: download, helpers.RENAME: rename,
+              helpers.FILE_CONCERN: concern, helpers.DROP_CONCERN: concern, helpers.CAUSAL: causal}[rule]
+    primary, operations = reader(program, data)
+    topology = "single" if program.profile in ("standalone", fail_points.PROFILE) else "replicaset"
     if (row.get("history") != primary or row.get("gate") != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (program.suite + ".json", program.index)
-            or "replicaset" not in row["ordinary"]):
+            or topology not in row["ordinary"]):
         raise ValueError("public helper missing its C operation or profile")
     paths = {f"/tests/{program.index}{path}": shape for path, shape in operations.items()}
     return {"history": program.name, "paths": list(paths)}, paths
@@ -88,5 +153,5 @@ def validate(row, deployed, peers):
         return
     selected(row)
     if (deployed.get(program.name) != program.profile or program.name in peers
-            or program.profile not in ("replica", server_faults.PROFILE)):
+            or program.profile not in ("standalone", "replica", fail_points.PROFILE, server_faults.PROFILE)):
         raise ValueError("invalid public helper deployment")

@@ -912,8 +912,11 @@ the server moved the namespace. For a database drop, set up a private
 database and a same-named collection in a second database. Verify only
 the former was removed. For an index change, list the remaining indexes
 after the failure. The [wildcard selector](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/)
-is passed to the single-index public function. Give partial credit to
-the optional multi-index helper, which the pinned C runner omits.
+is passed to the single-index public function. The [supplemental
+helper](mongo80/driver_helpers.py) creates the published index,
+invokes the plural drop function and checks for a write concern
+exception with code 79 and a catalog containing only the identifier
+index. The pinned C runner omits the plural helper.
 
 The [file and map-reduce cases](mongo80/concern_files.py) cover two
 different points in an upload. Bind the file id generated on open.
@@ -926,6 +929,10 @@ the uploaded chunks. Metadata that was already inserted remains.
 For file deletion by id, stop after the files collection error.
 By-name deletion first queries the matching ids. Rename uses either
 an explicit id equality or a filename for the multi-update.
+For [file deletion by name and the two renames](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/read_write_concern/write-concern-errors/gridfs.json#L173-L289)
+also invoke the bucket methods under the installed control. Require
+one entry, error 79 and the expected persisted change despite the
+failed acknowledgment. Check the chunks independently.
 
 The [published map-reduce input](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/read_write_concern/write-concern-errors/mapReduce.json)
 emits key zero and the value of `x` plus one per row. Sum the emitted
@@ -1547,7 +1554,10 @@ database before the setup drop, keeping both inside the private
 deployment. For the optional plural drop-index example, use the
 [singular helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L867-L891)
 with the documented wildcard after building a secondary index.
-The ledger labels this as command coverage only. Generic run-command
+The C call supplies command coverage only. Separately exercise the
+plural drop helper after the published find on the same causal
+session. Bind both command events to one session ID, require success
+and verify removal of the seeded index. Generic run-command
 APIs follow separate [causal concern rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/causal-consistency/causal-consistency.md#L252-L267).
 
 The pinned [get_cluster_time return description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_session_get_cluster_time.rst#L21-L24)
@@ -5296,8 +5306,10 @@ missing-file error. Read both collections after every operation.
 The [C test runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L57-L59)
 skips both rename examples. The [model](mongo80/grid_ids.py) checks
 the specified single-document update, its counts and stored outcomes
-with `mongoc_collection_update_one`. It leaves the missing bucket
-rename method and the required helper error on a miss open.
+with `mongoc_collection_update_one`. The [driver helper suite](README.md#driver-helpers)
+also calls bucket rename. Require success for the known ID and a
+missing-file exception for the literal document ID. Observe exactly
+one equality update in each window and read both collections.
 
 ## Inspecting a clean collection
 

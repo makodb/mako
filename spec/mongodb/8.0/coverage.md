@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `d120e8d29ab14510`. Regenerate with `coverage --matrix`.
+Snapshot `6d00b3fba96f4738`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -498,7 +498,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 19 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 26 public API programs. The C driver retains its own verdict and capability limits.
 
 The separate [pool event suite](README.md#pool-events) covers 28 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
 
@@ -538,33 +538,33 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 1328 | 5 | 0 | 936 | 0 |
+| success | 2269 | 1330 | 3 | 0 | 936 | 0 |
 | result | 921 | 499 | 9 | 0 | 413 | 0 |
-| error | 698 | 332 | 14 | 0 | 352 | 0 |
+| error | 698 | 337 | 9 | 0 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 679 | 0 | 0 | 522 | 0 |
 | events | 2953 | 1503 | 0 | 0 | 1450 | 0 |
 | expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
 | messages | 144 | 123 | 0 | 0 | 21 | 0 |
 | outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4830 | 29 | 0 | 3844 | 2 |
+| Total | 8705 | 4837 | 22 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
 | auth | 33 | 0 | 0 | 0 | 33 | 0 |
 | backpressure | 799 | 790 | 9 | 0 | 0 | 0 |
-| causal_consistency | 92 | 91 | 1 | 0 | 0 | 0 |
+| causal_consistency | 92 | 92 | 0 | 0 | 0 | 0 |
 | change_streams | 537 | 383 | 0 | 0 | 154 | 0 |
 | client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
 | command-logging-and-monitoring | 319 | 270 | 0 | 0 | 49 | 0 |
 | command_monitoring | 99 | 73 | 0 | 0 | 26 | 0 |
 | crud | 1248 | 832 | 2 | 0 | 414 | 0 |
-| gridfs | 21 | 19 | 2 | 0 | 0 | 0 |
+| gridfs | 21 | 21 | 0 | 0 | 0 | 0 |
 | index-management | 39 | 39 | 0 | 0 | 0 | 0 |
 | load_balancers | 492 | 2 | 0 | 0 | 489 | 1 |
 | mongodb-handshake | 8 | 8 | 0 | 0 | 0 | 0 |
-| read_write_concern | 70 | 55 | 5 | 0 | 10 | 0 |
+| read_write_concern | 70 | 59 | 1 | 0 | 10 | 0 |
 | retryable_reads | 618 | 202 | 0 | 0 | 416 | 0 |
 | retryable_writes | 497 | 220 | 0 | 0 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 431 | 0 | 0 | 103 | 0 |
@@ -573,7 +573,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 682 | 1 | 0 | 32 | 0 |
 | unified | 312 | 289 | 1 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4830 | 29 | 0 | 3844 | 2 |
+| Total | 8705 | 4837 | 22 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

@@ -55,7 +55,8 @@ class PublishedAssertionTests(unittest.TestCase):
                 self.assertEqual((s["status"], s["basis"]), ("modeled", "commandEvents"))
         missing = next(e for e in self.entries if e["suite"].startswith("gridfs/") and e["testIndex"] == 5)
         self.assertEqual([(s["kind"], s["status"]) for s in missing["sites"]],
-                         [("error", "partial"), ("outcome", "modeled"), ("outcome", "modeled")])
+                         [("error", "modeled"), ("outcome", "modeled"), ("outcome", "modeled")])
+        self.assertEqual(missing["sites"][0]["basis"], "publicHelper")
 
     def test_no_credit_from_a_case_link_alone(self):
         site = {"kind": "result", "subject": "find"}

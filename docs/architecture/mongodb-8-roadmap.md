@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `d120e8d29ab14510`, all 910 ordinary 8.0 candidates and four conditional
+On contract `6d00b3fba96f4738`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,830 have a complete source mapping,
-29 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,837 have a complete source mapping,
+22 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -135,6 +135,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    separately checks 17 by-name downloads and four disabled-retry
    clients across 19 programs. All 202 applicable retryable-read
    assertions now have a source mapping. Another 416 remain gated.
+   Seven further helper programs cover GridFS renames and write
+   concern failures, plus wildcard index drops in a causal session
+   and under a write concern error. See the [private client timing
+   check](../../spec/mongodb/8.0/progress.md#private-client-timing-check)
+   for the effect of shorter monitoring intervals.
 
    All 58 ordinary logging and monitoring cases have a named witness.
    Among the 319 assertion sites in this family, 270 have a full

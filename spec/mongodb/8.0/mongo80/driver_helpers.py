@@ -2,14 +2,22 @@
 
 from dataclasses import dataclass
 
+from . import causal_programs, concern_catalog, concern_errors, concern_files, fail_points, grid_ids
 from . import grid_retries as grid, server_faults, server_retries
 from .pool_events import Check
-from .terms import Bind, Binary, Contains, Kind, Metric, Ref, ok, require
+from .terms import Bind, Binary, Contains, IfPresent, Kind, Metric, Ref, ok, require
 
 SUITE = "driver-helpers"
 DOWNLOAD = "client.helper_download"
 DISABLED = "client.helper_no_retry"
 GRID_DB = "retryable-reads-tests"
+RENAME = "client.helper_rename"
+FILE_CONCERN = "client.helper_file_concern"
+DROP_CONCERN = "client.helper_drop_concern"
+CAUSAL = "client.helper_causal_drop"
+EQUALITY = "gridfs/unified/queries-use-eq"
+WRITES = "causal_consistency/causal-consistency-write-commands"
+BUCKET = ("fs.files", "fs.chunks")
 
 
 @dataclass(frozen=True)
@@ -52,5 +60,63 @@ def download(case):
                    profile, case.suite, case.index)
 
 
+def rename(index):
+    require(type(index) is int and index in (2, 5), "published literal GridFS identifier")
+    case = grid_ids.CASES[index]
+    files, chunks = grid_ids.documents()
+    target = grid_ids.LITERAL if case.missing else grid_ids.FIRST.id
+    req = {"database": "gridfs-tests", "seed": dict(zip(BUCKET, (files, chunks), strict=True)),
+           "operation": "rename", "arguments": {"id": target, "newFilename": case.filename}}
+    statement = Contains({"q": {"_id": {"$eq": target}}, "u": {"$set": {"filename": case.filename}},
+                          "multi": IfPresent(False), "upsert": IfPresent(False)})
+    remaining = [{**f, "filename": case.filename} if f["_id"] == target else f for f in files]
+    expect = {"result": "missing" if case.missing else "success", "files": remaining, "chunks": chunks,
+              "events": [{"databaseName": req["database"],
+                          "command": Contains({"update": "fs.files", "updates": [statement]})}]}
+    return Program("helper-" + case.compile().name, (Check("update", req, (RENAME,), expect),),
+                   "standalone", EQUALITY, index)
+
+
+def concern(index):
+    require(type(index) is int and 2 <= index <= 5, "published helper write concern example")
+    catalog = index == 2
+    name = concern_catalog.INDEXES if catalog else concern_files.GRID
+    operation = ("dropIndexes", "deleteByName", "rename", "renameByName")[index - 2]
+    command = ("dropIndexes", "delete", "update", "update")[index - 2]
+    point = server_retries.fail(command, writeConcernError=dict(concern_errors.ERROR))
+    req = {"database": concern_errors.DATABASE, "operation": operation, "install": point, "off": server_faults.OFF}
+    start = Bind("entries", Kind.NONNEGATIVE)
+    expect = {"result": {"writeConcern": concern_errors.ERROR["code"]}, "install": ok(count=start),
+              "off": ok(count=Metric(Ref(start.name, start.kind), 1))}
+    if catalog:
+        rule = DROP_CONCERN
+        req.update(collection="coll", index={"keys": {"x": 1}, "name": "x_1"})
+        expect.update(created="x_1", indexes=["_id_"])
+    else:
+        rule = FILE_CONCERN
+        args = {"id": concern_files.FIRST.id} if index == 4 else {"filename": concern_files.FIRST.filename}
+        if index != 3:
+            args["newFilename"] = "newfilename"
+        req.update(seed={"fs.files": [concern_files.SEED], "fs.chunks": []}, arguments=args)
+        expect.update(files=[] if index == 3 else [{**concern_files.SEED, "filename": args["newFilename"]}], chunks=[])
+    step = Check(command, req, (rule,), expect)
+    return Program("helper-concern-" + operation, (step,), fail_points.PROFILE, concern_errors.PREFIX + name, index)
+
+
+def causal_drop():
+    docs = [{"_id": i, "x": 11 * i} for i in (1, 2, 3)]
+    req = {"database": "causal-consistency-tests", "collection": "test", "documents": docs,
+           "index": {"keys": causal_programs.INDEX, "name": "x_1"}, "filter": {"_id": 1},
+           "options": {"retryWrites": False}, "session": {"causalConsistency": True}}
+    session = Bind("session", Kind.UUID)
+    first = Contains({"find": req["collection"], "filter": req["filter"], "lsid": {"id": session}})
+    last = Contains({"dropIndexes": req["collection"], "index": "*", "lsid": {"id": Ref(session.name)}})
+    expect = {"result": "success", "rows": docs[:1], "created": "x_1", "indexes": ["_id_"],
+              "events": [{"databaseName": req["database"], "command": cmd} for cmd in (first, last)]}
+    step = Check("dropIndexes", req, (CAUSAL,), expect)
+    return Program("helper-causal-dropIndexes", (step,), "replica", WRITES, 15)
+
+
 def histories():
-    return [download(case) for case in grid_cases()]
+    return ([download(case) for case in grid_cases()] + [rename(i) for i in (2, 5)]
+            + [concern(i) for i in range(2, 6)] + [causal_drop()])

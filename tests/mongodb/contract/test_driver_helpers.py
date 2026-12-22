@@ -60,6 +60,40 @@ class DriverHelpers(unittest.TestCase):
                 helper_links.selected(other)
         self.assertEqual((total, disabled), (21, 4))
 
+    def test_new_helpers_do_not_supply_the_original_c_events(self):
+        names = {p.name for p in [model.causal_drop(), *(model.rename(i) for i in (2, 5)),
+                                  *(model.concern(i) for i in range(2, 6))]}
+        for row, entry in zip(sources.rows("unified"), sources.rows("assertions"), strict=True):
+            name = row.get("publicHelper", {}).get("history")
+            if name not in names:
+                continue
+            names.remove(name)
+            site, = [s for s in entry["sites"] if "helperHistory" in s]
+            self.assertEqual((site["status"], site["helperHistory"]), ("modeled", name))
+            self.assertIn(site["kind"], ("success", "error"))
+            fallback = {k: v for k, v in row.items() if k != "publicHelper"}
+            self.assertEqual(obligations.disposition(fallback, site)[0], "partial")
+        self.assertFalse(names)
+
+    def test_literal_identifier_and_post_error_effects_are_observable(self):
+        step, = model.rename(5).steps
+        check(step.expect["result"], "missing", {})
+        with self.assertRaises(Violation):
+            check(step.expect["result"], "success", {})
+        update = step.expect["events"][0]["command"].fields["updates"][0].fields
+        self.assertEqual(update["q"], {"_id": {"$eq": step.request["arguments"]["id"]}})
+        check(step.expect["files"], step.request["seed"]["fs.files"], {})
+        for index in range(2, 6):
+            step, = model.concern(index).steps
+            check(step.expect["result"], {"writeConcern": 79}, {})
+            with self.assertRaises(Violation):
+                check(step.expect["result"], {"code": 79}, {})
+            with self.assertRaises(Violation):
+                if index == 2:
+                    check(step.expect["indexes"], ["_id_", "x_1"], {})
+                else:
+                    check(step.expect["files"], step.request["seed"]["fs.files"], {})
+
     def test_no_partial_bytes_or_chunk_read_after_terminal_failure(self):
         for case in model.grid_cases():
             step, = model.download(case).steps
