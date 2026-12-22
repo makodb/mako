@@ -6341,6 +6341,22 @@ Three ordered batch cases, one exhaust case, three metadata cases and
 the legacy insert error domain still need review. This checkpoint
 predates the legacy GridFS file programs and the duplicate key finding.
 
+### Canonical file deletion and the private wrapper peer
+
+Contract `f6025a26e033a343` keeps the removal of three filename
+revisions on a private C peer. The peer and the command callback
+decoder independently reported duplicate key `0`. The empty and
+single-match cases passed, each with one handshake and seven requests.
+The multi-revision call remains a failure under the mandatory rule
+`client.grid_multiple_ids`.
+
+All 1,527 offline tests passed. Memory Mako, durable Mako and MongoDB
+8.0.38 independently passed 10/10 file histories and 537/537 steps
+in 0.650, 0.714 and 1.374 seconds. The public wrapper with zero or
+one match passed. With three matches the program checks the projection,
+sends both canonical deletes and verifies counts and surviving data.
+That program does not certify the multi-revision C wrapper.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
