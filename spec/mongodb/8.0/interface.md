@@ -898,6 +898,27 @@ keep all its existing rows when it receives a neighboring range.
 The schedules do not include concurrent writes, reverse transfers,
 replica elections or a change to the shard key.
 
+### Initial index builds for moveRange
+
+The [indexed range histories](mongo80/partition_indexes.py) stop the
+balancer and install a nonunique rank index on the only owner. Some
+cases also install a TTL index over an absent field. Move a full chunk,
+its interior, a range without documents or a range with one inferred
+bound. The [range migration procedure](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#range-migration-procedure)
+requires the new destination to build missing indexes before copying
+records. Verify the original collection identity, the entire index list
+and TTL settings at each owner. Check the complete routed result and
+physical recipient rows without assuming immediate donor deletion.
+
+Read nonnegative ranks on the recipient using both forms of
+[find hint](https://www.mongodb.com/docs/v8.0/reference/command/find/).
+Insert via the router and repeat both reads. Then change one indexed
+rank to a negative value and require the record only in the unfiltered
+results. In one case move two neighboring intervals, flush both members
+and restart before the mutations. The [moveChunk index precondition](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/#indexes)
+for an existing recipient has its own checks. Concurrent builds and
+partial indexes remain outside this profile.
+
 ### Manual moves while migrations are disabled
 
 The [rolling index procedure](https://www.mongodb.com/docs/v8.0/tutorial/build-indexes-on-sharded-clusters/)

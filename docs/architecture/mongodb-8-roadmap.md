@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `99b6f1d8056d22df`, all 910 ordinary 8.0 candidates and four conditional
+On contract `00696d7716f6f921`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -142,6 +142,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    for blocking and asynchronous moves and interior subranges.
    Enforce the [manual migration exclusion](../../spec/mongodb/8.0/interface.md#manual-moves-while-migrations-are-disabled)
    across retry and restart, with an independent namespace control.
+   Check [initial index builds](../../spec/mongodb/8.0/interface.md#initial-index-builds-for-moverange)
+   during `moveRange` with an empty recipient, followed by indexed
+   updates and recovery.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

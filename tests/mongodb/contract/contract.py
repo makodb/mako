@@ -49,7 +49,7 @@ from mongo80 import collection_move, interval_moves, outage, owners, partition_b
 from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_distribution, partition_moves, partition_reduce
-from mongo80 import partition_admission, partition_cleanup, partition_drain, partition_pause
+from mongo80 import partition_admission, partition_cleanup, partition_drain, partition_indexes, partition_pause
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -437,7 +437,7 @@ def replica_restarts():
             *shard_transactions.recovery(), *interrupted_commits(),
             collection_move.move(restart=True), partition_moves.recovery(),
             partition_drain.recovery(), partition_pause.recovery(),
-            partition_admission.recovery(),
+            partition_admission.recovery(), partition_indexes.recovery(),
             partition_reduce.history(reopen=True))
 
 
@@ -472,6 +472,7 @@ def paired_schedules(layer):
                 *partition_pause.histories(), partition_pause.recovery(),
                 *partition_cleanup.histories(),
                 *partition_admission.histories(), partition_admission.recovery(),
+                *partition_indexes.histories(), partition_indexes.recovery(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1842,6 +1843,8 @@ def _suites():
     plans.extend(manual_ranges)
     manual_admission = partition_admission.histories()
     plans.extend(manual_admission)
+    indexed_ranges = partition_indexes.histories()
+    plans.extend(indexed_ranges)
     routed_atomic = partition_atomic.history()
     plans.append(routed_atomic)
     distributed_reads = partition_reduce.history()
@@ -1926,6 +1929,8 @@ def _suites():
     storage.append(pause_restart)
     admission_restart = partition_admission.recovery()
     storage.append(admission_restart)
+    indexed_restart = partition_indexes.recovery()
+    storage.append(indexed_restart)
     move_restart = collection_move.move(restart=True)
     storage.append(move_restart)
     rejoin = outage.loss(restore=True)
@@ -2413,6 +2418,7 @@ def _suites():
             partition_pause.SUITE: [owners.bootstrap(), *paused_ranges, pause_restart],
             partition_cleanup.SUITE: [owners.bootstrap(), *manual_ranges],
             partition_admission.SUITE: [owners.bootstrap(), *manual_admission, admission_restart],
+            partition_indexes.SUITE: [owners.bootstrap(), *indexed_ranges, indexed_restart],
             "partition-atomic": [routed_atomic, atomic_owner],
             "partition-results": [distributed_reads, reduce_client, reads_restart],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
