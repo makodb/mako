@@ -4591,6 +4591,24 @@ and MongoDB 8.0.38 took 5.999 s. The checks constrain these particular
 examples and the final stored documents. General delta selection and
 concurrent writers remain open.
 
+### Catalog events and invalidation
+
+Contract `0d0c1dadd00e790d` at `3f39a06df` adds nine published catalog
+programs with independent collection identity checks, native setup error
+handling and terminal batch accounting. MongoDB 8.0.38 passed the
+57-history, 635-step watch group in 6.557 s. The presence of the UUID on
+an expanded rename event remains a documentary question. If supplied,
+it must identify the original collection.
+
+The first Mako trials failed the view and bare collMod cases. The storage
+journal now retains a bare collMod. Expanded database watches translate
+committed view creation without exposing the backing catalog UUID.
+The 1,228 offline checks and 11 targeted Rust tests passed. On the
+unchanged contract the memory watch group passed 57 histories and
+635 steps in 4.903 s. Durable passed its 57 histories and 635 steps in
+4.835 s. Implicit time series views, general view changes and sharded
+notifications remain separate work.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
