@@ -108,7 +108,8 @@ def cursor():
     seed = create(c, DATABASE, rows)
     namespace = DATABASE + "." + c.collection
     handle = Ref("runnerCursor", Kind.LIVE_CURSOR)
-    args = {"collection": c.collection, "filter": {}, "opts": {"batchSize": 2}, "keepCursor": True}
+    args = {"database": DATABASE, "collection": c.collection, "filter": {},
+            "opts": {"batchSize": 2}, "keepCursor": True}
     c.record("collection_find_with_opts", ITERATE, {"success": True}, args=args)
 
     def watched(api, command, result, reply, position):

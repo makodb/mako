@@ -86,6 +86,7 @@ class UnifiedRunnerTests(unittest.TestCase):
     def test_open_cursor_survives_a_get_more_and_is_killed_on_close(self):
         plan = model.cursor()
         opened, primed, first, second, third, closed = plan.steps[-7:-1]
+        self.assertEqual(opened.request["database"], plan.steps[0].request["database"])
         self.assertEqual(opened.request["opts"], {"batchSize": 2})
         self.assertEqual(primed.expect.fields["row"], first.expect.fields["row"])
         self.assertEqual([call.expect.fields["row"] for call in (first, second, third)],

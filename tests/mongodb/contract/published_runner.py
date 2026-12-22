@@ -137,7 +137,8 @@ def stored(data, plan):
 def cursor(data, plan):
     test = source(data, model.CURSOR, 0, plan)
     opened, primed, first, second, third, closed = plan.steps[-7:-1]
-    if (not opened.request["keepCursor"] or not opened.expect.fields["success"]
+    if (opened.request.get("database") != plan.steps[0].request["database"]
+            or not opened.request["keepCursor"] or not opened.expect.fields["success"]
             or first.expect.fields["row"] != primed.expect.fields["row"]
             or first.request["api"] != "mongoc_cursor_current" or closed.request["api"] != "mongoc_cursor_destroy"
             or first.expect.fields["events"] or second.expect.fields["events"]
