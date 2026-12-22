@@ -4709,6 +4709,19 @@ The source ledger contains 3,594 modeled, 378 partial, 887 open,
 3,844 gated and two ignored assertions. There are 783 ordinary cases
 with histories and four conditional cases.
 
+### Private redaction and disclosure checks
+
+Contract `7b72f656eb1b3759` at `4e5c72a5d` adds 14 private log
+programs and preserves two version gates. All 1,258 offline tests
+passed. The redaction peer passed 14 programs in 8.828 s including
+8.362 s of preparation. The separate visibility peer passed 9 programs
+in 8.493 s including 8.256 s of preparation. The redaction checks
+cover five server errors, five closed connections and four greeting
+programs. No deployment received an account or authentication command.
+The 67 new source sites include five partial failpoint installations.
+Of 8,705 sites, 3,656 are modeled, 383 partial, 820 open, 3,844 gated
+and two ignored.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
