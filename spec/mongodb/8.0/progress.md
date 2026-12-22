@@ -6661,6 +6661,28 @@ programs end with the balancer stopped. The one-chunk programs drop
 the disposable collection before moving the primary. Automatic range
 migration is still open.
 
+### Unsharded collections and the cleanup window
+
+The [populated conversion programs](interface.md#draining-unsharded-collections-from-config)
+first exposed an error 20 at drain initiation on Mako. Commit `1f22f6c03`
+adds manual collection work lists and verifies the name, owner and UUID
+of each earlier move before changing the primary. On contract
+`21931a4fca49d251`, memory passed 4/4 histories and 106/106 steps
+in 300.43 seconds. Durable passed 8/8 and 229/229 in 300.47 seconds.
+The application remained readable on the new primary after conversion,
+an update and restoration of the config shard.
+
+Two independent 8.0 checks stopped after the collection moves. The
+first lacked the published `pendingDataCleanup` state. The next
+recognized the state but expired after 30 seconds. The pinned
+[deletion parameter](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.orphanCleanupDelaySecs)
+specifies a 900-second default. Commit `0428ae083` grants 1,020
+seconds from the first completion probe only after a valid cleanup
+response. Repeated polls cannot reset the clock. The run on contract
+`5a182a6ba33b49e0` passed 8/8 histories and 229/229 steps in
+1,236.71 seconds with MongoDB 8.0.38. An outstanding cleanup never
+satisfies completion.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
