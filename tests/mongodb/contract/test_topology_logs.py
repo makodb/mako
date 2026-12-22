@@ -20,9 +20,10 @@ class TopologyLogs(unittest.TestCase):
                 continue
             matched.add(row["history"])
             for site in assertions["sites"]:
-                partial = row["testIndex"] == 1 and (site["kind"] == "expectLogMessages" or
+                supplemental = row["testIndex"] == 1 and (site["kind"] == "expectLogMessages" or
                     site["kind"] == "messages" and ("standalone" in row["suite"] or not site["path"].endswith("/0")))
-                self.assertEqual(site["status"], "partial" if partial else "modeled")
+                self.assertEqual(site["status"], "modeled")
+                self.assertEqual(site.get("basis") == "driverLogs", supplemental)
         self.assertEqual(matched, names)
 
     def test_lifecycle_joins_callback_identity_and_checks_stop_sequence(self):

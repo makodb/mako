@@ -5,7 +5,7 @@ from functools import cache
 import json
 
 from mongo80 import monitor_recovery as recovery, overload, pool_supplement as model, primary_change, runner_cases
-from mongo80 import fail_points, pool_recovery, server_faults
+from mongo80 import command_logs, fail_points, pool_logs, pool_recovery, replica, server_faults, server_routers
 
 
 @dataclass(frozen=True)
@@ -196,8 +196,55 @@ def recovery_counts(plan, data=None):
     return Witness(primary.name, sites)
 
 
+def log_identifiers(plan, data=None):
+    step, = plan.steps
+    req = step.request
+    topology = req["component"] == "topology"
+    messages = step.expect["messages"]
+    if topology:
+        name = plan.suite.split("-")[-1]
+        primary = pool_logs.primary(name, plan.index == 2)
+        if data is not None:
+            import published_topology
+            test = published_topology.logging_setup(data, name, plan.index)
+            published_topology.verify_logs(test, primary)
+            ops = test["operations"]
+            client = ops[0]["arguments"]["entities"][0]["client"]
+            exact(client.get("uriOptions", {}), req["options"])
+            if "install" in req:
+                exact(ops[1]["arguments"], {"client": "setupClient", "failPoint": req["install"]})
+            wait, = [op for op in ops if op["name"] == "waitForEvent"]
+            exact(wait["arguments"], {"client": "client", "event": {
+                "serverHeartbeat" + req["phase"].capitalize() + "Event": {}}, "count": req["count"]})
+            group, = test["expectLogMessages"]
+            exact([m["data"]["message"] for m in group["ignoreMessages"]], req["ignore"])
+            exact([m["data"]["message"] for m in group["messages"]], [m.fields["message"] for m in messages])
+            exact(len(messages), req["prefix"])
+    else:
+        find = "filter" in req
+        args = {"filter": req["filter"]} if find else {"commandName": "ping", "command": req["command"]}
+        vector = {"suite": command_logs.COMMAND, "testIndex": plan.index, "documents": req["initial"],
+                  "operations": [{"name": "find" if find else "runCommand", "arguments": args}]}
+        primary = command_logs.published(vector)
+        if data is not None:
+            import published_logs
+            exact(data["initialData"], [{"databaseName": req["database"], "collectionName": req["collection"],
+                                         "documents": req["initial"]}])
+            exact(vector, published_logs.inputs(data, command_logs.COMMAND, plan.index))
+            group, = data["tests"][plan.index]["expectLogMessages"]
+            for raw, pattern in zip(group["messages"], messages, strict=True):
+                exact(raw["data"], {**pattern.fields, "driverConnectionId": {"$$type": ["int", "long"]}})
+    path = "/expectLogMessages/0"
+    sites = {path: {"kind": "expectLogMessages", "subject": "client", "count": len(messages),
+                    "ignoreExtra": topology}}
+    for i, message in enumerate(messages):
+        if "driverConnectionId" in message.fields:
+            sites[f"{path}/messages/{i}"] = {"kind": "messages", "subject": req["component"]}
+    return Witness(primary.name, sites)
+
+
 def registered():
-    plans = model.histories() + pool_recovery.installed()
+    plans = model.histories() + pool_recovery.installed() + pool_logs.installed()
     result = {(p.suite + ".json", p.index): p for p in plans}
     if len(result) != len(plans) or len({p.name for p in plans}) != len(plans):
         raise ValueError("duplicate supplemental CMAP program")
@@ -208,6 +255,7 @@ def describe(plan, row, data=None):
     audit = {model.RETURN: retries, model.ELECTION: election, model.SUBSCRIBE: runner, model.IDLE: runner,
              model.OPEN: ping, model.METADATA: ping}
     audit.update(dict.fromkeys(pool_recovery.RULES, recovery_counts))
+    audit.update(dict.fromkeys(pool_logs.RULES, log_identifiers))
     witness = audit.get(plan.steps[0].rules[0], network)(plan, data)
     if (row.get("history") != witness.primary or row["gate"] != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (plan.suite + ".json", plan.index)):
@@ -224,6 +272,7 @@ def validate(row, program, deployed, peers):
     binding, _ = describe(program, row)
     exact(row.get("poolObserver"), binding)
     topology = {"standalone": "single", "replica": "replicaset", "voters": "replicaset",
+                replica.ROUTER: "sharded", server_routers.PROFILE: "sharded",
                 fail_points.PROFILE: "single", server_faults.PROFILE: "replicaset"}
     if (deployed.get(program.name) != program.profile or program.name in peers
             or topology[program.profile] not in row["ordinary"]):

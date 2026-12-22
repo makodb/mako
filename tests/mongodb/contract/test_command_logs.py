@@ -70,7 +70,8 @@ class CommandLogs(unittest.TestCase):
         self.assertEqual(len(cases), 2)
         for row, sites in cases:
             self.assertEqual(row["runnerSkipLine"], 69)
-            self.assertEqual([s["status"] for s in sites], ["modeled", "partial", "partial", "partial"])
+            self.assertEqual([s["status"] for s in sites], ["modeled"] * 4)
+            self.assertEqual([s["basis"] for s in sites[1:]], ["driverLogs"] * 3)
             plan = self.plans[logs.COMMAND, row["testIndex"]]
             self.assertEqual(row["history"], plan.name)
             call, = (s for s in plan.steps if logs.DRIVER in s.rules)

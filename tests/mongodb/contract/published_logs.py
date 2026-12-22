@@ -133,7 +133,7 @@ def extract(root):
 
 
 def driver_identifiers(root):
-    """Audit the shared inputs again while preserving an explicit CMAP coverage gap."""
+    """Keep the C command check independent of the supplemental CMAP identifier check."""
     folder = root / "src/libmongoc/tests/json" / model.ROOT
     data = json.loads((folder / "driver-connection-id.json").read_text())
     commands = json.loads((folder / "command.json").read_text())

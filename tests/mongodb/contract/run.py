@@ -106,7 +106,7 @@ def execute(target, plans, deployment, report, adapter):
             elif type(plan) is pool_events.Program:
                 import pool_target
                 index = 1
-                port = deployment.ports if multi else deployment.port
+                port = deployment.ports if multi else deployment.router_port if routed else deployment.port
                 check(step.expect, pool_target.observe(port, plan), env, "pool")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
@@ -299,7 +299,7 @@ def deployment_groups(plans):
         group = [p for p in plans if p.profile == profile]
         if profile in (server_faults.PROFILE, server_routers.PROFILE):
             model = server_faults if profile == server_faults.PROFILE else server_routers
-            if model is server_faults and any(type(p) is pool_events.Program for p in group):
+            if any(type(p) is pool_events.Program for p in group):
                 if group[0] != model.bootstrap() or any(p not in pool_faults.histories() for p in group[1:]):
                     raise ValueError("invalid private pool fault schedule")
                 for program in group[1:]:

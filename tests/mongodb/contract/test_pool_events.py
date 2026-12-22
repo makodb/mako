@@ -11,7 +11,7 @@ import pool_relay
 import pool_target
 import run
 import sources
-from mongo80 import pool_events as model, pool_faults, pool_recovery, server_faults
+from mongo80 import pool_events as model, pool_faults, pool_logs, pool_recovery, server_faults, server_routers
 from mongo80.terms import Long, Unsupported, Violation, check
 import wire
 
@@ -45,13 +45,14 @@ class PoolObserverTests(unittest.TestCase):
 
     def test_installed_controls_use_a_private_process_for_each_published_case(self):
         plans = contract.compile_plans(pool_faults.SUITE)
-        self.assertEqual(len(plans), 14)
+        self.assertEqual(len(plans), 17)
         groups = list(run.deployments(run.selected(pool_faults.SUITE, None)))
         self.assertEqual(len(groups), len(plans))
         self.assertCountEqual([g[-1].name for _, g in groups], [p.name for p in plans])
         for profile, group in groups:
             plan = group[-1]
-            self.assertEqual(group[:-1], [server_faults.bootstrap()] if profile == server_faults.PROFILE else [])
+            bootstrap = {server_faults.PROFILE: server_faults.bootstrap, server_routers.PROFILE: server_routers.bootstrap}
+            self.assertEqual(group[:-1], [bootstrap[profile]()] if profile in bootstrap else [])
             req = plan.steps[0].request
             self.assertNotIn("fault", req)
             if "appName" in req["install"]["data"]:
@@ -213,7 +214,8 @@ class PoolObserverTests(unittest.TestCase):
         rows = [row for row in sources.rows("unified") if row.get("history") in names]
         self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
         extras = {row["poolObserver"]["history"] for row in sources.rows("unified") if "poolObserver" in row}
-        self.assertEqual({r["history"] for r in rows} | extras, names | {p.name for p in pool_recovery.installed()})
+        installed = pool_recovery.installed() + pool_logs.installed()
+        self.assertEqual({r["history"] for r in rows} | extras, names | {p.name for p in installed})
         self.assertTrue(all("runnerSkipLine" in row for row in rows))
         registry = contract.rulebook()
         for plan in plans:

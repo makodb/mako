@@ -86,19 +86,19 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with checked out streams](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-checked-out-streams)
+Use the [full checkpoint with connection lifecycle checks](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-connection-lifecycle-checks)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `71fbe4884d8e3bd2`, all 910 ordinary 8.0 candidates and four conditional
+On contract `fa225ded290ea7cb`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,788 have a complete source mapping,
-71 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,809 have a complete source mapping,
+50 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -132,9 +132,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    deployments visible.
 
    All 58 ordinary logging and monitoring cases have a named witness.
-   Among the 319 assertion sites in this family, 264 have a full
-   mapping, six have a partial check and 49 are gated. All six
-   partial checks concern driver connection identifiers.
+   Among the 319 assertion sites in this family, 270 have a full
+   mapping and 49 are gated. Each of the 534 discovery sites now
+   has a full mapping (431) or a gate (103). The supplemental
+   [connection identifiers](../../spec/mongodb/8.0/interface.md#public-log-identifiers)
+   require a separate execution on a driver with pool monitoring.
 
    All 52 ordinary [runner examples](../../spec/mongodb/8.0/interface.md#unified-runner-event-groups)
    have a witness. One statement label check remains partial in that family.

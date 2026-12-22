@@ -275,6 +275,13 @@ The primary change example uses three private voters and runs only
 on durable Mako and MongoDB. Its [period question](interface.md#rediscovery-after-primary-stepdown)
 keeps those runs under source review even when every observation passes.
 
+Both pool suites also exercise [structured log identifiers](interface.md#public-log-identifiers).
+`pool-events` includes two command examples and successful heartbeats on
+a standalone, a three-member replica set and a router. `pool-faults`
+uses a dedicated test process for each failed heartbeat example.
+The observer filters records by the public opening event's topology
+identifier. These observations do not change the C driver's skip list.
+
 ### Published driver cases
 
 Inspect a unified JSON file from the pinned C driver. Append a

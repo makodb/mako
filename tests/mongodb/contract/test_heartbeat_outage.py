@@ -40,8 +40,9 @@ class HeartbeatOutage(unittest.TestCase):
                    if r.get("history") in names]
         self.assertEqual(len(entries), 3)
         for row, entry in entries:
-            partial = [s for s in entry["sites"] if s["status"] == "partial"]
-            self.assertEqual([s["subject"] for s in partial], ["client", "topology"])
+            ids = [s for s in entry["sites"] if s.get("basis") == "driverLogs"]
+            self.assertEqual([s["subject"] for s in ids], ["client", "topology"])
+            self.assertTrue(all(s["observerHistory"] == row["poolObserver"]["history"] for s in ids))
             control, = [s for s in entry["sites"] if s["subject"] == "failPoint"]
             self.assertEqual(control["serverHistory"], "native-" + row["history"])
             self.assertEqual(control["basis"], "serverInstallation")

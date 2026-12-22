@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import fail_points, pool_events as pool, pool_recovery, server_faults
+from . import fail_points, pool_events as pool, pool_logs, pool_recovery, server_faults
 from .terms import Advanced, Bind, Contains, Kind, Metric, OneOf, Ref, ok
 
 
@@ -49,4 +49,4 @@ def published():
 
 
 def histories():
-    return published() + pool_recovery.installed()
+    return published() + pool_recovery.installed() + pool_logs.installed()

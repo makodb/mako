@@ -44,7 +44,7 @@ def disposition(row, site):
         expected = pool_links.selected(row)[site["path"]]
         shape = {k: v for k, v in site.items() if k not in ("path", "status", "basis", "observerHistory")}
         pool_links.exact(shape, expected)
-        return "modeled", "poolEvents"
+        return "modeled", "driverLogs" if kind in ("expectLogMessages", "messages") else "poolEvents"
     family = row["suite"].split("/")[0]
     audited = row.get("checked", [])
     event = kind in ("events", "eventGroups")
@@ -518,7 +518,7 @@ def extract(row, test, located):
         site["status"] = state
         if audit is not None:
             site["basis"] = audit
-        if audit == "poolEvents":
+        if audit in ("poolEvents", "driverLogs"):
             site["observerHistory"] = row["poolObserver"]["history"]
         if audit == "serverInstallation":
             site["serverHistory"] = row.get("serverFault", row.get("poolFault"))["history"]
@@ -618,7 +618,7 @@ def check_case(row, entry):
         expected, audit = disposition(row, site)
         if site["status"] != expected or site.get("basis") != audit:
             raise ValueError("assertion status without matching source audit")
-        if audit == "poolEvents":
+        if audit in ("poolEvents", "driverLogs"):
             if site.get("observerHistory") != row["poolObserver"]["history"]:
                 raise ValueError("missing public CMAP witness")
         elif "observerHistory" in site:

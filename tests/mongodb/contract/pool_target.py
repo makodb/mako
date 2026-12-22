@@ -7,7 +7,8 @@ import sys
 import threading
 import time
 
-from mongo80 import pool_events as model, pool_faults, pool_recovery, pool_supplement as extra, primary_change, replica
+from mongo80 import pool_events as model, pool_faults, pool_logs, pool_recovery, pool_supplement as extra
+from mongo80 import primary_change, replica
 from mongo80.terms import Long, Violation
 import pool_relay
 import sources
@@ -486,6 +487,9 @@ def observe(port, plan):
     step, = plan.steps
     req = step.request
     try:
+        if step.rules[0] in pool_logs.RULES:
+            import public_logs
+            return public_logs.observe(ports, plan, Recording())
         if voting:
             return election(port, req)
         if {extra.OPEN, extra.METADATA}.intersection(step.rules):

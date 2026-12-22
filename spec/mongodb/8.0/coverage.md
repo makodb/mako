@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `71fbe4884d8e3bd2`. Regenerate with `coverage --matrix`.
+Snapshot `fa225ded290ea7cb`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -496,9 +496,9 @@ The [router fault suite](README.md#router-faults) targets 62 transactions on two
 
 The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs with a separate control client. Each checks installation, entry counts and cleanup.
 
-The [pool fault suite](README.md#pool-faults) observes 14 pool programs under installed server faults. Its public callbacks come from the Python observer.
+The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The separate [pool event suite](README.md#pool-events) covers 23 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
+The separate [pool event suite](README.md#pool-events) covers 28 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
 
 The 435 unified files contain 1629 cases and 3890 operation nodes, including callbacks and thread bodies. Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 deployment. Conditional cases require a different topology or additional settings. A source audit checks selected assertions against the model offline. Named history counts audited cases linked to a deployment or a synthetic peer. A link records an executable obligation, independent of its verdict. See [the case index](README.md#published-driver-cases) for scope and source links.
 
@@ -542,10 +542,10 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 679 | 0 | 0 | 522 | 0 |
 | events | 2953 | 1503 | 0 | 0 | 1450 | 0 |
-| expectLogMessages | 50 | 36 | 8 | 0 | 6 | 0 |
-| messages | 144 | 110 | 13 | 0 | 21 | 0 |
+| expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
+| messages | 144 | 123 | 0 | 0 | 21 | 0 |
 | outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4788 | 71 | 0 | 3844 | 2 |
+| Total | 8705 | 4809 | 50 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -555,7 +555,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | change_streams | 537 | 383 | 0 | 0 | 154 | 0 |
 | client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
-| command-logging-and-monitoring | 319 | 264 | 6 | 0 | 49 | 0 |
+| command-logging-and-monitoring | 319 | 270 | 0 | 0 | 49 | 0 |
 | command_monitoring | 99 | 73 | 0 | 0 | 26 | 0 |
 | crud | 1248 | 832 | 2 | 0 | 414 | 0 |
 | gridfs | 21 | 19 | 2 | 0 | 0 | 0 |
@@ -565,13 +565,13 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | read_write_concern | 70 | 55 | 5 | 0 | 10 | 0 |
 | retryable_reads | 618 | 181 | 21 | 0 | 416 | 0 |
 | retryable_writes | 497 | 220 | 0 | 0 | 277 | 0 |
-| server_discovery_and_monitoring | 534 | 416 | 15 | 0 | 103 | 0 |
+| server_discovery_and_monitoring | 534 | 431 | 0 | 0 | 103 | 0 |
 | server_selection | 64 | 59 | 0 | 0 | 5 | 0 |
 | sessions | 191 | 180 | 8 | 0 | 3 | 0 |
 | transactions | 715 | 682 | 1 | 0 | 32 | 0 |
 | unified | 312 | 289 | 1 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4788 | 71 | 0 | 3844 | 2 |
+| Total | 8705 | 4809 | 50 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

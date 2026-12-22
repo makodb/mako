@@ -4147,9 +4147,33 @@ share the ping and rejected find inputs. Verify the setup and arguments
 before sharing their histories. The published examples require the
 driver identifier in both messages. The C runner excludes them because
 it lacks connection pool monitoring. Require the preceding command
-checks and an integral identifier if present. Keep both message groups
-and their four messages partial. A positive server identifier supplies
-no evidence about the driver's identifier.
+checks and an integral identifier if present. The C observations
+alone are partial. A positive server identifier supplies no evidence
+about the driver's identifier.
+
+### Public log identifiers
+
+The [eight supplemental programs](mongo80/pool_logs.py) use the
+[public Python logger](https://www.mongodb.com/docs/languages/python/pymongo-driver/current/monitoring-and-logging/logging/)
+to observe the fields required by the original driver examples.
+Subscribe to the requested component at debug level. Keep records
+belonging to the topology in the opening event. Exclude the setup
+client and restore the logger even on failure.
+
+For each command require one checkout and a debug start and finish
+with the same integer driver connection ID. Require ping to succeed
+and the malformed find to return a server error. Close the observation
+window before client teardown. Count extra messages as failures.
+
+For each topology wait for the published heartbeat callbacks, close
+the client and read the required [prefix after exclusions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L1263-L1280).
+Require the driver ID on the heartbeat messages. On success require
+the server ID as well and parse the JSON reply. On failure require
+the failure field. Install the published application filter on a
+private deployment for the failure cases. After the monitor closes,
+require an increase in server entries when disabling the point.
+These programs supply the connection ID fields and enclosing message
+groups. Preserve the C driver observations and its runner exclusions.
 
 ### Discovery and application logs
 
@@ -4553,15 +4577,16 @@ are checked when available. The [C runner exclusions](https://github.com/mongodb
 identify a missing driver connection identifier. The logger uses the
 [initial monitor description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-monitor.c#L201-L210)
 which can [omit an unknown server connection identifier](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-description.c#L1308-L1315).
-Keep the published presence assertions and their enclosing groups
-partial. The unrelated log entries retain their own status.
+Use the [public log programs](#public-log-identifiers) for presence
+assertions and their enclosing groups. The unrelated log entries
+retain their own status.
 
 [Three failed heartbeat programs](mongo80/heartbeat_outage.py)
 close every matching greeting on one or three private seeds. Require
 a non-awaited failure callback and the published debug prefix with
 failure details. The listeners validate the application name on each
-greeting. They cannot establish a live topology. Each installation of
-a server failpoint remains a partial check.
+greeting. They cannot establish a live topology. Use the
+[server controls](mongo80/server_discovery.py) to check installation.
 
 ### Background heartbeat modes
 
