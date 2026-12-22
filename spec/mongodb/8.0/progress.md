@@ -5688,6 +5688,23 @@ and 56.157 seconds for the independent reference run. Several
 individual deployments consumed whole ten-second intervals.
 Investigate shorter heartbeat intervals in these isolated clients.
 
+### Private client timing check
+
+Commit `0d179f8e3` set the private download clients' heartbeat interval
+to 500 ms. It changed neither the contract `d120e8d29ab14510` nor any
+of the 491 assertions and setup steps. Each deployment run passed all
+38 histories. The following seconds include target startup and exclude
+the offline checks.
+
+| Target | Previous interval | 500 ms interval | Longest group at 500 ms |
+| --- | ---: | ---: | ---: |
+| Memory Mako | 115.302 | 10.836 | 1.147 |
+| Durable Mako | 114.510 | 9.999 | 1.096 |
+| MongoDB | 56.157 | 37.077 | 2.093 |
+
+These are individual development runs. Retain the source-specific
+heartbeat settings in the discovery and pool tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
