@@ -131,6 +131,7 @@ def execute(target, plans, deployment, report, adapter):
         step = plan.steps[0]
         index = 0
         safe_to_reuse = type(plan) is not server_faults.Native
+        started = time.perf_counter()
         try:
             if logging:
                 log_target.ready(deployment)
@@ -337,6 +338,10 @@ def execute(target, plans, deployment, report, adapter):
                     or isinstance(error, targets.StartupError)):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
+        finally:
+            if "historyTimes" in report:
+                report["historyTimes"].append({"history": plan.name, "profile": plan.profile,
+                                               "seconds": round(time.perf_counter() - started, 3)})
     report["passingWitnesses"] = dict(passed)
 
 
@@ -538,7 +543,7 @@ def run_group(target, binary, profile, group, report, adapter):
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
-            "interruptedCommits": [], "publishedExamples": []}
+            "interruptedCommits": [], "publishedExamples": [], "historyTimes": []}
 
 
 def private_replacement(plan):
@@ -587,17 +592,30 @@ def evaluate_groups(target, binary, groups, adapter):
     moves.sort(key=lambda i: not any("dedicated.cleanup" in step.rules
                                      for h in groups[i][1] for step in h.steps))
     background = set(moves + controls + timers + private + voting)
+    # The largest C driver groups each start a process per history. Keep
+    # one on the calling thread and let the other independent deployments
+    # use bounded workers. Never split a group or change its execution order.
+    batches = []
+    if target in ("memory", "durable"):
+        ordinary = {"standalone", "replica", *replica.ROUTED}
+        batches = [i for i, (profile, group) in enumerate(groups)
+                   if i not in background and profile in ordinary and len(group) > 1]
+        batches.sort(key=lambda i: -sum("api" in h.steps[0].request for h in groups[i][1]))
+    batch_first = batches.pop(0) if batches else None
+    background.update(batches)
     # Mako hosts the router in the member process. Eight simultaneous
     # five-minute clocks still leave two slots for short deployments.
     # Keep the smaller pool for separate mongos and mongod processes.
     with ThreadPoolExecutor(max_workers=10 if target in ("memory", "durable") else 6) as pool:
-        futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers)]
+        futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers, *batches)]
         # Bound voting deployments to six data processes in total,
         # including initial elections, without reserving idle workers.
         futures.extend(pool.submit(run_voters, voting[lane::2]) for lane in range(min(2, len(voting))))
         futures.extend(pool.submit(evaluate, i) for i in private)
+        if batch_first is not None:
+            evaluate(batch_first)
         for i in range(len(groups)):
-            if i not in background:
+            if i != batch_first and i not in background:
                 evaluate(i)
         for task in futures:
             task.result()
@@ -613,6 +631,10 @@ def evaluate_groups(target, binary, groups, adapter):
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
     summary["deploymentTimes"] = timings
+    # Timings are diagnostics only. Retain no request fields or responses.
+    del summary["historyTimes"]
+    summary["slowestHistories"] = sorted(
+        (item for result in results for item in result["historyTimes"]), key=lambda x: -x["seconds"])[:20]
     return summary
 
 

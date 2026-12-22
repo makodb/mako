@@ -339,10 +339,12 @@ and the background purge waits for pre-images and TTL data. Exercise those direc
 the relevant rules. Keep the default full runs on each applicable
 target for checkpoints. Use the frozen Git index for long runs.
 Automatic resharding, completed collection movement, both full key removals and the zone and
-collation rejection cases get independent deployments. Start them first,
-then schedule voting groups and other private routers with up to six
-workers in total. At most two workers run three-voter groups. Report
-deployment durations in plan order to locate slow checks. Preserve
+collation rejection cases get independent deployments. Start them first.
+Allow ten background workers on Mako and six on MongoDB. Keep one large
+Mako deployment on the foreground thread and overlap other independent
+groups within this limit. At most two workers run three-voter groups.
+Record deployment durations in plan order and the slowest individual
+histories. Preserve
 every applicable history, including its setup and review requirements.
 
 For client behavior that depends on a controlled handshake or failure,

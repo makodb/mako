@@ -1103,9 +1103,16 @@ prerequisite could spend the entire replacement interval on the command.
 The rejection cases remain in the fast suite.
 They have distinct directories, processes, ports and results. The
 report merges counts in plan order and includes every bootstrap.
+On Mako, keep the deployment with the most driver histories among
+the ordinary groups on the foreground thread. Other independent
+groups can overlap within the same worker limit. All histories
+on one deployment still run sequentially in the specified order.
 `deploymentTimes` records elapsed seconds, profile, history count and the
 first and last history names for each group. Overlapping durations do
 not add up to the total wall time. Timing has no effect on expectations.
+`slowestHistories` lists up to twenty individual execution times,
+excluding server startup. It contains only the history name,
+profile and elapsed seconds.
 Each Mako run takes a private executable copy before hashing it.
 Even if Cargo rebuilds the program, all restarts use that same copy.
 

@@ -106,6 +106,29 @@ class RedistributionTests(unittest.TestCase):
             report = run.evaluate_groups("memory", None, [short, other], None)
         self.assertEqual([d["profile"] for d in report["deploymentTimes"]], [replica.ROUTER, other[0]])
 
+    def test_independent_batches_can_overlap_without_splitting_a_deployment(self):
+        selected = run.selected("fast", None)
+        groups = [(p, group) for p, group in run.deployments(selected)
+                  if p in ("standalone", "replica") and len(group) >= 20]
+        groups = [next(g for g in groups if g[0] == profile) for profile in ("standalone", "replica")]
+        original = [[h.name for h in group] for _, group in groups]
+        sync = Barrier(2, timeout=10)
+
+        def evaluate(target, binary, profile, group, report, adapter):
+            sync.wait()
+            index = int(profile == "replica")
+            self.assertEqual([p.name for p in group], original[index])
+            report["passedHistories"] = len(group)
+            report["blocked"].append(group[0].name)
+            report["historyTimes"].append({"history": group[0].name, "profile": profile, "seconds": index + 1})
+
+        with patch.object(run, "run_group", evaluate):
+            report = run.evaluate_groups("memory", None, groups, None)
+        self.assertEqual(report["passedHistories"], sum(len(group) for _, group in groups))
+        self.assertEqual(report["blocked"], [group[0] for group in original])
+        self.assertEqual([e["history"] for e in report["slowestHistories"]], [g[0] for g in reversed(original)])
+        self.assertNotIn("historyTimes", report)
+
     def test_unbound_ephemeral_ports_cannot_be_allocated_twice(self):
         with patch.object(targets, "_assigned_ports", set()), patch.object(targets.socket, "socket") as create:
             sock = create.return_value.__enter__.return_value
