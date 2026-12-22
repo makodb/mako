@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from . import fail_points, overload, overload_txn, replica, stable_client
 from .client import Call, ClientHistory
-from .terms import Bind, Contains, Increment, Kind, Number, Ref, ok, require
+from .terms import Bind, Contains, Kind, Metric, Number, Ref, ok, require
 
 SUITE = "server-faults"
 PROFILE = "test-replica"
@@ -40,8 +40,8 @@ def control(command, count, shared):
 def with_control(plan, suite, index, position, command, start, end, count, *, shared):
     require(0 <= start < end <= len(plan.steps) and count > 0, "bounded control interval")
     steps = list(plan.steps)
-    steps.insert(end, control(OFF, Increment(Ref(BASE, Kind.COUNTER), count), shared))
-    steps.insert(start, control(command, Bind(BASE, Kind.COUNTER), shared))
+    steps.insert(end, control(OFF, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
+    steps.insert(start, control(command, Bind(BASE, Kind.NONNEGATIVE), shared))
     if not shared:
         create = {"api": "mongoc_client_new", "clientSlot": 1}
         steps.insert(0, Call((ACTOR,), None, create, Contains({"events": [], "success": True}, ("error",))))

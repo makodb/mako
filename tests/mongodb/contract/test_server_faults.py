@@ -46,14 +46,19 @@ class ServerFaultTests(unittest.TestCase):
     def test_count_is_a_delta_and_getmore_skips_the_initial_find(self):
         plan = next(p for p in self.plans if p.suite.endswith("getMore-retried") and p.index == 0)
         before, after = [s for s in plan.steps if model.CONTROL in s.rules]
-        env = {}
         def observed(n):
-            return {"events": [], "success": True, "reply": {"ok": 1.0, "count": Long(n)}}
-        check(before.expect, observed(234), env)
-        check(after.expect, observed(236), env)
-        for wrong in (2, 235, 237):
+            return {"events": [], "success": True, "reply": {"ok": 1.0, "count": n}}
+
+        for start, end in [(234, 236), (Long(234), Long(236)), (2**31 - 1, Long(2**31 + 1))]:
+            env = {}
+            check(before.expect, observed(start), env)
+            check(after.expect, observed(end), env)
+        for wrong in (-1, True, 234.0):
             with self.assertRaises(Violation):
-                check(after.expect, observed(wrong), env)
+                check(before.expect, observed(wrong), {})
+        for wrong in (2, 235, 237, Long(235), 236.0, False):
+            with self.assertRaises(Violation):
+                check(after.expect, observed(wrong), {model.BASE: 234})
 
     def test_transaction_position_and_client_are_enforced(self):
         plan = next(p for p in self.plans if p.suite.endswith("-writes") and p.index == 0)

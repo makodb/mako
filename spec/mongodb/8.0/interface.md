@@ -3575,7 +3575,11 @@ Backpressure cases designate a separate client. Transaction cases
 use the application client and omit its explicit session on both
 controls. Exclude the controls from application event lists.
 
-Bind the nonnegative int64 entry count on installation. For the
+Bind the nonnegative integer entry count on installation. The
+[guide's threshold calculation](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point/e21c7d2c7c7fc3327280176518071f1f175b3d8b)
+uses the count as an integer without specifying a BSON width.
+Apply the same domain as the private wire controls. Require exact
+addition even across an int32 to int64 transition. For the
 [adaptive retry cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md#L105-L157)
 require the designated code and labels at each failed callback,
 including the command name and request ID of its start. The server
