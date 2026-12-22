@@ -1679,9 +1679,37 @@ absence before commit and availability afterward. For the index,
 require both the primary and secondary definitions. In two additional
 abort controls, require absence after the transaction ends.
 
-This scope excludes a build on an existing nonempty collection and
-creation during a cross-shard write. It establishes visibility at
-the terminal command boundary without prescribing a lock strategy.
+The [wire model](mongo80/transaction_catalog.py) extends this to a
+single writable member with a fresh database for each history.
+Let C be the committed collection at transaction start and P its
+private copy. Carry read concern on the first statement only.
+Use the following [creation rules](https://www.mongodb.com/docs/v8.0/core/transactions-operations/#administration-operations)
+for plain collections and named ascending indexes.
+
+| Operation | Preconditions in this domain | Permitted effect |
+|---|---|---|
+| Explicit create | Local read concern | Create P or leave identical options unchanged |
+| New index | Local read concern, C absent, P absent or empty | Create P if needed, add the requested definitions |
+| Identical index | Local read concern, every definition present in P | Succeed without changing P |
+| Insert or upsert into a missing collection | Local, majority or snapshot | Implicitly create P with the written row |
+| List collections or indexes inside the transaction | None | Reject |
+
+An [existence check](https://www.mongodb.com/docs/v8.0/core/transactions/#operations-supported-in-transactions)
+can succeed on a populated collection. A mixture of old and new
+definitions still requests creation. Reject an additional index
+on an empty pre-existing collection and on a populated new one.
+If supplied, the automatic creation flag reflects absence before
+the command. Check the reported index count after a successful
+operation and the initial count for a previously present collection.
+Listing after commit verifies the actual set independently.
+
+Commit publishes P and abort discards P. After a rejected statement,
+explicitly abort and accept either acknowledgment or NoSuchTransaction
+if the server already [ended the transaction](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L813-L816).
+Require C to remain unchanged in both cases. Outside the session,
+observe the committed namespace, any indexes and sorted rows before
+and after completion. This scope excludes cross-shard creation and
+does not prescribe a lock strategy.
 
 ### Published commit sequences
 

@@ -54,7 +54,7 @@ from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, sele
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
-from mongo80 import commit_programs, transaction_faults, transaction_writes
+from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import client_compression, wire_compression
 from mongo80 import status_options
@@ -1267,7 +1267,8 @@ def _suites():
                   *(p for p in session_wire if p.profile == replica.STORE)]
     store_limits = list(session_store.restrictions())
     store_restart = session_store.synced(True)
-    txn = list(transactions.histories())
+    catalog_wire = list(transaction_catalog.histories())
+    txn = [*transactions.histories(), *catalog_wire]
     retry_wire = list(retry.histories())
     snapshot_wire = list(snapshot.histories())
     causal_wire = list(causal.histories())
@@ -1958,7 +1959,7 @@ def _suites():
             "sessions": session_wire + session_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
-            "transaction-catalog": catalog_transactions,
+            "transaction-catalog": catalog_wire + catalog_transactions,
             "concern-errors": [map_reduce.increment(), *concern_failures],
             "write-retries": published_writes,
             "backpressure": overload_programs,
