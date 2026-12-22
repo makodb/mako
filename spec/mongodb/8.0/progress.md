@@ -6454,6 +6454,36 @@ before the port reservation change. They retain both mandatory
 reviews. General primary selection and transactional first writes
 remain open.
 
+### Full checkpoint with config shard conversion
+
+Commit `bc28a639b` used contract `d9e642afcd44c61b` with 3,307
+locked histories and harness `0259e40cb18546e6`. Each deployment run
+passed 1,548 offline tests from 266 modules in 9.670 to 11.165 seconds
+using six workers. All ten literal examples matched on each profile.
+The table includes deployment startup and excludes builds and offline tests.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,805 / 2,805 | 26,040 / 26,040 | 482.684 | 169 |
+| Durable Mako | 2,932 / 2,932 | 28,643 / 28,643 | 505.150 | 213 |
+| MongoDB 8.0.38 | 2,804 / 2,932 | 28,225 / 28,643 | 698.334 | 213 |
+
+Memory excluded 83 histories. It retained 71 mandatory reviews and
+19 other questions. Each persistent deployment retained 73 mandatory
+reviews and 20 other questions. The independent MongoDB check had
+128 failing histories on 65 mandatory rules and left 290 later steps
+unreached. The two new failures since the previous full source check
+concern the host map after conversion and automatic collection creation
+during a first index build. All failures have outstanding source reviews.
+None of these profiles has a clean verdict.
+
+Libmongoc 2.6.1 passed 17/17 local programs and 116/130 private peer
+programs in 37.789 seconds including 21.492 seconds of preparation.
+The 14 open programs cover three ordered batches, one exhaust cursor,
+three metadata cases, the legacy insert error domain, a duplicate key in
+a GridFS removal array, two GridFS stream statuses and three short
+destination writes. The checkpoint predates the jumbo label histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
