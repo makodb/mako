@@ -4573,6 +4573,24 @@ The 1,216 offline tests passed. Each independent watch run checked 41
 histories with 426 steps. Memory Mako passed in 4.198 s, durable Mako in
 3.938 s and MongoDB 8.0.38 in 5.824 s. These are focused checks.
 
+### Consecutive losses and document change events
+
+Contract `7bb86deaae9e0bc4` at `1584c690c` covers two successive
+connection losses. Require the same session and most recent position
+even when the first reopened batch is empty. The 1,218 offline checks
+included all four combinations of empty and nonempty first batches.
+Memory, durable and MongoDB 8.0.38 each passed 42 focused histories
+with 445 steps in 4.602 s, 4.183 s and 6.359 s respectively.
+
+Contract `5768a4f4ce00b2f8` at `677dc937e` adds six published C driver
+cases for the expansion option, mixed string and array paths, a specific
+truncation and the ordered insert, update, replace and delete sequence.
+The 1,223 offline checks passed. Each independent watch run passed
+48 histories with 506 steps. Memory took 4.398 s, durable took 4.404 s
+and MongoDB 8.0.38 took 5.999 s. The checks constrain these particular
+examples and the final stored documents. General delta selection and
+concurrent writers remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
