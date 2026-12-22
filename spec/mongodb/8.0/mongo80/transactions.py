@@ -30,8 +30,9 @@ class Pending:
 class Transactions:
     """One private snapshot per open transaction, acquired on its first statement."""
 
-    def __init__(self, name):
+    def __init__(self, name, *, databases=None):
         self.sessions = Sessions("txn_" + name)
+        self.databases = dict(databases or {})
         self.name = "transactions-" + name
         self.steps = self.sessions.model.steps
         self.committed = {}
@@ -73,7 +74,7 @@ class Transactions:
         if write:
             require(all(name not in t.written for t in self.pending.values() if t is not tx),
                     "overlapping writes require an explicit conflict rule")
-        model = Model(self.name, name)
+        model = Model(self.name, name, self.databases.get(name, "contract"))
         if name in source:
             model.state = deepcopy(source[name])
         model.state.handles = self.handles

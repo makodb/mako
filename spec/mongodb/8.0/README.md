@@ -252,6 +252,17 @@ Eight [recovery programs](interface.md#pool-clear-counts-during-recovery)
 also count public notifications. Use `pool-events` for the fault-free
 streaming case and the independent relay observations.
 
+### Shard transactions
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-transactions`.
+Use `durable` or `mongodb` for separate checks. A config shard,
+one private data member and a router share one deployment. Four
+[wire histories](interface.md#transactions-on-the-second-shard)
+and two C programs use independent application databases. The
+wire histories also read each member directly in quiescence to
+detect a wrong owner. This suite exercises the remote participant
+before introducing a second writer or process interruption.
+
 ### Driver helpers
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.

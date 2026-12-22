@@ -1,0 +1,91 @@
+from dataclasses import replace
+import unittest
+
+import contract
+import run
+from mongo80 import owners, replica, routed_txn, shard_transactions as model
+from mongo80.terms import Bind, Kind, Long, Ref, Violation, check
+
+
+def rows(step):
+    return step.expect.fields["cursor"].fields["firstBatch"]
+
+
+class ShardTransactions(unittest.TestCase):
+    def test_owner_and_session_boundaries(self):
+        plans = contract.compile_plans(model.SUITE)
+        self.assertEqual(plans[0], owners.bootstrap())
+        self.assertEqual(len(plans), 7)
+        self.assertEqual(list(run.deployments(plans)), [(replica.SHARDS, plans)])
+        for plan in plans[1:]:
+            self.assertEqual(run.selected(model.SUITE, plan.name), [plans[0], plan])
+        for commit in (True, False):
+            for read in (True, False):
+                plan = model.remote(commit, read)
+                statements = [s for s in plan.steps if model.STATEMENT in s.rules]
+                self.assertEqual(statements[0].command, "find" if read else "update")
+                self.assertEqual(statements[0].request["readConcern"], {"level": "snapshot"})
+                self.assertEqual(statements[-1].request["txnNumber"], Long(2))
+                self.assertEqual([s.request.get("startTransaction") for s in statements],
+                                 [True] + [None] * (len(statements) - 2) + [True])
+                self.assertEqual(len({s.request["lsid"]["id"] for s in statements}), 1)
+                terminals = [s for s in plan.steps if model.FINISH in s.rules]
+                self.assertEqual([s.command for s in terminals],
+                                 ["commitTransaction" if commit else "abortTransaction", "commitTransaction"])
+                for call, previous in zip(terminals, statements[-2:], strict=True):
+                    token = previous.expect.fields["recoveryToken"]
+                    self.assertEqual(token.kind, Kind.DOCUMENT)
+                    self.assertEqual(call.request["recoveryToken"], Ref(token.name, Kind.DOCUMENT))
+                    self.assertEqual(call.request["writeConcern"], {"w": "majority"})
+                    self.assertEqual(call.request["$db"], "admin")
+                self.assertNotEqual(*(s.request["recoveryToken"] for s in terminals))
+
+    def test_no_early_publication_or_residual_copy(self):
+        before = [{"_id": 1, "balance": 10}]
+        debited, credited = [{"_id": 1, "balance": 7}], [*before, {"_id": 2, "balance": 3}]
+        for commit in (True, False):
+            plan = model.remote(commit, False)
+            private = [s for s in plan.steps if model.STATEMENT in s.rules and s.command == "find"]
+            outside = [s for s in plan.steps if "owners.route" in s.rules]
+            self.assertEqual([rows(s) for s in private], [debited, credited, credited if commit else before])
+            self.assertEqual([rows(s) for s in outside[:4]], [before] * 4)
+            with self.assertRaises(Violation):
+                check(rows(outside[3]), credited, {})
+            after = [debited, credited] if commit else [before] * 2
+            self.assertEqual([rows(s) for s in outside[4:]], after)
+            checks = [s for s in plan.steps if "owners.resident" in s.rules]
+            self.assertEqual([rows(s) for s in checks if type(s) is owners.DataStep], [before, before, *after])
+            self.assertEqual([rows(s) for s in checks if s.on_member], [[]] * 4)
+            for s in checks:
+                if s.on_member:
+                    with self.assertRaises(Violation):
+                        check(rows(s), before, {})
+
+    def test_public_router_observations_and_terminal_database(self):
+        for plan in contract.compile_plans(model.SUITE)[-2:]:
+            db = plan.steps[0].request["command"]["enableSharding"]
+            self.assertEqual(plan.steps[0].request["command"]["primaryShard"], owners.SHARD)
+            self.assertEqual([s.command for s in plan.steps if model.DRIVER in s.rules],
+                             ["create", "insert", "find", "find"])
+            for step in plan.steps:
+                if model.DRIVER in step.rules:
+                    self.assertEqual(step.request["database"], db)
+                    self.assertEqual(step.expect.fields["events"][0]["database"], db)
+            write, read, end = [s for s in plan.steps if routed_txn.PIN in s.rules]
+            self.assertIsInstance(write.expect.fields["routerEvents"][0]["server"], Bind)
+            self.assertEqual(read.expect.fields["routerEvents"][0]["server"], routed_txn.SERVER)
+            event, = end.expect.fields["events"]
+            self.assertEqual(event["database"], "admin")
+            self.assertEqual(event["command"].fields["recoveryToken"].name,
+                             read.expect.fields["routerEvents"][1].fields["recoveryToken"].name)
+
+    def test_wrong_profile_and_stale_token_are_rejected(self):
+        plan = model.remote(True, True)
+        rules = contract.rulebook()
+        with self.assertRaises(ValueError):
+            contract.validate([replace(plan, profile=replica.ROUTER)], rules)
+        steps = list(plan.steps)
+        i = next(i for i, s in enumerate(steps) if model.FINISH in s.rules)
+        steps[i] = replace(steps[i], request={**steps[i].request, "recoveryToken": Ref("participantToken0")})
+        with self.assertRaises(ValueError):
+            contract.validate([replace(plan, steps=tuple(steps))], rules)

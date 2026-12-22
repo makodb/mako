@@ -114,7 +114,7 @@ def command_line():
                                           "time-series",
                                           "clustered", "collection-management",
                                           "wildcards",
-                                          "owners",
+                                          "owners", "shard-transactions",
                                           "collection-move", "move-recovery", "partitions", "partition-loss",
                                           "partition-batches", "intervals", "partition-growth",
                                           "partition-atomic", "partition-results",

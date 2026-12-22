@@ -179,6 +179,41 @@ and exactly the config shard still listed. Only an ongoing response
 with zero counts permits another poll within the 30 second test
 window. Do not reuse the removed data directory for readmission.
 
+### Transactions on the second shard
+
+The [remote transaction schedules](mongo80/shard_transactions.py)
+use a private application database with one remote
+[primary shard](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-shards/#primary-shard).
+The router owns the placement decision. Both unsharded collections
+exist before the transaction. No other client writes or moves them.
+The two members have separate storage. The second member alone holds
+the application documents.
+
+Let D be the committed documents, indexed by database, collection
+and identifier. The first statement binds a session and transaction
+number and starts a private snapshot V of D. For each subsequent
+statement use the same identity and apply its transition to V.
+Inside reads see V. Outside reads still see D. Retain the latest
+[recovery document](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L700-L714)
+from that transaction. Include it on the terminal request to the
+router on `admin`. Treat its contents as opaque.
+
+The two collections each begin with a balance of ten on identifier
+one. Optionally read the debit before changing it. Decrement by three
+and add a credit of three under identifier two. Read both collections
+inside and outside the transaction before deciding. Under the
+[atomicity requirement](https://www.mongodb.com/docs/v8.0/core/transactions/#transactions-and-atomicity),
+an acknowledged commit replaces D with V. An acknowledged abort
+leaves D unchanged. Inspect both members in quiescence, then read
+the credit in a second, read-only transaction with a fresh transaction
+number. End the session only after its terminal command.
+
+The C programs assign a separate database and check a collection
+insert, a private read and a read after commit or abort. Check the
+server ID, command database, request IDs, session state, recovery
+token and terminal command independently. These schedules use one
+writer shard and assume uninterrupted membership throughout.
+
 ### Unsharded collection movement
 
 The [movement histories](mongo80/collection_move.py) each own a

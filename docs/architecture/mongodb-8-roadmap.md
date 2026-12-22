@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `b31155a1f0cfb302`, all 910 ordinary 8.0 candidates and four conditional
+On contract `46fb0bebc3f24358`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -287,6 +287,11 @@ on their original profile so that a new assumption cannot change them.
    and absence of missed or duplicate rows. Confirm draining and
    removal of an empty shard. Keep rollback and distributed transaction
    recovery open until separately modeled.
+4. **Transaction participants.** Start with [one remote participant](../../spec/mongodb/8.0/interface.md#transactions-on-the-second-shard).
+   Require private reads, committed placement, abort and a new
+   transaction on the same session. Then add one writer per shard,
+   explicit abort and a durable commit decision. Exercise participant
+   interruption and repeated completion before claiming recovery.
 
 For each step first specify observable transitions and counterexamples.
 Run source, model and independent target gates before assigning credit.

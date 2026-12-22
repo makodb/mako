@@ -43,6 +43,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
+from mongo80 import shard_transactions
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
@@ -380,11 +381,12 @@ def recovery_boundary(plan, index):
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
-        return (*owners.histories(), owners.recovery(), *partitions.histories(), *partition_batches.histories(),
+        return (*owners.histories(), owners.recovery(), *shard_transactions.histories(),
+                *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
-    return tuple(stable_client.ordinary([*owners.clients(), collection_move.client(),
+    return tuple(stable_client.ordinary([*owners.clients(), *shard_transactions.clients(), collection_move.client(),
                                          *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                                          partition_atomic.client(), partition_reduce.client()]))
 
@@ -631,7 +633,11 @@ def validate(plans, rules, layer="wire"):
                 routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
                 or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
                 for s in plan.steps):
-            allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
+            if plan.profile == replica.SHARDS:
+                allowed = (list(stable_client.ordinary(shard_transactions.clients())) if layer == "client"
+                           else shard_transactions.histories())
+            else:
+                allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
             if plan not in allowed:
                 raise ValueError(f"invalid router transaction in {plan.name}")
         if layer == "client" and (plan.name.startswith(("driver-overload_", "driver-txn_overload_")) or any(
@@ -1536,6 +1542,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    shard_txn_wire = shard_transactions.histories()
+    plans.extend(shard_txn_wire)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
     split_owners = partitions.histories()
@@ -1731,6 +1739,8 @@ def _suites():
     clients.extend(wildcard_clients)
     owners_clients = list(stable_client.ordinary(owners.clients()))
     clients.extend(owners_clients)
+    shard_txn_clients = list(stable_client.ordinary(shard_transactions.clients()))
+    clients.extend(shard_txn_clients)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
@@ -2020,6 +2030,7 @@ def _suites():
             "collection-management": [*clustered_clients, *series_examples, *management_clients],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
+            shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],
             "partitions": list(split_owners),
