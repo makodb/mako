@@ -5717,6 +5717,27 @@ collection or index catalog is read back. Deployment times were
 11.792 seconds in memory, 10.315 seconds on durable Mako and 44.483
 seconds on the reference run.
 
+### Optional methods under overload
+
+Commit `42aed13a5` froze 3,140 histories on contract `694851faa0ca677e`
+with harness `cde56b3d3d2aa1d`. The two Rust unit tests and Clippy
+passed. Each staged run passed 1,435 offline checks. The 35 public
+helper programs ran on private deployments with 29 bootstraps.
+
+| Independent driver helper run | Histories | Steps |
+| --- | ---: | ---: |
+| Mako memory | 64/64 | 745/745 |
+| Mako durable | 64/64 | 745/745 |
+| MongoDB 8.0.38 | 64/64 | 745/745 |
+
+The [Rust observer](../../../tests/mongodb/contract/rust-observer/src/main.rs)
+uses the public collection methods on driver 3.11.0. Nine programs
+checked the callback pairs, error labels, returned value or server
+error, fault entry count and readback. The C programs keep their
+own API scope. Of 8,705 assertion sites, 4,846 have full source
+mappings and 13 have partial checks. The 3,844 gated sites and
+two explicitly ignored operations are unchanged.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
