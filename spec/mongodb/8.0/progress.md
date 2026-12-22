@@ -5620,6 +5620,18 @@ passed these five programs. Both Mako modes passed 273/273 histories
 and 2,377/2,377 steps. MongoDB passed 272/273 and 2,376/2,377.
 Only the grouped insertion counter remains under review in this gate.
 
+### Public recovery notifications
+
+Contract `71fbe4884d8e3bd2` at `377062fb0` covers 14 pool-clear
+waits and exact counts across nine published recovery schedules.
+The observer uses PyMongo 4.20.3 on private processes. Each target
+passed 19/19 histories and 144/144 steps in `pool-faults`, including
+five replica initializations. The separate `pool-events` run passed
+28/28 and 46/46 in memory, and 30/30 and 55/55 on durable Mako
+and MongoDB. The latter two retain the existing election review.
+The primary C observations in these nine examples retain the
+socket-identity limitation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
