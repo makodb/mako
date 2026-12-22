@@ -1201,6 +1201,7 @@ Use `dedicated-writes` to check the [address map and first assignments](interfac
 when config stores only cluster metadata.
 Use `jumbo` to [mark, clear and relabel an indivisible range](interface.md#clearing-an-indivisible-range)
 on two private shards. Each observation of a new label can wait up to two minutes.
+The durable suite also flushes and restarts the two members on either side of a clear.
 The `collection-move` and `move-recovery` suites
 exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.

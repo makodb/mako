@@ -938,6 +938,14 @@ of the flag is a diagnostic assumption of this profile. No schedule writes
 config metadata directly. A 120-second timeout stops the observation with
 no credit for a successful clear. It imposes no server timing requirement.
 
+Two persistent schedules interrupt both members after successful direct
+flushes. Stop balancing before the interruption. One schedule retains
+the label and then clears it after restart. The other clears it before
+the two flushes. Require a stopped balancer with no active round after
+restart and join the namespace to its original UUID. Observe the same
+endpoints, owner, flag state and documents without another assignment,
+split or insert. A new balancer process may reset its round counter.
+
 ### Metadata consistency diagnostics
 
 [checkMetadataConsistency](https://www.mongodb.com/docs/v8.0/reference/command/checkMetadataConsistency/)

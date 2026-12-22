@@ -405,7 +405,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
-                *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(),
+                *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.recovery(),
                 *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(),
@@ -1129,7 +1129,7 @@ def validate(plans, rules, layer="wire"):
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
-                                                     *dedicated.recovery(), dedicated_writes.recovery(),
+                                                     *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
@@ -1728,6 +1728,8 @@ def _suites():
     storage.extend(conversion_restarts)
     first_restart = dedicated_writes.recovery()
     storage.append(first_restart)
+    jumbo_restart = jumbo.recovery()
+    storage.extend(jumbo_restart)
     transfer_restarts = shard_transactions.recovery()
     storage.extend(transfer_restarts)
     interrupted_restarts = transfer_restart.histories()
@@ -2185,7 +2187,7 @@ def _suites():
             "owners": [*owners_wire, *owners_clients, owner_restart],
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
-            jumbo.SUITE: [owners.bootstrap(), *jumbo_wire],
+            jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import contract
 from mongo80 import jumbo, owners, replica
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80.terms import Binary, Long, Unsupported, Violation, check
 import run
 import wire
 
@@ -14,6 +14,34 @@ class JumboTests(unittest.TestCase):
 
     def reply(self, *rows):
         return {"ok": 1, "cursor": {"id": Long(0), "ns": "config.chunks", "firstBatch": list(rows)}}
+
+    def test_recover_the_original_uuid_and_the_correct_flag_after_both_flushes(self):
+        original = Binary(b"a" * 16, 4)
+        env = {jumbo.UUID.name: original}
+        with self.assertRaises(Unsupported):
+            jumbo.program("bounds", restart="running")
+        for plan, marked in zip(jumbo.recovery(), (True, False)):
+            steps = plan.steps
+            start, = [i for i, step in enumerate(steps) if step.reopen_before]
+            self.assertEqual(steps[start].preserve, (jumbo.UUID.name,))
+            self.assertIs(type(steps[start-2]), owners.DataStep)
+            self.assertTrue(steps[start-1].on_member)
+            self.assertEqual([s.command for s in steps[start-2:start]], ["fsync"] * 2)
+            off, identity, label = steps[start+5:start+8]
+            self.assertEqual(steps[start-3], label)
+            self.assertEqual(label, jumbo.observe(marked))
+            self.assertEqual(any("jumbo.clear" in step.rules for step in steps[start:]), marked)
+            for mode, active in (("full", False), ("off", True)):
+                with self.assertRaises(Violation):
+                    check(off.expect, {"ok": 1, "mode": mode, "inBalancerRound": active}, {})
+            cursor = {"ns": "config.collections", "id": Long(0), "firstBatch": [{"uuid": original}]}
+            check(identity.expect, {"ok": 1, "cursor": cursor}, env)
+            cursor["firstBatch"] = [{"uuid": Binary(b"b" * 16, 4)}]
+            with self.assertRaises(Violation):
+                check(identity.expect, {"ok": 1, "cursor": cursor}, env)
+            bad = replace(plan, steps=(*steps[:start-2], *steps[start-1:]))
+            with self.assertRaisesRegex(ValueError, "two-shard"):
+                contract.validate([bad], contract.rulebook())
 
     def test_indivisible_range_exceeds_both_thresholds(self):
         rows = jumbo.data()

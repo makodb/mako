@@ -34,7 +34,19 @@ def observe(marked, *, wait=False):
     return Step((*routing.WIRE, rule), query, flag(marked), pending=flag(False) if wait else None)
 
 
-def clear(ns, selector):
+def reopen(ns, marked):
+    for step in owners.reopen():
+        if step.reopen_before:
+            step = replace(step, preserve=(UUID.name,))
+        yield step
+    yield routing.admin("jumbo.restart", {"balancerStatus": 1}, ok(mode="off", inBalancerRound=False))
+    query = {"find": "collections", "filter": {"_id": ns}, "projection": {"_id": 0, "uuid": 1},
+             "$db": "config"}
+    yield Step((*routing.WIRE, "jumbo.restart"), query, placement.cursor([{"uuid": UUID}], "config.collections"))
+    yield observe(marked)
+
+
+def clear(ns, selector, restart=None):
     require(selector in ("bounds", "find"), "one range selector")
     bounds = ranges.bounds(KEY, KEY + 1)
     exact, point = {"bounds": bounds}, {"find": ranges.point(KEY)}
@@ -43,6 +55,8 @@ def clear(ns, selector):
     yield observe(True, wait=True)
     yield routing.admin("chunk.quiesce", {"balancerStop": 1}, ok())
     yield observe(True)
+    if restart == "marked":
+        yield from reopen(ns, True)
     if selector == "bounds":
         yield routing.admin("chunk.clear_bounds", {**request, "bounds": ranges.bounds(KEY, KEY + 2)}, fail())
     else:
@@ -50,10 +64,14 @@ def clear(ns, selector):
     yield observe(True)
     yield routing.admin("jumbo.clear", {**request, **(exact if selector == "bounds" else point)}, ok())
     yield observe(False)
+    if restart == "cleared":
+        yield from reopen(ns, False)
 
 
-def program(selector):
-    name = "jumbo_" + selector
+def program(selector, *, restart=None):
+    require(restart is None or (selector == "bounds" and restart in ("marked", "cleared")),
+            "one interruption in a stopped balancer phase")
+    name = "jumbo_" + (restart or selector)
     m = Model(name, "items", "route_" + name)
     ns = m.database + "." + m.collection
     _, choose = owners.assignment(m.database, routing.SHARD)
@@ -67,7 +85,7 @@ def program(selector):
     partitions.read_config(m, "collections", {"_id": ns}, {"uuid": 1}, [{"uuid": Bind(UUID.name, UUID.kind)}])
     m.issue({"insert": m.collection, "documents": data()}, sequence="documents")
     m.steps.append(observe(False))
-    m.steps.extend(clear(ns, selector))
+    m.steps.extend(clear(ns, selector, restart))
     if selector == "find":
         # The same documents still prevent splitting when the next move is attempted.
         m.steps.extend(clear(ns, "bounds"))
@@ -82,3 +100,7 @@ def program(selector):
 
 def histories():
     return [program("bounds"), program("find")]
+
+
+def recovery():
+    return [program("bounds", restart=phase) for phase in ("marked", "cleared")]
