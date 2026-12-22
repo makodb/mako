@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `499f68d96d9dbe33`, all 910 ordinary 8.0 candidates and four conditional
+On contract `c220ad30fd30be01`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,718 have a complete source mapping,
-141 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,725 have a complete source mapping,
+134 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -132,10 +132,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    deployments visible.
 
    All 58 ordinary logging and monitoring cases have a named witness.
-   Among the 319 assertion sites in this family, 256 have a full
-   mapping, 14 have a partial check and 49 are gated. The partial
+   Among the 319 assertion sites in this family, 257 have a full
+   mapping, 13 have a partial check and 49 are gated. The partial
    checks cover two pool waits, six driver connection identifiers
-   and six fault installations.
+   and five fault installations.
 
    All 52 ordinary [runner examples](../../spec/mongodb/8.0/interface.md#unified-runner-event-groups)
    have a witness. One statement label check remains partial in that family.
@@ -154,7 +154,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    reads, three interrupted session or transaction programs and
    28 standalone write concern cases, nine CRUD controls, 13 retryable writes, 37
    [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py)
-   and 22 change stream cases, including 15 after cursor checkout.
+   22 change stream cases, including 15 after cursor checkout,
+   five implicit reads and one monitored acknowledgment retry.
    Require installation, an exact entry count and cleanup for each
    source operation. Extend this protocol to lost transaction
    replies. Keep the grouped insert counter under

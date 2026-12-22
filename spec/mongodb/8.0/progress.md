@@ -5448,7 +5448,7 @@ questions.
 
 The nine [CRUD controls](mongo80/server_crud.py) at `d8c8dea28`
 include collection writes, collection and client bulk requests,
-a labeled result channel for acknowledgment failure, and disabled
+a successful write with an acknowledgment error, and disabled
 count retries. Check the real application result, command callbacks
 and stored documents independently. Contract `499f68d96d9dbe33`
 locked 3,043 histories. All 1,407 offline checks passed.

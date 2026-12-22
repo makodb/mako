@@ -5,7 +5,7 @@ from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
-from mongo80 import pinning, server_commit, server_crud, server_routers
+from mongo80 import pinning, server_commit, server_crud, server_implicit, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -35,12 +35,14 @@ def registered():
     programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume"))
     programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
     programs.extend(server_crud.compile_program(*key) for key in server_crud.CASES)
+    programs.extend(server_implicit.histories())
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
     # published_runner_retries verifies equivalent operations and inputs.
     for index in range(3):
         table[server_writes.RUNNER + ".json", index] = table[retry_writes.PREFIX + server_commit.SAMPLE + ".json", index]
+    table[server_implicit.MIRROR + ".json", 0] = table[server_implicit.ORIGINAL + ".json", 0]
     return table
 
 
@@ -84,6 +86,10 @@ def binding(row):
     if suite.startswith(server_crud.PREFIX):
         name = suite.removeprefix(server_crud.PREFIX).removesuffix(".json")
         audit, required = server_crud.audit(name, row["testIndex"]), "single"
+    if (suite.removesuffix(".json"), row["testIndex"]) in server_implicit.LOOKUPS:
+        audit = "peerError"
+    if suite.removesuffix(".json") in (server_implicit.ORIGINAL, server_implicit.MIRROR):
+        audit = "writeConcernError"
     if suite.startswith(watch_programs.PREFIX) or suite == server_watch.RUNNER + ".json":
         audit = "getMoreFault"
     if targeted(row):
@@ -105,6 +111,8 @@ def describe(row, program, data=None):
     suite = row["suite"].removesuffix(".json")
     if member_example(row):
         suite = retry_writes.PREFIX + server_commit.SAMPLE
+    if suite == server_implicit.MIRROR:
+        suite = server_implicit.ORIGINAL
     if targeted(row):
         profile = server_routers.PROFILE
         if suite == server_routers.RUNNER and row["testIndex"] in (0, 1):
@@ -148,6 +156,10 @@ def extract(row, data):
         program = server_routers.compile_program(vector)
     elif suite.startswith(server_crud.PREFIX) and (suite.removeprefix(server_crud.PREFIX), index) in server_crud.CASES:
         program = server_crud.compile_program(suite.removeprefix(server_crud.PREFIX), index)
+    elif (suite, index) in server_implicit.LOOKUPS:
+        program = server_implicit.read(server_implicit.LOOKUPS[suite, index])
+    elif suite in (server_implicit.ORIGINAL, server_implicit.MIRROR) and index == 0:
+        program = server_implicit.concern()
     elif suite.startswith(overload.PREFIX):
         from published_overload import inputs
         program = model.backpressure(inputs(data, suite.removeprefix(overload.PREFIX), index))

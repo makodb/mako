@@ -3633,6 +3633,21 @@ Bind the request ID of each command and read the collection after
 disabling the point. Keep literal synthetic error text confined
 to the separate peer programs.
 
+The [implicit-session retries](mongo80/server_implicit.py) seed a
+private primary from a separate client. For the five reads, fail the
+first find with the published code and check a successful second
+find with the same session ID. Keep default read concern absent
+and preserve snapshot or linearizable concern without adding
+`afterClusterTime`. Check the cursor's initial batch and returned
+documents. The peer separately supplies an explicit operation time.
+
+The duplicate [write concern examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command_monitoring/unified/writeConcernError.json#L52-L153)
+share one monitored insert. Require two successful command events,
+the first with code 91 in the concern error and a retryable write
+label. Keep the same session and transaction number on retry. Only
+the original result reaches the caller. Require both the seed and
+the one new document in the final read.
+
 For [retryable writes](mongo80/server_writes.py), load each nonempty
 [initial data set](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3055-L3072)
 in a fresh namespace through a separate client with majority write

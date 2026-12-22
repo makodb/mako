@@ -3,7 +3,7 @@ import unittest
 
 import contract
 import sources
-from mongo80 import implicit_reads as model
+from mongo80 import implicit_reads as model, server_implicit
 from mongo80.terms import Binary, Long, Timestamp, Unsupported, Violation, check
 
 
@@ -11,6 +11,54 @@ ID = Binary(bytes.fromhex("b39d7190b9a749999b71c6abd45d21ec"), 4)
 
 
 class ImplicitReadTests(unittest.TestCase):
+    def test_real_fault_keeps_the_same_session_and_read_level(self):
+        for case in model.CASES:
+            plan = server_implicit.read(case)
+            actor, seed, install, call, off = plan.steps
+            self.assertTrue(plan.retry_reads)
+            self.assertEqual(actor.request["clientSlot"], seed.request["clientSlot"])
+            self.assertEqual(seed.request["database"], case.database)
+            self.assertNotIn("clientSlot", install.request)
+            self.assertNotIn("clientSlot", off.request)
+            self.assertEqual(install.request["command"]["data"]["errorCode"], case.code)
+            self.assertEqual(call.request.get("collectionReadConcern"), case.level)
+            first, second = call.expect.fields["events"]
+            body = {"find": case.collection, "filter": case.source()[1], "lsid": {"id": ID}}
+            if case.level:
+                body["readConcern"] = {"level": case.level}
+            env = {}
+            check(first["command"], body, env)
+            check(second["command"], body, env)
+            invalid = {**body.get("readConcern", {}), "afterClusterTime": Timestamp(123)}
+            with self.assertRaises(Violation):
+                check(second["command"], {**body, "readConcern": invalid}, env)
+            a, failed, b, done = call.expect.fields["attemptEvents"]
+            self.assertEqual(a["requestId"].name, failed["requestId"].name)
+            self.assertEqual(b["requestId"].name, done["requestId"].name)
+            self.assertEqual(failed["failure"].fields["code"], case.code)
+            cursor = done["reply"].fields["cursor"]
+            self.assertEqual(cursor.fields["firstBatch"], call.expect.fields["rows"])
+
+    def test_concern_failure_has_two_successful_command_events_and_one_effect(self):
+        plan = server_implicit.concern()
+        self.assertTrue(plan.retry_writes)
+        self.assertEqual(plan.owner, "client")
+        action = plan.steps[3]
+        a, first, b, last = action.expect.fields["attemptEvents"]
+        self.assertEqual([e["phase"] for e in (a, first, b, last)], ["started", "succeeded"] * 2)
+        reply = {"ok": 1, "n": 1}
+        failure = {**reply, "writeConcernError": {"code": 91}, "errorLabels": ["RetryableWriteError"]}
+        check(first["reply"], failure, {})
+        check(last["reply"], reply, {})
+        with self.assertRaises(Violation):
+            check(last["reply"], failure, {})
+        with self.assertRaises(Violation):
+            check(first["reply"], reply, {})
+        start, retry = [item["command"].fields for item in action.expect.fields["events"]]
+        self.assertEqual(start["txnNumber"].name, retry["txnNumber"].name)
+        self.assertEqual(start["lsid"]["id"].name, retry["lsid"]["id"].name)
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}])
+
     def test_retries_are_private_and_source_linked(self):
         names = {case.name for case in model.CASES}
         self.assertEqual(len(names), 5)
