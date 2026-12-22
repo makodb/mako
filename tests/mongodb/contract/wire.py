@@ -222,10 +222,13 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
             except Violation:
                 raise error from None
             if "dedicated.cleanup" in step.rules and value.get("state") == "pendingDataCleanup":
-                # manual/reference/parameters.txt:4557-4568. Allow the default
-                # orphanCleanupDelaySecs plus two minutes to finish the drain.
-                # Repeated reports of cleanup cannot extend the original clock.
-                window, interval = 900 + 120, 1
+                # See manual/reference/parameters.txt:4557-4568 and
+                # core/sharding-balancer-administration.txt:211-231. The
+                # populated drain may queue an internal and a user deletion.
+                # This budget is measured once from the first request. The
+                # minimum per range imposes no upper bound on the server.
+                ranges = 2 if dedicated_auto.QUEUED in step.rules else 1
+                window, interval = ranges * 900 + 120, 1
             if time.monotonic() - started >= window:
                 if dedicated_auto.WAIT in step.rules:
                     raise TimeoutError("application range still on draining config shard after 120 seconds")

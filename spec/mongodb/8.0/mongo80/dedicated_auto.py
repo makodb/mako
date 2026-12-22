@@ -18,6 +18,7 @@ DELAY = "orphanCleanupDelaySecs"
 SECONDS = 15
 CLOCK = "dedicated.deletion_clock"
 ORPHANS = "dedicated.orphans"
+QUEUED = "dedicated.queued_cleanup"
 
 
 def identity(m, shard):
@@ -101,6 +102,11 @@ def verify(m, ranges, indexed):
     m.steps.append(replace(recipient, rules=(*routing.WIRE, DATA)))
 
 
+def queued_completion():
+    step = dedicated.completion()
+    return replace(step, rules=(*step.rules, QUEUED))
+
+
 def program(phase, *, indexed=False):
     require(type(indexed) is bool and (phase in ("move", "restart") or phase in ("complete", "cleanup") and not indexed),
             "one evacuation schedule")
@@ -133,7 +139,8 @@ def program(phase, *, indexed=False):
     data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
     verify(m, ranges, indexed)
     if phase in ("complete", "cleanup"):
-        m.steps.extend((dedicated.completion(), dedicated.listing("only"), dedicated.catalog(),
+        completion = queued_completion() if phase == "complete" else dedicated.completion()
+        m.steps.extend((completion, dedicated.listing("only"), dedicated.catalog(),
                         owners.primary_row(db, owners.SHARD)))
         verify(m, ranges, indexed)
     return History(name, m.finish().steps, replica.SHARDS)

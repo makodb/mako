@@ -10,6 +10,23 @@ from mongo80.terms import Binary, Long, Millis, Unsupported, Violation, check
 
 
 class AutomaticDrainTests(unittest.TestCase):
+    def test_default_drain_has_one_fixed_budget_for_queued_deletions(self):
+        plan = model.program("complete")
+        step, = [s for s in plan.steps if model.QUEUED in s.rules]
+        self.assertFalse(any(model.QUEUED in s.rules for s in model.program("cleanup").steps))
+        pending = {"ok": 1, "state": "pendingDataCleanup", "pendingRangeDeletions": 1}
+        done = {"ok": 1, "state": "completed", "shard": "config"}
+        with patch("wire.observe", side_effect=[pending, pending, done]), patch("wire.time.sleep"), \
+                patch("wire.time.monotonic", side_effect=[0, 1021, 1890]):
+            wire.exchange(None, 1, step, {})
+        with patch("wire.observe", return_value=pending), patch("wire.time.sleep"), \
+                patch("wire.time.monotonic", side_effect=[0, 910, 1750, 1920]), \
+                self.assertRaisesRegex(TimeoutError, "config shard.*1920 seconds"):
+            wire.exchange(None, 1, step, {})
+        with patch("wire.observe", return_value={**pending, "dbsToMove": ["shop"]}), \
+                self.assertRaises(Violation):
+            wire.exchange(None, 1, step, {})
+
     def test_wait_permits_only_an_unchanged_single_chunk(self):
         def reply(*shards):
             return {"ok": 1, "cursor": {"ns": "config.chunks", "id": Long(0),

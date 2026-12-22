@@ -1203,6 +1203,7 @@ def validate(plans, rules, layer="wire"):
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or step == dedicated.completion()
+                                            or step == dedicated_auto.queued_completion()
                                             or step == dedicated_auto.moved()
                                             or step == jumbo.observe(True, wait=True)
                                             or "transfer.active" in step.rules
