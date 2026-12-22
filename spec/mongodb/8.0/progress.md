@@ -6540,6 +6540,25 @@ failure requirement and remains a mandatory client review. The
 deployed convenience API cases cover only errors at close. The
 direct stream cases include failures during writes.
 
+### Published connection string checks
+
+Snapshot `467d3ffb8dc85af9` has 3,641 histories after adding 313 local
+parser cases with 1,057 public calls across 21 entry points. Fifteen
+functions add local evidence beyond the existing deployment checks.
+The C runner names 22 exclusions among 335 cases in 22 files. Keep the
+23 reasons, including the overlapping entry, in the inventory. The new
+adapter mode passes no URI to a client, resolver or server.
+
+All 1,560 offline checks passed. A fresh `driver-model --offline --suite
+uri-parser` run under libmongoc 2.6.1 passed 277 of 313 cases, including
+121 expected rejections and 156 successful inputs. The other 36 remain
+failures under four source reviews. The C driver rejected 23 inputs
+with early value checks, four with dotted database names and five with
+canonicalization strings. Four negative timeout inputs lacked a required
+warning. Two inputs with possible early checks passed. Keep both outcome
+and warning predicates as published. The run took 20.17 seconds, including
+17.59 seconds of preparation. No endpoint run is implied by this result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
