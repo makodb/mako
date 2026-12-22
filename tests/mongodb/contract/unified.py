@@ -238,6 +238,9 @@ def validate_links(rows, deployed, peers, guards=None):
             profile = expected.get(row["suite"].split("/")[-1].split("-")[0])
             if profile is None or deployed.get(name) != profile[0] or row["ordinary"] != [profile[1]]:
                 raise ValueError(f"invalid topology lifecycle for {name}")
+        elif row.get("suite") == "server_discovery_and_monitoring/unified/rediscover-quickly-after-step-down.json":
+            if deployed.get(name) != "voters" or row["ordinary"] != ["replicaset"]:
+                raise ValueError(f"invalid primary change profile for {name}")
         elif row.get("suite", "").startswith("server_discovery_and_monitoring/unified/logging-") and name in deployed:
             expected = {"standalone.json": ("standalone", "single"), "replicaset.json": ("voters", "replicaset"),
                         "sharded.json": ("two-routers" if row["testIndex"] == 0 else "router", "sharded")}

@@ -9,6 +9,7 @@
 
 struct pool_observer {
     mongoc_client_pool_t *pool;
+    mongoc_client_t *administrator;
     pthread_mutex_t lock;
     pthread_cond_t change;
     bson_t topology;
@@ -32,6 +33,10 @@ struct pool_observer {
     bool observe_beats;
     bool topology_logs;
     bool monitor_recovery;
+    bool observe_election;
+    uint32_t primary;
+    uint32_t previous_primary;
+    char topology_type[64];
     command_log_t logs;
 };
 
@@ -55,7 +60,7 @@ pool_observer_t *pool_begin(void) {
 }
 
 void pool_finish(pool_observer_t *state) {
-    if (state->pool || state->active) exit(2);
+    if (state->pool || state->administrator || state->active) exit(2);
     bson_destroy(&state->topology);
     bson_destroy(&state->lifecycle);
     bson_destroy(&state->heartbeats);
@@ -95,6 +100,22 @@ static void topology_closed(const mongoc_apm_topology_closed_t *event) {
     topology_boundary(mongoc_apm_topology_closed_get_context(event), "mongoc_apm_topology_closed_get_topology_id", &id);
 }
 
+static void elected_member(pool_observer_t *state, const mongoc_topology_description_t *topology) {
+    const char *type = mongoc_topology_description_type(topology);
+    if (strlen(type) >= sizeof state->topology_type) exit(2);
+    memcpy(state->topology_type, type, strlen(type) + 1);
+    size_t count = 0;
+    mongoc_server_description_t **members = mongoc_topology_description_get_servers(topology, &count);
+    state->primary = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (!strcmp(mongoc_server_description_type(members[i]), "RSPrimary")) {
+            if (state->primary) exit(2);
+            state->primary = mongoc_server_description_id(members[i]);
+        }
+    }
+    mongoc_server_descriptions_destroy_all(members, count);
+}
+
 static void topology_changed(const mongoc_apm_topology_changed_t *event) {
     pool_observer_t *state = mongoc_apm_topology_changed_get_context(event);
     const mongoc_topology_description_t *next = mongoc_apm_topology_changed_get_new_description(event);
@@ -102,6 +123,7 @@ static void topology_changed(const mongoc_apm_topology_changed_t *event) {
     BSON_APPEND_UTF8(&value, "type", mongoc_topology_description_type(next));
     pthread_mutex_lock(&state->lock);
     append_event(&state->topology, state->transitions++, &value);
+    if (state->observe_election) elected_member(state, next);
     if (state->observe_lifecycle) {
         bson_oid_t id;
         mongoc_apm_topology_changed_get_topology_id(event, &id);
@@ -155,6 +177,9 @@ static void command_started(const mongoc_apm_command_started_t *event) {
         BSON_APPEND_UTF8(&command, "name", mongoc_apm_command_started_get_command_name(event));
         BSON_APPEND_UTF8(&command, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_INT64(&command, "operationId", mongoc_apm_command_started_get_operation_id(event));
+        if (state->observe_election) {
+            BSON_APPEND_INT64(&command, "serverId", mongoc_apm_command_started_get_server_id(event));
+        }
         BSON_APPEND_DOCUMENT(&command, "command", mongoc_apm_command_started_get_command(event));
         if (borrower && borrower->events) {
             append_event(borrower->events, borrower->count++, &command);
@@ -283,7 +308,42 @@ static void capture_beats(pool_observer_t *state, const bson_t *req, bson_t *out
     bson_destroy(&prefix);
 }
 
+static void copy_primary(pool_observer_t *state, bson_t *result) {
+    bson_t primary = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&primary, "type", state->topology_type);
+    BSON_APPEND_INT64(&primary, "id", state->primary);
+    if (!BSON_APPEND_DOCUMENT(result, "primary", &primary)) exit(2);
+    bson_destroy(&primary);
+}
+
+static bool wait_for_primary(pool_observer_t *state, const bson_t *req, bson_t *result) {
+    const bool change = !strcmp(text(req, "waitFor"), "primaryChange");
+    if (change != (state->previous_primary != 0) || (!change && strcmp(text(req, "waitFor"), "primary"))) exit(2);
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
+    const uint32_t ms = change ? positive_option(req, "timeoutMS", 15000) : 5000;
+    deadline.tv_sec += ms / 1000;
+    deadline.tv_nsec += (long)(ms % 1000) * 1000000L;
+    deadline.tv_sec += deadline.tv_nsec / 1000000000L;
+    deadline.tv_nsec %= 1000000000L;
+    pthread_mutex_lock(&state->lock);
+    bool ready = true;
+    while (!state->primary || state->primary == state->previous_primary) {
+        int rc = pthread_cond_timedwait(&state->change, &state->lock, &deadline);
+        if (rc == ETIMEDOUT) {
+            ready = false;
+            break;
+        }
+        if (rc) exit(2);
+    }
+    if (change) copy_primary(state, result);
+    state->active = true;
+    pthread_mutex_unlock(&state->lock);
+    return ready;
+}
+
 static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson_t *result) {
+    if (state->observe_election) return wait_for_primary(state, request, result);
     const uint32_t count = positive_option(request, "count", 10);
     const char *name = text(request, "waitFor");
     const uint32_t *value = NULL;
@@ -363,6 +423,29 @@ static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const b
     bson_destroy(&second);
 }
 
+/* Keep the observer pool running while a separate client changes roles. */
+static bool election_control(pool_observer_t *state, const char *uri, const bson_t *req, bson_t *out) {
+    if (!state->observe_election || strcmp(text(req, "api"), "mongoc_client_command_simple") ||
+        strcmp(text(req, "database"), "admin")) exit(2);
+    if (!state->administrator) state->administrator = mongoc_client_new(uri);
+    if (!state->administrator) exit(2);
+    bson_t command, reply;
+    subdoc(req, "command", &command);
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, "secondary") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    const bool secondary = bson_iter_bool(&it);
+    if (!bson_has_field(&command, secondary ? "replSetFreeze" : "replSetStepDown")) exit(2);
+    mongoc_read_prefs_t *prefs = mongoc_read_prefs_new(secondary ? MONGOC_READ_SECONDARY : MONGOC_READ_PRIMARY);
+    bson_error_t error = {0};
+    bool ok = mongoc_client_command_simple(state->administrator, "admin", &command, prefs, &reply, &error);
+    BSON_APPEND_DOCUMENT(out, "reply", &reply);
+    if (!ok) BSON_APPEND_UTF8(out, "error", error.message);
+    mongoc_read_prefs_destroy(prefs);
+    bson_destroy(&reply);
+    bson_destroy(&command);
+    return ok;
+}
+
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
                   const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
@@ -377,6 +460,9 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = state->pool != NULL;
     } else if (!state->pool) {
         exit(2);
+    } else if (bson_has_field(req, "electionControl")) {
+        if (*client) exit(2);
+        ok = election_control(state, uri, req, out);
     } else if (bson_has_field(req, "pairedCall")) {
         paired_calls(state, *client, req, out);
         return true;
@@ -386,6 +472,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         state->observe_lifecycle = bson_has_field(req, "observeLifecycle");
         state->observe_beats = bson_has_field(req, "observeHeartbeats");
         state->monitor_recovery = bson_has_field(req, "monitorRecovery");
+        state->observe_election = bson_has_field(req, "observeElection");
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
         state->topology_logs = bson_has_field(req, "topologyLogs");
@@ -406,6 +493,11 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         if (!*client) exit(2);
         ok = !state->observe_beats || wait_for_changes(state, req, out);
         pthread_mutex_lock(&state->lock);
+        if (bson_has_field(req, "recordPrimary")) {
+            if (!state->observe_election) exit(2);
+            state->previous_primary = state->primary;
+            copy_primary(state, out);
+        }
         if (bson_has_field(req, "snapshotMonitor")) {
             if (!state->monitor_recovery) exit(2);
             BSON_APPEND_ARRAY(out, "descriptions", &state->servers);
@@ -418,6 +510,10 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         *client = NULL;
     } else if (!strcmp(api, "mongoc_client_pool_destroy")) {
         if (*client) exit(2);
+        if (state->administrator) {
+            mongoc_client_destroy(state->administrator);
+            state->administrator = NULL;
+        }
         mongoc_client_pool_destroy(state->pool);
         state->pool = NULL;
         if (state->observe_lifecycle && !BSON_APPEND_ARRAY(out, "discovery", &state->lifecycle)) exit(2);

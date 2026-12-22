@@ -3848,6 +3848,31 @@ This covers the [replica case](https://github.com/mongodb/mongo-c-driver/blob/27
 Cancellation in a routed deployment and direct observation of
 pool clearing remain open.
 
+### Rediscovery after primary stepdown
+
+Use three fresh voters per `primary-change` history. Start a
+[pooled client](mongo80/primary_change.py) with a 60 second heartbeat,
+a 5 second selection timeout and majority write concern. Record the
+primary's pool-local server ID in the first insert event and match
+it against the latest topology callback after the write. The topology
+must be ReplicaSetWithPrimary.
+
+Using a separate client, [unfreeze a secondary](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
+and request unforced stepdown on the primary. The original pool has
+[15 seconds](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2522-L2539)
+to report a primary with a different server ID. Check that the second
+batch goes to that server. A fresh client must read all six keys.
+An empty pool-clear event count still lacks a public CMAP witness.
+
+**Open source question for `client.primary_equal`.** The
+[8.0 command manual](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/)
+requires a stepdown period longer than the secondary catch-up period.
+The [published driver example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/rediscover-quickly-after-step-down.json#L120-L158)
+uses 30 seconds for each and expects success. Keep that precise
+precondition under mandatory review. An independent manual case
+uses 31 seconds for stepdown and 30 seconds for catch-up. Only
+the equal-period case is counted as the published witness.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

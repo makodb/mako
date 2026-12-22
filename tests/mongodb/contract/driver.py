@@ -11,7 +11,7 @@ import build_driver
 import client_frames
 import loss
 import monitor_relay
-from mongo80 import monitor_recovery
+from mongo80 import monitor_recovery, primary_change
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
@@ -109,6 +109,13 @@ def watch_series(iterations, applied):
 
 
 def observe(binary, port, plan):
+    if type(plan) is primary_change.Election:
+        if plan not in primary_change.histories():
+            raise ValueError("unreviewed primary change")
+        first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1], profile=plan.profile))
+        results = invoke(binary, port, plan)
+        last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:], profile=plan.profile))
+        return [first, *results, last]
     if type(plan) is monitor_recovery.Recovery:
         if plan not in monitor_recovery.histories():
             raise ValueError("unreviewed monitor recovery")
@@ -264,12 +271,19 @@ def inputs(plan):
 
 
 def command_timeout(plan):
+    if type(plan) is primary_change.Election:
+        return 60
     return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection"
                       or "client.transfer" in s.rules and s.command == "moveCollection"
                       for s in plan.steps) else 10
 
 
 def connection_string(port, plan, trust):
+    election = type(plan) is primary_change.Election
+    if election or any({"electionControl", "recordPrimary", "observeElection"}.intersection(s.request)
+                       for s in plan.steps):
+        if not election or plan not in primary_change.histories():
+            raise ValueError("primary change requires a reviewed private election")
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
     direct = "false" if plan.profile in (*replica.ROUTED, replica.VOTERS) else "true"
@@ -304,7 +318,7 @@ def connection_string(port, plan, trust):
     else:
         seeds = f"127.0.0.1:{port}"
     pooled = type(plan) is selection_logs.Selection
-    timeout = plan.selection_timeout_ms if pooled else 5000
+    timeout = plan.selection_timeout_ms if pooled else plan.selection_ms if election else 5000
     socket_ms = (plan.socket_ms if type(plan) is monitor_recovery.Recovery and plan.socket_ms else wait * 1000)
     uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
            f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={socket_ms}{balance}")
@@ -333,6 +347,8 @@ def connection_string(port, plan, trust):
                 "&appName=" + quote(plan.application, safe=""))
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
+    if election:
+        uri += f"&w=majority&appName={plan.application}&heartbeatFrequencyMS={plan.heartbeat_ms}"
     if type(plan) is monitored_batches.ClientDefault:
         if (type(plan.uri_w) is not int or plan.uri_w != 0 or plan.profile != "standalone"
                 or plan.retry_reads or plan.retry_writes):
@@ -411,7 +427,7 @@ def after_rtt(args, env, calls, rtt, timeout):
 
 def invoke(binary, port, plan, *, trust=None, rtt=None):
     uri = connection_string(port, plan, trust)
-    if type(plan) is monitor_recovery.Recovery:
+    if type(plan) in (monitor_recovery.Recovery, primary_change.Election):
         # The first and last calls run on independent, unmodified clients.
         plan = replace(plan, steps=plan.steps[1:-1])
     steps = plan.steps
@@ -420,10 +436,10 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     try:
         args = [binary, uri]
         if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
-                          topology_logs.Journal, monitor_recovery.Recovery):
+                          topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
             args.append("--pool")
         env = build_driver.env()
-        if type(plan) in (heartbeat_modes.Monitor, monitor_recovery.Recovery):
+        if type(plan) in (heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
             # The published cases require a non-serverless process.
             for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
                 env.pop(key, None)

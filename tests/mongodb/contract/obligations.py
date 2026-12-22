@@ -38,6 +38,14 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if family == "server_discovery_and_monitoring" and "waitForPrimaryChange" in audited:
+        if event:
+            return evidence("commandEvents")
+        if kind == "outcome":
+            return evidence("readback")
+        if kind == "success" and subject != "assertEventCount":
+            return evidence(subject)
+        return "open", None
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
             or (family == "server_discovery_and_monitoring"
                 and {"applicationError", "handshakeLabels", "shutdownError", "cancelledBeforeRetry"}.intersection(audited))

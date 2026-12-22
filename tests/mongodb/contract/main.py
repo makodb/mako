@@ -67,6 +67,7 @@ def command_line():
                                           "heartbeat-modes",
                                           "topology-logs",
                                           "monitor-recovery",
+                                          "primary-change",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",
