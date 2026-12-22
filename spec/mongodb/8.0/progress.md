@@ -4957,6 +4957,26 @@ These programs observe public callbacks, transport and stored
 effects. CMAP event counts and server failpoint installation remain
 separate obligations.
 
+### Queued pool borrowers
+
+Contract `9bef581ec70d93b1` at `0c8fd95d3` passed 1,312 offline
+tests. The private pool with one client served six workers after
+a pre-dispatch connection loss. The model requires one repeated
+statement, five additional acknowledged worker results, a final
+insert and exactly eight stored keys. The initial checker treated
+a transaction number as a socket identifier. The typed comparison
+now checks the replacement against the original socket. It still
+rejects reuse of that socket or extra attempts.
+
+All 21 histories and 219 steps in the monitor recovery suite passed
+in 33.560 seconds on memory, 33.515 seconds on durable Mako and
+34.727 seconds in independent MongoDB validation. Of 43 ordinary
+discovery cases, 37 have a named witness. Six remain open for
+minimum pool population and interruption of borrowed sockets.
+The [pinned C runner exclusions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L65-L95)
+and missing public pool events prevent an unqualified CMAP claim.
+The ledger still has 51 partial and 100 open discovery assertions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
