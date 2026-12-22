@@ -268,9 +268,11 @@ class Deployment:
         if self.data_port != port:
             raise StartupError("data member changed address")
 
-    def reopen(self):
+    def reopen(self, *, interrupting_commit=False):
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")
+        if interrupting_commit and self.profile != replica.SHARDS:
+            raise ValueError("commit interruption requires two owned shards")
         proc = self.endpoint.proc
         if self.profile == lifecycle.PROFILE:
             if not self.endpoint.stopped or proc.poll() != 0:
@@ -280,7 +282,10 @@ class Deployment:
             return
         endpoints = [self.endpoint]
         if self.profile == replica.SHARDS:
-            if self.target == "mongodb":
+            # During a commit, stopping the router first would insert a
+            # shutdown delay before the voters receive the interruption.
+            # Its context is released below after both voters have stopped.
+            if self.target == "mongodb" and not interrupting_commit:
                 self.router_stack.close()
             endpoints.append(self.shard)
         for member in endpoints:

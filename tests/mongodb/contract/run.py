@@ -19,9 +19,9 @@ import log_target
 import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
-from mongo80 import driver_helpers
+from mongo80 import driver_helpers, transfer_restart
 from mongo80.client import PublishedCall
-from mongo80.terms import ProcessExit, Violation, check
+from mongo80.terms import InterruptCommit, ProcessExit, Violation, check
 from sources import CACHE
 import targets
 import shell_client
@@ -188,6 +188,7 @@ def execute(target, plans, deployment, report, adapter):
                     connections = {}
                     responses = wire.ResponseStream()
                     pending = []
+                    interruption = None
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
                     probes = None
@@ -212,8 +213,15 @@ def execute(target, plans, deployment, report, adapter):
                             connections.clear()
                             deployment.transition_data(restore=type(step) is outage.RestoreData)
                         if step.reopen_before:
-                            sockets.close()
-                            deployment.reopen()
+                            if pending and type(pending[-1].expect) is InterruptCommit:
+                                # Retain the client socket up to the interruption.
+                                # Reading a complete response would serialize
+                                # the commit and remove the race being tested.
+                                deployment.reopen(interrupting_commit=True)
+                                sockets.close()
+                            else:
+                                sockets.close()
+                                deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
                             if plan.profile in replica.REOPEN:
                                 env.update(member_bindings(deployment))
@@ -249,6 +257,18 @@ def execute(target, plans, deployment, report, adapter):
                             peer = sockets.enter_context(wire.connect(port))
                             wire.dispatch(peer, number, write, env)
                             inflight[number] = peer
+                        if type(step.expect) is InterruptCommit:
+                            delay = step.expect.delay_ms
+                            if (pending or inflight or interruption is not None or target == "memory"
+                                    or type(delay) is not int or delay not in transfer_restart.DELAYS_MS
+                                    or plan not in contract.interrupted_commits()):
+                                raise ValueError("unreviewed interrupted commit")
+                            wire.dispatch(connection, index, step, env)
+                            if delay:
+                                time.sleep(delay / 1000)
+                            interruption = delay
+                            pending.append(step)
+                            continue
                         if step.start_before:
                             check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
@@ -286,6 +306,12 @@ def execute(target, plans, deployment, report, adapter):
                     if responses.sent:
                         report["responseStreams"].append({"history": plan.name, "requests": responses.sent,
                                                           "pushedReplies": responses.pushed})
+                    if interruption is not None:
+                        choice = env.get(("agreement", transfer_restart.CHOICE))
+                        if choice not in (("choice", 0), ("choice", 1)):
+                            raise Violation("missing recovery snapshot agreement")
+                        report["interruptedCommits"].append({"history": plan.name, "delayMS": interruption,
+                                                             "outcome": ("unchanged", "transferred")[choice[1]]})
             report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
             if isinstance(error, driver.MalformedReply):
@@ -499,7 +525,8 @@ def run_group(target, binary, profile, group, report, adapter):
 
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
-            "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [], "publishedExamples": []}
+            "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
+            "interruptedCommits": [], "publishedExamples": []}
 
 
 def private_replacement(plan):
@@ -556,7 +583,7 @@ def evaluate_groups(target, binary, groups, adapter):
     witnesses = Counter()
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
-                      "publishedExamples"):
+                      "interruptedCommits", "publishedExamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

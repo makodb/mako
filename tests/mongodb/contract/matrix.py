@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from mongo80 import apm, legacy_hello, shard_analysis
 
-from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, Number, OneOf, ProcessExit
+from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import sources
 
 
@@ -14,6 +14,8 @@ def outcome(pattern):
         return "silent"
     if type(pattern) is ProcessExit:
         return "exit"
+    if type(pattern) is InterruptCommit:
+        return "interrupted"
     if isinstance(pattern, OneOf):
         variants = {outcome(choice) for choice in pattern.choices}
         return variants.pop() if len(variants) == 1 else "alternative"
@@ -207,7 +209,7 @@ def markdown(report):
     yield "## Command obligations"
     yield ""
     yield ("The profile columns count raw requests. **OK** and **Error** count required command outcomes. "
-           "A successful command can include individual write errors. Silent writes, clean exits and variable outcomes "
+           "A successful command can include individual write errors. Silent writes, interrupted commits, clean exits and variable outcomes "
            "appear only in the profile counts. **C events** counts required command-started events separately.")
     yield ""
     yield ("**Options** counts supplied paths over candidate request options in recognized tables. "

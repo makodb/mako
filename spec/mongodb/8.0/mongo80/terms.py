@@ -997,10 +997,16 @@ class ProcessExit:
 
 
 @dataclass(frozen=True)
+class InterruptCommit:
+    """Dispatch the acknowledged command, then interrupt without reading."""
+    delay_ms: int
+
+
+@dataclass(frozen=True)
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains | OneOf | CommandList | ByteCount | ProcessExit | None
+    expect: Contains | OneOf | CommandList | ByteCount | ProcessExit | InterruptCommit | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False

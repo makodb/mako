@@ -359,6 +359,33 @@ At each such sample require no pending prepare and no new prepared
 abort. The model does not require a particular duration, coordinator
 selection or an opportunity to observe the prepared state in flight.
 
+### Interrupting a two-shard commit
+
+The [interruption schedules](mongo80/transfer_restart.py) put a private
+transfer on the two members in each order. Read the transaction's
+writes, confirm that both outside reads still see 10, and flush both
+members while the transaction is open. Send the ordinary acknowledged
+[commit](https://www.mongodb.com/docs/v8.0/reference/command/commitTransaction/)
+with the latest token and majority write concern. Leave the connection
+open without reading a reply. Request interruption of both voting
+processes immediately, after 2 ms or after 15 ms, before stopping the
+router. A delay samples a race. It provides no evidence of receipt,
+vote, decision or acknowledgment.
+
+Reopen the original stores, wait for writable primaries, check placement
+and allow a [prepared transaction](https://www.mongodb.com/docs/v8.0/core/journaling/)
+on each idle member while recovery runs. Require both pending counts
+to reach zero within the harness observation window. Use a fresh
+[snapshot](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/)
+transaction across both databases and require a majority commit of
+that reader with its own token. In debit and credit order the allowed
+pairs are (10, 10) and (7, 13). The first read binds the alternative
+for both reads. Reject a split, missing or repeated transfer. Two
+independent local reads cannot establish this
+[atomicity property](https://www.mongodb.com/docs/v8.0/core/transactions/).
+Record the selected alternative for each passing schedule. Neither
+outcome is required to occur at a particular delay.
+
 ### Recovery of a two-shard transfer
 
 The [restart schedules](mongo80/shard_transactions.py) reuse both

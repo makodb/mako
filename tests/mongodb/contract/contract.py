@@ -43,7 +43,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
-from mongo80 import shard_statistics, shard_transactions, transfer_loss
+from mongo80 import shard_statistics, shard_transactions, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
@@ -108,7 +108,7 @@ from mongo80 import concerns, replica, retry, retry_client, session_access, sess
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
-from mongo80.terms import ProcessExit
+from mongo80.terms import InterruptCommit, ProcessExit
 import ledger
 import matrix
 import operator_usage
@@ -356,6 +356,11 @@ def driver_events(plan, step, seen, drops):
 
 
 def recovery_boundary(plan, index):
+    if (index and type(plan.steps[index - 1].expect) is InterruptCommit
+            and plan in interrupted_commits()):
+        # The two preceding flushes protect the starting balances. The
+        # dispatch has no observable outcome until the recovery snapshot.
+        return
     if plan.profile == lifecycle.PROFILE and index == 2 and plan == lifecycle.recovery():
         # The preceding step verifies a clean process exit and flush.
         return
@@ -379,6 +384,11 @@ def recovery_boundary(plan, index):
 
 
 @cache
+def interrupted_commits():
+    return tuple(transfer_restart.histories())
+
+
+@cache
 def transfer_cases():
     return tuple(transfer_loss.histories())
 
@@ -388,7 +398,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *shard_transactions.histories(),
-                *shard_transactions.recovery(), *shard_statistics.histories(),
+                *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
@@ -632,6 +642,10 @@ def validate(plans, rules, layer="wire"):
             or "transferApplied" in s.expect.fields or transfer_loss.SOCKET in s.rules for s in plan.steps)
         if transfer_faults and plan not in transfer_cases():
             raise ValueError(f"invalid transfer interruption in {plan.name}")
+        if layer == "wire" and any(type(s.expect) is InterruptCommit
+                                    or transfer_restart.DISPATCH in s.rules for s in plan.steps):
+            if plan not in interrupted_commits():
+                raise ValueError(f"invalid interrupted commit schedule in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
@@ -649,7 +663,7 @@ def validate(plans, rules, layer="wire"):
             if plan.profile == replica.SHARDS:
                 allowed = ([*stable_client.ordinary(shard_transactions.clients()), *transfer_cases()] if layer == "client"
                            else [*shard_transactions.histories(), *shard_transactions.recovery(),
-                                 *shard_statistics.histories()])
+                                 *shard_statistics.histories(), *interrupted_commits()])
             else:
                 allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
             if plan not in allowed:
@@ -1062,7 +1076,7 @@ def validate(plans, rules, layer="wire"):
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
-                                                     *shard_transactions.recovery(),
+                                                     *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
@@ -1094,6 +1108,7 @@ def validate(plans, rules, layer="wire"):
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
+                                            or transfer_restart.SETTLED in step.rules and plan in interrupted_commits()
                                             or "owners.restart" in step.rules and type(step) is owners.DataStep
                                             and step.command == "hello"):
                             raise ValueError("invalid two-shard wait")
@@ -1638,6 +1653,8 @@ def _suites():
     storage.append(owner_restart)
     transfer_restarts = shard_transactions.recovery()
     storage.extend(transfer_restarts)
+    interrupted_restarts = transfer_restart.histories()
+    storage.extend(interrupted_restarts)
     reads_restart = partition_reduce.history(reopen=True)
     storage.append(reads_restart)
     move_restart = collection_move.move(restart=True)
@@ -2070,6 +2087,7 @@ def _suites():
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
+            transfer_restart.SUITE: [owners.bootstrap(), *interrupted_restarts],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],

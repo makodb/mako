@@ -286,6 +286,13 @@ or use `mongodb` for the independent source check. The six
 use a separate paired deployment per case. Neither the in-memory
 target nor the fast suite runs these histories.
 
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite transfer-restart`
+or use `mongodb` for the independent source check. These six
+[interruptions](interface.md#interrupting-a-two-shard-commit) leave
+the commit reply unread and stop both private voting processes
+before the router. The report records the delay and the outcome of
+each completed snapshot check in `interruptedCommits`.
+
 ### Driver helpers
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.
