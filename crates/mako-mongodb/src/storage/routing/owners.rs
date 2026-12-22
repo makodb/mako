@@ -7,11 +7,12 @@ fn blocked(message: &'static str) -> Error {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn move_empty_primary(
+    pub(crate) fn move_primary(
         &mut self,
         db: &str,
         destination: &str,
         peer: &str,
+        remote: &PeerCollections,
     ) -> Result<()> {
         let key = Bson::String(db.into());
         let mut row = self.get("config", "databases", &key)?.ok_or_else(|| {
@@ -45,13 +46,27 @@ impl DocumentTransaction<'_> {
             Err(blocked("Move collections before changing the primary"))
         })?;
         let prefix = format!("{db}.");
-        if !self
-            .routing_rows("collections", |row| {
-                row.get_str("_id").is_ok_and(|ns| ns.starts_with(&prefix))
-            })?
-            .is_empty()
-        {
-            return Err(blocked("Database contains tracked collections"));
+        // moveCollection can precede movePrimary. Only accept a non-empty
+        // recipient if every collection is a published move with the same
+        // owner, address, name and UUID. An unexpected peer row is a conflict.
+        let tracked = self.routing_rows("collections", |row| {
+            row.get_str("_id").is_ok_and(|ns| ns.starts_with(&prefix))
+        })?;
+        if tracked.len() != remote.len() {
+            return Err(blocked("Move collections before changing the primary"));
+        }
+        for collection in tracked {
+            let coll = collection
+                .get_str("_id")
+                .ok()
+                .and_then(|ns| ns.strip_prefix(&prefix))
+                .ok_or_else(invalid)?;
+            let owner = self.foreign_collection(&collection)?;
+            if !owner.is_some_and(|(name, address)| name == destination && address == peer)
+                || remote.get(coll) != Some(&round::uuid(&collection)?)
+            {
+                return Err(blocked("Database placement does not match the recipient"));
+            }
         }
         let at = self.clock.timestamp()?;
         let version = row.get_document_mut("version").map_err(|_| invalid())?;
@@ -85,7 +100,7 @@ impl DocumentTransaction<'_> {
         {
             return Err(blocked("Cannot remove the last available shard"));
         }
-        self.drain_registered_shard(name, row)
+        self.drain_registered_shard(name, row, Vec::new())
     }
 
     /// The router holds the placement gate across a separate, reciprocal
@@ -115,22 +130,38 @@ impl DocumentTransaction<'_> {
         let row = self.config_donor(local, Some(peer))?;
         // Local collections can predate routing metadata. A transactional
         // range scan includes staged entries and validates the range at commit.
+        let mut collections = Vec::new();
         let mut start = vec![0];
         while let Some((key, _)) = self.inner.scan(self.table, &start, Some(&[1]), 1)?.pop() {
             let db = Self::catalog_database_name(&key)?;
             if !matches!(db, "config" | "local" | "admin") {
-                self.visit_collections(db, |_, _, _| {
-                    Err(blocked(
-                        "Move local collections before dedicating the config server",
-                    ))
+                let assigned = self
+                    .get("config", "databases", &Bson::String(db.into()))?
+                    .is_some_and(|database| database.get_str("primary") == Ok("config"));
+                self.visit_collections(db, |tx, coll, _| {
+                    if !assigned
+                        || coll.starts_with("system.")
+                        || tx.routing_entry(db, coll)?.is_some()
+                    {
+                        return Err(blocked(
+                            "Resolve local placement before dedicating the config server",
+                        ));
+                    }
+                    collections.push(format!("{db}.{coll}"));
+                    Ok(())
                 })?;
             }
             start = prefix_successor(&catalog_prefix(db)?);
         }
-        self.drain_registered_shard("config", row)
+        self.drain_registered_shard("config", row, collections)
     }
 
-    fn drain_registered_shard(&mut self, name: &str, mut row: Document) -> Result<Document> {
+    fn drain_registered_shard(
+        &mut self,
+        name: &str,
+        mut row: Document,
+        collections: Vec<String>,
+    ) -> Result<Document> {
         let key = Bson::String(name.into());
         if row.get_array("tags").is_ok_and(|tags| !tags.is_empty())
             || !self
@@ -154,16 +185,102 @@ impl DocumentTransaction<'_> {
                 Ok(())
             })?;
             return Ok(doc! {"state":"started", "shard":name, "dbsToMove":dbs,
-            "collectionsToMove":[], "ok":1.0});
+            "collectionsToMove":collections, "ok":1.0});
         }
-        if !dbs.is_empty() || !self.balancing()? {
+        if !dbs.is_empty() || !collections.is_empty() || !self.balancing()? {
             return Ok(
                 doc! {"state":"ongoing", "remaining":{"dbs":dbs.len() as i64,
-                "chunks":0_i64,"collectionsToMove":0_i64,"jumboChunks":0_i64},
-                "dbsToMove":dbs, "collectionsToMove":[], "ok":1.0},
+                "chunks":0_i64,"collectionsToMove":collections.len() as i64,"jumboChunks":0_i64},
+                "dbsToMove":dbs, "collectionsToMove":collections, "ok":1.0},
             );
         }
         self.internal_write(|tx| tx.delete("config", "shards", &key))?;
         Ok(doc! {"state":"completed", "shard":name, "ok":1.0})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::routing::movement::Source;
+
+    #[test]
+    fn populated_drain_distinguishes_a_moved_collection_from_a_name_collision() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let local = "cfg/localhost:1";
+        let db = "shop";
+        let source = Source {
+            db,
+            coll: "stock",
+            owner: "east",
+            peer: "data/localhost:2",
+        };
+        store.transaction(&mut worker, |tx| {
+            tx.init_router(local)?;
+            tx.activate_shard(local)?;
+            tx.register_data_shard(source.peer, source.owner)?;
+            tx.assign_database(db, Some("config"))?;
+            for name in ["stock", "scratch"] {
+                tx.insert(db, name, &doc! {"_id":1})?;
+            }
+            Ok(())
+        })?;
+        let start =
+            store.transaction(&mut worker, |tx| tx.drain_config_shard(local, source.peer))?;
+        assert_eq!(start.get_str("state"), Ok("started"));
+        assert_eq!(
+            start["collectionsToMove"],
+            Bson::Array(vec!["shop.scratch".into(), "shop.stock".into()])
+        );
+        store.transaction(&mut worker, |tx| {
+            assert_eq!(
+                tx.move_primary(db, source.owner, source.peer, &PeerCollections::new())
+                    .unwrap_err()
+                    .code,
+                20
+            );
+            assert!(tx.drop_collection(db, "scratch")?);
+            Ok(())
+        })?;
+        let blocked =
+            store.transaction(&mut worker, |tx| tx.drain_config_shard(local, source.peer))?;
+        assert_eq!(blocked["remaining"]["collectionsToMove"].as_i64(), Some(1));
+        assert_eq!(
+            blocked["collectionsToMove"],
+            Bson::Array(vec!["shop.stock".into()])
+        );
+        let recipient = Uuid::new();
+        store.transaction(&mut worker, |tx| {
+            let uuid = tx.move_source(&source)?;
+            let copied = tx.copy_source(&source, uuid)?;
+            tx.publish_copy(&source, &copied, recipient)
+        })?;
+        let id = recipient.bytes();
+        let actual = PeerCollections::from([("stock".into(), id)]);
+        let mut extra = actual.clone();
+        extra.insert("other".into(), Uuid::new().bytes());
+        for wrong in [
+            PeerCollections::new(),
+            PeerCollections::from([("stock".into(), Uuid::new().bytes())]),
+            PeerCollections::from([("renamed".into(), id)]),
+            extra,
+        ] {
+            let err = store.transaction(&mut worker, |tx| {
+                tx.move_primary(db, source.owner, source.peer, &wrong)
+            });
+            assert_eq!(err.unwrap_err().code, 20);
+        }
+        let primary =
+            store.transaction(&mut worker, |tx| tx.drain_config_shard(local, source.peer))?;
+        assert_eq!(primary.get_str("state"), Ok("ongoing"));
+        assert_eq!(primary["remaining"]["collectionsToMove"].as_i64(), Some(0));
+        assert_eq!(primary["remaining"]["dbs"].as_i64(), Some(1));
+        store.transaction(&mut worker, |tx| {
+            tx.move_primary(db, source.owner, source.peer, &actual)
+        })?;
+        let end = store.transaction(&mut worker, |tx| tx.drain_config_shard(local, source.peer))?;
+        assert_eq!(end.get_str("state"), Ok("completed"));
+        Ok(())
     }
 }

@@ -48,7 +48,7 @@ fn acquire<T>(mut attempt: impl FnMut() -> std::sync::TryLockResult<T>) -> Resul
     }
 }
 
-/// Do not let a routed write start between the emptiness probe and
+/// Do not let a routed write start between the peer catalog check and
 /// the local catalog commit. No storage lock is held across the network.
 pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'a>>> {
     let Some(peer) = node.shard_peer.as_ref().filter(|p| !p.config && active()) else {
@@ -234,18 +234,6 @@ impl Peer {
             if !matches!(db, "admin" | "config" | "local") {
                 return Err(failed("The new shard must be empty"));
             }
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_empty_database(&self, local: &str, db: &str) -> Result<()> {
-        let mut session = self.connect(local)?;
-        let result = session.checked(&doc! {"listCollections":1, "nameOnly":true,
-        "cursor":{"batchSize":1}, "$db":db})?;
-        let cursor = result.get_document("cursor").map_err(|_| invalid())?;
-        if cursor.get_i64("id") != Ok(0) || !cursor.get_array("firstBatch").is_ok_and(Vec::is_empty)
-        {
-            return Err(failed("Move collections before changing the primary"));
         }
         Ok(())
     }

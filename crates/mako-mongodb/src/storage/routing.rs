@@ -2,6 +2,10 @@
 //! database updates both catalogs in a single storage transaction.
 use super::*;
 use bson::{Timestamp, Uuid};
+
+/// Unsharded namespaces and physical identities verified on the paired member.
+pub(crate) type PeerCollections = BTreeMap<String, [u8; 16]>;
+
 mod balancing;
 pub(super) use balancing::catalog_balancing;
 mod chunks;

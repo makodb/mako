@@ -2,6 +2,7 @@
 //! transaction. Cancellation and the start of publication are serialized.
 use super::*;
 use crate::storage::routing::movement::{Copy, Source};
+use crate::storage::routing::PeerCollections;
 use bson::Uuid;
 use std::sync::{Condvar, MutexGuard};
 
@@ -93,6 +94,14 @@ fn aborted() -> Error {
 }
 
 impl Peer {
+    pub(in crate::router) fn database_collections(
+        &self,
+        local: &str,
+        db: &str,
+    ) -> Result<PeerCollections> {
+        self.connect(local)?.database_collections(db, 101)
+    }
+
     pub(in crate::router) fn abort_move(&self, ns: &str) -> Result<bool> {
         let mut guard = self.transfer.lock()?;
         let Some(job) = guard.as_mut().filter(|j| j.ns == ns) else {
@@ -162,25 +171,64 @@ impl Peer {
     }
 }
 
+fn collection_uuid(spec: &Document) -> Result<[u8; 16]> {
+    if spec.get_str("type") != Ok("collection") {
+        return Err(failed("Move collections before changing the primary"));
+    }
+    let id = spec
+        .get_document("info")
+        .map_err(|_| invalid())?
+        .get("uuid")
+        .ok_or_else(invalid)?;
+    crate::session::uuid("info.uuid", id)
+}
+
 impl Session {
+    /// Consume the catalog cursor on a verified connection while the
+    /// placement gate excludes routed writes. Hold no storage lock here.
+    fn database_collections(&mut self, db: &str, batch: i32) -> Result<PeerCollections> {
+        let mut result = PeerCollections::new();
+        let ns = format!("{db}.$cmd.listCollections");
+        let mut request = doc! {"listCollections":1,"cursor":{"batchSize":batch},"$db":db};
+        let mut field = "firstBatch";
+        loop {
+            let reply = self.checked(&request)?;
+            let cursor = reply.get_document("cursor").map_err(|_| invalid())?;
+            if cursor.get_str("ns") != Ok(ns.as_str()) {
+                return Err(invalid());
+            }
+            let rows = cursor.get_array(field).map_err(|_| invalid())?;
+            for entry in rows {
+                let spec = entry.as_document().ok_or_else(invalid)?;
+                let name = spec.get_str("name").map_err(|_| invalid())?;
+                if result
+                    .insert(name.to_owned(), collection_uuid(spec)?)
+                    .is_some()
+                {
+                    return Err(invalid());
+                }
+            }
+            let id = cursor.get_i64("id").map_err(|_| invalid())?;
+            if id == 0 {
+                return Ok(result);
+            }
+            if rows.is_empty() {
+                return Err(invalid());
+            }
+            field = "nextBatch";
+            request =
+                doc! {"getMore":id,"collection":"$cmd.listCollections","batchSize":batch,"$db":db};
+        }
+    }
+
     fn identity(&mut self, db: &str, coll: &str) -> Result<Option<Uuid>> {
         let reply =
             self.checked(&doc! {"listCollections":1,"filter":{"name":coll},"cursor":{},"$db":db})?;
         let rows = first_batch(&reply)?;
         match rows {
             [] => Ok(None),
-            [Bson::Document(spec)]
-                if spec.get_str("name") == Ok(coll) && spec.get_str("type") == Ok("collection") =>
-            {
-                let uuid = spec
-                    .get_document("info")
-                    .map_err(|_| invalid())?
-                    .get("uuid")
-                    .ok_or_else(invalid)?;
-                Ok(Some(Uuid::from_bytes(crate::session::uuid(
-                    "info.uuid",
-                    uuid,
-                )?)))
+            [Bson::Document(spec)] if spec.get_str("name") == Ok(coll) => {
+                Ok(Some(Uuid::from_bytes(collection_uuid(spec)?)))
             }
             _ => Err(invalid()),
         }
@@ -344,6 +392,7 @@ mod tests {
             owner: "data",
         };
         let mut session = Session::open(address).unwrap();
+        assert!(session.database_collections(s.db, 1).unwrap().is_empty());
         let mut copy = Copy {
             uuid: Uuid::new(),
             rows: vec![
@@ -354,6 +403,14 @@ mod tests {
         let uuid = session.replicate(&s, &copy).unwrap();
         assert_eq!(session.identity(s.db, s.coll).unwrap(), Some(uuid));
         assert_eq!(session.replicate(&s, &copy).unwrap_err().code, 48);
+        session
+            .checked(&doc! {"create":"second","$db":s.db})
+            .unwrap();
+        let other = session.identity(s.db, "second").unwrap().unwrap();
+        let catalog = session.database_collections(s.db, 1).unwrap();
+        assert_eq!(catalog.len(), 2);
+        assert_eq!(catalog[s.coll], uuid.bytes());
+        assert_eq!(catalog["second"], other.bytes());
         copy.rows[0] = codec::encode(&doc! {"_id":2,"v":[1,2]}).unwrap();
         assert!(session.verify_rows(s.db, s.coll, &copy).is_err());
         drop(session);

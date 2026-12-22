@@ -410,7 +410,7 @@ fn config_drain_preserves_the_recipient_and_revalidates_every_phase() {
                 assert!(tx.remote_database("sample")?.is_none());
                 let blocked = tx.drain_config_shard(local, peer)?;
                 assert_eq!(blocked["remaining"]["dbs"].as_i64(), Some(1));
-                tx.move_empty_primary("sample", "east", peer)?;
+                tx.move_primary("sample", "east", peer, &Default::default())?;
                 tx.set_balancing(false)?;
                 assert_eq!(
                     tx.drain_config_shard(local, peer)?.get_str("state"),
@@ -483,7 +483,7 @@ fn primary_changes_and_draining_commit_as_catalog_operations() {
         .unwrap();
         assert!(route.remote());
         let aborted: Result<()> = store.transaction(&mut worker, |tx| {
-            tx.move_empty_primary("sample", "config", peer)?;
+            tx.move_primary("sample", "config", peer, &Default::default())?;
             assert!(tx.remote_database("sample")?.is_none());
             Err(Error::bad_value("rolled back"))
         });
@@ -506,7 +506,7 @@ fn primary_changes_and_draining_commit_as_catalog_operations() {
                 let ongoing = tx.drain_empty_shard("east", peer)?;
                 assert_eq!(ongoing.get_str("state"), Ok("ongoing"));
                 assert_eq!(ongoing["remaining"]["dbs"].as_i64(), Some(1));
-                tx.move_empty_primary("sample", "config", peer)?;
+                tx.move_primary("sample", "config", peer, &Default::default())?;
                 tx.set_balancing(false)?;
                 let paused = tx.drain_empty_shard("east", peer)?;
                 assert_eq!(paused.get_str("state"), Ok("ongoing"));
