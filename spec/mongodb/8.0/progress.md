@@ -5291,6 +5291,31 @@ disables retries. Metadata lookup failures must stop before
 chunks. In the dirty-session case setup and readback use a separate
 client and leave the application's server session pool undisturbed.
 
+### Standalone acknowledgment effects
+
+Contract `40742ef9dbeee152` at `4f949d117` adds 28 standalone
+server installations. Re-extraction verified 1,338 documents and
+libmongoc 2.6.1. Two manifest exports agreed on 2,899 histories.
+All 1,390 offline checks passed. The assertion inventory has 4,570
+complete and 289 partial mappings.
+
+One database-drop adapter check required a relay marker. Allow the
+reviewed server observer on the same reserved disposable database.
+Mako also missed two aggregation outputs and one map-reduce output
+under `client.fault_concern`. Select the command's collection-writing
+form before consuming a skip or entry. No expectation changed.
+
+Each independent run passed 181 histories and 1,468 steps.
+
+- MongoDB validation used tree `0dd33d8fed99` and took 64.104 seconds.
+- Memory Mako used tree `c3cd420c2ab4` and took 50.267 seconds.
+- Durable Mako used the same tree and took 45.917 seconds.
+
+Five focused Rust tests, formatting and crate lint passed.
+The server fixture includes both successful command callbacks
+and C acknowledgment errors. Verify postconditions with a fresh
+read where required, including the file after a metadata error.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
