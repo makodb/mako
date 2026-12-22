@@ -80,6 +80,14 @@ impl DocumentTransaction<'_> {
     }
 
     pub(super) fn eligible_source(&mut self, s: &Source<'_>) -> Result<Uuid> {
+        let meta = self.ordinary_source(s)?;
+        if !meta.indexes.is_empty() {
+            return Err(unsupported());
+        }
+        Ok(meta.uuid)
+    }
+
+    pub(super) fn ordinary_source(&mut self, s: &Source<'_>) -> Result<Collection> {
         if matches!(s.db, "config" | "admin" | "local")
             || s.coll.starts_with("system.")
             || s.owner == "config"
@@ -107,10 +115,10 @@ impl DocumentTransaction<'_> {
         let meta = self
             .metadata(s.db, s.coll, false)?
             .ok_or_else(|| Error::new(26, "NamespaceNotFound", "No donor collection"))?;
-        if !meta.indexes.is_empty() || !meta.options.is_empty() || meta.identifier_version != 2 {
+        if !meta.options.is_empty() || meta.identifier_version != 2 {
             return Err(unsupported());
         }
-        Ok(meta.uuid)
+        Ok(meta)
     }
 
     pub(crate) fn copy_source(&mut self, s: &Source<'_>, uuid: Uuid) -> Result<Copy> {

@@ -13,7 +13,39 @@ pub(crate) struct Plan {
 pub(crate) struct Image {
     ns: String,
     uuid: Uuid,
+    indexes: Vec<Document>,
     rows: Vec<Vec<u8>>,
+}
+
+/// Send canonical definitions, never source tree ids or unfinished builds.
+/// Each ready tree is created locally before its first row is inserted.
+fn supported_index(spec: &Document) -> bool {
+    spec.get_i32("v") == Ok(2)
+        && spec.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                Some("v" | "name" | "key" | "expireAfterSeconds")
+            )
+        })
+        && spec.get_document("key").is_ok_and(|key| {
+            key.len() == 1
+                && key.iter().all(|(field, direction)| {
+                    field
+                        .as_str()
+                        .is_some_and(|f| f != "_id" && !f.contains('$'))
+                        && matches!(direction, Bson::Int32(1 | -1))
+                })
+        })
+        && crate::index_spec::normalize(spec).is_ok_and(|normalized| &normalized == spec)
+}
+
+fn ready_indexes(meta: &Collection) -> Option<Vec<Document>> {
+    meta.indexes
+        .iter()
+        .map(|index| {
+            (index.build.is_none() && supported_index(&index.spec)).then(|| index.spec.clone())
+        })
+        .collect()
 }
 
 fn changed() -> Error {
@@ -32,7 +64,9 @@ impl Plan {
             .iter()
             .map(|b| codec::decode(b))
             .collect::<Result<Vec<_>>>()?;
-        Ok(doc! {"ns":&self.image.ns, "uuid":self.image.uuid, "documents":documents})
+        Ok(
+            doc! {"ns":&self.image.ns, "uuid":self.image.uuid, "indexes":self.image.indexes.clone(), "documents":documents},
+        )
     }
 }
 
@@ -41,7 +75,9 @@ impl Image {
         let ns = body.get_str("ns").map_err(|_| invalid())?;
         let (db, name) = ns.split_once('.').ok_or_else(invalid)?;
         let docs = body.get_array("documents").map_err(|_| invalid())?;
-        if body.len() != 3
+        let specs = body.get_array("indexes").map_err(|_| invalid())?;
+        if body.len() != 4
+            || specs.len() > 63
             || matches!(db, "" | "admin" | "local" | "config")
             || name.is_empty()
             || name.starts_with("system.")
@@ -50,7 +86,19 @@ impl Image {
             return Err(invalid());
         }
         crate::request_metadata::database_name(db.as_bytes())?;
+        let mut indexes = Vec::with_capacity(specs.len());
         let mut bytes = 0;
+        for item in specs {
+            let spec = item
+                .as_document()
+                .filter(|s| supported_index(s))
+                .ok_or_else(invalid)?;
+            bytes += codec::encode(spec)?.len();
+            if bytes > movement::COPY_BYTES {
+                return Err(invalid());
+            }
+            indexes.push(spec.clone());
+        }
         let mut rows = Vec::new();
         for doc in docs {
             let doc = doc
@@ -67,6 +115,7 @@ impl Image {
         Ok(Self {
             ns: ns.into(),
             uuid: Uuid::from_bytes(round::uuid(body)?),
+            indexes,
             rows,
         })
     }
@@ -133,21 +182,37 @@ impl DocumentTransaction<'_> {
             };
             // Ineligible or oversized collections must not starve later
             // namespaces. Other errors indicate a broken snapshot or store.
-            let uuid = match self.eligible_source(&source) {
+            let meta = match self.ordinary_source(&source) {
                 Err(e) if e.code == 115 => continue,
                 result => result?,
             };
+            let uuid = meta.uuid;
             if uuid.bytes() != round::uuid(&map.row)? {
                 return Err(invalid());
             }
+            let Some(indexes) = ready_indexes(&meta) else {
+                continue;
+            };
             let rows = match self.bounded_rows(db, coll) {
                 Err(e) if e.code == 115 => continue,
                 result => result?,
             };
+            let mut bytes: usize = rows.iter().map(Vec::len).sum();
+            for spec in &indexes {
+                bytes += codec::encode(spec)?.len();
+            }
+            if bytes > movement::COPY_BYTES {
+                continue;
+            }
             return Ok(Some(Plan {
                 map,
                 owner: owner.into(),
-                image: Image { ns, uuid, rows },
+                image: Image {
+                    ns,
+                    uuid,
+                    indexes,
+                    rows,
+                },
             }));
         }
         Ok(None)
@@ -158,15 +223,7 @@ impl DocumentTransaction<'_> {
     pub(crate) fn receive_evacuation(&mut self, image: &Image) -> Result<()> {
         let (db, coll) = image.ns.split_once('.').ok_or_else(invalid)?;
         self.writable_namespace(db, coll)?;
-        if let Some(meta) = self.lookup_collection(db, coll)? {
-            if meta.uuid != image.uuid
-                || !meta.indexes.is_empty()
-                || !meta.options.is_empty()
-                || meta.identifier_version != 2
-            {
-                return Err(changed());
-            }
-        } else {
+        if self.lookup_collection(db, coll)?.is_none() {
             let mut start = vec![0];
             while let Some(database) = self.next_catalog_database(&start)? {
                 if self.uuid_name(&database, image.uuid)?.is_some() {
@@ -180,11 +237,18 @@ impl DocumentTransaction<'_> {
             if meta.uuid != image.uuid {
                 return Err(changed());
             }
+            self.create_empty_indexes(db, coll, &image.indexes)?;
             for raw in &image.rows {
                 self.insert(db, coll, &codec::decode(raw)?)?;
             }
         }
-        if self.bounded_rows(db, coll)? != image.rows {
+        let meta = self.lookup_collection(db, coll)?.ok_or_else(changed)?;
+        if meta.uuid != image.uuid
+            || !meta.options.is_empty()
+            || meta.identifier_version != 2
+            || ready_indexes(&meta).as_ref() != Some(&image.indexes)
+            || self.bounded_rows(db, coll)? != image.rows
+        {
             return Err(changed());
         }
         Ok(())
@@ -369,6 +433,60 @@ mod tests {
     }
 
     #[test]
+    fn changed_index_blocks_publication_even_with_the_same_rows() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        store.transaction(&mut worker, initialize)?;
+        let original =
+            store.read_transaction(&mut worker, |tx| Ok(tx.evacuation(LOCAL, PEER)?.unwrap()))?;
+        let index = crate::index_spec::normalize(&doc! {"name":"values","key":{"value":1}})?;
+        store.transaction(&mut worker, |tx| {
+            tx.build_placement_index("shop", "items", &index)
+        })?;
+        let stale = store.evacuation_write(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &original)
+        });
+        assert_eq!(stale.unwrap_err().code, 117);
+        store.read_transaction(&mut worker, |tx| {
+            let current = tx.evacuation(LOCAL, PEER)?.unwrap();
+            assert_eq!(current.image.indexes, vec![index]);
+            assert_eq!(current.image.rows, original.image.rows);
+            assert!(tx.remote_target("shop", Some("items"))?.is_none());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn indexed_copy_rejects_an_altered_ttl_on_retry() -> Result<()> {
+        let store = Store::in_memory()?;
+        let mut worker = store.attach_worker()?;
+        let regular = crate::index_spec::normalize(&doc! {"name":"values","key":{"value":1}})?;
+        let ttl = crate::index_spec::normalize(
+            &doc! {"name":"expiry","key":{"reviewed":1},"expireAfterSeconds":600},
+        )?;
+        let mut raw = doc! {"ns":"shop.items","uuid":Uuid::new(),
+        "indexes":[regular,ttl],"documents":[{"_id":1,"value":4},{"_id":2,"value":7}]};
+        let image = Image::parse(&raw)?;
+        for _ in 0..2 {
+            store.evacuation_write(&mut worker, |tx| tx.receive_evacuation(&image))?;
+        }
+        let spec = raw.get_array_mut("indexes").unwrap()[1]
+            .as_document_mut()
+            .unwrap();
+        spec.insert("expireAfterSeconds", 601);
+        let changed = Image::parse(&raw)?;
+        let retry = store.evacuation_write(&mut worker, |tx| tx.receive_evacuation(&changed));
+        assert_eq!(retry.unwrap_err().code, 117);
+        store.evacuation_write(&mut worker, |tx| tx.receive_evacuation(&image))?;
+        raw.get_array_mut("indexes").unwrap()[0]
+            .as_document_mut()
+            .unwrap()
+            .insert("unique", true);
+        assert!(Image::parse(&raw).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn changed_donor_cannot_publish_a_stale_image() -> Result<()> {
         let store = Store::in_memory_config()?;
         let mut worker = store.attach_worker()?;
@@ -395,6 +513,7 @@ mod tests {
         let mut image = Image {
             ns: "shop.items".into(),
             uuid: Uuid::new(),
+            indexes: Vec::new(),
             rows: vec![codec::encode(&doc! {"_id":1})?],
         };
         store.transaction(&mut worker, |tx| tx.receive_evacuation(&image))?;
