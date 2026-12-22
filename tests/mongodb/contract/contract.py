@@ -414,7 +414,8 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
-                *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.recovery(),
+                *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
+                *jumbo.recovery(),
                 *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(),
@@ -1702,7 +1703,7 @@ def _suites():
     plans.extend(conversions)
     first_writes = dedicated_writes.histories()
     plans.extend(first_writes)
-    jumbo_wire = jumbo.histories()
+    jumbo_wire = [*jumbo.histories(), *jumbo.mixed()]
     plans.extend(jumbo_wire)
     two_routers = transfer_handoff.bootstrap()
     plans.append(two_routers)

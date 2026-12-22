@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import owners, partitions, placement, ranges, replica, routing
 from .model import Model
-from .terms import Bind, History, IfPresent, Kind, Ref, RepeatedText, Step, fail, ok, require
+from .terms import Bind, History, IfPresent, Kind, Number, Ref, RepeatedText, Step, fail, ok, require
 
 
 SUITE = "jumbo"
@@ -68,10 +68,7 @@ def clear(ns, selector, restart=None):
         yield from reopen(ns, False)
 
 
-def program(selector, *, restart=None):
-    require(restart is None or (selector == "bounds" and restart in ("marked", "cleared")),
-            "one interruption in a stopped balancer phase")
-    name = "jumbo_" + (restart or selector)
+def setup(name):
     m = Model(name, "items", "route_" + name)
     ns = m.database + "." + m.collection
     _, choose = owners.assignment(m.database, routing.SHARD)
@@ -83,6 +80,14 @@ def program(selector, *, restart=None):
     for cut in (KEY, KEY + 1):
         m.steps.append(routing.admin("chunk.middle", {"split": ns, "middle": ranges.point(cut)}, ok()))
     partitions.read_config(m, "collections", {"_id": ns}, {"uuid": 1}, [{"uuid": Bind(UUID.name, UUID.kind)}])
+    return m, ns
+
+
+def program(selector, *, restart=None):
+    require(restart is None or (selector == "bounds" and restart in ("marked", "cleared")),
+            "one interruption in a stopped balancer phase")
+    name = "jumbo_" + (restart or selector)
+    m, ns = setup(name)
     m.issue({"insert": m.collection, "documents": data()}, sequence="documents")
     m.steps.append(observe(False))
     m.steps.extend(clear(ns, selector, restart))
@@ -100,6 +105,62 @@ def program(selector, *, restart=None):
 
 def histories():
     return [program("bounds"), program("find")]
+
+
+def neighbor(key):
+    require(key in (KEY - 1, KEY + 1), "a separate interval on one side of the target")
+    name = "jumbo_neighbor_" + ("lower" if key < KEY else "upper")
+    m, ns = setup(name)
+    rows = data()
+    rows.append({"_id": len(rows), "code": key})
+    # Even counting the extra document, the hot key exceeds the default
+    # document limit using the payload bytes alone as a lower bound.
+    require((len(rows) - 1) * sum(r["payload"].size for r in rows[:-1]) > 2 * MIB * len(rows),
+            "the average object size includes the small neighboring record")
+    m.issue({"insert": m.collection, "documents": rows}, sequence="documents")
+    m.steps.append(observe(False))
+    m.steps.extend(clear(ns, "bounds"))
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    m.steps[-1] = replace(m.steps[-1], rules=(*m.steps[-1].rules, "jumbo.neighbor"))
+    # The small interval is free to move. Only assert ownership of the
+    # indivisible interval on direct member connections.
+    m.issue({"find": m.collection, "filter": ranges.point(KEY), "sort": {"_id": 1}})
+    read = m.steps[-1]
+    roles = (*routing.WIRE, "jumbo.neighbor")
+    m.steps[-1] = replace(read, rules=(*read.rules, "jumbo.neighbor"))
+    m.steps.append(replace(read, rules=roles, on_member=True))
+    m.steps.append(owners.DataStep(roles, read.request, placement.cursor([], ns)))
+    return History(name, m.finish().steps, replica.SHARDS)
+
+
+def status(ns, size, compliant):
+    require(size in (1, 2) and type(compliant) is bool, "expected threshold state")
+    expected = ok(balancerCompliant=compliant, chunkSize=Number(size, True))
+    if compliant:
+        expected = replace(expected, absent=(*expected.absent, "firstComplianceViolation"))
+    else:
+        expected = ok(balancerCompliant=False, firstComplianceViolation="chunksImbalance",
+                      chunkSize=Number(size, True))
+    return Step((*routing.WIRE, "jumbo.imbalance", "jumbo.size"),
+                {"balancerCollectionStatus": ns, "$db": "admin"}, expected)
+
+
+def threshold():
+    name = "jumbo_threshold"
+    m, ns = setup(name)
+    rows = [{**r, "code": KEY - r["_id"] % 2} for r in data()]
+    m.issue({"insert": m.collection, "documents": rows}, sequence="documents")
+    m.steps.append(status(ns, 1, False))
+    for size in (2, 1):
+        cmd = {"configureCollectionBalancing": ns, "chunkSize": size}
+        m.steps.append(routing.admin("placement.configure", cmd, ok()))
+        m.steps.append(status(ns, size, size == 2))
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    return History(name, m.finish().steps, replica.SHARDS)
+
+
+def mixed():
+    return [neighbor(KEY - 1), neighbor(KEY + 1), threshold()]
 
 
 def recovery():

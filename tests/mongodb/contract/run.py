@@ -427,7 +427,7 @@ def deployment_groups(plans):
         if profile == replica.SHARDS:
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
-            repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False)
+            repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False) or "jumbo.imbalance" in s.rules
                         or s.command in ("removeShard", "movePrimary", "moveCollection", "moveChunk", "moveRange",
                                          "transitionToDedicatedConfigServer", "clearJumboFlag")
                         for s in p.steps)]

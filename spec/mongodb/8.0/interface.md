@@ -946,6 +946,31 @@ restart and join the namespace to its original UUID. Observe the same
 endpoints, owner, flag state and documents without another assignment,
 split or insert. A new balancer process may reset its round counter.
 
+### Oversized ranges with neighboring records
+
+An interval can be indivisible even when the collection has multiple
+shard key values. Repeat the stopped, marked and cleared observations
+with one small document at key 3 or 5. Neither belongs to the
+[half-open range](https://www.mongodb.com/docs/v8.0/core/sharding-data-partitioning/)
+`[4, 5)`. There are now 17 documents. The 16 documents in the middle
+interval still exceed the [migration limit](https://www.mongodb.com/docs/v8.0/reference/limits/#mongodb-limit-Maximum-Number-of-Documents-Per-Range-to-Migrate)
+because `16 × 4 MiB > 2 × 1 MiB × 17` using just the payload bytes.
+After clearing by bounds, read all 17 through the router. Filter for
+key 4 and check both members and the router. The small interval is
+free to migrate. Never assume it remained at its original owner.
+
+Independently, stop balancing before creating the same three ranges.
+Spread 16 payloads evenly across keys 3 and 4 on one shard. With no
+zone, defragmentation or draining work, the only candidate for the
+[first violation](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/)
+is `chunksImbalance`. The command page refers to a migration threshold.
+Use its [linked definition](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#migration-thresholds)
+in bytes. The collection occupies just over 4 MiB. With all records and
+boundaries unchanged, set the range size to 1, 2 and 1 MiB in sequence.
+Check a violation, compliance without a violation field, then the same
+violation. Require the integer chunk size on every reply. The existing
+field type review for single-shard status also applies here.
+
 ### Metadata consistency diagnostics
 
 [checkMetadataConsistency](https://www.mongodb.com/docs/v8.0/reference/command/checkMetadataConsistency/)

@@ -78,6 +78,44 @@ class JumboTests(unittest.TestCase):
                 patch("wire.time.monotonic", side_effect=[0, 121]), self.assertRaisesRegex(TimeoutError, "jumbo"):
             wire.exchange(None, 1, step, {})
 
+    def test_mixed_cases_use_half_open_intervals_and_fresh_members(self):
+        setup, plans = owners.bootstrap(), jumbo.mixed()
+        self.assertEqual(list(run.deployment_groups([setup, *plans])),
+                         [(replica.SHARDS, [setup, p]) for p in plans])
+        with self.assertRaises(Unsupported):
+            jumbo.neighbor(4)
+        for plan, key in zip(plans[:2], (3, 5), strict=True):
+            all_rows, routed, first, second = plan.steps[-4:]
+            self.assertEqual(all_rows.expect.fields["cursor"].fields["firstBatch"],
+                             [*jumbo.data(), {"_id": 16, "code": key}])
+            for step in (routed, first, second):
+                self.assertEqual(step.request["filter"], {"code": 4})
+            self.assertEqual(routed.expect.fields["cursor"].fields["firstBatch"], jumbo.data())
+            self.assertEqual(first.expect, routed.expect)
+            self.assertTrue(first.on_member)
+            self.assertIs(type(second), owners.DataStep)
+            self.assertEqual(second.expect.fields["cursor"].fields["firstBatch"], [])
+            self.assertEqual(plan.steps.count(jumbo.observe(True, wait=True)), 1)
+            self.assertEqual(plan.steps[-5], jumbo.observe(False))
+
+    def test_imbalance_switches_only_with_range_size(self):
+        steps = jumbo.threshold().steps
+        self.assertFalse(any(s.command == "balancerStart" for s in steps))
+        self.assertEqual([s.request["chunkSize"] for s in steps if s.command == "configureCollectionBalancing"],
+                         [1, 2, 1])
+        before, raised, lowered = [s for s in steps if s.command == "balancerCollectionStatus"]
+        self.assertEqual(before, lowered)
+        violation = {"ok": 1, "chunkSize": Long(1), "balancerCompliant": False,
+                     "firstComplianceViolation": "chunksImbalance"}
+        compliant = {"ok": 1, "chunkSize": 2, "balancerCompliant": True}
+        check(before.expect, violation, {})
+        check(raised.expect, compliant, {})
+        for step, extra in ((before, {"chunkSize": 1.0}), (before, {"balancerCompliant": True}),
+                            (before, {"firstComplianceViolation": "draining"}),
+                            (raised, {"firstComplianceViolation": None}), (raised, {"chunkSize": 1})):
+            with self.assertRaises(Violation):
+                check(step.expect, {**(violation if step == before else compliant), **extra}, {})
+
     def test_no_credit_for_unobserved_clear_and_each_deployment_is_fresh(self):
         plans = jumbo.histories()
         setup = owners.bootstrap()
