@@ -17,6 +17,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
+from mongo80 import private_logs
 from mongo80 import implicit_reads
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -201,7 +202,7 @@ class Peer(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(handshake, client_frames.greeting(first, metadata=peer.metadata), {}, "greeting")
+            check(handshake, client_frames.greeting(first, metadata=peer.metadata or peer.logs), {}, "greeting")
             legacy = handshake.fields["opcode"] == 2004
             self.request.sendall(reply(first, 1, limits, greeting=legacy))
             if peer.exhaust:
@@ -239,7 +240,7 @@ class Peer(socketserver.BaseRequestHandler):
                         if result is not None:
                             raise Violation("unexpected response on an unacknowledged script")
                         continue
-                    if peer.estimate and result is None:
+                    if (peer.estimate or peer.logs) and result is None:
                         return
                     self.request.sendall(reply(message, number, result))
             extra = loss.frame(self.request)
@@ -260,7 +261,8 @@ def exercise(binary, case, plan, replies):
         peer.session_script = peer.transaction or peer.concern or peer.implicit_read
         peer.versioned = isinstance(case, api_peer.Case)
         peer.metadata = isinstance(case, client_metadata.Case)
-        peer.visibility = isinstance(case, private_events.Case)
+        peer.logs = isinstance(case, private_logs.Case)
+        peer.visibility = isinstance(case, private_events.Case) or peer.logs
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)

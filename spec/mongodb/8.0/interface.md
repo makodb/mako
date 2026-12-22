@@ -3671,6 +3671,32 @@ clients. A driver connection identifier requires its own evidence.
 The [pinned runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L68-L76)
 skips tests requiring this identifier.
 
+### Private log redaction
+
+The [published redaction suite](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json)
+supplies 14 applicable cases. The two earlier getnonce cases stay
+version gated. The [closed scripts](mongo80/private_logs.py) exercise
+the real C driver and a private loopback peer. They are ineligible for
+deployment runs. Subjects, string payloads and password strings use
+inert markers. Preserve the BSON shapes and command names separately
+for server errors and network loss. Require the published application
+name during handshake.
+
+For each sensitive command, require an empty logged command document.
+The peer receives the complete marker-bearing document. For a server
+error, retain the scripted code, code name and labels in the failure
+record. Reject any extra member, including the error text and a
+synthetic private detail. The public C call must still receive the
+error. For a network error, close the socket after receiving the
+command. Require a local failure with a message, domain and code.
+The five failpoint installations have only a partial witness.
+
+In the greeting cases, require empty logged command and reply documents
+when speculative authentication is present. In the plain controls,
+require the original spelling and the writable role. Apply the
+[redaction rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L131-L166)
+to both the original log strings and their parsed documents.
+
 ### Private monitoring peers
 
 The [visibility programs](mongo80/private_events.py) select only the

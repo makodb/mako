@@ -235,6 +235,8 @@ def disposition(row, site):
     if row["suite"].startswith("command-logging-and-monitoring/logging/"):
         if kind in ("expectLogMessages", "messages"):
             return evidence("commandLogs")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
         if kind in ("success", "error"):
             return evidence("operationStatus")
         if kind == "result" and subject == "find":

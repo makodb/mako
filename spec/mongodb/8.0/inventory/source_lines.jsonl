@@ -1607,6 +1607,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/collection-management/modifyCollection-pre_and_post_images.json", "lines": 111}
 {"source": "libmongoc/src/libmongoc/tests/json/collection-management/timeseries-collection.json", "lines": 320}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/command.json", "lines": 215}
+{"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json", "lines": 1063}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/server-connection-id.json", "lines": 131}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/service-id.json", "lines": 207}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/unacknowledged-write.json", "lines": 151}

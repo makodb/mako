@@ -995,6 +995,7 @@ def inventory(offline, write):
         monitored_writes = list(vectors(published_monitor, extractor="writes"))
         monitored_batches = list(vectors(published_monitor, extractor="commands"))
         command_logs = list(vectors(published_logs))
+        audited.extend(published_logs.redaction(root))
         causal_inputs = list(vectors(published_causal))
         snapshot_inputs = list(vectors(published_snapshot))
         snapshot_errors = list(vectors(published_snapshot_errors))

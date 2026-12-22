@@ -49,7 +49,7 @@ from mongo80 import descriptions, client_settings, client_owners, client_modify,
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
-from mongo80 import command_logs, monitored_batches
+from mongo80 import command_logs, monitored_batches, private_logs
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -1035,6 +1035,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "api": (api_peer, {"hello", "ping"}),
                  "metadata": (client_metadata, {"hello", "ping"}),
                  "visibility": (private_events, {"authenticate", "createUser", "updateUser", "hello"}),
+                 "log-redaction": (private_logs, {"authenticate", "createUser", "updateUser", "hello"}),
                  "concern-events": (monitored_concern, {"insert", "endSessions"}),
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "count": (estimated, {"count"}),

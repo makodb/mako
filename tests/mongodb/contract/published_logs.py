@@ -5,6 +5,7 @@ import json
 
 from examples import asserted, implies
 from mongo80 import command_logs as model
+from mongo80 import private_logs
 from mongo80.terms import Kind, Ref, SameInteger
 from unified import eligible
 
@@ -121,3 +122,108 @@ def extract(root):
             checked = audit(data, i, plan)
             yield vector, {"suite": suite, "testIndex": i, "status": "checked",
                            "history": plan.name, "assertions": checked}
+
+
+def redaction_message(raw, row, reply):
+    calls = row["calls"]
+    actual = calls[model.DATA]
+    message = actual["message"]
+    labels = {"message": message, "commandName": actual["commandName"]}
+    expected = {"level": calls[model.LEVEL].lower(), "component": calls[model.COMPONENT]}
+    if message == "Command started":
+        labels["databaseName"] = actual["databaseName"]
+    if message == "Command failed":
+        masked = reply is not None
+        expected["failureIsRedacted"] = masked
+        labels["failure"] = {"$$exists": True}
+        failure = actual["failure"]
+        if masked:
+            if (not reply["errmsg"] or failure != {k: reply[k] for k in private_logs.ALLOWED}
+                    or type(failure) is not dict):
+                raise ValueError("unconstrained server failure")
+        elif failure.get("message") is not Kind.NONEMPTY or failure.get("domain") is not Kind.POSITIVE:
+            raise ValueError("missing local error details")
+    else:
+        key = "command" if message == "Command started" else "reply"
+        if actual[key] == "{}":
+            if row["parsed"][key] != {}:
+                raise ValueError("unconstrained empty log document")
+            labels[key] = {"$$matchAsDocument": {}}
+        else:
+            if actual[key] is not Kind.NONEMPTY:
+                raise ValueError("missing visible log document")
+            labels[key] = {"$$matchAsDocument": {"$$matchAsRoot": row["parsed"][key].fields}}
+    if raw != {**expected, "data": labels}:
+        raise ValueError("unreviewed redaction message")
+
+
+def redaction(root):
+    suite = private_logs.SUITE
+    data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+    if data["createEntities"] != [
+            {"client": {"id": "client", "useMultipleMongoses": False, "observeLogMessages": {"command": "debug"},
+                        "uriOptions": {"appName": private_logs.APPLICATION}}},
+            {"client": {"id": "failPointClient", "useMultipleMongoses": False}},
+            {"database": {"id": "database", "client": "client", "databaseName": private_logs.DATABASE}}]:
+        raise ValueError("unreviewed private log setup")
+    cases = {case.index: case for case in private_logs.CASES}
+    for i, test in enumerate(data["tests"]):
+        gate = eligible(data, test)
+        meta = {"suite": suite, "testIndex": i}
+        if gate["gate"] == "other-version":
+            yield {**meta, "status": "other-version"}
+            continue
+        if (gate["gate"] != "candidate" or "single" not in gate["ordinary"]
+                or set(test) - {"runOnRequirements"} != {"description", "operations", "expectLogMessages"}):
+            raise ValueError("unreviewed private log profile")
+        case = cases.pop(i)
+        plan, script = case.compile()
+        operations = list(test["operations"])
+        checks = ["commandLogs", "operationStatus"]
+        if case.close:
+            name = script[0][0]["name"]
+            target = {"failCommands": [name], "closeConnection": True}
+            if name not in ("createUser", "updateUser"):
+                target["appName"] = plan.application
+            fault = {"configureFailPoint": "failCommand", "mode": {"times": 1}, "data": target}
+            if operations.pop(0) != {"name": "failPoint", "object": "testRunner",
+                                     "arguments": {"client": "failPointClient", "failPoint": fault}}:
+                raise ValueError("unexpected connection loss")
+            checks.append("faultPlacement")
+        group, = test["expectLogMessages"]
+        if set(group) != {"client", "messages"} or group["client"] != "client":
+            raise ValueError("unreviewed redaction observer")
+        messages = []
+        calls = [s for s in plan.steps if s.command]
+        for op, call, (event, reply) in zip(operations, calls, script, strict=True):
+            name = event["name"]
+            args = deepcopy(op["arguments"])
+            if name == "authenticate":
+                if not args["command"]["user"].startswith("CN="):
+                    raise ValueError("expected inert subject")
+                args["command"]["user"] = "CN=contract"
+            if case.close:
+                for key, marker in (("pwd", private_logs.PASSWORD), ("payload", private_logs.PAYLOAD)):
+                    if key in args["command"]:
+                        text = args["command"][key]
+                        if type(text) is not str or not text:
+                            raise ValueError("expected nonempty opaque command value")
+                        args["command"][key] = marker
+            expected = {"commandName": name, "command": event["command"].fields}
+            outcome = call.expect.fields
+            if (op["name"] != "runCommand" or op["object"] != "database"
+                    or set(op) - {"name", "object", "arguments", "expectError"}
+                    or args != expected or call.request["command"] != expected["command"]):
+                raise ValueError("unexpected private command")
+            if outcome["success"]:
+                if "expectError" in op:
+                    raise ValueError("unexpected rejected greeting")
+            elif (op["expectError"] != {"isClientError": case.close}
+                  or outcome["error"].fields["domain"] != ("other" if case.close else "server")):
+                raise ValueError("wrong error origin")
+            messages.extend((row, reply) for row in outcome["logs"])
+        for raw, (row, reply) in zip(group["messages"], messages, strict=True):
+            redaction_message(raw, row, reply)
+        yield {**meta, "status": "checked", "history": plan.name, "assertions": checks}
+    if cases:
+        raise ValueError("missing driver log examples")
