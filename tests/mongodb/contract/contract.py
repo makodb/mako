@@ -52,7 +52,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
-from mongo80 import runner_sessions, runner_transactions, runner_watches
+from mongo80 import runner_crud, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -371,6 +371,10 @@ def paired_schedules(layer):
 def published_collection_bulks():
     vectors = sources.rows("collection_batches")
     return list(stable_client.ordinary(collection_bulk.published(row) for row in vectors))
+
+
+def runner_crud_cases():
+    return list(stable_client.ordinary(runner_crud.compile_program(row) for row in sources.rows("runner_crud")))
 
 
 def literal_key_cases():
@@ -744,7 +748,7 @@ def validate(plans, rules, layer="wire"):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
-                                                *literal_key_cases(), *update_cases(), *silent_hint_cases(),
+                                                *literal_key_cases(), *update_cases(), *silent_hint_cases(), *runner_crud_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
             if not paired and not versioned_program and not causal_program and batches.get(plan.name) != plan:
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
@@ -1737,6 +1741,10 @@ def _suites():
     clients.extend(key_cases)
     published_updates = update_cases()
     clients.extend(published_updates)
+    runner_crud_plans = runner_crud_cases()
+    clients.extend(runner_crud_plans)
+    runner_crud_names = {r["history"] for r in sources.rows("unified") if r["suite"] == "unified/poc-crud.json"}
+    runner_crud_plans.extend(p for p in (*published_updates, *published_reads) if p.name in runner_crud_names)
     failed_clients = list(stable_client.ordinary(bulk_failures.histories(sources.rows("bulk_failures"))))
     clients.extend(failed_clients)
     collision_client, = stable_client.ordinary([write_responses.cursor(collision)])
@@ -2007,6 +2015,7 @@ def _suites():
             "monitor-recovery": monitor_recoveries,
             "primary-change": elections,
             "runner-programs": runner_programs,
+            "runner-crud": runner_crud_plans,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

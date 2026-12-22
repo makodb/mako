@@ -137,6 +137,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `unified` | Source lines, requirements, operation sequence, expectation counts and the audited assertions of each published case | A candidate still needs a model and independent execution |
 | `assertions` | One entry per case containing paths to individual [assertions](#published-assertions) and their source review status | A case can have any combination of modeled, partial, open, gated or ignored sites |
 | `collection_batches` | Initial documents and arguments for selected collection bulk cases | The model computes the expected effects and rebinds each namespace |
+| `runner_crud` | Inputs for the mixed batch, unordered inserts and writing pipeline in the runner examples | The replacement validation and local session examples share independently audited programs |
 | `published_reads` | Estimated count, view and database aggregate inputs from the unified suites | A clean local collection and a primed session cache are separate profiles |
 | `time_series` | Three collection-management examples with checked arguments, events and returned dates | Use isolated collection names and keep both published duplicate identifiers |
 | `clustered` and `clustered_dates` | Three C collection-management cases and the manual's dated orders | Cross-check declarations, command events, result types and the strict date predicate |

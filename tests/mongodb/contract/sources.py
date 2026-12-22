@@ -949,6 +949,7 @@ def inventory(offline, write):
         import published_primary
         import published_runner
         import published_runner_callbacks
+        import published_runner_crud
         import published_runner_grid
         import published_runner_retries
         import published_runner_sessions
@@ -1065,6 +1066,11 @@ def inventory(offline, write):
         hint_inputs = list(vectors(published_hints))
         output_inputs = list(vectors(published_output))
         update_inputs = list(vectors(published_updates))
+        runner_crud = []
+        for row, result in published_runner_crud.extract(root, update_inputs, read_inputs):
+            if row is not None:
+                runner_crud.append(row)
+            audited.append(result)
         merge_inputs = list(vectors(published_responses))
         sites = []
         unified_rows = list(unified.extract(root, docs, audited, sites=sites))
@@ -1086,6 +1092,7 @@ def inventory(offline, write):
                    "options": option_rows(root), "suites": case_rows(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,
+                   "runner_crud": runner_crud,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,
                    "published_reads": read_inputs,

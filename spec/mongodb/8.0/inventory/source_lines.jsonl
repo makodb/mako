@@ -1833,6 +1833,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/unified/ignoreResultAndError.json", "lines": 59}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-change-streams.json", "lines": 414}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-command-monitoring.json", "lines": 223}
+{"source": "libmongoc/src/libmongoc/tests/json/unified/poc-crud.json", "lines": 449}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-gridfs.json", "lines": 301}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-retryable-reads.json", "lines": 433}
 {"source": "libmongoc/src/libmongoc/tests/json/unified/poc-retryable-writes.json", "lines": 491}

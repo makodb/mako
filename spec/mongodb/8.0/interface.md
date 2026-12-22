@@ -3994,6 +3994,25 @@ checks the started and failed callbacks for the invalid logical
 filter, an empty row list and a consistent server error code. Its
 companion successful example targets versions through 4.4.
 
+### Runner CRUD results
+
+The [CRUD examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-crud.json)
+use the [C runner's result conversion](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/result.c#L135-L224).
+For a mixed ordered batch require all five write counters and
+the upserted identifier at its original model position. The bulk
+projection omits the optional inserted ID map.
+
+For the unordered insert, the two competing inputs have identical
+contents. Evaluate all six orders. Exactly one of the two original
+duplicate positions must have a key error, and the third insert
+must succeed. Verify the two successful inserts in the public reply
+and read the three stored documents. The runner's partial result
+reports zero for the unrelated counts and an empty upserted ID map.
+An operator in a replacement document fails before any command.
+For the writing pipeline seed an empty destination and check both
+the inherited majority read concern and the final contents. Keep
+the admin session projection on its own refreshed session store.
+
 ### Runner retry and transaction examples
 
 The [runner retry model](mongo80/runner_retries.py) uses two client

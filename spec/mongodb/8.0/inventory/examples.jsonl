@@ -985,6 +985,11 @@
 {"suite": "client-bulkWrite-update-validation", "testIndex": 0, "status": "checked", "history": "driver-reject_clientBulkWrite_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
 {"suite": "client-bulkWrite-update-validation", "testIndex": 1, "status": "checked", "history": "driver-reject_clientBulkWrite_1", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
 {"suite": "client-bulkWrite-update-validation", "testIndex": 2, "status": "checked", "history": "driver-reject_clientBulkWrite_2", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "unified/poc-crud", "testIndex": 0, "status": "checked", "history": "driver-cb_published_poc-crud_0", "assertions": ["resultCounts", "finalDocuments"]}
+{"suite": "unified/poc-crud", "testIndex": 1, "status": "checked", "history": "driver-runner_unordered", "assertions": ["partialCounts", "finalDocuments"]}
+{"suite": "unified/poc-crud", "testIndex": 2, "status": "checked", "history": "driver-reject_replaceOne_0", "assertions": ["clientFailure", "noEvents", "finalDocuments"]}
+{"suite": "unified/poc-crud", "testIndex": 3, "status": "checked", "history": "driver-crud_poc-crud_3", "assertions": ["operationStatus", "startedFields", "finalDocuments"]}
+{"suite": "unified/poc-crud", "testIndex": 4, "status": "checked", "history": "driver-local_source_0", "assertions": ["projectedRows"]}
 {"suite": "insertOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_insertOne", "assertions": ["errorCode", "errorReply"]}
 {"suite": "updateOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_updateOne", "assertions": ["errorCode", "errorReply"]}
 {"suite": "deleteOne-errorResponse", "testIndex": 0, "status": "checked", "history": "response_deleteOne", "assertions": ["errorCode", "errorReply"]}
