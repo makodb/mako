@@ -6089,6 +6089,26 @@ the exact sequence of barrier notifications. These are additional
 Mako storage checks. They introduce no new command or deployment
 coverage. Independent router loss remains open.
 
+### Direct database calls
+
+Commit `39e9da8dd` froze [database helpers](interface.md#direct-database-calls)
+on `2d1dbec33d99dbbd`. The source gate verified 1,338 documents,
+libmongoc 2.6.1 and 1,895 source bounds. Two seeds reproduced 3,213
+histories. All 1,499 offline tests passed.
+
+The `database-api` gate passed 2/2 histories and 25/25 calls on
+memory Mako in 1.136 seconds, durable Mako in 1.034 seconds and
+MongoDB 8.0.38 in 2.166 seconds. One program verifies a filtered
+database listing around the public drop helper. The other uses
+a private TLS service, checks a denied removal and verifies public
+metadata before and after the authenticated account changes. It
+reconnects to the administrator after clearing application users.
+
+All 26 database header declarations now have an explicit call.
+Overall, 452 of 769 publicly reachable declarations have a modeled
+call or callback getter. This count leaves individual options,
+failure paths and the two missing cursor symbols open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
