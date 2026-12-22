@@ -120,6 +120,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    after conversion. Review duplicate host fields and the attribution
    of automatic collection creation separately from index placement.
    Extend conversion to populated chunks and concurrent placement changes.
+   For [indivisible ranges](../../spec/mongodb/8.0/interface.md#oversized-ranges-with-neighboring-records),
+   check the document limit against the collection average and verify
+   status under a range size change. Keep the integer field requirement
+   under review. Extend the placement checks to shared ownership when
+   a peer already contains records.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

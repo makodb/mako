@@ -6579,6 +6579,32 @@ failures open. They include the previously recorded ordered inserts,
 exhaust flag, metadata, legacy insert error and GridFS issues. A URI
 parse or settings check never establishes deployment behavior.
 
+### Mixed-key jumbo and imbalance checks
+
+Contract `67126709fec29f75` adds three two-shard schedules for a total of
+3,732 histories and 1,568 passing offline tests. Before the Mako change,
+the lower neighbor case reached the 120-second label deadline and
+the size case incorrectly reported compliance. The revised code checks
+non-multikey index endpoints per interval, measures the candidate against
+the collection average and rechecks the latest snapshot before applying
+the label. Five focused routing tests and Clippy passed. Concurrent
+inserts can invalidate a plan through either the average or the ability
+to split the candidate.
+
+Both Mako modes satisfied every applicable step in the jumbo suite.
+Memory passed 10 histories with 199 steps in 20.80 seconds. Durable
+passed 14 with 297 steps in 20.40 seconds. Both report a mandatory source
+review. These size checks assume exactly two available shards, no zones
+and all chunks owned by config. They do not establish automated migration
+or detection of imbalance with data on multiple shards.
+
+The independent 8.0 check passed 13 of 14 histories and 291 of 297
+steps in 25.96 seconds. Both neighboring-key cases passed. The status
+case stopped on the first required integer chunk size. The reply
+contained a double. Keep `jumbo.size` mandatory alongside the existing
+`placement.compliant` review. Later transitions in that history have
+no 8.0 execution credit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
