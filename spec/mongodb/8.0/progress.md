@@ -6403,6 +6403,30 @@ checks failed. The C driver supplied 2 of 5, 256 of 257 and 258 of 513
 bytes. Keep `client.grid_short_write` mandatory. These observations
 exercise application callbacks in libmongoc and confer no storage credit.
 
+### Dedicated config server with an independent data shard
+
+Commit `0dcac0f32` froze `2b354ad05d26d764` with four conversion
+schedules. The two exports agreed on 3,299 histories. All 1,543 offline
+tests passed. The command inventory now requires a successful example
+for 145 of 161 pages. The independent MongoDB 8.0.38 check passed
+8/8 histories including bootstraps and 274/274 steps in 8.538 seconds.
+
+Mako originally returned code 20 at the first conversion in each
+schedule. Only setup passed, 2/4 histories in memory and 4/8 on
+durable storage. Commit `2eeef79dd` added recipient validation,
+transactional draining and remote assignment with no config shard.
+A rollback test found that a streaming catalog read could not see
+staged changes. Use a transactional range scan when checking that
+local collections have been moved. All 11 focused Rust tests, formatting
+and Clippy passed. The memory check passed 4/4 histories and 123/123
+steps in 0.468 seconds. Durable storage passed 8/8 histories and
+274/274 steps in 0.487 seconds, including recovery in each phase.
+
+The implementation rejects conversion while user collections, chunks
+or zone responsibilities remain locally. These checks cover conversion
+with a registered recipient and an empty local data set. Live migration
+of those responsibilities remains open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
