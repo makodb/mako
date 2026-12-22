@@ -272,7 +272,19 @@ impl DocumentTransaction<'_> {
         if let Some(old) = previous {
             self.remove_placement(&old, false)?;
         }
-        self.install_placement(&row, &points, 0)
+        self.install_placement(&row, &points, 0)?;
+        // An existing placement returned above. Publish exactly one marker
+        // with the initial routing decision, in the same journal transaction.
+        if series.is_none() && self.journal.enabled(db, coll) {
+            let description = doc! {
+                "shardKey":key, "unique":request.unique, "presplitHashedZones":request.presplit
+            };
+            self.journal.entries.push(doc! {
+                "op":"n", "ns":ns, "ui":meta.uuid, "o":{"msg":"shardCollection"},
+                "o2":{"shardCollection":ns,"operationDescription":description}
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn install_placement(

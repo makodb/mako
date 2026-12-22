@@ -355,6 +355,78 @@ fn first_batch(ctx: &mut Context, db: &str, coll: &str, filter: Document) -> Vec
 }
 
 #[test]
+fn expanded_sharding_event_is_committed_once_and_resumable() {
+    let mut ctx = config_shard();
+    ok(&mut ctx, doc! {"create":"items","$db":"shop"});
+    let mut watches = Vec::new();
+    for enabled in [false, true] {
+        let reply = ok(
+            &mut ctx,
+            doc! {"aggregate":"items","pipeline":[{"$changeStream":{
+            "showExpandedEvents":enabled}}],"cursor":{"batchSize":0},"$db":"shop"},
+        );
+        watches.push(reply.get_document("cursor").unwrap().get_i64("id").unwrap());
+    }
+    let shard = doc! {"shardCollection":"shop.items","key":{"_id":1}};
+    ok(&mut ctx, shard.clone());
+    ok(&mut ctx, shard);
+    code(
+        &mut ctx,
+        doc! {"shardCollection":"shop.items","key":{"other":1}},
+        23,
+    );
+    ok(
+        &mut ctx,
+        doc! {"insert":"items","documents":[{"_id":1}],"$db":"shop"},
+    );
+    for (index, id) in watches.into_iter().enumerate() {
+        let reply = ok(
+            &mut ctx,
+            doc! {"getMore":id,"collection":"items","maxTimeMS":1000,"$db":"shop"},
+        );
+        let batch = reply
+            .get_document("cursor")
+            .unwrap()
+            .get_array("nextBatch")
+            .unwrap();
+        assert_eq!(batch.len(), 1 + index, "{batch:?}");
+        let insert = batch.last().unwrap().as_document().unwrap();
+        assert_eq!(insert.get_str("operationType"), Ok("insert"));
+        if index == 0 {
+            continue;
+        }
+        let created = batch[0].as_document().unwrap();
+        assert_eq!(created.get_str("operationType"), Ok("shardCollection"));
+        assert_eq!(
+            created.get_document("ns").unwrap(),
+            &doc! {"db":"shop","coll":"items"}
+        );
+        assert_eq!(
+            created.get("collectionUUID"),
+            Some(&insert["collectionUUID"])
+        );
+        assert_eq!(
+            created.get_document("operationDescription").unwrap(),
+            &doc! {"shardKey":{"_id":1},"unique":false,"presplitHashedZones":false}
+        );
+        let token = created.get_document("_id").unwrap();
+        let again = ok(
+            &mut ctx,
+            doc! {"aggregate":"items","pipeline":[{"$changeStream":{
+            "showExpandedEvents":true, "resumeAfter":token}}],"cursor":{},"$db":"shop"},
+        );
+        assert_eq!(
+            again
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap(),
+            &batch[1..]
+        );
+    }
+}
+
+#[test]
 fn routed_transaction_reports_the_writer_until_completion() {
     let mut router = config_shard();
     ok(&mut router, doc! {"create":"items","$db":"shop"});

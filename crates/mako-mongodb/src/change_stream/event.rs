@@ -58,14 +58,39 @@ impl Frame {
         };
         let op = op.as_document().ok_or_else(malformed)?;
         let kind = op.get_str("op").map_err(|_| malformed())?;
-        if kind == "n" {
-            return Ok(true);
-        }
+        // Ordinary notes have a caller-supplied payload. Only the routing
+        // journal attaches namespace, UUID and a separate placement record.
+        let placement = if kind == "n" {
+            let Ok(description) = op.get_document("o2") else {
+                return Ok(true);
+            };
+            if !options.expanded
+                || !matches!(op.get("ui"), Some(Bson::Binary(id)) if id.bytes.len() == 16)
+                || !description
+                    .get_str("shardCollection")
+                    .is_ok_and(|s| !s.is_empty() && op.get_str("ns") == Ok(s))
+            {
+                return Ok(true);
+            }
+            Some(description)
+        } else {
+            None
+        };
         let ns = op.get_str("ns").map_err(|_| malformed())?;
         let (db, coll) = ns.split_once('.').ok_or_else(malformed)?;
         let body = op.get_document("o").map_err(|_| malformed())?;
         let mut uuid = op.get("ui");
         let change = match kind {
+            "n" if options.matches(db, Some(coll)) => {
+                let details = placement
+                    .and_then(|d| d.get_document("operationDescription").ok())
+                    .ok_or_else(malformed)?;
+                Change {
+                    kind: "shardCollection",
+                    details: doc! {"ns":namespace(db,coll),"operationDescription":details},
+                    invalidates: false,
+                }
+            }
             "i" if coll == "system.views" && options.expanded && options.matches(db, None) => {
                 // The committed insert owns the position, but its UUID belongs
                 // to the internal catalog. Views have no collection UUID.
