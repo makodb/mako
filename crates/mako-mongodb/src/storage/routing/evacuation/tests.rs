@@ -325,6 +325,54 @@ fn receiver_rejects_a_name_collision_and_an_altered_retry() -> Result<()> {
 }
 
 #[test]
+fn manual_permission_is_checked_before_copy_and_at_publication() -> Result<()> {
+    use crate::router::balancing::Change;
+
+    let ns = "shop.items";
+    let store = Store::in_memory_config()?;
+    let mut worker = store.attach_worker()?;
+    let source = movement::Source {
+        db: "shop",
+        coll: "items",
+        owner: "east",
+        peer: PEER,
+    };
+    store.transaction(&mut worker, setup)?;
+    let prepare = |tx: &mut DocumentTransaction<'_>| {
+        let map = ChunkMap::load(tx, ns, false)?;
+        tx.prepare_range(&source, map, 0)
+    };
+    let first = store.read_transaction(&mut worker, prepare)?;
+    store.transaction(&mut worker, |tx| {
+        tx.collection_balancing(&Change::Migrations { ns, allow: false })?;
+        Ok(())
+    })?;
+    assert!(matches!(store.read_transaction(&mut worker, prepare), Err(e) if e.code == 117));
+    let stale = store.transaction(&mut worker, |tx| {
+        tx.publish_range(&source, &first, Some(900_000))
+    });
+    assert_eq!(stale.unwrap_err().code, 117);
+    store.transaction(&mut worker, |tx| {
+        let map = ChunkMap::load(tx, ns, false)?;
+        assert_eq!(map.chunks[0].get_str("shard"), Ok("config"));
+        assert_eq!(tx.pending_retirements(None)?, 0);
+        assert_eq!(tx.scan("shop", "items", None, 10)?.len(), 3);
+        tx.collection_balancing(&Change::Migrations { ns, allow: true })?;
+        tx.collection_balancing(&Change::Configure {
+            ns,
+            size: None,
+            merge: None,
+            balance: Some(false),
+            defrag: None,
+        })?;
+        let retry = prepare(tx)?;
+        tx.publish_range(&source, &retry, None)?;
+        assert!(tx.orphan_wait_complete(LOCAL, source.db, source.coll)?);
+        Ok(())
+    })
+}
+
+#[test]
 fn manual_range_cleanup_commits_with_the_move_and_keeps_prior_tasks() -> Result<()> {
     let store = Store::in_memory_config()?;
     let mut worker = store.attach_worker()?;

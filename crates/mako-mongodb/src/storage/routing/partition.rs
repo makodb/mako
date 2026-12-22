@@ -149,6 +149,16 @@ impl DocumentTransaction<'_> {
         lower: Document,
         upper: Document,
     ) -> Result<Migration> {
+        // Manual moves ignore the automatic balancer preference. The
+        // collection migration barrier applies to both kinds of move.
+        // Check before dispatch and again on the publication snapshot.
+        if map.row.get_bool("permitMigrations") == Ok(false) {
+            return Err(Error::new(
+                117,
+                "ConflictingOperationInProgress",
+                "Migrations are disabled for this collection",
+            ));
+        }
         let meta = self.ordinary_source(s)?;
         validate(&map)?;
         replacement::idle(&map.row)?;
