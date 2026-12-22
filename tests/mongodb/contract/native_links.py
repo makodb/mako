@@ -4,7 +4,7 @@ import json
 from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
-from mongo80 import server_concern, server_faults as model, server_retries
+from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
 @cache
@@ -23,6 +23,10 @@ def registered():
     programs.extend(retry_programs().values())
     for key in ("concern_errors", "concern_catalog", "concern_files"):
         programs.extend(server_concern.compile_program(row) for row in sources.rows(key))
+    for key in ("retry_batches", "retry_client_bulk"):
+        programs.extend(server_writes.compile_program(row) for row in sources.rows(key)
+                        if row["suite"] in (*server_writes.BATCH, *retry_client_bulk.SUITES))
+    programs.extend(server_writes.runner(index) for index in (3, 4, 5))
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -81,6 +85,15 @@ def extract(row, data):
         name = suite.removeprefix(concern_errors.PREFIX)
         reader = file_inputs if name in (concern_files.GRID, concern_files.MAP) else inputs
         program = server_concern.compile_program(reader(data, name, index))
+    elif suite == server_writes.RUNNER and index in (3, 4, 5):
+        program = server_writes.runner(index)
+    elif (row["gate"] == "candidate" and suite.startswith(retry_writes.PREFIX)
+          and suite.removeprefix(retry_writes.PREFIX) in (*server_writes.BATCH, *retry_client_bulk.SUITES)):
+        import published_retry_bulk
+        import published_retry_writes
+        name = suite.removeprefix(retry_writes.PREFIX)
+        reader = published_retry_bulk if name in retry_client_bulk.SUITES else published_retry_writes
+        program = server_writes.compile_program(reader.inputs(data, name, index))
     else:
         program = retry_programs().get((row["suite"], index))
         if program is None:

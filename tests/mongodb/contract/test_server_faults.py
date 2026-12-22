@@ -10,7 +10,7 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import concern_errors, fail_points, server_faults as model
+from mongo80 import concern_errors, fail_points, server_faults as model, server_writes
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,7 +21,7 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 180)
+        self.assertEqual(len(self.plans), 193)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertCountEqual(names, [r["serverFault"]["history"] for r in self.rows])
@@ -103,6 +103,46 @@ class ServerFaultTests(unittest.TestCase):
         for changed in ([failed], [failed, first], [first, first], [failed, failed]):
             with self.assertRaises(Violation):
                 check(expected, changed, {})
+
+    def test_retryable_writes_measure_actual_attempts(self):
+        writes = [p for p in self.plans if any(server_writes.RULE in s.rules for s in p.steps)]
+        self.assertEqual(len(writes), 13)
+        for plan in writes:
+            step, = [s for s in plan.steps if server_writes.RULE in s.rules]
+            self.assertTrue(step.request["observeAttempts"] and step.request["observeServerReplies"])
+            self.assertNotIn("writeFaults", step.request)
+            self.assertNotIn("writeFaultsApplied", step.expect.fields)
+            self.assertNotIn("lostWriteReplies", step.expect.fields)
+            self.assertNotIn("injected role change", str(step.expect))
+            attempts = step.expect.fields["attemptEvents"]
+            self.assertEqual([e["commandName"] for e in attempts[::2]],
+                             [e["name"] for e in step.expect.fields["events"]])
+            for start, end in zip(attempts[::2], attempts[1::2], strict=True):
+                self.assertEqual(start["phase"], "started")
+                self.assertEqual(start["commandName"], end["commandName"])
+                self.assertEqual(start["requestId"].name, end["requestId"].name)
+        self.assertFalse(any("onPrimaryTransactionalWrite" in str(p) for p in writes))
+
+    def test_no_writes_performed_must_appear_on_both_failed_attempts(self):
+        plan = next(p for p in self.plans if p.suite.endswith("/insertOne-noWritesPerformedError"))
+        call = next(s for s in plan.steps if server_writes.RULE in s.rules)
+        expected = call.expect.fields["attemptEvents"]
+        observed = []
+        for number in (11, 12):
+            shape = {"commandName": "insert", "requestId": Long(number)}
+            reply = {"ok": 0.0, "code": 64, "errmsg": "write failed",
+                     "errorLabels": ["NoWritesPerformed", "RetryableWriteError"]}
+            observed.extend([{**shape, "phase": "started"}, {**shape, "phase": "failed", "failure": reply}])
+        check(expected, observed, {})
+        altered = deepcopy(observed)
+        altered[1]["requestId"] = Long(12)
+        with self.assertRaises(Violation):
+            check(expected, altered, {})
+        for index in (1, 3):
+            altered = deepcopy(observed)
+            altered[index]["failure"]["errorLabels"].pop(0)
+            with self.assertRaises(Violation):
+                check(expected, altered, {})
 
     def test_dirty_session_setup_does_not_consume_the_first_application_number(self):
         plan = next(p for p in self.plans if p.suite == "unified/poc-sessions")

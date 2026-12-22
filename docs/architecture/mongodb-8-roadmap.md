@@ -97,8 +97,8 @@ sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,570 have a complete source mapping,
-289 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,583 have a complete source mapping,
+276 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -149,10 +149,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Run [server-faults](../../spec/mongodb/8.0/README.md#server-faults)
    for 112 backpressure programs, 32 GridFS downloads, five runner
    reads, three interrupted session or transaction programs and
-   28 standalone write concern cases.
+   28 standalone write concern cases, plus 13 retryable writes.
    Require installation, an exact entry count and cleanup for each
-   source operation. Extend this protocol to retryable writes and
-   stream resumption.
+   source operation. Extend this protocol to lost transaction
+   replies and stream resumption.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve

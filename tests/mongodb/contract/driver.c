@@ -56,6 +56,7 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
         }
     }
     if (reply && !strcmp(phase, "failed")) BSON_APPEND_DOCUMENT(&row, "failure", reply);
+    else if (reply && monitor->server_replies) BSON_APPEND_DOCUMENT(&row, "reply", reply);
     else if (reply && monitor->cursor) cursor_metadata(reply, &row);
     append_doc(monitor->metadata, monitor->metadata_count++, &row);
     bson_destroy(&row);
@@ -863,8 +864,8 @@ int main(int argc, char **argv) {
             probe.host = NULL;
         }
         if (monitor.metadata) {
-            const char *key = monitor.server_replies ? "serverReplies" :
-                              monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
+            const char *key = monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
+                              monitor.server_replies ? "serverReplies" :
                               monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
                               monitor.snapshot ? "snapshotReplies" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);

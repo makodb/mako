@@ -3616,6 +3616,19 @@ In the [metadata upload case](https://github.com/mongodb/mongo-c-driver/blob/278
 skip one chunk insert. Require its successful acknowledgment before
 the metadata error. The cumulative counter advances only once.
 
+For [retryable writes](mongo80/server_writes.py) correlate each
+start with its completion by request ID and command name. A
+disconnect produces a failed attempt. A labeled rejection includes
+the supplied code and labels. In the
+[two-rejection example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_writes/unified/insertOne-noWritesPerformedError.json)
+both failures carry `NoWritesPerformed` and `RetryableWriteError`.
+An acknowledgment error arrives in a successful callback. Retain
+the result counts and labels from that attempt. Require each retry
+to reuse the specified statement identity. Check visible effects
+independently, including the final state after an exhausted retry.
+The separate `onPrimaryTransactionalWrite` schedules remain outside
+this control protocol.
+
 The published operation, control document, source gate, actor and
 program name must agree before recording a `serverInstallation`
 witness. A distinct pool observer can apply to the same case on
