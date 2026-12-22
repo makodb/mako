@@ -7,6 +7,8 @@ PREDICATE = "function() { return this.v > 1; }"
 ALIAS = "function() { return obj.v > 1; }"
 SCALE = "function(v, factor) { return v * factor; }"
 CONSTANT = "function() { return 7; }"
+PAUSE = "sleep(2000) || true"
+MEASURE = "function() { var t = Date.now(); sleep(40); return Date.now() - t >= 20; }"
 
 
 def source(body):
@@ -23,7 +25,11 @@ def scalar(value):
 
 
 def where(body, rules):
-    require(source(body) in (EXPRESSION, PREDICATE, ALIAS), "unknown predicate")
+    text = source(body)
+    if text in ("sleep(0) || true", MEASURE, PAUSE):
+        rules.add("script.sleep")
+        return lambda row: True
+    require(text in (EXPRESSION, PREDICATE, ALIAS), "unknown predicate")
     rules.add("script.where")
     return lambda row: scalar(row.get("v")) > 1
 

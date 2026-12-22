@@ -48,7 +48,29 @@ def reject(model, rule, cmd):
     model.steps.append(Step(("wire.frame", "wire.body", rule), {**cmd, "$db": model.database}, fail()))
 
 
+def sleeping():
+    def operation(name, collection, body):
+        query = {"$where": body}
+        if name == "find":
+            return {"find": collection, "filter": query}
+        return {"update": collection, "updates": [{"q": query, "u": {"$set": {"a": "bar"}}}]}
+
+    for name in ("find", "update"):
+        for label, body in (("zero", "sleep(0) || true"), ("elapsed", js.MEASURE), ("deadline", js.PAUSE)):
+            m = seed("sleep_" + name + "_" + label, [{"_id": 1}])
+            cmd = operation(name, m.collection, body)
+            if label == "deadline":
+                # No match can be produced in time. Leave the seed unchanged.
+                m.steps.append(Step(("wire.frame", "wire.body", "script.sleep_limit"),
+                                    {**cmd, "maxTimeMS": 40, "$db": m.database}, fail(50)))
+            else:
+                m.issue(cmd)
+            read_all(m)
+            yield m.finish()
+
+
 def histories():
+    yield from sleeping()
     m = seed("types", scripts())
     read_all(m)
     yield m.finish()

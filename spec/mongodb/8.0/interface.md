@@ -3531,6 +3531,19 @@ Other functions are outside the evaluator.
    with the ordinary predicate. Reject scoped Code and nesting under
    `$elemMatch`. The [histories](mongo80/scripting_cases.py) test the
    boundary at one and verify cursor continuation.
+
+   The [available globals](https://www.mongodb.com/docs/v8.0/reference/operator/query/where/#available-javascript-properties-and-functions)
+   include `sleep`. Take its millisecond unit from the
+   [method table](https://www.mongodb.com/docs/v8.0/reference/method/)
+   and its use inside a server predicate from the C driver's
+   [pool interruption scenarios](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/interruptInUse-pool-clear.json).
+   For one document test a zero wait and a 40 ms wait in both a read
+   and a single update. The predicate itself checks that at least
+   20 ms elapsed in the second case, allowing clock granularity. No
+   cross-machine clock comparison or wall time enters the model.
+   With a 40 ms command budget and the published 2,000 ms wait,
+   require error 50 before the first match. Check the stored document
+   afterwards. Leave invalid arguments and the exact wake-up time open.
 2. Apply a `$function` to the evaluated arguments in order. The
    examples implement an integer product and a zero-argument constant.
    Require a String or Code body, an array result for the argument

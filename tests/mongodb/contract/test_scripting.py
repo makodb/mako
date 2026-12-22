@@ -1,7 +1,7 @@
 import unittest
 
-import bsoncodec
 import contract
+import bsoncodec
 from mongo80 import expressions, predicate, scripting as js, scripting_cases as cases
 from mongo80.terms import Code, Long, Unsupported, Violation, check
 
@@ -34,6 +34,34 @@ class ScriptingTests(unittest.TestCase):
                 predicate.predicate({"$where": body}, set())
         with self.assertRaises(Unsupported):
             predicate.predicate({"list": {"$elemMatch": {"v": 1, "$where": js.PREDICATE}}}, set())
+
+    def test_sleep_predicates_do_not_invoke_a_clock_in_the_model(self):
+        for body in ("sleep(0) || true", js.MEASURE, js.PAUSE):
+            rules = set()
+            self.assertTrue(js.where(body, rules)({}))
+            self.assertEqual(rules, {"script.sleep"})
+        for unknown in ("sleep(1)", "sleep(2000) || false", Code(js.PAUSE, {})):
+            with self.assertRaises(Unsupported):
+                js.where(unknown, set())
+
+    def test_sleep_deadline_and_readback(self):
+        plans = list(cases.sleeping())
+        self.assertEqual(len(plans), 6)
+        for plan in plans:
+            _, step, read = plan.steps
+            limited = "maxTimeMS" in step.request
+            if limited:
+                self.assertEqual(step.request["maxTimeMS"], 40)
+                check(step.expect, {"ok": 0, "code": 50, "errmsg": "deadline"}, {})
+                for bad in ({"ok": 1}, {"ok": 0, "code": 139, "errmsg": "script"}):
+                    with self.assertRaises(Violation):
+                        check(step.expect, bad, {})
+            else:
+                self.assertIn("script.sleep", step.rules)
+            expected = {"_id": 1}
+            if step.command == "update" and not limited:
+                expected["a"] = "bar"
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [expected])
 
     def test_projection_is_closed_and_does_not_evaluate_source(self):
         value = expressions.value(cases.expr(), {"v": -2}, set())
