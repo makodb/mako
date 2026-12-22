@@ -171,7 +171,7 @@ class Deployment:
 
     def _start(self, replica_port=None):
         try:
-            if self.profile == replica.SHARDS:
+            if self.profile in replica.MULTI_SHARD:
                 self._start_shards(replica_port)
             else:
                 child = server(self.target, self.binary, self.data, self.profile, replica_port)
@@ -244,7 +244,10 @@ class Deployment:
                 self.endpoint.second_router = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
                 raise StartupError("second private router did not start") from error
-        if len({self.port, first, self.endpoint.second_router}) != 3:
+        ports = [self.port, first, self.endpoint.second_router]
+        if self.profile == replica.SHARD_ROUTERS:
+            ports.append(self.data_port)
+        if len(set(ports)) != len(ports):
             raise StartupError("config member and both routers must be distinct")
         return first, self.endpoint.second_router
 
@@ -392,7 +395,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.extend(["--bind", f"127.0.0.1:{replica_port}"])
     else:
         raise ValueError("unknown target")
-    if profile == replica.SHARDS:
+    if profile in replica.MULTI_SHARD:
         if type(peer_port) is not int or not 0 < peer_port < 65536 or (data_member and not replica_port):
             raise ValueError("expected owned peer listener")
     elif data_member or peer_port is not None:
@@ -414,7 +417,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 args.extend(["--makoSecondRouter", "127.0.0.1:0"])
                 if profile == server_routers.PROFILE:
                     args.extend(["--setParameter", "enableTestCommands=1"])
-            if profile == replica.SHARDS and target != "mongodb":
+            if profile in replica.MULTI_SHARD and target != "mongodb":
                 args.extend(["--makoShard", f"{owners.SET}/localhost:{peer_port}"])
         elif profile == replica.STORE:
             from mongo80.session_store import REFRESH_MS
@@ -449,7 +452,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 router = (port_for_mako(proc, "ROUTER")
                           if profile in server_routers.ROUTED and not data_member and target != "mongodb" else None)
                 second = (port_for_mako(proc, "SECOND_ROUTER")
-                          if profile in server_routers.PAIRS and target != "mongodb" else None)
+                          if profile in server_routers.PAIRS and not data_member and target != "mongodb" else None)
                 ready = wait_for_mongodb(proc, port) if target == "mongodb" else port_for_mako(proc)
                 if router == ready or second is not None and second in (ready, router):
                     raise RuntimeError("the member and router require distinct listeners")

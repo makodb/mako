@@ -329,6 +329,33 @@ pin and the committed client state. An explicit retry must succeed.
 Read both balances again and require one transfer. The relay only
 interrupts client traffic. It never intervenes between participants.
 
+### Losing access to the first router
+
+The [handoff programs](mongo80/transfer_handoff.py) use two private
+router addresses and two separate primary shards. Require each router
+to list both shards and identify itself on hello. The transaction
+starts on whichever router the client selects. Check the first four
+statements, the session's selected server id and the four recovery
+tokens as in the two-writer case.
+
+Allow the initial commit to run. Withhold the complete success reply
+and deny the application access to the original router for the rest
+of the history, including new greetings. These are
+[client pin transitions](https://specifications.readthedocs.io/en/latest/transactions/transactions/#when-to-unpin).
+Both voters remain online. The driver must attempt recovery through
+the other router with the same identity and latest token. Bind the
+new server id in the command callback. Independently count the actual
+routes of the three commit attempts at the two relays.
+
+Deliver the retry normally, interrupt its request or withhold its
+successful reply. After success require a pin to the replacement.
+After a second network failure require an unpinned session and an
+unknown commit outcome. Read both balances, explicitly retry the
+commit on the surviving route and read both balances again. Require
+a single transfer and a pin to the replacement on final success.
+Repeat in each direction. No router process is terminated by this
+client-side experiment.
+
 ### Transaction accounting by role
 
 The [accounting model](mongo80/shard_statistics.py) samples the

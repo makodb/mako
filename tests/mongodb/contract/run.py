@@ -19,7 +19,7 @@ import log_target
 import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
-from mongo80 import driver_helpers, transfer_restart
+from mongo80 import driver_helpers, transfer_handoff, transfer_restart
 from mongo80.client import PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check
 from sources import CACHE
@@ -78,7 +78,7 @@ def member_bindings(deployment):
     env = {"member": f"localhost:{deployment.port}"}
     if profile in server_routers.ROUTED:
         env["configConnection"] = f"{replica.SET_NAME}/{env['member']}"
-    if profile == replica.SHARDS:
+    if profile in replica.MULTI_SHARD:
         env[owners.HOST.name] = f"localhost:{deployment.data_port}"
         env[owners.ADDRESS.name] = f"{owners.SET}/{env[owners.HOST.name]}"
     return env
@@ -456,6 +456,11 @@ def deployment_groups(plans):
                 yield profile, [setup, *shared]
             for plan in private:
                 yield profile, [setup, plan]
+            continue
+        if profile == replica.SHARD_ROUTERS:
+            if group[0] != transfer_handoff.bootstrap() or any(p not in contract.handoff_cases() for p in group[1:]):
+                raise ValueError("two-shard handoff bootstrap missing or unregistered program")
+            yield profile, group
             continue
         if profile == replica.ROUTERS:
             if group[0] != routed_txn.bootstrap():

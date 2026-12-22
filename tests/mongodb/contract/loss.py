@@ -111,6 +111,53 @@ class Attempts:
         return action
 
 
+class RouterOutage(Attempts):
+    """Two relays share a script. Disable the first route after losing its reply."""
+
+    def __init__(self, ports, actions):
+        from mongo80 import transfer_handoff
+        if (type(ports) is not tuple or len(ports) != 2 or ports[0] == ports[1]
+                or any(type(p) is not int or not 0 < p < 65536 for p in ports)
+                or tuple(actions) not in transfer_handoff.SCRIPTS):
+            raise ValueError("expected two router ports and an acknowledged first commit")
+        super().__init__([], ["commitTransaction"] * 2, actions, commit=True)
+        self.ports = ports
+        self.lock = threading.Lock()
+        self.original = None
+        self.offline = False
+        self.routes = []
+
+    def route(self, port, name):
+        with self.lock:
+            if port not in self.ports:
+                raise Violation("unexpected transfer endpoint")
+            if self.offline and port == self.original:
+                # Close even a new connection's initial greeting.
+                return "close"
+            if name == "update":
+                if self.original is None:
+                    self.original = port
+                if self.original != port or self.routes:
+                    raise Violation("transfer write moved or repeated")
+            if name != "commitTransaction":
+                return None
+            if (self.original is None or len(self.routes) >= 3 or
+                    not self.routes and port != self.original or self.routes and not self.offline):
+                raise Violation("out-of-order transfer commit")
+            self.routes.append("original" if port == self.original else "replacement")
+            return self.next_action(name)
+
+    def withhold(self, port, response):
+        with self.lock:
+            if not self.replies:
+                if port != self.original or self.routes != ["original"]:
+                    raise Violation("missing pinned commit")
+                self.offline = True
+            elif port == self.original or self.routes != ["original", "replacement"]:
+                raise Violation("unexpected retry response")
+            self.replies.append(response)
+
+
 class RouterFault:
     """One pre-dispatch fault on the router chosen for the first insert."""
 
@@ -184,6 +231,8 @@ class Connection(socketserver.BaseRequestHandler):
                     if server.attempts:
                         if type(server.attempts) is RouterFault:
                             action = server.attempts.next_action(server.port, name, request)
+                        elif type(server.attempts) is RouterOutage:
+                            action = server.attempts.route(server.port, name)
                         else:
                             with server.lock:
                                 action = server.attempts.next_action(name)
@@ -209,8 +258,12 @@ class Connection(socketserver.BaseRequestHandler):
                         raise Violation("upstream closed before a complete reply")
                     if action == "lose":
                         request_id, = struct.unpack_from("<i", request, 4)
-                        with server.lock:
-                            server.attempts.replies.append(wire.reply(response, request_id))
+                        hidden = wire.reply(response, request_id)
+                        if type(server.attempts) is RouterOutage:
+                            server.attempts.withhold(server.port, hidden)
+                        else:
+                            with server.lock:
+                                server.attempts.replies.append(hidden)
                         return
                     if type(action) is dict and "append" in action:
                         request_id, = struct.unpack_from("<i", request, 4)
@@ -236,7 +289,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 @contextmanager
 def discard_first(port, name, *, before=False, find_faults=(), concern=None, skip=0, attempts=None):
-    if attempts is not None and (type(attempts) not in (Attempts, RouterFault)
+    if attempts is not None and (type(attempts) not in (Attempts, RouterFault, RouterOutage)
                                  or name or before or find_faults or concern or skip):
         raise ValueError("a write attempt script runs in isolation")
     if type(skip) is not int or skip < 0 or (skip and concern is None):

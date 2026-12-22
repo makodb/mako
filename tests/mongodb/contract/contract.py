@@ -43,7 +43,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
-from mongo80 import shard_statistics, shard_transactions, transfer_loss, transfer_restart
+from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
@@ -394,6 +394,11 @@ def transfer_cases():
 
 
 @cache
+def handoff_cases():
+    return tuple(transfer_handoff.histories())
+
+
+@cache
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
@@ -640,7 +645,12 @@ def validate(plans, rules, layer="wire"):
         transfer_faults = layer == "client" and any(
             "transferFaults" in s.request or "hiddenCommits" in s.expect.fields
             or "transferApplied" in s.expect.fields or transfer_loss.SOCKET in s.rules for s in plan.steps)
-        if transfer_faults and plan not in transfer_cases():
+        handoff = plan.profile == replica.SHARD_ROUTERS
+        if layer == "client" and any("disableFirstRouter" in s.request or "commitRoutes" in s.expect.fields
+                                     or transfer_handoff.RECOVER in s.rules for s in plan.steps):
+            if not handoff or plan not in handoff_cases():
+                raise ValueError(f"invalid transfer handoff in {plan.name}")
+        if transfer_faults and plan not in (handoff_cases() if handoff else transfer_cases()):
             raise ValueError(f"invalid transfer interruption in {plan.name}")
         if layer == "wire" and any(type(s.expect) is InterruptCommit
                                     or {transfer_restart.DISPATCH, transfer_restart.DISPATCH_ONE}.intersection(s.rules)
@@ -653,7 +663,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
         database_helpers = layer == "client" and database_api.authorized(plan)
         paired = plan.profile == replica.ROUTERS
-        if paired or plan.name == replica.ROUTERS_INIT or any(
+        if handoff:
+            if plan not in (handoff_cases() if layer == "client" else (transfer_handoff.bootstrap(),)):
+                raise ValueError(f"invalid transfer handoff in {plan.name}")
+        elif paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
                 for s in plan.steps):
             if paired_plans is None:
@@ -988,7 +1001,7 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.SHARDS:
             if plan not in paired_schedules(layer):
                 raise ValueError("invalid two-shard schedule")
-        elif (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
+        elif not handoff and (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
                 or any(k.startswith("owners.") or k == "client.owners" for k in s.rules)
                 for s in plan.steps)):
             raise ValueError("second data member requires a two-shard profile")
@@ -1005,7 +1018,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("member addressing outside three-voter profile")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
-                                               owners.bootstrap(), owners.drain(), owners.drain(paused=True)):
+                                               owners.bootstrap(), owners.drain(), owners.drain(paused=True),
+                                               transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
@@ -1034,7 +1048,7 @@ def validate(plans, rules, layer="wire"):
                                                      *voters.MEMBER_IDS.values())}
         if plan.profile in replica.ROUTED:
             bound["configConnection"] = Kind.STRING
-        if plan.profile == replica.SHARDS:
+        if plan.profile in replica.MULTI_SHARD:
             bound.update({ref.name: ref.kind for ref in (owners.HOST, owners.ADDRESS)})
         identities = set()
         silent = False
@@ -1042,7 +1056,7 @@ def validate(plans, rules, layer="wire"):
         drops = 0
         agreements = {}
         for index, step in enumerate(plan.steps):
-            if getattr(step, "on_member", False) and plan.profile not in (replica.SHARDS, replica.ROUTERS) and (
+            if getattr(step, "on_member", False) and plan.profile not in (*replica.MULTI_SHARD, replica.ROUTERS) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
@@ -1607,6 +1621,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    two_routers = transfer_handoff.bootstrap()
+    plans.append(two_routers)
     shard_txn_wire = shard_transactions.histories()
     plans.extend(shard_txn_wire)
     shard_counters = shard_statistics.histories()
@@ -1819,6 +1835,8 @@ def _suites():
     shard_txn_clients = list(stable_client.ordinary(shard_transactions.clients()))
     interrupted_transfers = transfer_loss.histories()
     clients.extend(interrupted_transfers)
+    handoff_clients = transfer_handoff.histories()
+    clients.extend(handoff_clients)
     clients.extend(shard_txn_clients)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
@@ -2119,6 +2137,7 @@ def _suites():
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
+            transfer_handoff.SUITE: [two_routers, *handoff_clients],
             transfer_restart.SUITE: [owners.bootstrap(), *interrupted_restarts],
             transfer_restart.SINGLE: [owners.bootstrap(), *member_restarts],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],
