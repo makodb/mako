@@ -57,7 +57,7 @@ from mongo80 import descriptions, client_settings, client_owners, client_modify,
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
-from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
+from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
@@ -715,6 +715,18 @@ def concern_error_cases():
     return list(stable_client.ordinary(programs))
 
 
+def discovery_program(plan):
+    if not (plan.name.startswith("driver-discovery-") or any(
+            discovery_callbacks.RULES.intersection(s.rules) or "closeHello" in s.request
+            or "closedHello" in s.expect.fields for s in plan.steps)):
+        return False
+    from contract_export import canonical, term
+    expected = next((p for p in discovery_callbacks.histories() if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError(f"invalid discovery callback schedule in {plan.name}")
+    return True
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     used = Counter()
@@ -737,6 +749,7 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        discovery = layer == "client" and discovery_program(plan)
         watch_rules = (watch_programs.RULES | watch_resume.RULES | watch_changes.RULES | watch_catalog.RULES
                        | {watch_failures.OPEN, watch_failures.TOKEN, watch_scope.ACTOR, watch_scope.SCOPE})
         catalog_txn = layer == "client" and (plan.name.startswith("driver-txn_runner_catalog_") or any(
@@ -894,7 +907,8 @@ def validate(plans, rules, layer="wire"):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
-                                                 *command_log_cases(), *discovery_log_cases(), *pooled_clients(),
+                                                 *command_log_cases(), *discovery_log_cases(),
+                                                 *discovery_callbacks.histories(), *pooled_clients(),
                                                  *runner_cases.histories(), *runner_sensitive.histories())}
             if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
@@ -974,7 +988,7 @@ def validate(plans, rules, layer="wire"):
             for s in plan.steps)
         error_program = layer == "client" and client_errors.selected(plan)
         if direct_client:
-            if not error_program and plan not in client_lifetime.histories():
+            if not error_program and not discovery and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
                 "bulkHandle" in s.request or s.request["api"] == "mongoc_client_bulkwrite_new" or
@@ -2036,6 +2050,8 @@ def _suites():
     clients.extend(logged_commands)
     discovery_messages = discovery_log_cases()
     clients.extend(discovery_messages)
+    discovery_calls = discovery_callbacks.histories()
+    clients.extend(discovery_calls)
     selection_messages = selection_cases()
     clients.extend(selection_messages)
     ordinary_clients = ordinary_connection.histories()
@@ -2560,6 +2576,7 @@ def _suites():
             "monitored-batches": observed_batches,
             "command-logs": logged_commands,
             "discovery-logs": discovery_messages,
+            discovery_callbacks.SUITE: discovery_calls,
             "selection-logs": selection_messages,
             "ordinary-connection": balance_probes + ordinary_clients,
             "topology-events": topology_callbacks,

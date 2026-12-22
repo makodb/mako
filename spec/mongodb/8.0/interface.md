@@ -5789,6 +5789,32 @@ histories set `directConnection=false` explicitly, selecting the
 [discovery path](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L609-L630)
 even with one seed. The load-balanced lifecycle is gated separately.
 
+### Direct discovery callbacks
+
+The [direct client histories](mongo80/discovery_callbacks.py) install all
+nine topology, server and heartbeat callbacks on a fresh Stable API v1
+client. Destroy the source table before selecting the single standalone
+seed. Capture the original context and seed address by value and bind
+one topology identifier across opening, all changes and shutdown. Use
+separate clients for read and write selection.
+
+1. [Open the topology](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-description-apm.c#L108-L140),
+   report Unknown to Single and open the server. Start one non-awaited
+   heartbeat. On success, require the 8.0 wire version, a change from
+   Unknown to Standalone and a Single to Single topology update.
+   Reading the selected server ID and releasing its handle are quiet.
+2. In the interrupted histories a private relay closes the first
+   OP_MSG `hello` before forwarding it. Check the [failed heartbeat](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L1181-L1192)
+   for the client domain, stream connect code, diagnostic text and
+   nonnegative duration. The new error changes the description while
+   the server stays Unknown and the topology stays Single. Selection
+   must fail. This case tests the driver's response to connection loss.
+   It provides no evidence of server processing.
+3. In both paths, [client destruction](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L708-L729)
+   must close the server, report Single to Unknown and close the
+   topology, in order. Copy each borrowed description's type during
+   its callback. Check every event in the call that emitted it.
+
 ### Owned topology descriptions
 
 The [copy histories](mongo80/topology_snapshots.py) use the same three

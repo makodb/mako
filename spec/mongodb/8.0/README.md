@@ -673,6 +673,9 @@ and disposable runtime passwords. Only a private test process receives
 a probe. The peer scripts stay off the deployment.
 Use `run memory --suite discovery-logs` to [observe discovery
 without command logging](interface.md#discovery-and-application-logs).
+Use `run memory --suite discovery-callbacks` for the
+[direct client lifetime](interface.md#direct-discovery-callbacks),
+including selection failure when a relay closes the first handshake.
 
 Use `driver-model --offline --suite implicit-reads` for
 [implicit retry sessions](interface.md#implicit-retry-sessions).

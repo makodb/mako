@@ -210,6 +210,18 @@ def invoke_local(binary, plan):
 
 
 def observe(binary, port, plan):
+    from contract import discovery_program
+    if discovery_program(plan):
+        if type(port) is not int or not 0 < port < 65536:
+            raise ValueError("discovery callback checks need one private port")
+        interrupts = [i for i, s in enumerate(plan.steps) if s.request.get("closeHello")]
+        if not interrupts:
+            return invoke(binary, port, plan)
+        index, = interrupts
+        with loss.discard_first(port, "hello", before=True) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        observations[index]["closedHello"] = relay.closed_request == "hello"
+        return observations
     handoff = plan.profile == replica.SHARD_ROUTERS
     if handoff or any("transferFaults" in s.request or "disableFirstRouter" in s.request for s in plan.steps):
         from contract import handoff_cases, transfer_cases

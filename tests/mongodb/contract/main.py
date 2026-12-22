@@ -66,7 +66,7 @@ def command_line():
                                           "monitored-writes",
                                           "monitored-batches",
                                           "command-logs",
-                                          "discovery-logs",
+                                          "discovery-logs", "discovery-callbacks",
                                           "selection-logs",
                                           "ordinary-connection",
                                           "topology-events", "topology-snapshots", "pool-settings", "socket-timeouts",

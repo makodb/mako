@@ -11,6 +11,7 @@ typedef struct {
     bson_t *events;
     bson_t *discovery;
     uint32_t discovery_count;
+    bool discovery_ids;
     uint32_t count;
     uint32_t starts;
 } command_probe_t;

@@ -1030,6 +1030,7 @@ int main(int argc, char **argv) {
         monitor.count = 0;
         bson_t messages = BSON_INITIALIZER;
         bson_t discovery = BSON_INITIALIZER;
+        mongoc_host_list_t seed;
         if (bson_has_field(req, "observeDiscovery")) {
             if (!bson_has_field(req, "observeApm")) return 2;
             probe.discovery = &discovery;
@@ -1047,7 +1048,12 @@ int main(int argc, char **argv) {
             probe.started = &events;
             probe.events = &metadata;
             probe.starts = probe.count = 0;
-            probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
+            /* The last callback may run during destruction of the client. */
+            const mongoc_host_list_t *host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
+            if (!host) return 2;
+            seed = *host;
+            seed.next = NULL;
+            probe.host = &seed;
         }
         const bool pool_actor = pooled && actor == actors;
         if (pooled && !pool_actor && (actor != actors + 1 ||

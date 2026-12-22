@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `84e1d185c38c4487`, all 910 ordinary 8.0 candidates and four conditional
+On contract `2dc065f389658d91`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -226,6 +226,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    when the same borrower returns after an idle interval or a read timeout.
    Track [owned topology descriptions](../../spec/mongodb/8.0/interface.md#owned-topology-descriptions)
    across discovery and shutdown, including reads with missing tags.
+   The [direct discovery checks](../../spec/mongodb/8.0/interface.md#direct-discovery-callbacks)
+   cover all nine callbacks through client destruction after a successful
+   or interrupted first handshake. Extend them to repeated discovery.
    Verify resizing with blocked waiters and handshake contents on each
    new socket separately.
 

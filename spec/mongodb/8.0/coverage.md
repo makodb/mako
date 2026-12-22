@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `84e1d185c38c4487`. Regenerate with `coverage --matrix`.
+Snapshot `2dc065f389658d91`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1636 | 28 | 5472 | 6 | 1 | 8234 | 3090 | 3898 | 0 |
+| standalone | 1640 | 28 | 5472 | 6 | 1 | 8298 | 3230 | 3898 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -632,7 +632,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 
 | Header | With a call | Without a call |
 |---|---|---|
-| `mongoc-apm.h` | 55 | 24 |
+| `mongoc-apm.h` | 79 | 0 |
 | `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |
