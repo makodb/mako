@@ -6507,6 +6507,17 @@ chunks all reside on the config shard. Mixed-key collections, remote
 owners, automatic migration of divisible ranges and the hashed selector
 question remain open. The private catalog flag is a profile assumption.
 
+### Stopped balancer and label recovery
+
+Contract `cf225ac24fcbba87` froze 3,311 histories. Both runs of
+`jumbo` passed all 1,552 offline tests. Durable Mako passed 8/8
+histories and 184/184 steps in 20.361 seconds. MongoDB 8.0.38
+independently passed 8/8 and 184/184 in 25.924 seconds. Each reopened
+both members with balancing disabled, joined by the original UUID,
+checked the interval before any mutation and read the payloads from
+both the owner and router. The two interruptions covered marked and
+cleared states. The in-memory deployment has no restart obligation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
