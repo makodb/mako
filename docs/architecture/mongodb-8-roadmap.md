@@ -171,6 +171,14 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
 
+   The [local URI suites](../../spec/mongodb/8.0/interface.md#local-connection-string-parser)
+   cover 313 published cases and 88 [settings programs](../../spec/mongodb/8.0/interface.md#uri-settings-and-copies).
+   They select 47 public URI functions. The client owner programs exercise
+   the four remaining read and write policy calls. Review the 22 exclusions
+   and the differences between the published expectations and the C
+   runner's early validation and warning behavior. Keep actual connections,
+   DNS discovery and application of client options separate.
+
    All 43 declarations from the collection header have an explicit call.
    The [direct collection checks](../../spec/mongodb/8.0/interface.md#direct-collection-calls)
    exercise write flags, returned images, rename effects, owner preference

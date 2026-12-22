@@ -6559,6 +6559,26 @@ warning. Two inputs with possible early checks passed. Keep both outcome
 and warning predicates as published. The run took 20.17 seconds, including
 17.59 seconds of preparation. No endpoint run is implied by this result.
 
+### Local URI settings
+
+Contract `7d79621915a09636` has 3,729 histories. All 1,566 offline checks
+and all 88 settings programs (881 calls to 42 APIs) passed. The
+[settings model](interface.md#uri-settings-and-copies) exercises a
+classification for each of 51 public option names and one negative control.
+Together with the parser these programs select 47 of the 51 URI functions.
+The client owner programs select the remaining four. Thirty-nine public
+functions have only local evidence. Deployment coverage stays at 501 of
+769 selected entry points.
+
+A fresh `driver-model --offline --suite all` run on this snapshot under
+libmongoc 2.6.1 passed 499 of 552 programs in 40.02 seconds including
+20.75 seconds of preparation. The local settings and helpers passed
+17 of 17, the parser 277 of 313, URI settings 88 of 88, and private
+peers 117 of 134. Keep all 36 parser failures and 17 private peer
+failures open. They include the previously recorded ordered inserts,
+exhaust flag, metadata, legacy insert error and GridFS issues. A URI
+parse or settings check never establishes deployment behavior.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
