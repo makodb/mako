@@ -48,10 +48,11 @@ impl Peer {
         })?;
         node.check_user_write()?;
         node.check_router_concern(cmd)?;
-        self.connect(&node.config_address()?.0)?
-            .replicate(&s, &migration.copy)?;
+        node.check_writable_term()?;
+        self.copy_partition(&node.config_address()?.0, &migration.copy.document()?)?;
+        node.check_writable_term()?;
         node.check_user_write()?;
-        store.transaction(worker, |tx| tx.publish_range(&s, &migration))?;
+        store.evacuation_write(worker, |tx| tx.publish_range(&s, &migration))?;
         Ok(doc! {"millis":i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX),"ok":1.0})
     }
 }

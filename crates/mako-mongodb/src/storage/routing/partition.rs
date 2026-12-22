@@ -1,7 +1,7 @@
 //! Data and catalog changes for a single range on a paired member.
 //! Each map must cover the _id space with a contiguous partition.
-use super::movement::{Copy, Source};
 use super::*;
+use super::{evacuation::Image, movement::Source};
 use crate::{codec, compare::compare_documents as compare, router::chunk::ChunkMap};
 
 pub(crate) struct Distributed {
@@ -56,7 +56,7 @@ impl Distributed {
 }
 
 pub(crate) struct Migration {
-    pub copy: Copy,
+    pub copy: Image,
     map: ChunkMap,
     index: usize,
     lower: Document,
@@ -69,17 +69,20 @@ impl DocumentTransaction<'_> {
             return Ok(None);
         };
         let chunks = self.routing_chunks(&row)?;
-        if chunks.len() == 1 {
-            // A sole remote owner is routed as a complete collection.
-            // There is no local generation for a distributed cursor.
-            return Ok(None);
-        }
         let mut owner = None;
+        let mut local = false;
         for chunk in &chunks {
             let name = chunk.get_str("shard").map_err(|_| invalid())?;
-            if name != "config" && owner.replace(name).is_some_and(|prev| prev != name) {
+            if name == "config" {
+                local = true;
+            } else if owner.replace(name).is_some_and(|prev| prev != name) {
                 return Err(invalid());
             }
+        }
+        if !local {
+            // A sole remote owner takes the whole command, even when its
+            // ranges are still separate. There is no local cursor generation.
+            return Ok(None);
         }
         let Some(owner) = owner.map(str::to_owned) else {
             return Ok(None);
@@ -146,21 +149,30 @@ impl DocumentTransaction<'_> {
         lower: Document,
         upper: Document,
     ) -> Result<Migration> {
-        let uuid = self.eligible_source(s)?;
+        let meta = self.ordinary_source(s)?;
         validate(&map)?;
         replacement::idle(&map.row)?;
-        if map.row.get("uuid") != Some(&Bson::from(uuid))
+        if map.row.get("uuid") != Some(&Bson::from(meta.uuid))
             || self.balancing()?
-            || map.chunks.len() < 2
             || index >= map.chunks.len()
+            || map.chunks[index].get_str("shard") != Ok("config")
             || !compare(&lower, &upper)?.is_lt()
             || compare(&lower, map.point(index, "min")?)?.is_lt()
             || compare(&upper, map.point(index, "max")?)?.is_gt()
-            || map
-                .chunks
-                .iter()
-                .any(|c| c.get_str("shard") != Ok("config"))
         {
+            return Err(unsupported());
+        }
+        let mut previous = Vec::new();
+        for (i, chunk) in map.chunks.iter().enumerate() {
+            match chunk.get_str("shard").map_err(|_| invalid())? {
+                "config" => (),
+                shard if shard == s.owner => previous.push(doc! {
+                    "min":&map.point(i, "min")?["_id"],"max":&map.point(i, "max")?["_id"]
+                }),
+                _ => return Err(unsupported()),
+            }
+        }
+        if previous.is_empty() && !meta.indexes.is_empty() {
             return Err(unsupported());
         }
         let mut rows = Vec::new();
@@ -168,7 +180,11 @@ impl DocumentTransaction<'_> {
             let doc = codec::decode(&bytes)?;
             let id = doc.get("_id").ok_or_else(invalid)?;
             let key = doc! {"_id":id};
-            if locate(&map, id)? == index
+            let position = locate(&map, id)?;
+            if map.chunks[position].get_str("shard") != Ok("config") {
+                return Err(invalid());
+            }
+            if position == index
                 && !compare(&key, &lower)?.is_lt()
                 && compare(&key, &upper)?.is_lt()
             {
@@ -176,7 +192,7 @@ impl DocumentTransaction<'_> {
             }
         }
         Ok(Migration {
-            copy: Copy { uuid, rows },
+            copy: Image::transfer(map.ns()?, &meta, previous, rows)?,
             map,
             index,
             lower,
@@ -204,7 +220,7 @@ impl DocumentTransaction<'_> {
             migration.lower.clone(),
             migration.upper.clone(),
         )?;
-        if fresh.copy.rows != migration.copy.rows {
+        if fresh.copy != migration.copy {
             return Err(changed());
         }
         let mut points = Vec::new();
@@ -247,8 +263,17 @@ impl DocumentTransaction<'_> {
             .map_err(|_| invalid())?
             .insert(0, Bson::Document(doc! {"validAfter":at,"shard":s.owner}));
         self.update_routing_row("chunks", chunk)?;
-        let remaining = if fresh.index == 0 { 1 } else { 0 };
-        let local = &mut fresh.map.chunks[remaining];
+        let Some(local) = fresh
+            .map
+            .chunks
+            .iter_mut()
+            .find(|c| c.get_str("shard") == Ok("config"))
+        else {
+            let meta = self.lookup_collection(s.db, s.coll)?.ok_or_else(invalid)?;
+            self.record_owner(ns, fresh.map.row.get("uuid"), at, Some(s.owner))?;
+            self.queue_collection_cleanup(&meta)?;
+            return self.detach_physical(s.db, s.coll, &meta);
+        };
         local.insert(
             "lastmod",
             Timestamp {

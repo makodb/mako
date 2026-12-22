@@ -68,6 +68,15 @@ impl Session {
     }
 }
 
+impl Peer {
+    pub(super) fn copy_partition(&self, local: &str, image: &Document) -> Result<()> {
+        let offer = self.offers.begin(image)?;
+        self.connect(local)?
+            .copy_range("receive", offer.id, image)?;
+        offer.require_confirmation()
+    }
+}
+
 pub(in crate::router) fn evacuate(
     node: &Node,
     store: &Store,
@@ -93,11 +102,7 @@ pub(in crate::router) fn evacuate(
     };
     node.check_writable_term()?;
     node.check_user_write()?;
-    let image = plan.image()?;
-    let offer = peer.offers.begin(&image)?;
-    peer.connect(local)?
-        .copy_range("receive", offer.id, &image)?;
-    offer.require_confirmation()?;
+    peer.copy_partition(local, &plan.image()?)?;
     node.check_writable_term()?;
     node.check_user_write()?;
     store.evacuation_write(worker, |tx| {

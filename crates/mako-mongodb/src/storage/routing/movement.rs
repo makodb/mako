@@ -33,13 +33,17 @@ impl DocumentTransaction<'_> {
         // owner. It still takes precedence over the database primary.
         let unsharded = row.get_bool("unsplittable") == Ok(true);
         let chunks = self.routing_chunks(row)?;
-        let [chunk] = chunks.as_slice() else {
-            return if unsharded { Err(invalid()) } else { Ok(None) };
+        if unsharded && chunks.len() != 1 {
+            return Err(invalid());
+        }
+        let Some(chunk) = chunks.first() else {
+            return Ok(None);
         };
-        let name = chunk.get_str("shard").map_err(|_| invalid())?.to_owned();
-        if name == "config" {
+        let name = chunk.get_str("shard").map_err(|_| invalid())?;
+        if name == "config" || chunks.iter().any(|row| row.get_str("shard") != Ok(name)) {
             return Ok(None);
         }
+        let name = name.to_owned();
         if !unsharded {
             let map = crate::router::chunk::ChunkMap::from_sorted(row.clone(), chunks)?;
             partition::validate(&map)?;
@@ -79,7 +83,7 @@ impl DocumentTransaction<'_> {
         self.eligible_source(s)
     }
 
-    pub(super) fn eligible_source(&mut self, s: &Source<'_>) -> Result<Uuid> {
+    fn eligible_source(&mut self, s: &Source<'_>) -> Result<Uuid> {
         let meta = self.ordinary_source(s)?;
         if !meta.indexes.is_empty() {
             return Err(unsupported());
