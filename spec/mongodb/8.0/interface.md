@@ -1988,8 +1988,20 @@ server implementing failpoints remains outside this relay profile.
 
 The C driver's [unified result checker](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/result.c#L433-L454)
 disables the code-name check pending CDRIVER-3147. A failed command
-event preserves that field. Report the published insert error with
-`errorCodeName` as partial even when the event and public labels pass.
+event preserves that field. This leaves the C result check partial.
+
+For the [public exception](https://pymongo.readthedocs.io/en/4.20.3/api/pymongo/errors.html#pymongo.errors.OperationFailure),
+start a fresh session with two private routers. Observe the first insert's
+address and direct a single interruption to that router through a control
+client. Require code 11601 and `Interrupted` from the second insert's
+exception. Check that both `TransientTransactionError` and
+`UnknownTransactionCommitResult` are absent on that exception.
+Both inserts and commit must use the same address, session and
+transaction number. Require one fault entry and read back exactly
+the two seed documents and the first insert. The [runner example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-transactions-mongos-pin-auto.json#L58-L233)
+and its transaction counterpart share this one execution. Validate
+each source's error requirement independently. Keep the C session
+accessor and targeted installation witnesses separate.
 
 For a failed find or aggregate cursor, require zero rows and inspect the
 cursor error document. For count, require the public result `-1` and

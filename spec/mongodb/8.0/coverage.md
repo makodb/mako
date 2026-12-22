@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `694851faa0ca677e`. Regenerate with `coverage --matrix`.
+Snapshot `43a3c5bf7085edd6`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -498,7 +498,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 35 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 36 public API programs. The C driver retains its own verdict and capability limits.
 
 The separate [pool event suite](README.md#pool-events) covers 28 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
 
@@ -540,14 +540,14 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 |---|---|---|---|---|---|---|
 | success | 2269 | 1333 | 0 | 0 | 936 | 0 |
 | result | 921 | 499 | 9 | 0 | 413 | 0 |
-| error | 698 | 343 | 3 | 0 | 352 | 0 |
+| error | 698 | 345 | 1 | 0 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 679 | 0 | 0 | 522 | 0 |
 | events | 2953 | 1503 | 0 | 0 | 1450 | 0 |
 | expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
 | messages | 144 | 123 | 0 | 0 | 21 | 0 |
 | outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4846 | 13 | 0 | 3844 | 2 |
+| Total | 8705 | 4848 | 11 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -570,10 +570,10 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | server_discovery_and_monitoring | 534 | 431 | 0 | 0 | 103 | 0 |
 | server_selection | 64 | 59 | 0 | 0 | 5 | 0 |
 | sessions | 191 | 180 | 8 | 0 | 3 | 0 |
-| transactions | 715 | 682 | 1 | 0 | 32 | 0 |
-| unified | 312 | 289 | 1 | 0 | 21 | 1 |
+| transactions | 715 | 683 | 0 | 0 | 32 | 0 |
+| unified | 312 | 290 | 0 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4846 | 13 | 0 | 3844 | 2 |
+| Total | 8705 | 4848 | 11 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

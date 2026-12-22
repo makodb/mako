@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 
 from . import causal_programs, concern_catalog, concern_errors, concern_files, fail_points, grid_ids
-from . import grid_retries as grid, overload, server_faults, server_retries
+from . import grid_retries as grid, overload, pin_faults, pin_statements, pinning, server_faults, server_retries
+from . import server_routers
 from .pool_events import Check
-from .terms import Bind, Binary, Contains, IfPresent, Kind, Labels, Metric, Ref, ok, require
+from .terms import Bind, Binary, Contains, IfPresent, Kind, Labels, Long, Metric, Ref, ok, require
 
 SUITE = "driver-helpers"
 DOWNLOAD = "client.helper_download"
@@ -16,6 +17,7 @@ FILE_CONCERN = "client.helper_file_concern"
 DROP_CONCERN = "client.helper_drop_concern"
 CAUSAL = "client.helper_causal_drop"
 PRESSURE = "client.helper_pressure"
+INTERRUPTED = "client.helper_interrupted"
 EQUALITY = "gridfs/unified/queries-use-eq"
 WRITES = "causal_consistency/causal-consistency-write-commands"
 BUCKET = ("fs.files", "fs.chunks")
@@ -166,6 +168,48 @@ def pressure(vector):
                    overload.PREFIX + vector["suite"], vector["testIndex"])
 
 
+def interruption_input():
+    return {"suite": pin_statements.SUITE, "testIndex": 0, "documents": pin_statements.SEED,
+            "steps": [{"name": "startTransaction", "arguments": {}},
+                      {"name": "insertOne", "arguments": {"document": {"_id": 3}}},
+                      {"name": "insertOne", "arguments": {"document": {"_id": 4}}},
+                      {"name": pinning.SAMPLE, "arguments": {}},
+                      {"name": "commitTransaction", "arguments": {}}],
+            "fault": {"failCommands": ["insert"], "errorCode": 11601}}
+
+
+def interrupted():
+    row = interruption_input()
+    primary, _ = pin_statements.compile_program(row)
+    _, first, second, _, _ = row["steps"]
+    documents = [op["arguments"]["document"] for op in (first, second)]
+    code = row["fault"]["errorCode"]
+    req = {"database": "transaction-tests", "collection": "test", "documents": row["documents"],
+           "inserts": documents, "install": server_retries.fail("insert", errorCode=code),
+           "off": server_faults.OFF, "labels": [pin_faults.TRANSIENT, pin_faults.UNKNOWN]}
+    events = []
+    for i in range(3):
+        terminal = i == 2
+        command = {"commitTransaction": 1, "recoveryToken": Kind.DOCUMENT} if terminal else {
+            "insert": req["collection"], "documents": [documents[i]], "ordered": True}
+        command.update(lsid={"id": Ref("lsid") if i else Bind("lsid", Kind.UUID)},
+                       txnNumber=Long(1), autocommit=False)
+        if i == 0:
+            command["startTransaction"] = True
+        absent = ("writeConcern", "startTransaction") if i else ("writeConcern", "readConcern")
+        events.append({"databaseName": "admin" if terminal else req["database"],
+                       "router": Ref("owner") if i else Bind("owner", Kind.POSITIVE),
+                       "command": Contains(command, absent)})
+    start = Bind("entries", Kind.NONNEGATIVE)
+    result = {"code": code, "codeName": pin_faults.CODES[code], "labels": Labels((), tuple(req["labels"]))}
+    expect = {"install": ok(count=start), "off": ok(count=Metric(Ref(start.name, start.kind), 1)),
+              "insertedId": documents[0]["_id"], "exception": result, "events": events,
+              "documents": [*req["documents"], documents[0]]}
+    step = Check("insert", req, (INTERRUPTED,), expect)
+    return Program("helper-" + primary.name, (step,), server_routers.PROFILE, server_routers.BODY, 0)
+
+
 def histories():
     return ([download(case) for case in grid_cases()] + [rename(i) for i in (2, 5)]
-            + [concern(i) for i in range(2, 6)] + [causal_drop()] + [pressure(v) for v in overload_cases()])
+            + [concern(i) for i in range(2, 6)] + [causal_drop()] + [pressure(v) for v in overload_cases()]
+            + [interrupted()])

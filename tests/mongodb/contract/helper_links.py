@@ -1,10 +1,11 @@
 """Bind public helper calls only to the specific published operations they exercise."""
 
+from dataclasses import replace
 from functools import cache
 import json
 
 from mongo80 import causal_programs, concern_catalog, concern_files, driver_helpers as helpers
-from mongo80 import fail_points, grid_ids, overload, server_faults
+from mongo80 import fail_points, grid_ids, overload, pin_statements, server_faults, server_routers
 from mongo80.terms import check
 
 
@@ -14,6 +15,13 @@ def registered():
     registry = {(p.suite + ".json", p.index): p for p in programs}
     if len(registry) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate public helper program")
+    # The runner repeats one transaction. Audit both published assertions
+    # independently and schedule the identical application call only once.
+    alias = (server_routers.RUNNER + ".json", 0)
+    if alias in registry:
+        raise ValueError("duplicate interrupted insert alias")
+    original = registry[server_routers.BODY + ".json", 0]
+    registry[alias] = replace(original, suite=server_routers.RUNNER)
     return registry
 
 
@@ -141,13 +149,41 @@ def pressure(program, data):
     return primary.name, {"/operations/1" + suffix: (kind, vector["operation"])}
 
 
+def interrupted(program, data):
+    import published_pin_statements as reviewed
+    row = helpers.interruption_input()
+    primary, offsets = pin_statements.compile_program(row)
+    step, = program.steps
+    if data is not None:
+        test = data["tests"][program.index]
+        if reviewed.inputs(data, program.index) != row:
+            raise ValueError("changed interrupted transaction inputs")
+        reviewed.audit(primary, offsets, data["initialData"][0], test)
+        ops = test["operations"]
+        req, expect = step.request, step.expect
+        source, = data["initialData"]
+        if (source != {"databaseName": req["database"], "collectionName": req["collection"],
+                       "documents": req["documents"]}
+                or ops[2]["arguments"]["failPoint"] != req["install"]
+                or req["inserts"] != [ops[i]["arguments"]["document"] for i in (1, 3)]
+                or test["outcome"] != [{**source, "documents": expect["documents"]}]):
+            raise ValueError("changed interrupted transaction setup or outcome")
+        error = expect["exception"]
+        if (ops[3]["expectError"] != {"errorCodeName": error["codeName"], "errorLabelsOmit": req["labels"]}
+                or list(error["labels"].forbidden) != req["labels"]
+                or error["code"] != row["fault"]["errorCode"]):
+            raise ValueError("changed application error requirement")
+    return primary.name, {"/operations/3/expectError": ("error", "insertOne")}
+
+
 def describe(row, program, data=None):
     rule = program.steps[0].rules[0]
     reader = {helpers.DOWNLOAD: download, helpers.DISABLED: download, helpers.RENAME: rename,
               helpers.FILE_CONCERN: concern, helpers.DROP_CONCERN: concern, helpers.CAUSAL: causal,
-              helpers.PRESSURE: pressure}[rule]
+              helpers.PRESSURE: pressure, helpers.INTERRUPTED: interrupted}[rule]
     primary, operations = reader(program, data)
-    topology = "single" if program.profile in ("standalone", fail_points.PROFILE) else "replicaset"
+    topology = ("sharded" if program.profile == server_routers.PROFILE else
+                "single" if program.profile in ("standalone", fail_points.PROFILE) else "replicaset")
     if (row.get("history") != primary or row.get("gate") != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (program.suite + ".json", program.index)
             or topology not in row["ordinary"]):
@@ -174,5 +210,6 @@ def validate(row, deployed, peers):
         return
     selected(row)
     if (deployed.get(program.name) != program.profile or program.name in peers
-            or program.profile not in ("standalone", "replica", fail_points.PROFILE, server_faults.PROFILE)):
+            or program.profile not in ("standalone", "replica", fail_points.PROFILE,
+                                       server_faults.PROFILE, server_routers.PROFILE)):
         raise ValueError("invalid public helper deployment")

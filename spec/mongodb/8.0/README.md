@@ -284,6 +284,11 @@ registry cache. Only these histories need the observer. The report
 records its driver version and executable hash. The Python client
 manages the fault and reads the final state independently.
 
+One transaction uses the [private router pair](#router-faults).
+It checks the error name and labels on the exception returned to
+the application by `insert_one`. Both published copies refer to the
+same [interrupted operation](interface.md#published-pin-transitions).
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

@@ -8,11 +8,53 @@ import helper_target
 import obligations
 import run
 import sources
-from mongo80 import driver_helpers as model, grid_retries, server_faults
-from mongo80.terms import Binary, Violation, check
+from mongo80 import driver_helpers as model, grid_retries, server_faults, server_routers
+from mongo80.terms import Binary, Long, Violation, check
 
 
 class DriverHelpers(unittest.TestCase):
+    def test_interrupted_aliases_share_only_the_public_error(self):
+        program = model.interrupted()
+        rows = set()
+        for row, entry in zip(sources.rows("unified"), sources.rows("assertions"), strict=True):
+            if row.get("publicHelper", {}).get("history") != program.name:
+                continue
+            rows.add((row["suite"], row["testIndex"]))
+            site, = [s for s in entry["sites"] if "helperHistory" in s]
+            self.assertEqual(site["path"], "/tests/0/operations/3/expectError")
+            self.assertEqual(site["helperHistory"], program.name)
+            self.assertNotIn(program.name, [row["history"], row["serverFault"]["history"]])
+            fallback = {k: v for k, v in row.items() if k != "publicHelper"}
+            self.assertEqual(obligations.disposition(fallback, site), ("partial", "statementLabels"))
+        self.assertEqual(rows, {(s + ".json", 0) for s in (server_routers.BODY, server_routers.RUNNER)})
+        plans = run.selected(model.SUITE, program.name)
+        self.assertEqual(plans, [server_routers.bootstrap(), program])
+        for ports in (1201, (1201,), (1201, 1201), (1201, True), (1201, 65536), (0, 1201)):
+            with self.assertRaises(ValueError):
+                helper_target.observe(ports, program)
+
+    def test_public_exception_is_independent_of_the_events(self):
+        step, = model.interrupted().steps
+        expected = step.expect
+        error = {"code": 11601, "codeName": "Interrupted", "labels": []}
+        check(expected["exception"], error, {})
+        for invalid in ({"code": 2}, {"codeName": None}, {"labels": ["TransientTransactionError"]},
+                        {"labels": ["UnknownTransactionCommitResult"]}):
+            with self.assertRaises(Violation):
+                check(expected["exception"], {**error, **invalid}, {})
+        session = {"lsid": {"id": Binary(bytes(16), 4)}, "txnNumber": Long(1), "autocommit": False}
+        events = [{"router": 2, "databaseName": "transaction-tests", "command": {
+            **session, "insert": "test", "documents": [{"_id": i}], "ordered": True}} for i in (3, 4)]
+        events[0]["command"]["startTransaction"] = True
+        events.append({"router": 2, "databaseName": "admin", "command": {
+            **session, "commitTransaction": 1, "recoveryToken": {}}})
+        check(expected["events"], events, {})
+        for invalid in ({"router": 1}, {"command": {**events[-1]["command"], "txnNumber": Long(2)}}):
+            with self.assertRaises(Violation):
+                check(expected["events"], [*events[:2], {**events[-1], **invalid}], {})
+        with self.assertRaises(Violation):
+            check(expected["documents"], [{"_id": i} for i in range(1, 5)], {})
+
     def test_independent_private_process_per_download(self):
         plans = contract.compile_plans(model.SUITE)
         groups = list(run.deployments(run.selected(model.SUITE, None)))

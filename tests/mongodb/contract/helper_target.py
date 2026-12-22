@@ -6,7 +6,7 @@ from io import BytesIO
 import bsoncodec
 import pool_target
 import rust_observer
-from mongo80 import driver_helpers
+from mongo80 import driver_helpers, server_routers
 from mongo80.terms import Binary, Violation
 
 
@@ -20,7 +20,7 @@ def symbolic(document):
     return bsoncodec.decode(BSON.encode(document))
 
 
-def observer():
+def observer(routers=()):
     from pymongo import monitoring
 
     class Commands(monitoring.CommandListener):
@@ -30,7 +30,10 @@ def observer():
 
         def started(self, event):
             if self.active:
-                self.events.append({"databaseName": event.database_name, "command": symbolic(event.command)})
+                entry = {"databaseName": event.database_name, "command": symbolic(event.command)}
+                if routers:
+                    entry["router"] = routers.index(event.connection_id) + 1 if event.connection_id in routers else 0
+                self.events.append(entry)
 
         def succeeded(self, event):
             pass
@@ -177,15 +180,61 @@ def pressure(port, binary, db, req):
             "documents": [symbolic(row) for row in collection.find({}).sort("_id", 1)]}
 
 
+def interrupted(ports, req):
+    from pymongo import MongoClient
+    from pymongo.errors import OperationFailure
+    routers = tuple(("127.0.0.1", p) for p in ports)
+    options = {"heartbeatFrequencyMS": 500, "serverSelectionTimeoutMS": 10000, "socketTimeoutMS": 10000}
+    listener = observer(routers)
+    with ExitStack() as stack:
+        controls = [stack.enter_context(MongoClient(host, p, directConnection=True, **options))
+                    for host, p in routers]
+        setup = controls[0][req["database"]]
+        name = req["collection"]
+        seed(setup, {name: req["documents"]})
+        hosts = [f"{host}:{p}" for host, p in routers]
+        client = stack.enter_context(MongoClient(hosts, event_listeners=[listener], **options))
+        collection = client[req["database"]][name]
+        first, second = req["inserts"]
+        with client.start_session() as session:
+            session.start_transaction()
+            listener.active = True
+            inserted = collection.insert_one(native(first), session=session)
+            if len(listener.events) != 1 or not listener.events[0]["router"]:
+                raise Violation("first insert must select one private router")
+            control = pool_target.Control(controls[listener.events[0]["router"] - 1], req)
+            control.enable(True)
+            try:
+                exception = None
+                try:
+                    collection.insert_one(native(second), session=session)
+                except OperationFailure as error:
+                    exception = {"code": error.code, "codeName": (error.details or {}).get("codeName"),
+                                 "labels": [label for label in req["labels"] if error.has_error_label(label)]}
+                session.commit_transaction()
+            finally:
+                listener.active = False
+                control.enable(False)
+        return {**control.results, "insertedId": inserted.inserted_id, "exception": exception,
+                "events": listener.events,
+                "documents": [symbolic(row) for row in setup[name].find().sort("_id", 1)]}
+
+
 def observe(port, plan, rust=None):
-    if (type(port) is not int or not 0 < port < 65536 or type(plan) is not driver_helpers.Program
-            or plan not in driver_helpers.histories()):
+    if type(plan) is not driver_helpers.Program or plan not in driver_helpers.histories():
         raise ValueError("unreviewed public helper program")
+    routed = plan.profile == server_routers.PROFILE
+    ports = port if routed else (port,)
+    if (type(ports) is not tuple or len(ports) != (2 if routed else 1)
+            or any(type(p) is not int or not 0 < p < 65536 for p in ports) or len(set(ports)) != len(ports)):
+        raise ValueError("invalid private helper ports")
     from pymongo import MongoClient
     from pymongo.errors import PyMongoError
     try:
         step, = plan.steps
         req = step.request
+        if routed:
+            return interrupted(ports, req)
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):
             return download(port, req)
         listener = observer()

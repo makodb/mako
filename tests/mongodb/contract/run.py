@@ -109,7 +109,7 @@ def execute(target, plans, deployment, report, adapter):
             elif type(plan) is driver_helpers.Program:
                 import helper_target
                 index = 1
-                port = deployment.router_port if routed else deployment.port
+                port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 rust = adapter.rust if isinstance(adapter, Adapters) else None
                 check(step.expect, helper_target.observe(port, plan, rust), env, "helper")
                 passed.update(step.rules)

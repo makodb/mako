@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `694851faa0ca677e`, all 910 ordinary 8.0 candidates and four conditional
+On contract `43a3c5bf7085edd6`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,846 have a complete source mapping,
-13 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,848 have a complete source mapping,
+11 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -115,6 +115,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)
    links 64 targeted operations to 62 distinct transactions.
+   A separate [application exception check](../../spec/mongodb/8.0/interface.md#published-pin-transitions)
+   covers the interrupted insert in both the transaction and runner suites.
    Multiple participants and independent router loss still need dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
