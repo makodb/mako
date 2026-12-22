@@ -6017,6 +6017,31 @@ once. Both branches are allowed by the model at every delay. The
 timings alone cannot identify a prepare or a durable decision. Keep
 deterministic checks at those boundaries open.
 
+### Commit retry on a different router
+
+Commit `433c89f88` froze [router recovery](interface.md#commit-recovery-on-another-router)
+under `fab7aeebdc9c10dc`. Both Mako deployments initially passed
+1/5 histories and 52/68 steps on two live routers. Durable Mako passed
+10/12 histories and 324/340 steps after shard restarts. Every failed
+sample lacked the required new `recoverWithToken` initiation.
+
+Commit `39fbd71f7` records which listener handled each in-memory
+decision. An explicit recovery of a committed session and number on
+a new listener or following durable reload updates that router alone.
+All 23 focused Rust tests, formatting and Clippy passed. The 1,491
+offline tests passed. Memory and durable Mako each passed 5/5
+histories and 68/68 steps. Durable Mako passed 12/12 histories
+and 340/340 steps across restarts.
+
+MongoDB 8.0.38 passed 5/5 histories and 68/68 steps on two routers.
+After restarts one run passed 11/12 histories and 332/340 steps.
+An extra single-shard initiation appeared on a replacement router.
+The same frozen restart suite also passed 12/12 histories in a repeat.
+Commit `8d2a176dc` retains the exact checks and puts
+`route.recovered_count` under mandatory review on `fbd2029724f062a2`.
+The new restart runs on durable Mako and on MongoDB 8.0.38 each
+passed 340/340 steps and both returned 3.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
