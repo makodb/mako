@@ -992,6 +992,7 @@ def inventory(offline, write):
         api_transactions = list(vectors(published_api))
         monitored = list(vectors(published_monitor))
         monitored_writes = list(vectors(published_monitor, extractor="writes"))
+        monitored_batches = list(vectors(published_monitor, extractor="commands"))
         causal_inputs = list(vectors(published_causal))
         snapshot_inputs = list(vectors(published_snapshot))
         snapshot_errors = list(vectors(published_snapshot_errors))
@@ -1066,6 +1067,7 @@ def inventory(offline, write):
                    "api_transactions": api_transactions,
                    "monitored_reads": monitored,
                    "monitored_writes": monitored_writes,
+                   "monitored_batches": monitored_batches,
                    "causal_programs": causal_inputs,
                    "snapshot_programs": snapshot_inputs,
                    "snapshot_errors": snapshot_errors,

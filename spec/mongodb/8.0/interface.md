@@ -3613,6 +3613,32 @@ public cursor must identify the same complete outcome. Multiple writes
 apply to the entire matching set. This group excludes batching, retries
 and concurrent writers.
 
+### Monitored batches
+
+The [four command programs](inventory/monitored_batches.jsonl) use
+the same callback accessors. A database ping has one event pair.
+The ordered collection bulk sends an insert followed by an update.
+Each command has its own pair with a matching request id. The
+[operation id](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L83-L87)
+is shared across both pairs. The public result must account for
+both writes.
+
+For the two unordered programs, preserve the source of `w: 0`.
+The collection bulk inherits its collection setting. The client bulk
+inherits a URI option. Seed that fixture with an explicit acknowledged
+write before the monitored window. The [synthetic reply](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L653-L679)
+contains only `ok: 1`. The collection call yields a server id and an
+empty reply. The client call has neither a result nor an exception.
+The C unified projection has no fields, as permitted by the example.
+
+The source allows extra events after the bulk. Check the next find
+separately on the same connection. For the collection example require
+the unaffected seed to remain visible. The client example specifies
+all four documents in order. The [state model](mongo80/monitored_batches.py)
+requires that the two possible write orders have the same effect
+before checking this particular readback. Unacknowledged dispatch
+alone establishes no such guarantee.
+
 ### Private monitoring peers
 
 The [visibility programs](mongo80/private_events.py) select only the

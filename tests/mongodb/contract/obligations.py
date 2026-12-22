@@ -235,6 +235,8 @@ def disposition(row, site):
     if family == "command_monitoring" or row["suite"].startswith("command-logging-and-monitoring/monitoring/"):
         if event:
             return evidence("commandEvents")
+        if kind == "result" and subject in ("find", "clientBulkWrite"):
+            return evidence("rows" if subject == "find" else "unacknowledgedResult")
         if kind in ("success", "error"):
             if "operationStatus" in audited:
                 return evidence("operationStatus")

@@ -10,7 +10,7 @@ import build_driver
 import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
-from mongo80 import grid_retries, transaction_faults, transaction_writes
+from mongo80 import grid_retries, monitored_batches, transaction_faults, transaction_writes
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -256,6 +256,11 @@ def connection_string(port, plan, trust):
            f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
+    if type(plan) is monitored_batches.ClientDefault:
+        if (type(plan.uri_w) is not int or plan.uri_w != 0 or plan.profile != "standalone"
+                or plan.retry_reads or plan.retry_writes):
+            raise ValueError("invalid unacknowledged monitor profile")
+        uri += "&w=0"
     if type(plan) is transaction_writes.WriteHistory and plan.majority:
         if plan.profile != "replica":
             raise ValueError("invalid transaction client profile")

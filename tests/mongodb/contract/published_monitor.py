@@ -5,6 +5,7 @@ import json
 
 from examples import asserted, implies
 from mongo80 import client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
+from mongo80 import monitored_batches as batches
 from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
 
@@ -151,26 +152,37 @@ def extract(root):
                            "events": len(callbacks), "history": plan.name}
 
 
-def audit_write(call, group, initial):
-    if set(group) != {"client", "events"} or group["client"] != "client":
+def audit_write(call, group, initial, *, trailing_read=False, collection=None):
+    observer = {"client": "client"}
+    if trailing_read:
+        observer["ignoreExtraEvents"] = True
+    if {k: v for k, v in group.items() if k != "events"} != observer:
         raise ValueError("unreviewed write observer")
     for raw, callback in zip(group["events"], call.expect.fields["callbacks"], strict=True):
         phase = callback["phase"]
         prefix = "mongoc_apm_command_" + phase + "_get_"
         calls = callback["calls"]
         key = "command" if phase == "started" else "reply"
-        labels = {"commandName": calls[prefix + "command_name"]}
+        command = calls[prefix + "command_name"]
+        labels = {"commandName": command}
+        admin = command == "bulkWrite"
         if phase == "started":
-            labels["databaseName"] = initial["databaseName"]
+            labels["databaseName"] = "admin" if admin else initial["databaseName"]
         (event, details), = raw.items()
-        if (event != "command" + phase.capitalize() + "Event" or calls[prefix + "database_name"] != "contract"
+        if (event != "command" + phase.capitalize() + "Event"
+                or calls[prefix + "database_name"] != ("admin" if admin else "contract")
                 or {k: v for k, v in details.items() if k != key} != labels):
             raise ValueError("unreviewed monitored write event")
         doc = dict(details[key])
-        if phase == "started":
-            if doc[call.command] != initial["collectionName"]:
+        if phase == "started" and admin:
+            original = initial["databaseName"] + "." + initial["collectionName"]
+            if doc["nsInfo"] != [{"ns": original}]:
+                raise ValueError("wrong client bulk namespace")
+            doc["nsInfo"] = [{"ns": call.request["models"][0]["insertOne"]["namespace"]}]
+        elif phase == "started" and command != "ping":
+            if doc[command] != initial["collectionName"]:
                 raise ValueError("wrong write collection")
-            doc[call.command] = call.request["collection"]
+            doc[command] = collection or call.request["collection"]
         asserted(doc, calls[prefix + key], event + "." + key)
 
 
@@ -209,6 +221,71 @@ def writes(root):
             audit_write(call, group, initial)
             yield vector, {"suite": suite, "testIndex": i, "status": "checked", "history": plan.name,
                            "assertions": ["commandEvents", "operationStatus"], "events": len(group["events"])}
+
+
+def commands(root):
+    for name in batches.SUITES:
+        suite = batches.PREFIX + name
+        data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+        test, = data["tests"]
+        initial, = data["initialData"]
+        gate = eligible(data, test)
+        trailing = name in (batches.CLIENT, batches.SILENT)
+        events = ["commandStartedEvent", "commandSucceededEvent", "commandFailedEvent"]
+        observer = {"id": "client", "observeEvents": events}
+        db = {"id": "database", "client": "client", "databaseName": "command-monitoring-tests"}
+        coll = {"id": "collection", "database": "database", "collectionName": "test"}
+        if trailing:
+            observer["useMultipleMongoses"] = False
+        if name == batches.CLIENT:
+            observer["uriOptions"] = {"w": 0}
+        if name == batches.SILENT:
+            coll["collectionOptions"] = {"writeConcern": {"w": 0}}
+        if (gate["gate"] != "candidate" or "single" not in gate["ordinary"]
+                or set(test) != {"description", "operations", "expectEvents"}
+                or set(initial) != {"collectionName", "databaseName", "documents"}
+                or initial["databaseName"] != db["databaseName"] or initial["collectionName"] != coll["collectionName"]
+                or data["createEntities"] != [{"client": observer}, {"database": db}, {"collection": coll}]):
+            raise ValueError("unreviewed monitored command setup")
+        expected = {batches.PING: ("database", "runCommand"), batches.CLIENT: ("client", "clientBulkWrite")}
+        operations = [expected.get(name, ("collection", "bulkWrite"))]
+        if trailing:
+            operations.append(("collection", "find"))
+        args = []
+        for op, identity in zip(test["operations"], operations, strict=True):
+            keys = {"object", "name", "arguments"}
+            if name == batches.CLIENT:
+                keys.add("expectResult")
+            if (op["object"], op["name"]) != identity or set(op) != keys:
+                raise ValueError("unreviewed monitored command")
+            args.append(op["arguments"])
+        vector = {"suite": name, "testIndex": 0, "documents": initial["documents"], "arguments": args}
+        plan = batches.published(vector)
+        call, = (s for s in plan.steps if batches.OBSERVED.intersection(s.rules))
+        group, = test["expectEvents"]
+        target = plan.steps[0].request["collection"]
+        audit_write(call, group, initial, trailing_read=trailing, collection=target)
+        checked = ["operationStatus", "commandEvents"]
+        fields = call.expect.fields
+        if fields.get("success") is not True and fields.get("server") is not Kind.POSITIVE:
+            raise ValueError("unsuccessful monitored command")
+        if trailing:
+            read = plan.steps[-1]
+            if batches.DRAIN not in read.rules or read.expect.fields["success"] is not True:
+                raise ValueError("missing post-dispatch read")
+        if name == batches.CLIENT:
+            bulk, find = test["operations"]
+            # The C driver returns no result or exception. Its unified
+            # projection has no fields, so every published key must be optional.
+            result = bulk["expectResult"]
+            if (set(result) != {"$$unsetOrMatches"}
+                    or set(fields) & {"result", "exception"} or not {"result", "exception"} <= set(call.expect.absent)):
+                raise ValueError("unexpected client bulk result")
+            implies(result["$$unsetOrMatches"], {}, "unacknowledged client bulk")
+            asserted(find["expectResult"], read.expect.fields["rows"], "read after client bulk")
+            checked.extend(["unacknowledgedResult", "rows"])
+        yield vector, {"suite": suite, "testIndex": 0, "status": "checked", "history": plan.name,
+                       "assertions": checked, "events": len(group["events"])}
 
 
 def visibility(root):

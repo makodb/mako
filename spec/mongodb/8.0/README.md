@@ -386,6 +386,8 @@ read and private peer sources. It also supplies [13 collection write
 programs](interface.md#monitored-writes). Run
 `run memory --suite monitored-writes` to check their event sequences,
 write results and stored effects in isolation.
+Use `run memory --suite monitored-batches` for [ping, mixed groups
+and unacknowledged bulks](interface.md#monitored-batches).
 
 Use `driver-model --offline --suite implicit-reads` for
 [implicit retry sessions](interface.md#implicit-retry-sessions).

@@ -103,11 +103,17 @@ def asserted(expected, actual, path="result", *, root=True):
         for i, (x, y) in enumerate(zip(expected, actual, strict=True)):
             asserted(x, y, f"{path}[{i}]", root=False)
     elif type(expected) is dict:
+        absent = None
         if root and type(actual) is Contains:
+            absent = actual.absent
             actual = actual.fields
         if type(actual) is not dict or not root and set(actual) - set(expected):
             raise ValueError(path + " must constrain every nested field")
         for key, value in expected.items():
+            if (type(value) is dict and set(value) == {"$$exists"} and value["$$exists"] is False):
+                if key in actual or absent is not None and key not in absent:
+                    raise ValueError(path + "." + key + " must be absent")
+                continue
             if value == {"$$unsetOrMatches": {"$$exists": True}} and not root:
                 continue  # This admits both absence and every present value.
             if key not in actual or key.startswith("$$"):
