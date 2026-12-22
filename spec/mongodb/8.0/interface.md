@@ -196,6 +196,12 @@ the admin database on the private router.
    An ongoing reply must report no database, collection or jumbo chunk
    remaining. The count of chunks must be a nonnegative integer.
    These schedules select no particular number of internal chunks.
+   The [config shard procedure](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-config-servers/#downgrade-feature-compatibility-version)
+   also permits `pendingDataCleanup` after data and primaries have left.
+   Wait and poll again. If present, check the nonnegative range deletion
+   count and do not allow a pending database or collection to reappear.
+   Neither intermediate state satisfies the completion check. The
+   procedure's later downgrade step is outside these 8.0 schedules.
    Require both [listShards](https://www.mongodb.com/docs/v8.0/reference/command/listShards/)
    and the projected config catalog to contain exactly east.
 3. Check the existing database and its sorted rows, then update a row.

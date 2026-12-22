@@ -323,6 +323,7 @@
 {"source": "manual/includes/deprecated-get-set-auditconfig.rst", "lines": 2}
 {"source": "manual/includes/deprecation-aggregate-wo-cursor.rst", "lines": 8}
 {"source": "manual/includes/distinct-arrays-in-collections-and-views.rst", "lines": 3}
+{"source": "manual/includes/drain-config-shard-procedure.rst", "lines": 86}
 {"source": "manual/includes/driver-examples/node/aggregation/examples.js", "lines": 964}
 {"source": "manual/includes/drop-hashed-shard-key-index-main.rst", "lines": 5}
 {"source": "manual/includes/drop-hashed-shard-key-index.rst", "lines": 3}

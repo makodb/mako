@@ -24,9 +24,7 @@ def mapping():
 def empty_config():
     request = {dedicated.COMMAND: 1}
     start = ok(state="started", shard=routing.SHARD, dbsToMove=IfPresent([]), collectionsToMove=IfPresent([]))
-    finish = routing.admin("dedicated.complete", request, ok(state="completed", shard=routing.SHARD))
-    return (routing.admin("dedicated.start", request, start), replace(finish, pending=dedicated.ongoing()),
-            dedicated.listing("only"))
+    return (routing.admin("dedicated.start", request, start), dedicated.completion(), dedicated.listing("only"))
 
 
 def absent(db):

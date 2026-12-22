@@ -1177,7 +1177,7 @@ def validate(plans, rules, layer="wire"):
                             and not step.reopen_before and not step.sequence)
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
-                                            or ("dedicated.complete" in step.rules and step.pending == dedicated.ongoing())
+                                            or step == dedicated.completion()
                                             or step == jumbo.observe(True, wait=True)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules

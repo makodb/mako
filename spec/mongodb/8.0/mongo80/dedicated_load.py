@@ -80,8 +80,7 @@ def program(move, *, restart=False):
     steps.append(owners.primary_row(db, owners.SHARD))
     if move:
         steps.extend(check_recipient(items))
-    finish = routing.admin("dedicated.complete", {dedicated.COMMAND: 1}, ok(state="completed", shard=routing.SHARD))
-    steps.extend((replace(finish, pending=dedicated.ongoing()), dedicated.listing("only"),
+    steps.extend((dedicated.completion(), dedicated.listing("only"),
                   dedicated.catalog(), owners.primary_row(db, owners.SHARD)))
     if move:
         owners.route(items, {"update": items.collection, "updates": [{"q": {"_id": 3}, "u": {"$inc": {"v": 7}}}]})

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import owners, replica, routing
 from .model import Model
-from .terms import Bag, Contains, History, IfPresent, Kind, Long, Number, Step, fail, ok, require
+from .terms import Bag, Contains, History, IfPresent, Kind, Long, Number, OneOf, Step, fail, ok, require
 
 
 SUITE = "dedicated-config"
@@ -42,6 +42,19 @@ def ongoing(db=None):
                           "jumboChunks": Number(0, True), "collectionsToMove": Number(0, True)})
     return ok(state="ongoing", remaining=remaining, dbsToMove=[db] if db else IfPresent([]),
               collectionsToMove=IfPresent([]))
+
+
+def completion():
+    # The 8.0 config-shard procedure permits a separate cleanup phase
+    # once all chunks and databases have left the donor.
+    done = ok(state="completed", shard=routing.SHARD)
+    empty = Contains({key: IfPresent(Number(0, True))
+                      for key in ("chunks", "jumboChunks", "dbs", "collectionsToMove")})
+    cleanup = ok(state="pendingDataCleanup", pendingRangeDeletions=IfPresent(Kind.NONNEGATIVE),
+                 firstNonEmptyCollection=IfPresent(Kind.STRING), remaining=IfPresent(empty),
+                 dbsToMove=IfPresent([]), collectionsToMove=IfPresent([]))
+    return Step((*routing.WIRE, "dedicated.complete", "dedicated.cleanup"),
+                {COMMAND: 1, "$db": "admin"}, done, pending=OneOf((ongoing(), cleanup)))
 
 
 def restart(mode):
@@ -100,8 +113,7 @@ def program(phase):
         steps.extend((owners.primary_row(db, routing.SHARD), owners.change(db, owners.SHARD),
                       owners.primary_row(db, owners.SHARD)))
 
-    finish = routing.admin("dedicated.complete", {COMMAND: 1}, ok(state="completed", shard=routing.SHARD))
-    steps.extend((replace(finish, pending=ongoing()), listing("only"), catalog(), owners.identity(True)))
+    steps.extend((completion(), listing("only"), catalog(), owners.identity(True)))
     if phase == "only":
         steps.extend(restart("only"))
         steps.append(catalog())

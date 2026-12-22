@@ -55,6 +55,25 @@ class DedicatedConfigTests(unittest.TestCase):
                 wire.exchange(None, 3, finish, {})
             observe.assert_called_once()
 
+    def test_cleanup_is_a_wait_state_and_cannot_restore_a_blocked_primary(self):
+        step = model.completion()
+        done = {"ok": 1, "state": "completed", "shard": "config"}
+        cleanup = {"ok": 1, "state": "pendingDataCleanup"}
+        progress = {**cleanup, "pendingRangeDeletions": Long(2), "firstNonEmptyCollection": "shop.items"}
+        with patch.object(wire, "observe", side_effect=[progress, cleanup, done]) as observe, patch("wire.time.sleep"):
+            wire.exchange(None, 1, step, {})
+            self.assertEqual(observe.call_count, 3)
+        with self.assertRaises(Violation):
+            check(step.expect, progress, {})
+        with patch.object(wire, "observe", return_value=cleanup), patch("wire.time.monotonic", side_effect=[0, 31]), \
+                self.assertRaisesRegex(TimeoutError, "config shard"):
+            wire.exchange(None, 1, step, {})
+        for extra in ({"pendingRangeDeletions": -1}, {"pendingRangeDeletions": True},
+                      {"dbsToMove": ["shop"]}, {"collectionsToMove": ["shop.items"]},
+                      {"remaining": {"chunks": 1}}, {"ok": 0}, {"state": "other"}):
+            with self.assertRaises(Violation):
+                check(step.pending, {**cleanup, **extra}, {})
+
     def test_reopen_preserves_the_phase_without_repeating_bootstrap(self):
         for phase in ("draining", "only"):
             plan = model.program(phase)
