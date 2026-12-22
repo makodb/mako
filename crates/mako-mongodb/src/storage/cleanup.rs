@@ -17,6 +17,12 @@ const VERSION: u8 = 1;
 // Rebuilding a legacy _id tree must never visit the live record, locator,
 // incarnation or revision prefixes that share its storage namespace.
 const INDEX_ONLY: u8 = 2;
+
+pub(super) fn trees(meta: &Collection) -> impl Iterator<Item = &[u8; 12]> {
+    std::iter::once(&meta.id)
+        .chain((meta.identifier != meta.id).then_some(&meta.identifier))
+        .chain(meta.indexes.iter().map(|index| &index.id))
+}
 const INDEX_KINDS: [u8; 3] = [
     identifier_index::NODE_KIND,
     identifier_index::ENTRY_KIND,

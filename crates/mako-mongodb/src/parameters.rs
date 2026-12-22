@@ -28,6 +28,7 @@ const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
 const INTERVAL: &str = "periodicNoopIntervalSecs";
 const NOOPS: &str = "writePeriodicNoops";
 const RESHARD_MIN: &str = "reshardingMinimumOperationDurationMillis";
+const ORPHAN_DELAY: &str = "orphanCleanupDelaySecs";
 const RESHARD_DELAY: &str = "reshardingDelayBeforeRemainingOperationTimeQueryMillis";
 const TTL_DOCS: &str = "ttlIndexDeleteTargetDocs";
 const TTL_TIME: &str = "ttlIndexDeleteTargetTimeMS";
@@ -60,6 +61,7 @@ pub(crate) struct Limits {
     noops: AtomicBool,
     reshard_min: AtomicI32,
     reshard_delay: AtomicI32,
+    orphan_delay: AtomicI32,
     ttl_documents: AtomicI32,
     ttl_time: AtomicI32,
     ttl_batch: AtomicBool,
@@ -86,6 +88,7 @@ impl Default for Limits {
             noops: AtomicBool::new(true),
             reshard_min: AtomicI32::new(300_000),
             reshard_delay: AtomicI32::new(30_000),
+            orphan_delay: AtomicI32::new(900),
             ttl_documents: AtomicI32::new(50_000),
             ttl_time: AtomicI32::new(1000),
             ttl_batch: AtomicBool::new(true),
@@ -157,6 +160,9 @@ impl Limits {
                 .max(self.reshard_delay.load(Ordering::Relaxed)),
         )
     }
+    pub(crate) fn orphan_delay_millis(&self) -> i64 {
+        i64::from(self.orphan_delay.load(Ordering::Relaxed)) * 1_000
+    }
     fn field(&self, name: &str) -> (&AtomicI32, i32) {
         match name {
             CHECK_LOG => (&self.check_log, 1),
@@ -167,6 +173,7 @@ impl Limits {
             INTERVAL => (&self.interval, 1),
             RESHARD_MIN => (&self.reshard_min, 0),
             RESHARD_DELAY => (&self.reshard_delay, 0),
+            ORPHAN_DELAY => (&self.orphan_delay, 0),
             TTL_DOCS => (&self.ttl_documents, 0),
             TTL_TIME => (&self.ttl_time, 0),
             TTL_SUBPASS => (&self.ttl_subpass, 0),
@@ -254,6 +261,7 @@ impl Limits {
                 | CHECK_QUEUE
                 | CHECK_RATE
                 | INTERVAL
+                | ORPHAN_DELAY
                 | RESHARD_MIN
                 | RESHARD_DELAY
                 | TTL_DOCS
@@ -296,7 +304,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 35] = [
+const NAMES: [&str; 36] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -315,6 +323,7 @@ const NAMES: [&str; 35] = [
     HISTORY,
     NO_TABLE_SCAN,
     INTERVAL,
+    ORPHAN_DELAY,
     RESHARD_DELAY,
     RESHARD_MIN,
     SAMPLE_TTL,
@@ -345,6 +354,7 @@ fn available(name: &str, routed: bool) -> bool {
                 | CHECK_RATE
                 | INTERVAL
                 | LIFETIME
+                | ORPHAN_DELAY
                 | RESHARD_DELAY
                 | RESHARD_MIN
                 | TTL_DOCS
@@ -373,6 +383,7 @@ fn runtime(name: &str) -> bool {
             | CHECK_RATE
             | HISTORY
             | LIFETIME
+            | ORPHAN_DELAY
             | RESHARD_MIN
             | RESHARD_DELAY
             | TTL_DOCS
@@ -577,8 +588,8 @@ impl Parameters {
                     Bson::Boolean(self.flag(name).load(Ordering::Relaxed))
                 }
                 CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | INTERVAL
-                | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
-                | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {
+                | ORPHAN_DELAY | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP
+                | TTL_SUBPASS | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
@@ -654,8 +665,8 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
-                CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | RESHARD_MIN
-                | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
+                CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | ORPHAN_DELAY
+                | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
                 | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {
                     let count = integer(key, value)?;
                     let old = self.limits.update(key, count)?;
@@ -700,6 +711,19 @@ mod tests {
         startup::Startup,
         storage::Store,
     };
+
+    #[test]
+    fn orphan_delay_is_local_to_the_member_and_measured_in_seconds() {
+        let limits = Limits::default();
+        assert_eq!(limits.orphan_delay_millis(), 900_000);
+        assert!(available(ORPHAN_DELAY, false));
+        assert!(!available(ORPHAN_DELAY, true));
+        assert!(limits.startup(ORPHAN_DELAY, "15").unwrap());
+        assert_eq!(limits.orphan_delay_millis(), 15_000);
+        assert!(limits.startup(ORPHAN_DELAY, "-1").is_err());
+        assert_eq!(limits.update(ORPHAN_DELAY, 240).unwrap(), 15);
+        assert_eq!(limits.orphan_delay_millis(), 240_000);
+    }
 
     #[test]
     fn verbosity_is_bounded_and_router_local() {

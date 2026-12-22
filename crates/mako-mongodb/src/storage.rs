@@ -390,7 +390,9 @@ impl Store {
             // Make progress on both queues so large data deletions cannot
             // starve database catalog cleanup, or vice versa.
             let catalog_progress = tx.reclaim_catalog_batch()?;
-            Ok(tx.reclaim_collection_batch()? || catalog_progress)
+            let orphan_progress = self.config_server()
+                && tx.reclaim_range(bson::DateTime::now().timestamp_millis())?;
+            Ok(tx.reclaim_collection_batch()? || catalog_progress || orphan_progress)
         })
     }
 
@@ -1364,12 +1366,8 @@ impl DocumentTransaction<'_> {
     }
 
     fn queue_collection_cleanup(&mut self, metadata: &Collection) -> Result<()> {
-        self.queue_cleanup(&metadata.id)?;
-        if metadata.identifier != metadata.id {
-            self.queue_cleanup(&metadata.identifier)?;
-        }
-        for index in &metadata.indexes {
-            self.queue_cleanup(&index.id)?;
+        for tree in cleanup::trees(metadata) {
+            self.queue_cleanup(tree)?;
         }
         Ok(())
     }
@@ -1507,16 +1505,17 @@ impl DocumentTransaction<'_> {
         } else {
             self.drop_routing_collection(database, collection)?;
         }
-        self.retire_physical(database, collection, &metadata)?;
+        self.queue_collection_cleanup(&metadata)?;
+        self.detach_physical(database, collection, &metadata)?;
         if self.journal.enabled(database, collection) {
             self.log_drop(database, collection, &metadata)?;
         }
         Ok(Some(metadata.index_count(collection)))
     }
 
-    // Moving the last range off this member retires its local storage.
-    // The sharded collection itself survives with the original UUID.
-    fn retire_physical(
+    // The caller schedules reclamation in this transaction. A migration
+    // defers physical deletion while a drop queues the trees immediately.
+    fn detach_physical(
         &mut self,
         database: &str,
         collection: &str,
@@ -1525,7 +1524,6 @@ impl DocumentTransaction<'_> {
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.remove_sampling(database, collection)?;
-        self.queue_collection_cleanup(metadata)?;
         self.forget_indexes(database, metadata);
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Drop(

@@ -101,7 +101,12 @@ pub(in crate::router) fn evacuate(
     node.check_writable_term()?;
     node.check_user_write()?;
     store.evacuation_write(worker, |tx| {
-        tx.publish_evacuation(local, &peer.address, &plan)
+        tx.publish_evacuation(
+            local,
+            &peer.address,
+            &plan,
+            node.limits.orphan_delay_millis(),
+        )
     })
 }
 

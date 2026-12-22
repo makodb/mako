@@ -220,6 +220,12 @@ impl DocumentTransaction<'_> {
                 "dbsToMove":dbs, "collectionsToMove":collections, "ok":1.0},
             );
         }
+        let pending = self.pending_retirements(None)?;
+        if pending != 0 {
+            return Ok(
+                doc! {"state":"pendingDataCleanup", "pendingRangeDeletions":pending, "ok":1.0},
+            );
+        }
         self.internal_write(|tx| tx.delete("config", "shards", &key))?;
         Ok(doc! {"state":"completed", "shard":name, "ok":1.0})
     }

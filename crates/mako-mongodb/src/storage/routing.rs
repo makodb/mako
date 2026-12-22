@@ -20,6 +20,7 @@ pub(crate) mod partition;
 mod refine;
 pub(crate) mod replacement;
 mod reshard;
+mod retirement;
 mod round;
 mod sharded;
 mod vector;

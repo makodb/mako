@@ -259,6 +259,7 @@ impl DocumentTransaction<'_> {
         local: &str,
         peer: &str,
         plan: &Plan,
+        delay_ms: i64,
     ) -> Result<()> {
         let mut fresh = self.evacuation(local, peer)?.ok_or_else(changed)?;
         if fresh.map.row != plan.map.row
@@ -292,7 +293,12 @@ impl DocumentTransaction<'_> {
             );
         self.update_routing_row("chunks", chunk)?;
         self.record_owner(ns, plan.map.row.get("uuid"), at, Some(&plan.owner))?;
-        self.retire_physical(db, coll, &meta)
+        let due = bson::DateTime::now()
+            .timestamp_millis()
+            .checked_add(delay_ms)
+            .ok_or_else(invalid)?;
+        self.defer_retirement(&meta, due)?;
+        self.detach_physical(db, coll, &meta)
     }
 }
 
@@ -352,7 +358,7 @@ mod tests {
         recipient.join().unwrap()?;
         store.transaction(&mut worker, |tx| {
             assert!(tx.remote_target("shop", Some("items"))?.is_none());
-            tx.publish_evacuation(LOCAL, PEER, &plan)
+            tx.publish_evacuation(LOCAL, PEER, &plan, 0)
         })?;
         store.transaction(&mut worker, |tx| {
             assert!(tx.evacuation(LOCAL, PEER)?.is_none());
@@ -373,7 +379,16 @@ mod tests {
             assert_eq!(history[1]["shard"].as_str(), Some("config"));
             let mut remote = PeerCollections::new();
             remote.insert("items".into(), image.uuid.bytes());
+            assert!(!tx.orphan_wait_complete(LOCAL, "shop", "items")?);
             tx.move_primary("shop", "east", PEER, &remote)?;
+            let waiting = tx.drain_config_shard(LOCAL, PEER)?;
+            assert_eq!(waiting.get_str("state"), Ok("pendingDataCleanup"));
+            assert_eq!(waiting.get_i64("pendingRangeDeletions"), Ok(1));
+            Ok(())
+        })?;
+        while store.reclaim_batch(&mut worker)? {}
+        store.transaction(&mut worker, |tx| {
+            assert!(tx.orphan_wait_complete(LOCAL, "shop", "items")?);
             assert_eq!(
                 tx.drain_config_shard(LOCAL, PEER)?.get_str("state"),
                 Ok("completed")
@@ -400,8 +415,9 @@ mod tests {
             None,
             false,
         )?;
-        let attempt =
-            store.evacuation_write(&mut worker, |tx| tx.publish_evacuation(LOCAL, PEER, &plan));
+        let attempt = store.evacuation_write(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &plan, 900_000)
+        });
         assert_eq!(attempt.unwrap_err().code, 117);
         store.backup_command(
             "fsyncUnlock",
@@ -410,7 +426,9 @@ mod tests {
             None,
             false,
         )?;
-        store.evacuation_write(&mut worker, |tx| tx.publish_evacuation(LOCAL, PEER, &plan))
+        store.evacuation_write(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &plan, 900_000)
+        })
     }
 
     #[test]
@@ -444,7 +462,7 @@ mod tests {
             tx.build_placement_index("shop", "items", &index)
         })?;
         let stale = store.evacuation_write(&mut worker, |tx| {
-            tx.publish_evacuation(LOCAL, PEER, &original)
+            tx.publish_evacuation(LOCAL, PEER, &original, 900_000)
         });
         assert_eq!(stale.unwrap_err().code, 117);
         store.read_transaction(&mut worker, |tx| {
@@ -497,7 +515,9 @@ mod tests {
             tx.insert("shop", "items", &doc! {"_id":0})?;
             Ok(())
         })?;
-        let result = store.transaction(&mut worker, |tx| tx.publish_evacuation(LOCAL, PEER, &plan));
+        let result = store.transaction(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &plan, 900_000)
+        });
         assert_eq!(result.unwrap_err().code, 117);
         store.read_transaction(&mut worker, |tx| {
             assert!(tx.remote_target("shop", Some("items"))?.is_none());

@@ -222,8 +222,8 @@ impl DocumentTransaction<'_> {
         Ok(Some(format!("{db}.{coll}")))
     }
 
-    /// There is only one data owner. Check the whole namespace, including
-    /// any pending deletion for its current UUID, in a single snapshot.
+    /// Check the whole namespace, including pending deletions for its
+    /// current UUID, in one snapshot even after the last range has moved.
     pub(crate) fn orphan_wait_complete(
         &mut self,
         address: &str,
@@ -250,7 +250,14 @@ impl DocumentTransaction<'_> {
             // Ordinary untracked collections have no orphaned ranges.
             return Ok(true);
         };
-        self.check_owned_ranges(db, physical)?;
+        if self.foreign_collection(&row)?.is_none() {
+            self.check_owned_ranges(db, physical)?;
+        } else if self.lookup_collection(db, physical)?.is_some() {
+            return Err(invalid());
+        }
+        if self.pending_retirements(Some(round::uuid(&row)?))? != 0 {
+            return Ok(false);
+        }
         let id = row.get("uuid").ok_or_else(invalid)?;
         Ok(self
             .routing_rows(TASKS, |task| task.get("collectionUuid") == Some(id))?
