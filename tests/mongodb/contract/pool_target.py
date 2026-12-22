@@ -362,7 +362,7 @@ class Control:
         reply = self.setup.admin.command(dict(self.request[key]))
         # Preserve the original BSON integer width in the contract's scalar type.
         if type(reply.get("count")) is Int64:
-            reply["count"] = Long(reply["count"])
+            reply["count"] = Long(int(reply["count"]))
         self.results[key] = reply
 
 

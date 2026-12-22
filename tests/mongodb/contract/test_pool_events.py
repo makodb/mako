@@ -2,6 +2,7 @@ from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import contract
 import obligations
@@ -11,11 +12,37 @@ import pool_target
 import run
 import sources
 from mongo80 import pool_events as model, pool_faults, server_faults
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import Long, Unsupported, Violation, check
 import wire
 
 
 class PoolObserverTests(unittest.TestCase):
+    def test_setup_counter_preserves_driver_bson_width_and_cleanup_order(self):
+        class Int64(int):
+            pass
+
+        plan = pool_faults.histories()[0]
+        request = plan.steps[0].request
+        commands = []
+
+        def command(doc):
+            commands.append(doc)
+            return {"ok": 1, "count": 4 if len(commands) == 1 else Int64(5)}
+
+        setup = SimpleNamespace(admin=SimpleNamespace(command=command))
+        control = pool_target.Control(setup, request, pool_target.Recording())
+        with patch.dict("sys.modules", {"bson.int64": SimpleNamespace(Int64=Int64)}):
+            with self.assertRaises(Violation):
+                control.enable(False)
+            control.enable(True)
+            with self.assertRaises(Violation):
+                control.enable(True)
+            control.enable(False)
+        self.assertEqual(commands, [request["install"], request["off"]])
+        self.assertIs(type(control.results["install"]["count"]), int)
+        self.assertIs(type(control.results["off"]["count"]), Long)
+        self.assertEqual(control.results["off"]["count"], 5)
+
     def test_installed_controls_use_a_private_process_for_each_published_case(self):
         plans = contract.compile_plans(pool_faults.SUITE)
         self.assertEqual(len(plans), 6)
