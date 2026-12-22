@@ -5906,6 +5906,32 @@ MongoDB check passed 21/21 and 572/572 in 5.429 seconds.
 The C options adapter accepts a majority concern alongside the
 existing numeric write levels.
 
+### Full checkpoint with distributed transaction checks
+
+Commit `2f44d035d` froze 3,168 histories on contract `a90c8082324456f5`
+and harness `0ed3dd08253d88a8`. All three runs passed 1,460 offline
+tests from 248 modules using six workers in 9.337 to 10.601 seconds.
+All ten literal examples matched on each target. Times include startup
+and exclude builds and offline tests. Specialist suites run separately.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,689 / 2,689 | 22,658 / 22,658 | 463.529 | 160 |
+| Durable Mako | 2,774 / 2,774 | 24,024 / 24,024 | 482.068 | 183 |
+| MongoDB 8.0.38 | 2,650 / 2,774 | 23,634 / 24,024 | 675.824 | 183 |
+
+Memory excludes 62 histories and retains 67 mandatory reviews and
+19 other questions. Durable Mako and MongoDB each retain 69 mandatory
+reviews and 20 other questions. All 124 failing MongoDB histories
+involve 62 mandatory reviews. Another 266 steps depended on failed
+prerequisites. The `internal_diagnostics` outcome varied again and
+remains open. Neither Mako profile has a clean verdict.
+
+The C driver gate took 33.748 seconds including 17.798 seconds of
+preparation. Libmongoc 2.6.1 passed 17/17 local programs and
+112/119 private peer programs. Three ordered batch cases, one
+exhaust case and three metadata cases still need review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
