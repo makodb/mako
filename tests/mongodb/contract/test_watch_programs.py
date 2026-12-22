@@ -4,7 +4,7 @@ import unittest
 import contract
 import published_watches as published
 import sources
-from mongo80 import watch_programs as model
+from mongo80 import watch_failures, watch_programs as model
 from mongo80.terms import Kind, Millis, Timestamp, Unsupported, Violation, check
 
 
@@ -61,3 +61,27 @@ class PublishedWatches(unittest.TestCase):
                     check(event.fields[field], wrong, {})
                 with self.assertRaisesRegex(ValueError, "timestamp"):
                     published.event_fields({field: {"$$exists": True}}, {field: wrong}, "x")
+
+    def test_failed_handle_and_failed_iteration_have_different_call_sequences(self):
+        for row in sources.rows("watch_failures"):
+            plan, offsets = watch_failures.compile_program(row)
+            last = offsets[-1]
+            opening = last == offsets[0]
+            self.assertIs(plan.steps[last].expect.fields["success"], opening)
+            error = plan.steps[last + 1].expect.fields
+            self.assertIs(error["hasError"], True)
+            self.assertEqual(error["domain"], "server")
+            commands = [s.command for s in plan.steps if s.command]
+            self.assertEqual(commands.count("aggregate"), 1)
+            if opening:
+                self.assertNotIn("killCursors", commands)
+                self.assertNotIn("getMore", commands)
+                self.assertEqual(error["code"], 40573 if plan.profile == "standalone" else 40324)
+            else:
+                self.assertEqual(error["code"], 280)
+                self.assertIn("event", plan.steps[last].expect.absent)
+                self.assertEqual(commands.count("getMore"), 1)
+                self.assertEqual(plan.steps[offsets[0] + 2].expect.fields["token"],
+                                 plan.steps[last + 2].expect.fields["token"])
+                with self.assertRaises(Violation):
+                    check(error["reply"].fields["errorLabels"], ["ResumableChangeStreamError"], {})

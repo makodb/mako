@@ -976,6 +976,7 @@ def inventory(offline, write):
         pinning = list(vectors(published_pinning))
         pin_statements = list(vectors(published_pin_statements))
         watch_programs = list(vectors(published_watches))
+        watch_failures = list(vectors(published_watches, extractor="errors"))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -1041,6 +1042,7 @@ def inventory(offline, write):
                    "pinning": pinning,
                    "pin_statements": pin_statements,
                    "watch_programs": watch_programs,
+                   "watch_failures": watch_failures,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

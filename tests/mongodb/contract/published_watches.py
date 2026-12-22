@@ -4,22 +4,23 @@ from copy import deepcopy
 import json
 
 from examples import implies, require_success
-from mongo80 import watch_programs as model
-from mongo80.terms import Bind, Contains, Kind, Ref
+from mongo80 import watch_failures as failures, watch_programs as model
+from mongo80.terms import Bind, Contains, Kind, Labels, Ref
 from unified import eligible
 
 
 DB, COLL, STREAM = "database0", "collection0", "changeStream0"
 
 
-def inputs(data, suite, index):
+def inputs(data, suite, index, *, interruption=False):
     test = data["tests"][index]
     gate = eligible(data, test)
     actors = {next(iter(e.values()))["id"]: e for e in data["createEntities"]}
     client = {"id": "client0", "useMultipleMongoses": False}
-    if suite == model.BASE:
+    if suite in (model.BASE, failures.ERRORS):
         client.update(observeEvents=["commandStartedEvent"], ignoreCommandMonitoringEvents=["killCursors"])
-    if (gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]
+    standalone = interruption and gate["ordinary"] == ["single"]
+    if (gate["gate"] != "candidate" or not standalone and "replicaset" not in gate["ordinary"]
             or len(actors) != len(data["createEntities"])
             or actors["client0"] != {"client": client}
             or actors[DB] != {"database": {"id": DB, "client": "client0", "databaseName": DB}}
@@ -32,9 +33,12 @@ def inputs(data, suite, index):
         name = op["name"]
         keys = {"name", "object"}
         if name == "createChangeStream":
-            if op["object"] != COLL or op["saveResultAsEntity"] != STREAM:
+            if op["object"] != COLL or op.get("saveResultAsEntity") != (None if len(test["operations"]) == 1
+                                                                       and interruption else STREAM):
                 raise ValueError("unrecognized watch or handle")
-            keys.update(("arguments", "saveResultAsEntity"))
+            keys.add("arguments")
+            if "saveResultAsEntity" in op:
+                keys.add("saveResultAsEntity")
         elif name == "insertOne" and op["object"] == COLL:
             keys.add("arguments")
         elif name == "iterateUntilDocumentOrError" and op["object"] == STREAM:
@@ -42,10 +46,15 @@ def inputs(data, suite, index):
                 keys.add("expectResult")
         else:
             raise ValueError("unsupported watch operation")
+        if interruption and "expectError" in op:
+            keys.add("expectError")
         if set(op) != keys:
             raise ValueError("unknown watch operation field")
         steps.append({"name": name, "arguments": op.get("arguments", {})})
-    return {"suite": suite, "testIndex": index, "steps": steps}
+    row = {"suite": suite, "testIndex": index, "steps": steps}
+    if interruption:
+        row["profile"] = "standalone" if standalone else "replica"
+    return row
 
 
 def event_fields(published, modeled, coll):
@@ -72,9 +81,12 @@ def audit_started(test, calls, coll):
     if "expectEvents" not in test:
         return []
     group, = test["expectEvents"]
-    if set(group) != {"client", "events"} or group["client"] != "client0":
+    if (set(group) - {"client", "events", "ignoreExtraEvents"} or group["client"] != "client0"
+            or type(group.get("ignoreExtraEvents", False)) is not bool):
         raise ValueError("unrecognized watch observer")
     observed = [e for call in calls for e in call.expect.fields["events"]]
+    if group.get("ignoreExtraEvents"):
+        observed = observed[:len(group["events"])]
     for entry, event in zip(group["events"], observed, strict=True):
         start = entry["commandStartedEvent"]
         if (set(entry) != {"commandStartedEvent"} or set(start) - {"commandName", "databaseName", "command"}
@@ -122,3 +134,44 @@ def extract(root):
             plan, offsets = model.compile_program(row)
             yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,
                         "assertions": audit(plan, offsets, data["tests"][i])}
+
+
+def audit_failure(plan, offsets, test):
+    calls = [plan.steps[i] for i in offsets]
+    checked = []
+    for op, index in zip(test["operations"], offsets, strict=True):
+        step = plan.steps[index]
+        if "expectError" not in op:
+            require_success(step)
+            checked.append("operationStatus")
+            continue
+        expected = op["expectError"]
+        status = plan.steps[index + 1]
+        fields = status.expect.fields
+        reply = fields["reply"].fields
+        if (op["name"] not in ("createChangeStream", "iterateUntilDocumentOrError")
+                or step.expect.fields["success"] is not (op["name"] == "createChangeStream")
+                or set(expected) - {"errorCode", "errorCodeName", "errorLabelsContain"}
+                or status.request["api"] != "mongoc_change_stream_error_document"
+                or fields["hasError"] is not True or fields["domain"] != "server"
+                or fields["code"] != expected["errorCode"] or reply["code"].value != expected["errorCode"]):
+            raise ValueError("watch status or error code mismatch")
+        if "errorCodeName" in expected and reply["codeName"] != expected["errorCodeName"]:
+            raise ValueError("watch error name mismatch")
+        if "errorLabelsContain" in expected:
+            labels = reply["errorLabels"]
+            if type(labels) is not Labels or not set(expected["errorLabelsContain"]) <= set(labels.required):
+                raise ValueError("watch label mismatch")
+        checked.append("serverError")
+    return list(dict.fromkeys([*checked, *audit_started(test, calls, calls[0].request["collection"])]))
+
+
+def errors(root):
+    for suite, indices in failures.INDEX.items():
+        name = model.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        for i in indices:
+            row = inputs(data, suite, i, interruption=True)
+            plan, offsets = failures.compile_program(row)
+            yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,
+                        "assertions": audit_failure(plan, offsets, data["tests"][i])}

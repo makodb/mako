@@ -177,11 +177,14 @@ def disposition(row, site):
             return evidence("operationStatus" if kind == "success" else kind)
     if row["suite"] in ("change_streams/unified/change-streams-pre_and_post_images.json",
                         "change_streams/unified/change-streams.json",
+                        "change_streams/unified/change-streams-errors.json",
                         "change_streams/unified/change-streams-clusterTime.json"):
         if event:
             return evidence("startedFields")
         if kind == "success":
             return evidence("operationStatus")
+        if kind == "error" and subject == "createChangeStream":
+            return evidence("serverError")
         if subject == "iterateUntilDocumentOrError":
             return evidence("serverError" if kind == "error" else "resultFields")
     if family == "causal_consistency":

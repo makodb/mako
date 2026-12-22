@@ -1215,6 +1215,19 @@ The driver must return them unchanged. An unprojected event has a
 logical cluster timestamp and a wall-clock BSON date. The audit checks
 the published field constraints separately from the predicted result.
 
+The [published failure cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-errors.json)
+distinguish construction from iteration. Opening a watch on a standalone
+server still issues aggregate. Require code 40573. An unsupported stage
+on a replica member requires 40324. In both cases the helper returns a
+handle. Its error accessor exposes the server rejection. There is no
+cursor to close and no automatic retry of the stream.
+
+Removing the [event identifier](https://www.mongodb.com/docs/v8.0/changeStreams/#modify-change-stream-output)
+in a projection opens the watch and fails on the first matching event.
+Require a false next result, no delivered document, server error 280
+and the non-resumable label. Keep the previous token available to the
+caller. Close the cursor without issuing a new aggregate.
+
 ### Image expiry
 
 The [image expiry history](mongo80/expiry.py) sets a positive four-second

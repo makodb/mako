@@ -93,7 +93,7 @@ from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
-from mongo80 import stream_catalog, stream_client, streams, watch_programs
+from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -440,6 +440,7 @@ def pinning_cases():
 
 def watch_cases():
     programs = [watch_programs.compile_program(row)[0] for row in sources.rows("watch_programs")]
+    programs.extend(watch_failures.compile_program(row)[0] for row in sources.rows("watch_failures"))
     return list(stable_client.ordinary(programs))
 
 
@@ -478,7 +479,8 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         if layer == "client" and (plan.name.startswith("driver-stream_published_")
-                                  or any(watch_programs.RULES.intersection(s.rules) for s in plan.steps)):
+                                  or any((watch_programs.RULES | {watch_failures.OPEN, watch_failures.TOKEN})
+                                         .intersection(s.rules) for s in plan.steps)):
             if published_watches is None:
                 published_watches = {p.name: p for p in watch_cases()}
             if plan != published_watches.get(plan.name):
