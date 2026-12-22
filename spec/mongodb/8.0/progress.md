@@ -5131,6 +5131,35 @@ have their own focused verdicts.
   a silent listener. Seven failures still cover five mandatory
   questions on metadata, exhaust and ordered batch interruption.
 
+### Connection pool interruption and script waits
+
+Contract `7d70cb4f8b2b2502` at `64602aa32` pins 1,337 documents,
+libmongoc 2.6.1 and separate observer dependencies. Both manifest
+exports matched. The [pool observer](README.md#pool-events) checks
+the last six ordinary published cases without public callbacks in the
+C driver. This gives all 910 ordinary cases at least one specified
+history. It leaves 30 assertion locations open and 470 partial.
+
+A first Mako run of the earlier pool contract `b080a56eb401a169`
+failed to apply the required monitor delay during all three worker
+operations. The [script clauses](interface.md#server-side-javascript)
+now include a synchronous predicate wait, time limit and readback.
+Mako `3d1b759fe` preserves interruption while native code is sleeping.
+Six focused Rust tests, formatting, lint and 1,364 offline checks passed.
+
+- Memory Mako passed all 37 scripting histories and 106 steps. Its
+  pool run passed 9 histories and 18 steps in 20.628 seconds.
+- Durable Mako passed all 37 scripting histories and 106 steps. Its
+  pool run passed 9 histories and 18 steps in 20.288 seconds.
+- Independent MongoDB 8.0 validation passed 37 scripting histories
+  and 106 steps. Its pool run passed 9 histories and 18 steps in
+  24.263 seconds.
+
+The pool counts include three independent replica bootstraps. Scripting
+keeps the separate `script.scalar_init` question with two probes. Each
+scripting run exited 3. The successful pools only describe the six
+observer programs and their private deployment setup.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
