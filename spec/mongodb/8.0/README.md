@@ -1246,6 +1246,8 @@ exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.
 Run `partition-moves` for [successive moves](interface.md#successive-blocking-chunk-moves),
 including an index repair and a restart before moving the last chunk.
+Use `partition-distribution` for [per-shard counts and BSON bytes](interface.md#physical-distribution-on-a-pair-of-shards)
+during donor retention and after blocking deletion.
 Run `metadata-indexes` for [cross-shard index diagnostics](interface.md#cross-shard-index-diagnostics)
 and repair on fresh private members.
 Run `partition-growth` for [distributed reads after additional writes](interface.md#growth-after-a-range-move)

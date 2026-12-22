@@ -844,6 +844,32 @@ keep all its existing rows when it receives a neighboring range.
 The schedules do not include concurrent writes, reverse transfers,
 replica elections or a change to the shard key.
 
+### Physical distribution on a pair of shards
+
+The [distribution checks](mongo80/partition_distribution.py) run
+[$shardedDataDistribution](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardedDataDistribution/)
+from the admin database and select one application namespace.
+For each owner, take the rows assigned to its intervals, count them
+and sum their uncompressed BSON sizes with the independent
+[size model](mongo80/statistics.py). Do the same for physically retained
+rows after ownership changes. Match shard entries in any order with
+exact multiplicity. Under the 8.0 rule, a database primary with
+neither chunks nor orphaned rows has no entry.
+
+* After blocking deletion, expect zero orphan counts and bytes.
+  Exercise shared and sole ownership. Remeasure after updates that
+  change a string's UTF-8 length, inserts, a delete and a primary move.
+* During automatic evacuation, keep an immutable copy of the original
+  donor rows in the model. They count as orphans on config and as
+  owned data on east. A new insert only changes east. Read the donor
+  clock before enabling balancing and again after the measurements.
+  Reject negative elapsed time and observations at or beyond the
+  [900-second minimum](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.orphanCleanupDelaySecs).
+
+The profile uses ordinary records, no open cursor at handoff and no
+unclean shutdown. The manual warns that statistics can drift after a
+crash. A recovery claim needs separate checks.
+
 ### Moving a range inside an existing chunk
 
 The [interval histories](mongo80/interval_moves.py) instantiate

@@ -263,6 +263,11 @@ class WallDelay:
 
 
 @dataclass(frozen=True)
+class WithinDelay(WallDelay):
+    """The sampled clock is still in the half-open retention interval."""
+
+
+@dataclass(frozen=True)
 class WallFloor:
     """A BSON date no earlier than each of the given dates."""
     bounds: tuple[Ref, ...]
@@ -694,6 +699,11 @@ def _match(pattern, value, env, path):
         if Kind.COUNTER.accepts(value) and value >= pattern.minimum:
             return
         raise Violation(f"{path} requires an elapsed interval of at least {pattern.minimum} ms")
+    if type(pattern) is WithinDelay:
+        initial = resolve(pattern.initial, env)
+        if Kind.WALL_TIME.accepts(value) and 0 <= value.value - initial.value < pattern.milliseconds:
+            return
+        raise Violation(f"{path} outside the retention interval")
     if type(pattern) is WallDelay:
         initial = resolve(pattern.initial, env)
         if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:

@@ -478,6 +478,7 @@
 {"source": "manual/includes/fact-timezone-description.rst", "lines": 23}
 {"source": "manual/includes/fact-trim-chars-length-limit.rst", "lines": 8}
 {"source": "manual/includes/fact-ttl-collection-background-timing.rst", "lines": 17}
+{"source": "manual/includes/fact-unexpected-shutdown-accuracy.rst", "lines": 23}
 {"source": "manual/includes/fact-unshard-zones.rst", "lines": 5}
 {"source": "manual/includes/fact-unshardCollection-oplog.rst", "lines": 11}
 {"source": "manual/includes/fact-update-operator-processing-order.rst", "lines": 4}

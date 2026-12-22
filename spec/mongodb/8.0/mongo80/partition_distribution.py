@@ -1,0 +1,94 @@
+"""Physical BSON distribution during and after a two-shard transfer."""
+
+from . import dedicated_auto, dedicated_ranges, owners, partitions, placement, replica, routing
+from .model import Model
+from .statistics import octets
+from .terms import Bag, Bind, Contains, History, Kind, Number, Ref, Step, WithinDelay, ok, require
+
+
+SUITE = "partition-distribution"
+LOCAL, EAST = routing.SHARD, owners.SHARD
+TOTALS = "distribution.owners"
+ORPHANS = "distribution.orphans"
+CLOCK = "distribution.interval"
+
+
+def counts(shard, owned, orphans):
+    return Contains({"shardName": shard, "numOwnedDocuments": Number(len(owned), True),
+                     "ownedSizeBytes": Number(sum(map(octets, owned)), True),
+                     "numOrphanedDocs": Number(len(orphans), True),
+                     "orphanedSizeBytes": Number(sum(map(octets, orphans)), True)})
+
+
+def inspect(m, ranges, *, retained=()):
+    require(set(ranges.shards) <= {LOCAL, EAST} and type(retained) is tuple, "one private pair")
+    require(not retained or set(ranges.shards) == {EAST}, "only the last donor range may await cleanup")
+    ns = m.database + "." + m.collection
+    entries = []
+    for shard in (LOCAL, EAST):
+        owned = [d for k, d in m.state.data.items() if ranges.owner(k) == shard]
+        orphans = retained if shard == LOCAL else ()
+        if shard in ranges.shards or orphans:
+            entries.append(counts(shard, owned, orphans))
+    stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": ns}}]
+    command = {"aggregate": 1, "pipeline": stages, "cursor": {}, "$db": "admin"}
+    expected = placement.cursor([Contains({"ns": ns, "shards": Bag(entries)})])
+    clauses = (TOTALS, ORPHANS) if retained else (TOTALS,)
+    m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected))
+
+
+def program(layout):
+    require(layout in ("shared", "sole"), "one stable placement after donor deletion")
+    name = "partition_distribution_" + layout
+    m = Model(name, "items", "route_" + name)
+    if layout == "shared":
+        ranges = partitions.prepare(m, equality=False)
+    else:
+        ranges = dedicated_ranges.single(m)
+        inspect(m, ranges)
+        ranges.move(EAST, point=0)
+        cmd = {"moveChunk": m.database + "." + m.collection, "find": {"_id": 0},
+               "to": EAST, "_waitForDelete": True}
+        m.steps.append(routing.admin("partition.expand", cmd, ok()))
+        partitions.catalog(m, ranges)
+    inspect(m, ranges)
+    for k in (4, 20):
+        partitions.issue(m, {"update": m.collection, "updates": [{"q": {"_id": k},
+                            "u": {"$set": {"label": "new label " + str(k) + " 雪"}}}]})
+        inspect(m, ranges)
+    for k in (-19, 7):
+        partitions.issue(m, {"insert": m.collection, "documents": [partitions.row(k)]})
+        inspect(m, ranges)
+    partitions.issue(m, {"delete": m.collection, "deletes": [{"q": {"_id": 0}, "limit": 1}]})
+    inspect(m, ranges)
+    if layout == "sole":
+        m.steps.extend((routing.admin("partition.sole", {"movePrimary": m.database, "to": EAST}, ok()),
+                        owners.primary_row(m.database, EAST)))
+        inspect(m, ranges)
+    partitions.resident(m, ranges)
+    return History(name, m.finish().steps, replica.SHARDS)
+
+
+def waiting():
+    name = "partition_distribution_retained"
+    m = Model(name, "items", "route_" + name)
+    ranges = dedicated_ranges.single(m)
+    retained = tuple(m.state.data.values())
+    inspect(m, ranges)
+    before = Bind("beforeDrain", Kind.WALL_TIME)
+    after = WithinDelay(Ref(before.name, before.kind), 900_000)
+    m.steps.extend((*dedicated_auto.parameter(900, change=False), dedicated_ranges.start(m.database),
+                    routing.admin(CLOCK, {"hello": 1}, ok(localTime=before), member=True),
+                    routing.admin("balance.toggle", {"balancerStart": 1}, ok()), dedicated_auto.moved()))
+    ranges.move(EAST, point=0)
+    inspect(m, ranges, retained=retained)
+    # Only the recipient should gain the new row or change logical size.
+    dedicated_auto.data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
+    inspect(m, ranges, retained=retained)
+    m.steps.append(routing.admin(CLOCK, {"hello": 1}, ok(localTime=after), member=True))
+    dedicated_auto.verify(m, ranges, False)
+    return History(name, m.finish().steps, replica.SHARDS)
+
+
+def histories():
+    return [program("shared"), program("sole"), waiting()]
