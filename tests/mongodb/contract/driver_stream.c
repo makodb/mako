@@ -33,7 +33,7 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         return false;
     } else if (!strcmp(api, "mongoc_change_stream_next")) {
         const bson_t *event = NULL;
-        const int limit = bson_has_field(req, "iterateWatch") ? 64 : 1;
+        const int limit = (bson_has_field(req, "iterateWatch") || bson_has_field(req, "observeResume")) ? 64 : 1;
         for (int i = 0; i < limit; i++) {
             ok = mongoc_change_stream_next(*stream, &event);
             if (ok || i + 1 == limit || mongoc_change_stream_error_document(*stream, NULL, NULL)) break;

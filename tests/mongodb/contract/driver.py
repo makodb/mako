@@ -61,7 +61,38 @@ def attempt_position(plan, key="writeFaults"):
     return index, loss.Attempts(prefix, names, call.request[key], overload=key == "overloadFaults")
 
 
+def watch_batches(observation):
+    """Keep the raw prefix and pair each prior batch with its next request."""
+    starts = observation["events"]
+    batches = observation.pop("batches")
+    if not batches or not any(start["name"] == "aggregate" for start in starts):
+        observation["unmatchedBatches"] = batches
+        return
+    end = next(i for i, e in enumerate(starts, 1) if e["name"] == "aggregate")
+    if len(starts) - end != len(batches) - 1:
+        raise ValueError("unmatched watch continuation")
+    observation.update(events=starts[:end], resumedCursor=batches[0].get("id"),
+                       emptyBatches=[{"batch": batch, "continuation": event} for batch, event in
+                                     zip(batches[:-1], starts[end:], strict=True)],
+                       deliveredBatch=batches[-1])
+
+
 def observe(binary, port, plan):
+    if any("watchFault" in s.request for s in plan.steps):
+        from contract import watch_cases
+        if plan.profile != "replica" or plan not in watch_cases():
+            raise ValueError("invalid watch fault")
+        items = [(i, s) for i, s in enumerate(plan.steps) if "watchFault" in s.request]
+        actions = [s.request["watchFault"] for _, s in items]
+        attempts = loss.Attempts([], [s.command for _, s in items], actions, watch=True)
+        with loss.discard_first(port, "", attempts=attempts) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        for number, (index, call) in enumerate(items):
+            result = observations[index]
+            result["watchApplied"] = attempts.applied[number:number + 1]
+            if "observeResume" in call.request:
+                watch_batches(result)
+        return observations
     if any("routerFault" in s.request for s in plan.steps):
         from contract import pinning_cases
         if plan.profile != replica.ROUTERS or plan not in pinning_cases():

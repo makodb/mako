@@ -56,8 +56,13 @@ def command(msg):
 class Attempts:
     """Finite, ordered client command faults. Setup requests are forwarded."""
 
-    def __init__(self, prefix, names, actions, *, overload=False):
+    def __init__(self, prefix, names, actions, *, overload=False, watch=False):
         commands = {"insert", "update", "delete", "findAndModify", "bulkWrite"}
+        if watch:
+            if (overload or prefix or not 1 <= len(actions) <= 2 or names != ["getMore"] * len(actions)
+                    or not all(x == "close" or type(x) is dict and "error" in x for x in actions)):
+                raise ValueError("only one or two pre-dispatch getMore faults are allowed")
+            commands = {"getMore"}
         if overload:
             commands.update(("aggregate", "find", "count", "distinct", "ping", "getMore", "killCursors",
                              "listDatabases", "listCollections", "listIndexes", "createIndexes", "dropIndexes",

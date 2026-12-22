@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 
 from examples import implies, require_success
-from mongo80 import watch_programs, watch_scope as model
+from mongo80 import watch_programs, watch_resume, watch_scope as model
 from mongo80.terms import Bind, Kind, Ref
 from published_watches import COLL, DB, STREAM, audit_failure, audit_started, exact_children
 from unified import eligible
@@ -31,16 +31,24 @@ def actors(data):
     return owners
 
 
-def inputs(data, suite, index):
+def inputs(data, suite, index, *, interrupt=False):
     test = data["tests"][index]
     gate = eligible(data, test)
     if (gate["gate"] != "candidate" or "replicaset" not in gate["ordinary"]
             or set(test) - {"description", "operations", "expectEvents", "runOnRequirements"}
-            or data["initialData"] != [{"databaseName": DB, "collectionName": COLL, "documents": []}]):
+            or data.get("initialData") != (None if suite in (watch_resume.ALLOW, watch_resume.LABELS) else
+                                            [{"databaseName": DB, "collectionName": COLL, "documents": []}])):
         raise ValueError("unreviewed watch with external writer")
     known = actors(data)
     steps = []
-    for op in test["operations"]:
+    operations = list(test["operations"])
+    if interrupt:
+        failure = operations.pop(0)
+        fault = failure["arguments"]["failPoint"]
+        if failure != {"name": "failPoint", "object": "testRunner",
+                       "arguments": {"client": "globalClient", "failPoint": fault}}:
+            raise ValueError("expected one declared watch fault before opening")
+    for op in operations:
         name, actor = op["name"], op["object"]
         if name == "createChangeStream":
             if (set(op) != {"object", "name", "arguments", "saveResultAsEntity"}
@@ -53,7 +61,10 @@ def inputs(data, suite, index):
               or set(op) not in ({"object", "name", "expectResult"}, {"object", "name", "expectError"})):
             raise ValueError("unreviewed watch iteration")
         steps.append({"name": name, "actor": actor, "arguments": op.get("arguments", {})})
-    return {"suite": suite, "testIndex": index, "steps": steps}
+    row = {"suite": suite, "testIndex": index, "steps": steps}
+    if interrupt:
+        row["fault"] = fault
+    return row
 
 
 def check_event(expected, result, collection, ids):
@@ -106,3 +117,22 @@ def extract(root):
             plan, offsets = model.compile_program(row)
             yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,
                         "assertions": audit(plan, offsets, data["tests"][i])}
+
+
+def resumes(root):
+    for suite, indices in watch_resume.INDEX.items():
+        name = watch_programs.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        for i in indices:
+            row = inputs(data, suite, i, interrupt=True)
+            plan, offsets = watch_resume.compile_program(row)
+            test = data["tests"][i]
+            body = {**test, "operations": test["operations"][1:]}
+            action = watch_resume.action(row["fault"])
+            step = plan.steps[offsets[2]]
+            if (step.command != "getMore" or step.request["watchFault"] != action
+                    or step.expect.fields["watchApplied"] != [action]):
+                raise ValueError("watch fault placement")
+            checked = audit(plan, offsets, body)
+            yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,
+                        "assertions": [*checked, "getMoreFault"]}

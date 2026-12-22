@@ -716,7 +716,8 @@ int main(int argc, char **argv) {
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
-        monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeCursor") ||
+        monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeResume") ||
+                         bson_has_field(req, "observeCursor") ||
                          bson_has_field(req, "observeAttemptCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");

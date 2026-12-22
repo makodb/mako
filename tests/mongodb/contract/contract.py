@@ -94,6 +94,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
+from mongo80 import watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -300,7 +301,8 @@ def driver_events(plan, step, seen, drops):
             or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica")):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
-    if optional != ([1] if resume else [2] if "client.read_more_loss" in step.rules else []):
+    if optional != ([1] if resume or watch_resume.REOPEN in step.rules else
+                    [2] if "client.read_more_loss" in step.rules else []):
         raise ValueError(f"{plan.name} invalid optional command event")
     names = [(e.pattern if type(e) is IfPresent else e)["name"] for e in events]
     checks = {"client.retry_lost": (True, False, [step.command] * 2),
@@ -442,6 +444,7 @@ def watch_cases():
     programs = [watch_programs.compile_program(row)[0] for row in sources.rows("watch_programs")]
     programs.extend(watch_failures.compile_program(row)[0] for row in sources.rows("watch_failures"))
     programs.extend(watch_scope.compile_program(row)[0] for row in sources.rows("watch_scope"))
+    programs.extend(watch_resume.compile_program(row)[0] for row in sources.rows("watch_resume"))
     return list(stable_client.ordinary(programs))
 
 
@@ -479,10 +482,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        watch_rules = watch_programs.RULES | {watch_failures.OPEN, watch_failures.TOKEN,
+        watch_rules = watch_programs.RULES | watch_resume.RULES | {watch_failures.OPEN, watch_failures.TOKEN,
                                              watch_scope.ACTOR, watch_scope.SCOPE}
         watch = layer == "client" and (plan.name.startswith("driver-stream_published_")
-                                       or any(watch_rules.intersection(s.rules) or "iterateWatch" in s.request
+                                       or any(watch_rules.intersection(s.rules)
+                                              or {"iterateWatch", "watchFault", "observeResume"}.intersection(s.request)
                                               or s.request.get("api") == "mongoc_client_new" for s in plan.steps))
         if watch:
             if published_watches is None:

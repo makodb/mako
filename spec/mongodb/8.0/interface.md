@@ -1260,6 +1260,30 @@ cursor and returned namespace. Bound the adapter to 64 calls per
 delivery with a 250 ms await time. A missing expected event fails the
 program. The limit belongs to the harness.
 
+#### Resuming after a continuation fault
+
+Use the [8.0 resumption rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#resumable-error)
+at the failed getMore. A network loss, CursorNotFound (43) or a server
+reply carrying `ResumableChangeStreamError` permits a resume. For
+example, labeled code 6 resumes and unlabeled code 6 stops. Other
+unlabeled codes in this profile, including 216, stop iteration. Return
+the original code through the error accessor and keep the cached token.
+
+In the resumable case, allow a kill of the previous cursor. Require
+one new aggregate with the same session, scope, cursor options and
+the cached token as `resumeAfter`. Bind the returned cursor ID. If
+the event is buffered the application can receive it immediately.
+Otherwise require one getMore on that cursor for each empty batch.
+Require exactly the pending insert with the generated ID. The new
+post-batch token must be available to the application after delivery.
+
+The pinned [label cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-resume-errorLabels.json)
+include a server interruption after cursor checkout. The relay models
+the corresponding labeled response before dispatch. The server's
+checkout timing, automatic label and cursor disposal remain open.
+Every failpoint assertion is partial. The program for StaleShardVersion
+whose version gate excludes 8.0 remains outside this suite.
+
 ### Image expiry
 
 The [image expiry history](mongo80/expiry.py) sets a positive four-second

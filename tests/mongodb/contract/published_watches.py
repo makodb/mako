@@ -5,7 +5,7 @@ import json
 
 from examples import implies, require_success
 from mongo80 import watch_failures as failures, watch_programs as model
-from mongo80.terms import Bind, Contains, Kind, Labels, Ref
+from mongo80.terms import Bind, Contains, IfPresent, Kind, Labels, Ref
 from unified import eligible
 
 
@@ -101,7 +101,8 @@ def audit_started(test, calls, coll):
     if (set(group) - {"client", "events", "ignoreExtraEvents"} or group["client"] != "client0"
             or type(group.get("ignoreExtraEvents", False)) is not bool):
         raise ValueError("unrecognized watch observer")
-    observed = [e for call in calls for e in call.expect.fields["events"]]
+    observed = [e for call in calls for e in call.expect.fields["events"]
+                if not (type(e) is IfPresent and e.pattern["name"] == "killCursors")]
     if group.get("ignoreExtraEvents"):
         observed = observed[:len(group["events"])]
     for entry, event in zip(group["events"], observed, strict=True):
@@ -122,10 +123,17 @@ def audit_started(test, calls, coll):
         actual = event["command"]
         if key == "collection":
             cursor, = calls[0].expect.fields["batches"]
-            if (expected.pop("getMore") != {"$$type": ["int", "long"]}
+            if (expected.pop("getMore") not in ({"$$type": ["int", "long"]}, {"$$exists": True})
                     or type(cursor["id"]) is not Bind or cursor["id"].kind is not Kind.LIVE_CURSOR
                     or actual.fields["getMore"] != Ref(cursor["id"].name)):
                 raise ValueError("unbound watch continuation")
+        if key == "aggregate" and "resumeAfter" in expected["pipeline"][0]["$changeStream"]:
+            stage = expected["pipeline"][0]["$changeStream"]
+            first = calls[0].expect.fields["batches"][0]["postBatchResumeToken"]
+            if (stage["resumeAfter"] != {"$$unsetOrMatches": {"$$exists": True}}
+                    or type(first) is not Bind or first.kind is not Kind.TOKEN):
+                raise ValueError("unreviewed resume position assertion")
+            stage["resumeAfter"] = Ref(first.name)
         implies(expected, actual, "watch.started")
         exact_children(expected, actual, "watch.started")
     return ["startedFields"]
