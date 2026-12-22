@@ -6518,6 +6518,28 @@ checked the interval before any mutation and read the payloads from
 both the owner and router. The two interruptions covered marked and
 cleared states. The in-memory deployment has no restart obligation.
 
+### Server rejection during a GridFS upload
+
+Contract `89dde8f177cd06eb` added 13 deployment histories and four
+private peer programs. Both hash seeds agreed on all 3,328 histories.
+All 1,555 offline tests passed. The `grid-rejection` runs passed
+13/13 histories and 638/638 steps independently on memory (0.879
+seconds), durable Mako (1.037) and MongoDB 8.0.38 (1.416).
+
+A validator rejected a chosen full chunk, the short final chunk or
+the file record. The stream exposed validation error 121. Each
+acknowledged prefix retained its original IDs and bytes. After
+explicit cleanup the same ID worked again and the control file
+remained readable.
+
+The separate `grid-reject` peer passed 1/4 programs. Rejecting the
+final short chunk during close produced no extra command. After the
+first, second or fourth full chunk was rejected, libmongoc 2.6.1
+sent an unexpected delete. This conflicts with the GridFS operation
+failure requirement and remains a mandatory client review. The
+deployed convenience API cases cover only errors at close. The
+direct stream cases include failures during writes.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
