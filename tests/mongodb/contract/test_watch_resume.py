@@ -115,20 +115,52 @@ class WatchResume(unittest.TestCase):
                     with self.assertRaises(Violation):
                         check(patterns, partial, dict(env))
 
-    def test_server_failcommand_keeps_the_original_client_and_excludes_checkout_controls(self):
+    def test_installed_controls_keep_the_original_client_and_point(self):
         for row in self.rows.values():
-            if row["fault"]["configureFailPoint"] != "failCommand":
-                with self.assertRaises(Unsupported):
-                    server_watch.compile_program(row)
-                continue
             plan = server_watch.compile_program(row)
             self.assertEqual(plan.owner, "globalClient")
             self.assertEqual(sum(s.request["api"] == "mongoc_client_new" for s in plan.steps), 1)
             install, off = [s for s in plan.steps if s.command == "configureFailPoint"]
             self.assertEqual(install.request["command"], row["fault"])
+            self.assertEqual(off.request["command"], {"configureFailPoint": row["fault"]["configureFailPoint"],
+                                                       "mode": "off"})
             self.assertEqual(install.request["clientSlot"], off.request["clientSlot"])
             self.assertEqual(install.request["clientSlot"], 1)
             self.assertEqual(off.expect.fields["reply"].fields["count"].delta, row["fault"]["mode"]["times"])
+
+    def test_checked_out_resume_needs_its_own_failed_reply_and_label(self):
+        codes = []
+        for row in self.rows.values():
+            if row["fault"]["configureFailPoint"] != "failGetMoreAfterCursorCheckout":
+                continue
+            plan = server_watch.compile_program(row)
+            target, = [s for s in plan.steps if server_watch.CHECKOUT in s.rules]
+            self.assertTrue(target.request["observeCheckout"])
+            self.assertNotIn("watchFault", target.request)
+            self.assertNotIn("watchApplied", target.expect.fields)
+            start = target.expect.fields["events"][0]
+            failure = target.expect.fields["checkoutFailures"]
+            self.assertEqual(start["name"], "getMore")
+            code = row["fault"]["data"]["errorCode"]
+            codes.append(code)
+            reply = {"ok": 0.0, "code": code, "errmsg": "failed", "errorLabels": [model.LABEL]}
+            event = {"requestId": Long(11), "reply": reply}
+            env = {start["requestId"].name: Long(11)}
+            check(failure, [event], env)
+            for bad in [[], [event, event], [{**event, "requestId": Long(12)}],
+                        [{**event, "reply": {**reply, "errorLabels": []}}],
+                        [{**event, "reply": {**reply, "code": 43}}]]:
+                with self.assertRaises(Violation):
+                    check(failure, bad, dict(env))
+        self.assertCountEqual(codes, model.CHECKOUT)
+
+    def test_missing_cursor_cannot_match_the_checkout_fault(self):
+        arm, miss, start, selected, off = server_watch.preflight()
+        self.assertEqual(arm.request["mode"], {"times": 1})
+        self.assertEqual(miss.expect.fields["code"].value, 43)
+        self.assertEqual(selected.request["getMore"].name, start.expect.fields["cursor"].fields["id"].name)
+        self.assertEqual(selected.expect.fields["code"].value, arm.request["data"]["errorCode"])
+        self.assertEqual(off.expect.fields["count"].value, 1)
 
     def test_consecutive_losses_allow_empty_reopens_and_exactly_three_returns(self):
         for a in (True, False):

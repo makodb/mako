@@ -1323,9 +1323,10 @@ post-batch token must be available to the application after delivery.
 
 The pinned [label cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams-resume-errorLabels.json)
 include a server interruption after cursor checkout. The relay models
-the corresponding labeled response before dispatch. The server's
-checkout timing, automatic label and cursor disposal remain open.
-Every failpoint assertion is partial. The program for StaleShardVersion
+the corresponding labeled response before dispatch. The
+[server check](#published-server-faults) exercises the real control,
+label and recovery path. Disposal of the failed cursor requires
+separate evidence. The program for StaleShardVersion
 whose version gate excludes 8.0 remains outside this suite.
 
 ### Image expiry
@@ -3668,8 +3669,18 @@ trace. A series of two lost connections can span several public
 iterations. Identify reopens by aggregate starts. Check their count,
 resumption from the latest bound token, document order, and the
 post-batch positions independently of the control counter. A terminal
-error keeps the last token. Exclude failures that specifically require
-cursor checkout until that placement and its labels are modeled.
+error keeps the last token.
+
+For `failGetMoreAfterCursorCheckout` require a missing cursor to
+return code 43 and leave the activation budget untouched. Bind a live
+cursor from a new collection stream and send a continuation on it.
+Require one entry and an error reply labeled `ResumableChangeStreamError`.
+On each of the 15 admitted C cases, use the application's first
+`getMore` request ID to identify its failed callback. Require the code
+from the published control and the label in the reply before crediting
+the reopen. The [8.0 driver rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L25-L62)
+and the [C resume predicate](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-change-stream.c#L34-L55)
+both distinguish labeled server errors from connection losses.
 
 The published operation, control document, source gate, actor and
 program name must agree before recording a `serverInstallation`

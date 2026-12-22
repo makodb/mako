@@ -21,10 +21,10 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and not native_links.targeted(r)]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 237)
+        self.assertEqual(len(self.plans), 252)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
-        self.assertEqual(len(self.rows), 240)
+        self.assertEqual(len(self.rows), 255)
         self.assertEqual(names, {r["serverFault"]["history"] for r in self.rows})
         for plan in self.plans:
             expected = fail_points.PROFILE if plan.suite.startswith(concern_errors.PREFIX) else model.PROFILE

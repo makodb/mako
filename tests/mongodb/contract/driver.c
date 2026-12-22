@@ -12,6 +12,8 @@ typedef struct {
     uint32_t count;
     bson_t *metadata;
     uint32_t metadata_count;
+    bson_t *checkout_failures;
+    uint32_t checkout_count;
     bool cursor;
     bool write_result;
     bool server_replies;
@@ -70,7 +72,16 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
 }
 
 static void failed(const mongoc_apm_command_failed_t *event) {
-    attempt(mongoc_apm_command_failed_get_context(event), "failed",
+    monitor_t *monitor = mongoc_apm_command_failed_get_context(event);
+    if (monitor->checkout_failures && !strcmp(mongoc_apm_command_failed_get_command_name(event), "getMore")) {
+        bson_t row = BSON_INITIALIZER;
+        const bson_t *reply = mongoc_apm_command_failed_get_reply(event);
+        BSON_APPEND_INT64(&row, "requestId", mongoc_apm_command_failed_get_request_id(event));
+        if (reply) BSON_APPEND_DOCUMENT(&row, "reply", reply);
+        append_doc(monitor->checkout_failures, monitor->checkout_count++, &row);
+        bson_destroy(&row);
+    }
+    attempt(monitor, "failed",
             mongoc_apm_command_failed_get_command_name(event), mongoc_apm_command_failed_get_request_id(event),
             mongoc_apm_command_failed_get_server_id(event), mongoc_apm_command_failed_get_reply(event), event);
 }
@@ -84,6 +95,10 @@ static void started(const mongoc_apm_command_started_t *event) {
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
         BSON_APPEND_UTF8(&row, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_DOCUMENT(&row, "command", mongoc_apm_command_started_get_command(event));
+        if (monitor->checkout_failures && !monitor->checkout_count &&
+            !strcmp(mongoc_apm_command_started_get_command_name(event), "getMore")) {
+            BSON_APPEND_INT64(&row, "requestId", mongoc_apm_command_started_get_request_id(event));
+        }
         append_doc(monitor->events, monitor->count++, &row);
         bson_destroy(&row);
     }
@@ -424,7 +439,8 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         } else if (bson_has_field(req, "failPointControl")) {
             const char *point = text(&cmd, "configureFailPoint");
             if (strcmp(text(req, "database"), "admin") ||
-                (strcmp(point, "failCommand") && strcmp(point, "onPrimaryTransactionalWrite"))) {
+                (strcmp(point, "failCommand") && strcmp(point, "onPrimaryTransactionalWrite") &&
+                 strcmp(point, "failGetMoreAfterCursorCheckout"))) {
                 exit(2);
             }
             mongoc_read_prefs_t *primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
@@ -799,6 +815,9 @@ int main(int argc, char **argv) {
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
         bson_t metadata = BSON_INITIALIZER;
+        bson_t checkout = BSON_INITIALIZER;
+        monitor.checkout_failures = bson_has_field(req, "observeCheckout") ? &checkout : NULL;
+        monitor.checkout_count = 0;
         monitor.cursor = bson_has_field(req, "observeStream") || bson_has_field(req, "observeResume") ||
                          bson_has_field(req, "observeCursor") ||
                          bson_has_field(req, "observeAttemptCursor");
@@ -916,6 +935,11 @@ int main(int argc, char **argv) {
             monitor.metadata = NULL;
         }
         bson_destroy(&metadata);
+        if (monitor.checkout_failures) {
+            BSON_APPEND_ARRAY(&result, "checkoutFailures", &checkout);
+            monitor.checkout_failures = NULL;
+        }
+        bson_destroy(&checkout);
         if (bson_has_field(req, "iterateWatch")) {
             bson_t empty = BSON_INITIALIZER;
             BSON_APPEND_ARRAY(&result, "continuations", &events);

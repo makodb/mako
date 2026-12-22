@@ -237,7 +237,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         router = rule.get("witness") == server_routers.SUITE
         server = rule.get("witness") == server_faults.SUITE
         controls = (rule.get("witness") == fail_points.SUITE or router and key == server_routers.ISOLATION
-                    or server and key == "failpoint.commit")
+                    or server and key in ("failpoint.commit", "failpoint.checkout"))
         native = (server or router) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if native:

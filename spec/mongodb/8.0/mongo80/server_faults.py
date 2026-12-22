@@ -15,11 +15,12 @@ OVERLOAD = "client.fault_overload"
 BASE = "failCommandEntries"
 OFF = {fail_points.CONFIGURE: fail_points.POINT, "mode": "off"}
 PRIMARY = "onPrimaryTransactionalWrite"
+CHECKOUT = "failGetMoreAfterCursorCheckout"
 
 
 def disable(command):
     name = command[fail_points.CONFIGURE]
-    require(name in (fail_points.POINT, PRIMARY), "unsupported server control")
+    require(name in (fail_points.POINT, PRIMARY, CHECKOUT), "unsupported server control")
     return {fail_points.CONFIGURE: name, "mode": "off"}
 
 
@@ -32,9 +33,10 @@ class Native(ClientHistory):
 
 
 def bootstrap():
-    from . import server_commit
+    from . import server_commit, server_watch
     history = replica.bootstrap()
-    return replace(history, name=INIT, profile=PROFILE, steps=history.steps + server_commit.preflight())
+    steps = history.steps + server_commit.preflight() + server_watch.preflight()
+    return replace(history, name=INIT, profile=PROFILE, steps=steps)
 
 
 def control(command, count, shared):
@@ -56,7 +58,7 @@ def with_control(plan, suite, index, position, command, start, end, count, *, sh
     require(0 <= start < end <= len(plan.steps) and count > 0, "bounded control interval")
     require(command.get("mode") != "off", "installation must enable a fault")
     off = disable(command)
-    require(off == OFF or plan.profile == "replica", "transactional write controls require a replica")
+    require(off == OFF or plan.profile == "replica", "specialized controls require a replica")
     steps = list(plan.steps)
     steps.insert(end, control(off, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
     steps.insert(start, control(command, Bind(BASE, Kind.NONNEGATIVE), shared))

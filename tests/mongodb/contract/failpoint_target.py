@@ -16,6 +16,7 @@ class Connections:
         self.sockets = sockets
         self.port = port
         self.connections = {}
+        self.bindings = {}
         self.pending = {}
         self.before = {i - 1: s for i, s in enumerate(plan.steps, 1) if s.start_before == 1}
 
@@ -24,7 +25,7 @@ class Connections:
             self.connections[step.lane] = self.sockets.enter_context(wire.connect(self.port))
         conn = self.connections[step.lane]
         start = time.monotonic_ns()
-        wire.dispatch(conn, index, step, {})
+        wire.dispatch(conn, index, step, self.bindings)
         self.pending[index] = (conn, start)
 
     def check(self, index, step):
@@ -38,10 +39,10 @@ class Connections:
                 closed = conn.recv(1) == b""
             except ConnectionResetError:
                 closed = True
-            check(step.expect, {"disconnected": closed}, {})
+            check(step.expect, {"disconnected": closed}, self.bindings)
             self.connections.pop(step.lane).close()
         else:
-            check(step.expect, wire.completion(conn, index, step), {})
+            check(step.expect, wire.completion(conn, index, step), self.bindings)
         if step.elapsed:
             check(step.elapsed, Long((time.monotonic_ns() - start) // 1_000_000), {}, "elapsed")
         if index in self.before:

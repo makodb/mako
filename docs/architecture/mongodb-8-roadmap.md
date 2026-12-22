@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `81b45676fb260740`, all 910 ordinary 8.0 candidates and four conditional
+On contract `754144e75eac8127`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,654 have a complete source mapping,
-205 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,709 have a complete source mapping,
+150 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -118,9 +118,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Multiple participants and independent router loss still need dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
-   assertion sites, 15 remain partial and 154 are gated. Extend fault
-   placement after cursor checkout, cross-shard ordering and recovery
-   at topology changes.
+   assertion sites, 383 are mapped and 154 are gated. Extend checks
+   for cursor disposal, cross-shard ordering and recovery at topology
+   changes.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
@@ -138,7 +138,7 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and six fault installations.
 
    All 52 ordinary [runner examples](../../spec/mongodb/8.0/interface.md#unified-runner-event-groups)
-   have a witness. Sixteen assertion sites remain partial in that family.
+   have a witness. One statement label check remains partial in that family.
    All 43 ordinary discovery cases have a witness. Run the
    [public pool suite](../../spec/mongodb/8.0/README.md#pool-events)
    separately to observe background population, interruption, overload
@@ -154,10 +154,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    reads, three interrupted session or transaction programs and
    28 standalone write concern cases, 13 retryable writes, 37
    [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py)
-   and seven change stream cases.
+   and 22 change stream cases, including 15 after cursor checkout.
    Require installation, an exact entry count and cleanup for each
    source operation. Extend this protocol to lost transaction
-   replies and failures after cursor checkout.
+   replies. Keep the grouped insert counter under
+   [mandatory review](../../spec/mongodb/8.0/progress.md#retryable-writes-interrupted-at-commit).
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve

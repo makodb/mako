@@ -32,8 +32,7 @@ def registered():
     for key in ("retry_writes", "retry_batches"):
         programs.extend(server_commit.compile_program(row) for row in sources.rows(key)
                         if row.get("fault", {}).get("configureFailPoint") == model.PRIMARY)
-    programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume")
-                    if row["fault"]["configureFailPoint"] == fail_points.POINT)
+    programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume"))
     programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
@@ -163,8 +162,6 @@ def extract(row, data):
           and index in watch_resume.INDEX.get(suite.removeprefix(watch_programs.PREFIX), ())):
         from published_watch_scope import inputs
         vector = inputs(data, suite.removeprefix(watch_programs.PREFIX), index, interrupt=True)
-        if vector["fault"]["configureFailPoint"] != fail_points.POINT:
-            return
         program = server_watch.compile_program(vector)
     elif (row["gate"] == "candidate" and suite.startswith(retry_writes.PREFIX)
           and suite.removeprefix(retry_writes.PREFIX) in (*server_writes.BATCH, *retry_client_bulk.SUITES)):
