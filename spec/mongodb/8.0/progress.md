@@ -6069,6 +6069,26 @@ seconds of preparation. Libmongoc 2.6.1 passed 17/17 local programs
 and 112/119 private peer programs. Three ordered batch cases, one
 exhaust case and three metadata cases still need review.
 
+### Controlled interruption at durable commit boundaries
+
+The [barrier contract](interface.md#known-commit-boundaries-on-durable-mako)
+in `37904c12c` uses contract `c793654b597f068e`. Commit `77aaab993`
+selects two zero-delay histories after full registry validation.
+Commit `f0e437a9a` adds an opt-in coordinator example and includes
+native dependencies in the container setup. The production executable
+has no barrier option. All 1,496 offline checks and 23 focused Rust
+tests passed, as did formatting and Clippy.
+
+Harness `b9f22cfb59768e32` ran six schedules in 2.477 seconds and
+passed all 330 public steps. Only the initial coordinator used
+`40b9347b7654a8a3`. The data process and both reopened stores ran the
+ordinary durable server `bddf5e54661be55c`. Both interruptions at a
+private vote recovered (10, 10). All four interruptions after the
+decision or the receipt recovered (7, 13). Each schedule verified
+the exact sequence of barrier notifications. These are additional
+Mako storage checks. They introduce no new command or deployment
+coverage. Independent router loss remains open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
