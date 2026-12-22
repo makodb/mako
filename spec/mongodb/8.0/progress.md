@@ -5585,6 +5585,19 @@ the intentional handshake closures. Each case requires the public
 events and counter checks. These six cases retain their libmongoc
 runner exclusions and their separate relay observations.
 
+### Installed log filters
+
+Contract `39d3f0fde1350abc` at `866b215a9` added five argument-free
+filter probes to `server-faults`. Each private Mako run passed all 273
+histories and 2,377 steps. The MongoDB run passed 267 histories and
+2,366 steps. In addition to the existing insertion counter question,
+three probes lacked the required socket classification and two
+account-related failures withheld details. The corresponding five
+cleanup assertions could not run. Investigate request validity and
+fault eligibility in the sources. These probes do not execute any
+account operation from the example scripts. The independent driver
+redaction checks remain separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
