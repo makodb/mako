@@ -1609,6 +1609,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/collection-management/modifyCollection-pre_and_post_images.json", "lines": 111}
 {"source": "libmongoc/src/libmongoc/tests/json/collection-management/timeseries-collection.json", "lines": 320}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/command.json", "lines": 215}
+{"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/driver-connection-id.json", "lines": 146}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/no-handshake-messages.json", "lines": 94}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/no-heartbeat-messages.json", "lines": 91}
 {"source": "libmongoc/src/libmongoc/tests/json/command-logging-and-monitoring/logging/operation-id.json", "lines": 198}

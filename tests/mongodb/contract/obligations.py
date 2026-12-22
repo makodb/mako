@@ -234,6 +234,9 @@ def disposition(row, site):
             return evidence("commandResults")
     if row["suite"].startswith("command-logging-and-monitoring/logging/"):
         if kind in ("expectLogMessages", "messages"):
+            if "optionalDriverId" in audited:
+                evidence("commandLogs")
+                return evidence("optionalDriverId", partial=True)
             return evidence("commandLogs")
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)

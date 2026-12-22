@@ -997,6 +997,7 @@ def inventory(offline, write):
         command_logs = list(vectors(published_logs))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
+        audited.extend(published_logs.driver_identifiers(root))
         causal_inputs = list(vectors(published_causal))
         snapshot_inputs = list(vectors(published_snapshot))
         snapshot_errors = list(vectors(published_snapshot_errors))

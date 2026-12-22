@@ -64,6 +64,26 @@ class CommandLogs(unittest.TestCase):
         with self.assertRaises(Violation):
             check(first, reply, env)
 
+    def test_driver_id_is_never_satisfied_by_the_server_id(self):
+        cases = [(r, a["sites"]) for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
+                 if r["suite"] == logs.ROOT + "driver-connection-id.json"]
+        self.assertEqual(len(cases), 2)
+        for row, sites in cases:
+            self.assertEqual(row["runnerSkipLine"], 69)
+            self.assertEqual([s["status"] for s in sites], ["modeled", "partial", "partial", "partial"])
+            plan = self.plans[logs.COMMAND, row["testIndex"]]
+            self.assertEqual(row["history"], plan.name)
+            call, = (s for s in plan.steps if logs.DRIVER in s.rules)
+            for record in call.expect.fields["logs"]:
+                data = record["calls"][logs.DATA].fields
+                self.assertNotEqual(data["serverConnectionId"], data["driverConnectionId"])
+                probe = {"driverConnectionId": data["driverConnectionId"]}
+                for value in ({}, {"driverConnectionId": Long(61)}, {"driverConnectionId": 82}):
+                    check(probe, value, {})
+                for wrong in (True, "127.0.0.1:27017", None):
+                    with self.assertRaises(Violation):
+                        check(probe, {"driverConnectionId": wrong}, {})
+
     def test_failed_find_needs_error_and_no_reply(self):
         call, = (s for s in self.plans[logs.COMMAND, 1].steps if logs.OBSERVE in s.rules)
         _, failed = call.expect.fields["logs"]

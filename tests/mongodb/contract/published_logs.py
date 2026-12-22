@@ -6,7 +6,8 @@ import json
 from examples import asserted, implies
 from mongo80 import command_logs as model
 from mongo80 import discovery_logs, private_logs
-from mongo80.terms import Kind, Ref, SameInteger
+from mongo80.terms import IfPresent, Kind, Ref, SameInteger
+import runner_skips
 from unified import eligible
 
 
@@ -129,6 +130,33 @@ def extract(root):
             checked = audit(data, i, plan)
             yield vector, {"suite": suite, "testIndex": i, "status": "checked",
                            "history": plan.name, "assertions": checked}
+
+
+def driver_identifiers(root):
+    """Audit the shared inputs again while preserving an explicit CMAP coverage gap."""
+    folder = root / "src/libmongoc/tests/json" / model.ROOT
+    data = json.loads((folder / "driver-connection-id.json").read_text())
+    commands = json.loads((folder / "command.json").read_text())
+    skips = runner_skips.parse((root / runner_skips.PATH).read_text())
+    if ((("driver-connection-id", None), 69) not in skips or data["description"] != "driver-connection-id"
+            or len(data["tests"]) != len(commands["tests"])):
+        raise ValueError("review the driver connection identifier capability")
+    for i, test in enumerate(data["tests"]):
+        vector = inputs(data, model.COMMAND, i)
+        if vector != inputs(commands, model.COMMAND, i):
+            raise ValueError("driver id and command inputs have diverged")
+        plan = model.published(vector)
+        call, = (s for s in plan.steps if model.DRIVER in s.rules)
+        projected = deepcopy(data)
+        group, = projected["tests"][i]["expectLogMessages"]
+        for raw, row in zip(group["messages"], call.expect.fields["logs"], strict=True):
+            if (raw["data"].pop("driverConnectionId") != {"$$type": ["int", "long"]}
+                    or row["calls"][model.DATA].fields.get("driverConnectionId") != IfPresent(Kind.INTEGER)):
+                raise ValueError("changed driver id assertion")
+        checked = audit(projected, i, plan)
+        checked.append("optionalDriverId")
+        yield {"suite": model.ROOT + "driver-connection-id", "testIndex": i, "status": "checked",
+               "history": plan.name, "assertions": checked}
 
 
 def discovery(root):

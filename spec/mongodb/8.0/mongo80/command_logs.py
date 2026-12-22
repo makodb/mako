@@ -25,7 +25,8 @@ OBSERVE = "client.log_pair"
 REJECT = "client.log_failed"
 UNACK = "client.log_unack"
 GROUPS = "client.log_bulk"
-RULES = {CONFIGURE, OBSERVE, REJECT, UNACK, GROUPS}
+DRIVER = "client.log_driver_id"
+RULES = {CONFIGURE, OBSERVE, REJECT, UNACK, GROUPS, DRIVER}
 LENGTH = 4096
 
 
@@ -53,7 +54,7 @@ def entry(phase, data, parsed):
     return {"calls": calls, "parsed": parsed}
 
 
-def message(callback, *, command=None, silent=False):
+def message(callback, *, command=None, silent=False, driver_id=False):
     """Require request, operation and server identifiers from this call's APM events."""
     phase = callback["phase"]
     prefix = "mongoc_apm_command_" + phase + "_get_"
@@ -66,6 +67,10 @@ def message(callback, *, command=None, silent=False):
               "serverConnectionId": SameInteger(Ref("connection", Kind.POSITIVE)),
               "requestId": SameInteger(request), "operationId": operation}
     absent = ["serviceId"]
+    if driver_id:
+        # The pinned C runner excludes the driver-side CMAP identifier.
+        # Validate its type when supplied and keep the presence assertion open.
+        fields["driverConnectionId"] = IfPresent(Kind.INTEGER)
     parsed = {}
     if phase == "started":
         fields["command"] = Kind.NONEMPTY
@@ -85,10 +90,12 @@ def message(callback, *, command=None, silent=False):
     return entry(phase, Contains(fields, tuple(absent)), parsed)
 
 
-def observe(call, *, command=None, silent=False):
+def observe(call, *, command=None, silent=False, driver_id=False):
     callbacks = call.expect.fields["callbacks"]
-    logs = [message(callback, command=command, silent=silent) for callback in callbacks]
+    logs = [message(callback, command=command, silent=silent, driver_id=driver_id) for callback in callbacks]
     rules = [*call.rules, OBSERVE]
+    if driver_id:
+        rules.append(DRIVER)
     if any(c["phase"] == "failed" for c in callbacks):
         rules.append(REJECT)
     if silent and UNACK not in rules:
@@ -185,11 +192,11 @@ def published(vector):
         op, = ops
         if op["name"] == "runCommand":
             monitored_batches.ping(c, op["arguments"])
-            c.calls.append(observe(c.calls.pop(), command=op["arguments"]["command"]))
+            c.calls.append(observe(c.calls.pop(), command=op["arguments"]["command"], driver_id=True))
         else:
             require(op["name"] == "find", "published failing command")
             monitored_reads.malformed(c, op["arguments"], 1, ())
-            c.calls.append(observe(c.calls.pop(), command={"find": c.collection}))
+            c.calls.append(observe(c.calls.pop(), command={"find": c.collection}, driver_id=True))
     elif name == SILENT:
         first, second = ops
         unacknowledged(c, first, second)

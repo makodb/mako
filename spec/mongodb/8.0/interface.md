@@ -3679,6 +3679,15 @@ clients. A driver connection identifier requires its own evidence.
 The [pinned runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L68-L76)
 skips tests requiring this identifier.
 
+The [driver id examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/driver-connection-id.json)
+share the ping and rejected find inputs. Verify the setup and arguments
+before sharing their histories. The published examples require the
+driver identifier in both messages. The C runner excludes them because
+it lacks connection pool monitoring. Require the preceding command
+checks and an integral identifier if present. Keep both message groups
+and their four messages partial. A positive server identifier supplies
+no evidence about the driver's identifier.
+
 ### Discovery and application logs
 
 The [two discovery programs](mongo80/discovery_logs.py) install log and
