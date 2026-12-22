@@ -273,6 +273,14 @@ class MonitorRecovery(unittest.TestCase):
                 check(fields["applicationFaults"], [action], {})
         steps = [{"command": "insert", "socket": s} for s in [1, 1] + [2] * 7]
         check(fields["operations"], steps, {})
+        check(fields["operations"], steps, {"writeNumber2": Long(2)})
         for changed in (steps[:-1], [steps[0]] * 9, [*steps[:-1], steps[0]], [*steps, steps[-1]]):
             with self.assertRaises(Violation):
                 check(fields["operations"], changed, {})
+
+    def test_retry_socket_and_transaction_number_have_different_namespaces(self):
+        ops = model.cancel().steps[-3].expect.fields["operations"]
+        trace = [{"command": "insert", "socket": n} for n in (1, 1, 2, 2)]
+        check(ops, trace, {"writeNumber2": Long(2)})
+        with self.assertRaises(Violation):
+            check(ops, [trace[0]] * 4, {"writeNumber2": Long(2)})

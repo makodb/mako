@@ -4,7 +4,7 @@ import json
 
 from examples import asserted
 from mongo80 import monitor_recovery as model
-from mongo80.terms import ElapsedMillis
+from mongo80.terms import DifferentFrom, ElapsedMillis, Kind, Ref
 from unified import eligible
 
 
@@ -303,7 +303,7 @@ def cancel(data, plan):
     fields = status.expect.fields
     if (not plan.after_insert or not plan.cancel_check or not plan.retry_writes
             or plan.profile != "replica" or not fields["cancelledBeforeRetry"]
-            or not fields["operations"][2]["socket"].fresh
+            or fields["operations"][2]["socket"].kind != DifferentFrom(Ref("failed", Kind.POSITIVE))
             or fields["applicationFaults"] != [{"closed": True}]
             or wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
             or wait.expect.fields["descriptions"].some != {"type": "Unknown"}):
@@ -342,7 +342,8 @@ def queue(data, plan):
     if (not plan.queued or not plan.retry_writes or not plan.after_insert or plan.profile != "replica"
             or plan.times != 1 or status["applicationFaults"] != [model.interrupt(dict(plan.action))]
             or len(calls) != 6 or holder.expect.fields["checkoutStarts"] != 5
-            or not status["operations"][2]["socket"].fresh or len(status["operations"]) != 9
+            or status["operations"][2]["socket"].kind != DifferentFrom(Ref("original", Kind.POSITIVE))
+            or len(status["operations"]) != 9
             or wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
             or wait.expect.fields["descriptions"].some != {"type": "Unknown"}):
         raise ValueError("invalid queue recovery")

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from . import crud_programs, retry_writes, stable_client, topology_events
 from .client import Client, ClientHistory
-from .terms import Bind, Contains, ElapsedMillis, Elements, Kind, Labels, Ref, require
+from .terms import Bind, Contains, DifferentFrom, ElapsedMillis, Elements, Kind, Labels, Ref, require
 
 
 ROOT = topology_events.ROOT
@@ -311,7 +311,7 @@ def cancel():
              control("pop", CANCEL, wait, waitFor="unknown", count=1), retry_insert(c, 3, prior)]
     operations = [{"command": "insert", "socket": socket}
                   for socket in (Kind.POSITIVE, Bind("failed", Kind.POSITIVE),
-                                 Bind("replacement", Kind.POSITIVE, fresh=True), Kind.POSITIVE)]
+                                 Bind("replacement", DifferentFrom(Ref("failed", Kind.POSITIVE))), Kind.POSITIVE)]
     snapshot = {"unknownCount": 1, "awaitedChecks": Kind.POSITIVE, "cancelledBeforeRetry": True,
                 "operations": operations, "applicationFaults": [{"closed": True}]}
     calls.extend([control("push", CANCEL, snapshot, snapshotMonitor=True), control("destroy", READY), readback(c)])
@@ -342,7 +342,7 @@ def queue():
                           expect=replace(first.expect, fields=fields)),
                   control("pop", QUEUE, wait, waitFor="unknown", count=1), retry_insert(c, 8, [], rule=QUEUE)])
     original = Bind("original", Kind.POSITIVE)
-    replacement = Bind("replacement", Kind.POSITIVE, fresh=True)
+    replacement = Bind("replacement", DifferentFrom(Ref(original.name, Kind.POSITIVE)))
     sockets = [original, Ref(original.name), replacement] + [Ref(replacement.name)] * 6
     snapshot = {"unknownCount": 1, "operations": [{"command": "insert", "socket": s} for s in sockets],
                 "applicationFaults": [interrupt(action)]}
