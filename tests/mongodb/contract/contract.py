@@ -35,6 +35,7 @@ from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_partial, grid_removal, grid_streams
+from mongo80 import grid_rejection
 from mongo80 import runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
@@ -398,6 +399,11 @@ def transfer_cases():
 @cache
 def handoff_cases():
     return tuple(transfer_handoff.histories())
+
+
+@cache
+def rejected_grid_uploads():
+    return grid_rejection.histories()
 
 
 @cache
@@ -949,7 +955,11 @@ def validate(plans, rules, layer="wire"):
         if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
             if plan not in stable_client.ordinary(grid_ids.histories()):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
-        if layer == "client" and (plan.name.startswith(grid_partial.PREFIX) or any(
+        if layer == "client" and (plan.name.startswith(grid_rejection.PREFIX) or any(
+                "client.grid_validator" in s.rules or "client.grid_orphans" in s.rules for s in plan.steps)):
+            if plan not in rejected_grid_uploads():
+                raise ValueError(f"invalid GridFS server rejection in {plan.name}")
+        elif layer == "client" and (plan.name.startswith(grid_partial.PREFIX) or any(
                 {"sourcePrefix", "destinationLimit", "firstWrite"}.intersection(s.request) for s in plan.steps)):
             if plan not in grid_partial.histories():
                 raise ValueError(f"invalid GridFS partial transfer in {plan.name}")
@@ -1281,6 +1291,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
                  "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),
                  "grid-write": (grid_partial, {"find"}),
+                 "grid-reject": (grid_rejection, {"find", "insert"}),
                  "silent-hints": (silent_hints, {"update", "delete", "findAndModify"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
@@ -1800,6 +1811,8 @@ def _suites():
     file_clients.extend(file_streams)
     partial_transfers = list(grid_partial.histories())
     file_clients.extend(partial_transfers)
+    rejected_uploads = list(grid_rejection.histories())
+    file_clients.extend(rejected_uploads)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -2173,6 +2186,7 @@ def _suites():
             grid_edits.SUITE: file_edits,
             grid_streams.SUITE: file_streams,
             grid_partial.SUITE: partial_transfers,
+            grid_rejection.SUITE: rejected_uploads,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],

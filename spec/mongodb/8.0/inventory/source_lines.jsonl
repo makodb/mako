@@ -1510,6 +1510,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_find_and_modify_opts_t.rst", "lines": 182}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_bucket_download_to_stream.rst", "lines": 43}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_bucket_find.rst", "lines": 32}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_bucket_stream_error.rst", "lines": 38}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_bucket_upload_from_stream.rst", "lines": 48}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_bucket_upload_from_stream_with_id.rst", "lines": 48}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_gridfs_create_file_from_stream.rst", "lines": 32}

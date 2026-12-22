@@ -109,7 +109,7 @@ def command_line():
                                           "voter-maintenance",
                                           "voter-sync",
                                           "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files", "grid-edits",
-                                          "grid-streams", "grid-partial",
+                                          "grid-streams", "grid-partial", "grid-rejection",
                                           "node-admin",
                                           "log-rotation",
                                           "certificates",

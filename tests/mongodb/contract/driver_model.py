@@ -18,6 +18,7 @@ import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
+from mongo80 import grid_rejection
 from mongo80 import implicit_reads, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -230,6 +231,8 @@ class Peer(socketserver.BaseRequestHandler):
                     elif peer.grid:
                         if event["name"] == "delete":
                             verify_sequences(message, event, limits, peer.bindings, "delete", {"deletes"})
+                        elif event["name"] == "insert":
+                            verify_sequences(message, event, limits, peer.bindings, "insert", {"documents"})
                         else:
                             verify_command(message, event, limits, peer.bindings, ("listIndexes", "createIndexes", "find"))
                     elif peer.write_error:
@@ -323,7 +326,7 @@ def exercise(binary, case, plan, replies):
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
-        peer.grid = isinstance(case, (grid_removal.Case, grid_streams.Case, grid_partial.Case))
+        peer.grid = isinstance(case, (grid_removal.Case, grid_streams.Case, grid_partial.Case, grid_rejection.Case))
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
@@ -366,6 +369,8 @@ def exercise(binary, case, plan, replies):
                 "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
+    if isinstance(case, grid_rejection.Case) and bindings != peer.bindings:
+        raise Violation("chunk ids in insert events differ from the sent chunks")
     if peer.versioned or peer.visibility or peer.metadata or peer.grid:
         return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:

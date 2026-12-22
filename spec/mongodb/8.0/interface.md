@@ -5935,6 +5935,40 @@ The [full contents requirement](https://github.com/mongodb/mongo-c-driver/blob/2
 remains mandatory because the [download loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L428-L461)
 checks only for a negative count.
 
+### Rejected GridFS inserts
+
+The [upload failure model](mongo80/grid_rejection.py) distinguishes a
+[server rejection from a caller abort](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L556-L579).
+Create a control file first. Install a strict error validator that
+rejects a chosen chunk number or the new filename. Use a known file ID,
+128-byte chunks and no validation bypass.
+
+For a file of length `L`, let `N = ceil(L / 128)`. With a failed chunk
+`k`, only ordinals `0 .. k-1` remain. With a failed file record, all
+`N` chunks remain. Require no more inserts and no implicit deletes.
+Require error 121 and no readable file for the rejected ID.
+
+- A full chunk fails during the write, which returns minus one. The
+  final partial chunk and file record are attempted on close. The
+  [upload close callback](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-gridfs-upload.c#L56-L69)
+  returns one after failure. The public stream error must persist on
+  inspection after close and after another rejected write. Destroying
+  the stream must send no new command.
+- A whole-file copy that fails at close returns false with the original
+  server error. The caller still owns an open source at EOF.
+- Read the chunks by file ID in ordinal order. Match the data and
+  generated ObjectIds from the insert callbacks. Restore the validator,
+  then explicitly remove the orphans and check the exact count. Require
+  a successful upload and download with the same ID. Independently
+  read the control file before and after cleanup.
+
+The [C copy loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L267-L293)
+calls abort on a failed full-chunk write. A private peer rejects the
+first, second or fourth full chunk, then treats any further command as
+a violation. A fourth program rejects the one-byte tail during close.
+Correlate the generated IDs in the document sequences and callbacks.
+These programs carry only client evidence.
+
 ### Metadata retries and file revisions
 
 The [download model](mongo80/grid_retries.py) covers the pinned
