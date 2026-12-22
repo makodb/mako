@@ -5216,6 +5216,31 @@ adapter digest starts with `acaec03b4f0756c`. No profile was blocked.
 These reports predate the opt-in test controls. Record each focused
 run against its own locked contract until the next full checkpoint.
 
+### Private server test controls
+
+Contract `0fe4d25a0d5ec739` at `16b1fab4c` pins 1,338 documents and
+libmongoc 2.6.1. The Git revision and digest of the server project's
+[failCommand guide](interface.md#server-test-controls) reproduced
+in a clean cache. Two manifest exports agreed on 2,718 histories.
+All 1,379 offline checks passed.
+
+The opt-in [failpoint suite](README.md#test-commands) tests a
+private control connection and independent workers. The ordinary
+case checks rejection. Thirteen test-enabled processes cover count
+thresholds, cancellation-safe delays, handshake selection, label
+overrides, connection closure, readback and replacement.
+
+- Memory Mako passed 14 histories and 85 steps in 2.434 seconds.
+- Durable Mako passed 14 histories and 85 steps in 1.129 seconds.
+- Independent MongoDB validation passed 14 histories and 85 steps
+  in 13.570 seconds.
+
+The Mako code is the staged tree `da43cfee912b`. All five focused
+Rust tests passed, including concurrent budget consumption. Formatting
+and lint passed. This establishes the server controls in isolation.
+The published driver cases still require their own successful
+installation, operation and cleanup checks on applicable profiles.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
