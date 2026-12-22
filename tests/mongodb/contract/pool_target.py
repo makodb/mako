@@ -206,6 +206,43 @@ def interrupted(client, log, schedule, req):
     return result
 
 
+def network(client, log, schedule, req):
+    from pymongo.errors import ConnectionFailure
+
+    collection = client[model.DATABASE][req["collection"]]
+    if "discovery" in req:
+        log.wait(lambda: req["discovery"] in log.changes, "initial topology")
+    schedule.enable(True)
+    result = {"failed": False}
+    try:
+        if "query" in req:
+            list(collection.find(req["query"]))
+        else:
+            collection.insert_many([dict(d) for d in req["documents"]])
+    except ConnectionFailure as error:
+        result["failed"] = True
+        if "discovery" in req:
+            result["labels"] = [label for label in extra.LABELS if error.has_error_label(label)]
+    for event in req.get("wait", []):
+        if event == "Unknown":
+            log.wait(lambda: "Unknown" in log.changes, "server became Unknown")
+        else:
+            log.wait(lambda name=event: log.events(name), event)
+    if "recovery" in req:
+        docs = [dict(d) for d in req["recovery"]]
+        reply = collection.insert_one(docs[0]) if len(docs) == 1 else collection.insert_many(docs)
+        result["recovered"] = reply.acknowledged
+    with log.changed:
+        if "discovery" in req:
+            result["ready"] = bool(log.events("poolReadyEvent"))
+        channels = [extra.CLEAR]
+        if extra.GIVE in req.get("wait", []):
+            channels.append(extra.GIVE)
+        result["cmap"] = [next(iter(e)) for e in log.events(*channels)]
+        result["commands"] = list(log.commands)
+    return result
+
+
 def runner(port, req):
     from pymongo import MongoClient
 
@@ -250,16 +287,18 @@ def observe(port, plan):
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
             if "collection" in req:
-                setup[model.DATABASE].create_collection(req["collection"])
+                collection = setup[model.DATABASE].create_collection(req["collection"])
+                if "initial" in req and not collection.insert_many([dict(d) for d in req["initial"]]).acknowledged:
+                    raise Violation("unacknowledged initial pool documents")
             with pool_relay.relay(port, plan) as (seed, schedule):
                 with MongoClient("127.0.0.1", seed, directConnection=True, connect=True,
                                  event_listeners=listeners(log), **options) as client:
-                    run = interrupted if "filter" in req else population
+                    run = network if "intercept" in req else interrupted if "filter" in req else population
                     result = run(client, log, schedule, req)
                     schedule.enable(False)
             result["faults"] = schedule.applied
-            if "filter" in req:
-                result["outcome"] = list(setup[model.DATABASE][req["collection"]].find({}))
+            if "collection" in req:
+                result["outcome"] = list(collection.find({}).sort("_id", 1))
             return result
     except PyMongoError as error:
         raise Violation(f"pool observer raised {type(error).__name__} outside the measured call") from error

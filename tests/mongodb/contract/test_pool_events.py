@@ -98,7 +98,8 @@ class PoolObserverTests(unittest.TestCase):
         self.assertFalse(names.intersection(p.name for p in contract.compile_plans("all")))
         groups = list(run.deployments(run.selected("pool-events", None)))
         self.assertTrue(all(len(g) == 1 for profile, g in groups if profile == "standalone"))
-        self.assertEqual([len(g) for profile, g in groups if profile == "replica"], [2, 2, 2])
+        replicas = [len(g) for profile, g in groups if profile == "replica"]
+        self.assertEqual(replicas, [2 for p in plans if p.profile == "replica"])
         rows = [row for row in sources.rows("unified") if row.get("history") in names]
         self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
         extras = {row["poolObserver"]["history"] for row in sources.rows("unified") if "poolObserver" in row}
@@ -168,3 +169,39 @@ class PoolObserverTests(unittest.TestCase):
             wrong["sites"][i].update(edit)
             with self.assertRaises(ValueError):
                 obligations.check_case(row, wrong)
+
+    def test_application_faults_ignore_hellos_and_count_only_the_first_request(self):
+        from mongo80 import monitor_recovery, pool_supplement
+        for suite, (_, command, timeout) in monitor_recovery.APPLICATION.items():
+            plan = pool_supplement.network(suite)
+            schedule = pool_relay.Schedule(plan)
+            schedule.enable(True)
+            self.assertIsNone(schedule.next_fault("hello"))
+            self.assertIsNone(schedule.next_fault("insert" if command == "find" else "find"))
+            self.assertIsNotNone(schedule.next_fault(command))
+            self.assertIsNone(schedule.next_fault(command))
+            expected = plan.steps[0].expect["cmap"]
+            bad = [pool_supplement.CLEAR] if timeout else []
+            with self.assertRaises(Violation):
+                check(expected, bad, {})
+            if suite == monitor_recovery.POOL:
+                with self.assertRaises(Violation):
+                    check(expected, expected[::-1], {})
+
+    def test_empty_clear_group_does_not_pass_when_the_insert_escapes_the_handshake(self):
+        from mongo80 import monitor_recovery, pool_supplement
+        for suite in monitor_recovery.CHECKOUT:
+            plan = pool_supplement.network(suite)
+            schedule = pool_relay.Schedule(plan)
+            self.assertIsNone(schedule.next_fault())
+            schedule.enable(True)
+            self.assertIsNone(schedule.next_fault("insert"))
+            self.assertIsNotNone(schedule.next_fault())
+            expected = plan.steps[0].expect
+            observed = {"failed": True, "outcome": [{"_id": 1}, {"_id": 2}], "ready": True, "faults": 1,
+                        "commands": [], "labels": list(pool_supplement.LABELS), "cmap": []}
+            check(expected, observed, {})
+            for bad in ({"faults": 0}, {"ready": False}, {"commands": model.pair("insert", False)},
+                        {"labels": ["RetryableError"]}, {"cmap": ["poolClearedEvent"]}):
+                with self.assertRaises(Violation):
+                    check(expected, {**observed, **bad}, {})

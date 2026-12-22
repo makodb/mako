@@ -145,10 +145,15 @@ class MonitorRecovery(unittest.TestCase):
             check(fields["applicationFaults"], [{"elapsedMS": Long(499)}], {})
 
     def test_missing_cmap_order_has_no_surrogate_verdict(self):
+        import obligations
         plan = model.application(model.POOL)
-        entry, = (a for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
-                  if r.get("history") == plan.name)
-        self.assertEqual([s["status"] for s in entry["sites"]], ["partial", "modeled", "modeled"] + ["open"] * 5)
+        (row, entry), = ((r, a) for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
+                         if r.get("history") == plan.name)
+        primary = {k: v for k, v in row.items() if k != "poolObserver"}
+        for site in entry["sites"][-5:]:
+            self.assertEqual(obligations.disposition(primary, site), ("open", None))
+            self.assertEqual(site["observerHistory"], row["poolObserver"]["history"])
+        self.assertEqual([s["status"] for s in entry["sites"]], ["partial"] + ["modeled"] * 7)
 
     def test_checkout_failure_follows_discovery_and_requires_both_error_labels(self):
         for suite in model.CHECKOUT:

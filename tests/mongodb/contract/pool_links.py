@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import json
 
-from mongo80 import pool_supplement as model, runner_cases
+from mongo80 import monitor_recovery as recovery, pool_supplement as model, runner_cases
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,46 @@ def runner(plan, data=None):
     return Witness(primary.name, group(group_index, "client0", names))
 
 
+def network(plan, data=None):
+    import published_recovery as reviewed
+    suite = plan.suite.removeprefix(recovery.ROOT)
+    checkout = suite in recovery.CHECKOUT
+    primary = recovery.checkout(suite) if checkout else recovery.application(suite)
+    req = plan.steps[0].request
+    if data is not None:
+        (reviewed.checkout if checkout else reviewed.application)(data, suite, primary)
+        test, create = reviewed.setup(data, suite, 0, primary)
+        client = create["arguments"]["entities"][0]["client"]
+        exact(req["options"], client["uriOptions"])
+        exact(data["initialData"], [{"databaseName": recovery.DATABASE, "collectionName": req["collection"],
+                                     "documents": req["initial"]}])
+        operations = test["operations"]
+        attempt = operations[3 if checkout else 2]["arguments"]
+        exact(attempt, {"filter": req["query"]} if "query" in req else {"documents": req["documents"]})
+        fault = operations[2 if checkout else 0]["arguments"]["failPoint"]
+        commands = ["isMaster", "hello"] if checkout else [req["intercept"]]
+        exact(fault["data"], {"failCommands": commands, "appName": req["options"]["appname"], **req["fault"]})
+        exact(fault["mode"], "alwaysOn" if checkout else {"times": req["times"]})
+        if checkout:
+            exact(operations[1]["arguments"]["event"]["serverDescriptionChangedEvent"]["newDescription"],
+                  {"type": req["discovery"]})
+            exact(operations[3]["expectError"]["errorLabelsContain"], list(model.LABELS))
+        elif "recovery" in req:
+            write = req["recovery"]
+            exact(operations[3 if primary.socket_ms else 5]["arguments"],
+                  {"document": write[0]} if primary.socket_ms else {"documents": write})
+    if checkout:
+        sites = group(0, "client", [])
+    elif suite == recovery.POOL:
+        sites = {**operation(3, "waitForEvent"), **operation(4, "waitForEvent"),
+                 **group(0, "client", [model.CLEAR, model.GIVE])}
+    elif primary.socket_ms:
+        sites = operation(5, "assertEventCount")
+    else:
+        sites = {**operation(4, "waitForEvent"), **operation(7, "assertEventCount")}
+    return Witness(primary.name, sites)
+
+
 def registered():
     plans = model.histories()
     result = {(p.suite + ".json", p.index): p for p in plans}
@@ -64,7 +104,7 @@ def registered():
 
 
 def describe(plan, row, data=None):
-    witness = runner(plan, data)
+    witness = (runner if plan.suite.startswith("unified/") else network)(plan, data)
     if (row.get("history") != witness.primary or row["gate"] != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (plan.suite + ".json", plan.index)):
         raise ValueError("missing primary CMAP source witness")

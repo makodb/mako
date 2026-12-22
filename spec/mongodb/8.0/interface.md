@@ -3894,9 +3894,13 @@ In either case [libmongoc closes the affected socket](https://github.com/mongodb
 Record the command name and connection for each attempt and require
 the next insert on a different connection. Seed and read back on
 independent clients. A batch interrupted before dispatch must be
-absent. The case for pool clearing before check-in shares the failing
-find. Its two CMAP waits and event ordering remain open because
-socket replacement occurs even on an ordinary application timeout.
+absent. Socket replacement occurs even on an ordinary application
+timeout. The [supplemental observer](mongo80/pool_supplement.py)
+waits for a clear after a dropped connection and counts exactly one
+after the recovery write. Count zero after a timeout on an established
+socket. For the dropped find with two explicit pool waits, require
+exactly one clear followed by one checkin. Include events recorded
+before each wait and enforce the [ten-second wait limit](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2425-L2437).
 
 ### Handshake errors on checkout
 
@@ -3916,7 +3920,11 @@ The [connection pool requirements](https://github.com/mongodb/specifications/blo
 require both overload and retryable labels on these errors. Check the
 set in the public insert reply. Require no transition to Unknown
 under the [discovery exception](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1052-L1062).
-The published empty CMAP stream still needs an event observer.
+The supplemental public observer arms the greeting fault only after
+initial discovery and checks both labels through the public error API.
+For the published empty pool-clear group require a ready pool,
+one failed application handshake, no dispatched insert and no clears
+before the client closes. Read back the seed on a different client.
 
 ### Simultaneous shutdown errors
 

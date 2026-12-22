@@ -1,4 +1,4 @@
-"""Apply only the reviewed handshake faults to a single loopback application."""
+"""Apply reviewed greeting or command faults to one loopback application."""
 
 from contextlib import contextmanager
 import socketserver
@@ -8,7 +8,7 @@ import threading
 import bsoncodec
 import loss
 import monitor_relay
-from mongo80 import pool_events
+from mongo80 import pool_events, pool_supplement
 from mongo80.terms import Violation
 import wire
 
@@ -54,8 +54,10 @@ class Schedule:
         if self.verb != "hello" and name == self.verb:
             self.started.set()
 
-    def next_fault(self):
+    def next_fault(self, name="hello"):
         with self.lock:
+            if name != self.request.get("intercept", "hello"):
+                return None
             if not self.armed or self.applied == self.request.get("times"):
                 return None
             if self.skipped < self.request.get("skip", 0):
@@ -82,15 +84,16 @@ class Connection(socketserver.BaseRequestHandler):
                         greeting(msg, schedule.app if first else None)
                         first = False
                         fault = schedule.next_fault()
-                        if fault:
-                            if "errorCode" in fault:
-                                self.request.sendall(monitor_relay.error_reply(msg, fault["errorCode"]))
-                                return
-                            if fault.get("closeConnection"):
-                                return
-                            monitor_relay.delay(fault["blockTimeMS"])
                     else:
                         schedule.application(name)
+                        fault = schedule.next_fault(name)
+                    if fault:
+                        if "errorCode" in fault:
+                            self.request.sendall(monitor_relay.error_reply(msg, fault["errorCode"]))
+                            return
+                        if fault.get("closeConnection"):
+                            return
+                        monitor_relay.delay(fault["blockTimeMS"])
                     upstream.sendall(msg)
                     response = loss.frame(upstream)
                     if response is None:
@@ -107,7 +110,7 @@ class Connection(socketserver.BaseRequestHandler):
 @contextmanager
 def relay(port, plan):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not pool_events.Program
-            or plan not in pool_events.histories()):
+            or plan not in pool_events.histories() + pool_supplement.recoveries()):
         raise ValueError("expected a reviewed pool schedule and a private port")
     schedule = Schedule(plan)
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
@@ -121,4 +124,4 @@ def relay(port, plan):
             server.shutdown()
             thread.join()
     if schedule.errors:
-        raise Violation(f"pool handshake adapter failed: {schedule.errors[0]}")
+        raise Violation(f"pool adapter failed: {schedule.errors[0]}")
