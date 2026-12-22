@@ -8,21 +8,21 @@ import unittest
 import sources
 import contract
 import contract_export
+import offline_checks
 
 
-def check():
+def check(jobs=offline_checks.DEFAULT_JOBS):
     # Invalid histories raise before the suite cache is populated. Compile
     # once here so every dependent test need not repeat the same failure.
     contract.compile_plans("all")
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
-    if tests.countTestCases() == 0 or not unittest.TextTestRunner().run(tests).wasSuccessful():
-        raise SystemExit(1)
+    return offline_checks.evaluate(tests, jobs)
 
 
 def command_line():
     parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
     actions = parser.add_subparsers(dest="action")
-    actions.add_parser("check", help="check the specification offline (default)")
+    checks = actions.add_parser("check", help="check the specification offline (default)")
     export = actions.add_parser("export", help="publish symbolic histories without a target")
     selection = export.add_mutually_exclusive_group(required=True)
     selection.add_argument("--case", help="canonical JSON for one named history")
@@ -47,6 +47,9 @@ def command_line():
     model.add_argument("--case", help="one driver-model case")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
+    for action in (checks, run):
+        action.add_argument("--check-jobs", type=int, choices=range(1, 9), default=offline_checks.DEFAULT_JOBS,
+                            help="workers for offline tests, use 1 for serial diagnostics")
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "bulk-handles", "collection-bulk", "bulk-api",
@@ -196,13 +199,13 @@ def main():
         driver_model.run(args)
     elif args.action == "run":
         before = contract.contract_id(), contract.harness_id()
-        check()
+        args.offline_checks = check(args.check_jobs)
         if before != (contract.contract_id(), contract.harness_id()):
             raise RuntimeError("specification or harness changed during the offline check")
         import run as runner
         runner.run(args)
     else:
-        check()
+        check(getattr(args, "check_jobs", offline_checks.DEFAULT_JOBS))
 
 
 if __name__ == "__main__":

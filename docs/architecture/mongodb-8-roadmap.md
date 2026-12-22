@@ -227,7 +227,10 @@ and reason if the current slice cannot close it. No accuracy percentage can be
 inferred from the number of passing examples.
 
 For iteration, run `check`, a focused `run memory --suite <family>`
-and `run memory --suite fast`. The last command defers restart histories,
+and `run memory --suite fast`. Each invocation runs the offline tests
+after compiling the contract. Up to six test workers share the
+compiled inputs within an invocation. Use `--check-jobs 1` to diagnose
+an individual failure serially. The fast suite defers restart histories,
 three-voter deployments, shell collection methods,
 read-limit workloads, active query sampling, automatic resharding, successful collection movement and key removal
 and the background purge waits for pre-images and TTL data. Exercise those directly when touching

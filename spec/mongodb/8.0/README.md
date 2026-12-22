@@ -998,7 +998,17 @@ home and connects only to the current test port. The `wire`, `client`,
 
 Use `--offline` for a provisioned environment. Set
 `MAKO_MONGODB_FAST_TARGET_DIR` on the host to reuse incremental Cargo
-artifacts. During a single offline invocation, the checker reuses
+artifacts. Both `check` and `run` compile a fresh contract before
+running the offline tests. The Linux container uses up to six workers
+by default. Workers inherit the compiled plans, keep module fixtures
+together and run each discovered test once. Missing, failed, duplicate
+or incomplete modules stop the run before any deployment starts.
+Use `--check-jobs 1` for serial diagnostics or choose a worker count
+from 1 to 8. The report's `offlineChecks` records test and module
+counts, workers and test seconds. Compilation and deployment time
+are outside this interval.
+
+During a single offline invocation, the checker reuses
 successful citation validation keyed by the exact rule, lock,
 command and line-bound files and the reviewed field locations. It
 returns fresh rules to each caller. Re-extraction checks every

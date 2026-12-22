@@ -583,6 +583,7 @@ def run(args):
     mandatory_reviews = contract.mandatory_reviews(plans, contract.rulebook())
     report = {
         "target": args.target, "suite": args.suite,
+        "offlineChecks": args.offline_checks,
         "specSHA256": version, "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
         "historySHA256": hashes,
