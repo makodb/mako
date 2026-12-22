@@ -18,8 +18,9 @@ class PublishedReadTests(unittest.TestCase):
         for vector, plan in zip(self.inputs, self.plans, strict=True):
             rows = [r for r in sources.rows("unified")
                     if r.get("history") == plan.name and r["gate"] == "candidate"]
-            self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["testIndex"], vector["testIndex"])
+            paths = {"command_monitoring/unified/", "command-logging-and-monitoring/monitoring/"}
+            self.assertEqual({r["suite"] for r in rows}, {p + vector["suite"] + ".json" for p in paths})
+            self.assertEqual([r["testIndex"] for r in rows], [vector["testIndex"]] * 2)
             changed = deepcopy(vector)
             changed["operations"][0]["expectEvents"] = []
             with self.assertRaises(Unsupported):
