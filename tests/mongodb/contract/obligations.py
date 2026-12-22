@@ -39,6 +39,12 @@ def disposition(row, site):
     if family == "crud":
         return crud_disposition(site, audited, evidence)
     if family == "unified":
+        if kind == "error" and subject == "find":
+            return evidence("operationError")
+        if kind == "success" and subject in ("createFindCursor", "close"):
+            return evidence(subject)
+        if kind == "result" and subject == "iterateUntilDocumentOrError":
+            return evidence("rows")
         if event and site.get("channel") == "command":
             return evidence("commandEvents")
         if kind == "success" and subject == "insertOne":

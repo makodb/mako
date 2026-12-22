@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass, replace
 
-from . import apm, crud_programs, query, stable_client
+from . import apm, crud_programs, cursor_client, monitored_reads, query, stable_client
 from .client import Client, ClientHistory
-from .terms import Bind, Contains, Kind, Long, Ref, ok, require
+from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, ok, require
 
 
 EXTRA = "expectedEventsForClient-ignoreExtraEvents"
@@ -13,6 +13,9 @@ CMAP = "entity-client-cmap-events"
 IGNORE = "ignoreResultAndError"
 STORE = "entity-client-storeEventsAsEntities"
 DISTINCT = "distinct-comment"
+CURSOR = "entity-find-cursor"
+FAILED = "poc-command-monitoring"
+ITERATE = "client.runner_cursor"
 EVENTS = "client.runner_commands"
 SKIP = "client.runner_ignore"
 SAVED = "client.runner_store"
@@ -98,5 +101,41 @@ def stored():
                    store=ENTITY, event_types=TYPES)
 
 
+def cursor():
+    """Prime the cursor, return its saved first row, then close before exhaustion."""
+    c = cursor_client.ExplicitCursor("runner_find_cursor")
+    rows = [{"_id": i} for i in range(1, 6)]
+    seed = create(c, DATABASE, rows)
+    namespace = DATABASE + "." + c.collection
+    handle = Ref("runnerCursor", Kind.LIVE_CURSOR)
+    args = {"collection": c.collection, "filter": {}, "opts": {"batchSize": 2}, "keepCursor": True}
+    c.record("collection_find_with_opts", ITERATE, {"success": True}, args=args)
+
+    def watched(api, command, result, reply, position):
+        event = {"name": next(iter(command)), "database": DATABASE, "command": Contains(command)}
+        c.record(api, ITERATE, result, started=event)
+        c.calls.append(apm.observe(stable_client.annotate(c.calls.pop(), None), position, reply))
+
+    first = Contains({"id": Bind(handle.name, handle.kind), "ns": namespace, "firstBatch": rows[:2]})
+    watched("cursor_next", {"find": c.collection, "filter": {}, "batchSize": Number(2, True)},
+            {"advanced": True, "row": rows[0]}, ok(cursor=first), 1)
+    c.record("cursor_current", ITERATE, {"row": rows[0]})
+    c.record("cursor_next", ITERATE, {"advanced": True, "row": rows[1]})
+    second = Contains({"id": handle, "ns": namespace, "nextBatch": rows[2:4]})
+    watched("cursor_next", {"getMore": handle, "collection": c.collection, "batchSize": Long(2)},
+            {"advanced": True, "row": rows[2]}, ok(cursor=second), 2)
+    watched("cursor_destroy", {"killCursors": c.collection, "cursors": [handle]}, {},
+            ok(cursorsKilled=IfPresent([handle])), 3)
+    return Program("driver-" + c.name, (seed, *apm.start(), *c.calls, apm.registration(apm.INSTALL, clear=True)))
+
+
+def rejected_find():
+    c = Client("runner_rejected_find")
+    db = "command-monitoring-tests"
+    seed = create(c, db, [{"_id": i, "x": 11 * i} for i in range(1, 6)])
+    monitored_reads.malformed(c, {"filter": {"$or": True}}, 1, ("client.runner_failed_find",), database=db)
+    return Program("driver-" + c.name, (seed, *apm.start(), *c.calls, apm.registration(apm.INSTALL, clear=True)))
+
+
 def histories():
-    return [inserts(*key) for key in INSERTS] + [distinct(0), distinct(1), stored()]
+    return [inserts(*key) for key in INSERTS] + [distinct(0), distinct(1), stored(), cursor(), rejected_find()]

@@ -82,3 +82,43 @@ class UnifiedRunnerTests(unittest.TestCase):
             groups[0][key] = changed
             with self.assertRaises(ValueError):
                 published_runner.insert_events(groups, name, index, plan)
+
+    def test_open_cursor_survives_a_get_more_and_is_killed_on_close(self):
+        plan = model.cursor()
+        opened, primed, first, second, third, closed = plan.steps[-7:-1]
+        self.assertEqual(opened.request["opts"], {"batchSize": 2})
+        self.assertEqual(primed.expect.fields["row"], first.expect.fields["row"])
+        self.assertEqual([call.expect.fields["row"] for call in (first, second, third)],
+                         [{"_id": 1}, {"_id": 2}, {"_id": 3}])
+        self.assertFalse(first.expect.fields["events"] or second.expect.fields["events"])
+        for step in (primed, third, closed):
+            self.assertEqual([e["phase"] for e in step.expect.fields["callbacks"]], ["started", "succeeded"])
+        def reply(step):
+            return step.expect.fields["callbacks"][1]["calls"]["mongoc_apm_command_succeeded_get_reply"]
+        live = reply(primed).fields["cursor"].fields["id"]
+        env = {}
+        check(live, model.Long(42), env)
+        for wrong in (model.Long(0), 42):
+            with self.assertRaises(Violation):
+                check(live, wrong, {})
+        for reference in (third.expect.fields["events"][0]["command"].fields["getMore"],
+                          reply(third).fields["cursor"].fields["id"],
+                          closed.expect.fields["events"][0]["command"].fields["cursors"][0]):
+            check(reference, model.Long(42), env)
+            with self.assertRaises(Violation):
+                check(reference, model.Long(43), env)
+        check(reply(closed), {"ok": 1}, env)
+        with self.assertRaises(Violation):
+            check(reply(closed), {"ok": 1, "cursorsKilled": [model.Long(43)]}, env)
+
+    def test_invalid_find_correlates_failure_without_a_row(self):
+        fields = model.rejected_find().steps[-2].expect.fields
+        self.assertEqual(fields["events"][0]["database"], "command-monitoring-tests")
+        self.assertEqual([e["phase"] for e in fields["callbacks"]], ["started", "failed"])
+        self.assertFalse(fields["success"])
+        self.assertEqual(fields["rows"], [])
+        failure = fields["callbacks"][1]["calls"]["mongoc_apm_command_failed_get_reply"]
+        env = {}
+        check(failure, {"ok": 0, "code": 2, "errmsg": "invalid query"}, env)
+        with self.assertRaises(Violation):
+            check(fields["error"], {"domain": "server", "code": 3, "message": "other"}, env)

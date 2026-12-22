@@ -4,11 +4,11 @@ from dataclasses import replace
 
 from . import apm, query, stable_client
 from .client import Client
-from .crud_programs import seed
+from .crud_programs import located, seed
 from .terms import Bind, Contains, Kind, Long, Number, Ref, SameInteger, ok, require
 
 
-def malformed(c, args, index, extra):
+def malformed(c, args, index, extra, *, database="contract"):
     require(args == {"filter": {"$or": True}}, "reviewed malformed logical filter")
     cmd = {"find": c.collection, **args}
     code = SameInteger(Ref("filterError", Kind.INTEGER))
@@ -17,7 +17,7 @@ def malformed(c, args, index, extra):
     c.call("find_with_opts", args, ("client.apm_filter", *extra), [cmd],
            success=False, error=error, errorReply=reply, rows=[])
     failure = Contains({**reply.fields, "code": Bind("filterError", Kind.INTEGER)})
-    call = stable_client.annotate(c.calls.pop(), None)
+    call = stable_client.annotate(located(c.calls.pop(), database), None)
     c.calls.append(apm.observe(call, index, failure, failure=error))
 
 

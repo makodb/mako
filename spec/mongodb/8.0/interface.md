@@ -3919,6 +3919,20 @@ Observe the option in the transmitted command and check the
 published result on the three numeric keys. Other datasets have
 no ordering guarantee from this fixture.
 
+For the [cursor entity](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/entity-find-cursor.json)
+prime the find at batch size two. The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1761-L1777)
+retains its first result. Check it with the current-row accessor
+before advancing again. The second row comes from the same batch.
+The third requires getMore. Destroy the handle before consuming
+the remaining rows. Match the three command starts and their
+successful callbacks. Use the first live int64 cursor ID for both
+getMore and killCursors. Verify the returned killed ID when present.
+
+The [failed find](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-command-monitoring.json#L182-L223)
+checks the started and failed callbacks for the invalid logical
+filter, an empty row list and a consistent server error code. Its
+companion successful example targets versions through 4.4.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

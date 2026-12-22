@@ -296,6 +296,8 @@
 {"suite": "unified/distinct-comment", "testIndex": 0, "history": "driver-runner_distinct_0", "status": "checked", "assertions": ["values", "commandEvents"]}
 {"suite": "unified/distinct-comment", "testIndex": 1, "history": "driver-runner_distinct_1", "status": "checked", "assertions": ["values", "commandEvents"]}
 {"suite": "unified/entity-client-storeEventsAsEntities", "testIndex": 0, "history": "driver-runner_stored", "status": "checked", "assertions": ["rows", "eventEntities"]}
+{"suite": "unified/entity-find-cursor", "testIndex": 0, "history": "driver-runner_find_cursor", "status": "checked", "assertions": ["createFindCursor", "rows", "close", "commandEvents"]}
+{"suite": "unified/poc-command-monitoring", "testIndex": 1, "history": "driver-runner_rejected_find", "status": "checked", "assertions": ["operationError", "commandEvents"]}
 {"suite": "command-logging-and-monitoring/logging/no-handshake-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-handshake-messages", "assertions": ["operationStatus", "commandLogs", "connectionUse"]}
 {"suite": "command-logging-and-monitoring/logging/no-heartbeat-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-heartbeat-messages", "assertions": ["operationStatus", "commandLogs", "descriptionChanged"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 0, "status": "checked", "history": "log_redaction_0", "assertions": ["commandLogs", "operationStatus"]}

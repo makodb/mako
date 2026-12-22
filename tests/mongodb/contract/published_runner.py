@@ -4,6 +4,7 @@ import json
 
 from examples import asserted
 from mongo80 import runner_cases as model
+from mongo80.terms import Bind, IfPresent, Kind, Ref
 from unified import eligible
 
 
@@ -29,11 +30,14 @@ def source(data, suite, index, plan):
         client["observeEvents"] = [START, "connectionReadyEvent"]
     if suite == model.CMAP:
         client["observeEvents"] = ["connectionReadyEvent", "connectionCheckedOutEvent", "connectionCheckedInEvent"]
+    if suite in (model.CURSOR, model.FAILED):
+        client["observeEvents"] = [START, "commandSucceededEvent", "commandFailedEvent"]
     if suite == model.STORE:
         client["storeEventsAsEntities"] = [{"id": plan.store, "events": list(plan.event_types)}]
+    collection = "test" if suite == model.FAILED else "coll0"
     setup = [{"client": client}, {"database": {"id": "database0", "client": "client0", "databaseName": db}},
-             {"collection": {"id": "collection0", "database": "database0", "collectionName": "coll0"}}]
-    initial = [{"collectionName": "coll0", "databaseName": db, "documents": seed.get("documents", [])}]
+             {"collection": {"id": "collection0", "database": "database0", "collectionName": collection}}]
+    initial = [{"collectionName": collection, "databaseName": db, "documents": seed.get("documents", [])}]
     keys = {"description", "operations"}
     if suite not in (model.IGNORE, model.STORE):
         keys.add("expectEvents")
@@ -130,6 +134,83 @@ def stored(data, plan):
     return ["rows", "eventEntities"]
 
 
+def cursor(data, plan):
+    test = source(data, model.CURSOR, 0, plan)
+    opened, primed, first, second, third, closed = plan.steps[-7:-1]
+    if (not opened.request["keepCursor"] or not opened.expect.fields["success"]
+            or first.expect.fields["row"] != primed.expect.fields["row"]
+            or first.request["api"] != "mongoc_cursor_current" or closed.request["api"] != "mongoc_cursor_destroy"
+            or first.expect.fields["events"] or second.expect.fields["events"]
+            or not all(step.expect.fields["advanced"] for step in (primed, second, third))):
+        raise ValueError("unverified saved cursor position")
+    args = {"filter": opened.request["filter"], **opened.request["opts"]}
+    operations = [{"name": "createFindCursor", "object": "collection0", "arguments": args,
+                   "saveResultAsEntity": "cursor0"}]
+    operations.extend({"name": "iterateUntilDocumentOrError", "object": "cursor0", "expectResult": s.expect.fields["row"]}
+                      for s in (first, second, third))
+    operations.append({"name": "close", "object": "cursor0"})
+
+    events = []
+    private = opened.request["collection"]
+    handle = Ref("runnerCursor", Kind.LIVE_CURSOR)
+    array = {"$$type": "array"}
+    for step in (primed, third, closed):
+        started, finished = step.expect.fields["callbacks"]
+        name = step.command
+        command, = step.expect.fields["events"]
+        if (started["phase"] != "started" or finished["phase"] != "succeeded"
+                or started["calls"]["mongoc_apm_command_started_get_command"] != command["command"]
+                or command["database"] != model.DATABASE):
+            raise ValueError("missing cursor command pair")
+        sent = command["command"].fields
+        reply = finished["calls"]["mongoc_apm_command_succeeded_get_reply"].fields
+        documented = {"commandName": name}
+        if name == "killCursors":
+            if sent != {"killCursors": private, "cursors": [handle]} or reply["cursorsKilled"] != IfPresent([handle]):
+                raise ValueError("wrong cursor destruction")
+            documented["command"] = {"killCursors": "coll0", "cursors": array}
+            expected = {"cursorsKilled": {"$$unsetOrMatches": array}}
+        else:
+            batch = "firstBatch" if name == "find" else "nextBatch"
+            result = reply["cursor"].fields
+            if type(result[batch]) is not list or result["ns"] != model.DATABASE + "." + private:
+                raise ValueError("unverified cursor batch")
+            if name == "find":
+                if sent["find"] != private or result["id"] != Bind(handle.name, handle.kind):
+                    raise ValueError("missing initial cursor identity")
+                documented["command"] = {"find": "coll0", **args}
+                asserted({"find": private, **args}, command["command"])
+                documented["databaseName"] = model.DATABASE
+            elif name == "getMore" and sent["getMore"] == result["id"] == handle and sent["collection"] == private:
+                documented["command"] = {"getMore": {"$$type": "long"}, "collection": "coll0"}
+            else:
+                raise ValueError("inconsistent cursor continuation")
+            expected = {"cursor": {"id": {"$$type": "long"}, "ns": {"$$type": "string"}, batch: array}}
+        events.extend([{START: documented}, {"commandSucceededEvent": {"commandName": name, "reply": expected}}])
+    if test["operations"] != operations or test["expectEvents"] != [{"client": "client0", "events": events}]:
+        raise ValueError("changed cursor program")
+    return ["createFindCursor", "rows", "close", "commandEvents"]
+
+
+def rejected_find(data, plan):
+    test = source(data, model.FAILED, 1, plan)
+    call = plan.steps[-2]
+    fields = call.expect.fields
+    started, failure = fields["callbacks"]
+    event, = fields["events"]
+    if (fields["success"] or fields["rows"] or "error" not in fields
+            or started["phase"] != "started" or failure["phase"] != "failed"
+            or event["name"] != "find" or call.request["filter"] != event["command"].fields["filter"]):
+        raise ValueError("unverified find failure")
+    args = {"filter": call.request["filter"]}
+    op = {"name": "find", "object": "collection0", "arguments": args, "expectError": {"isError": True}}
+    events = [{START: {"commandName": "find", "databaseName": event["database"], "command": {"find": "test", **args}}},
+              {"commandFailedEvent": {"commandName": "find"}}]
+    if test["operations"] != [op] or test["expectEvents"] != [{"client": "client0", "events": events}]:
+        raise ValueError("unreviewed failed find")
+    return ["operationError", "commandEvents"]
+
+
 def extract(root):
     def record(suite, index, plan, assertions):
         return {"suite": "unified/" + suite, "testIndex": index, "history": plan.name,
@@ -142,3 +223,7 @@ def extract(root):
         yield record(model.DISTINCT, index, plan, distinct(series(model.DISTINCT, root), index, plan))
     plan = model.stored()
     yield record(model.STORE, 0, plan, stored(series(model.STORE, root), plan))
+    plan = model.cursor()
+    yield record(model.CURSOR, 0, plan, cursor(series(model.CURSOR, root), plan))
+    plan = model.rejected_find()
+    yield record(model.FAILED, 1, plan, rejected_find(series(model.FAILED, root), plan))
