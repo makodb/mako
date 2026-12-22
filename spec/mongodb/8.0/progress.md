@@ -5945,6 +5945,20 @@ Execution took 0.269 seconds in memory, 0.197 seconds on durable Mako
 and 2.695 seconds on MongoDB 8.0.38. This covers only the documented
 choices of flags, indexes, inputs and return values.
 
+### Caller-owned GridFS transfers
+
+Contract `1fd1a603280ee375` at `6fa86cee3` adds 118 calls across five
+whole-file transfers, including a missing file, source and destination
+errors, retries and exact readback. All 12 bucket declarations and two
+of the three public file stream declarations now have explicit calls.
+All three independent runs passed 1,472 offline tests.
+
+The enclosing `gridfs` suite passed 63/63 histories and 862/862 steps in
+14.651 seconds in memory. The persistent profile includes one extra
+restart history. Durable Mako passed 64/64 and 898/898 in 14.981 seconds.
+MongoDB 8.0.38 passed 64/64 and 898/898 in 19.671 seconds. The partial
+I/O and short write cases still need coverage.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
