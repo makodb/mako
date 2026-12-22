@@ -5186,6 +5186,36 @@ overload labels, checkout pairs, clear counts, recovery writes and
 initial listener control. The public event checks leave server-side
 fault installation partial.
 
+### Full checkpoint with public pool coverage
+
+Contract `81b45676fb260740` at `13128c37d` on tree `5f9c89bfd386`
+pins 1,337 documents and libmongoc 2.6.1. The manifest locks 2,704
+histories across the default deployments, supplemental pool programs
+and private peers. All 1,372 offline tests passed. The deployment
+adapter digest starts with `acaec03b4f0756c`. No profile was blocked.
+
+- Memory Mako passed 2,669 histories and 22,103 steps in 464.743
+  seconds. It excluded 56 histories and repeated 160 bootstraps.
+  Keep 67 mandatory rules and 19 other questions under review.
+- Durable Mako passed 2,742 histories and 23,133 steps in 479.323
+  seconds. It repeated 177 bootstraps. Keep 69 mandatory rules
+  and 20 other questions under review.
+- Independent MongoDB validation passed 2,617 of 2,742 histories
+  and 22,741 of 23,133 steps in 671.771 seconds. It repeated 177
+  bootstraps. All 125 failures involved at least one of 62
+  mandatory reviews. Another 267 steps depended on those failures.
+  All 69 reviews and 20 questions stay open.
+- Libmongoc passed 17 local and 112 of 119 private peer programs.
+  The 27.501 seconds include 11.768 seconds of preparation. Seven
+  failures cover the five outstanding readings on ordered batch
+  interruption, exhaust and metadata.
+- The [public pool gate](#public-pool-assertions) used the same
+  contract. Keep its observer, profile-specific exclusions and
+  equal-period source question separate.
+
+These reports predate the opt-in test controls. Record each focused
+run against its own locked contract until the next full checkpoint.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
