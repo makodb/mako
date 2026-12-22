@@ -17,7 +17,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
-from mongo80 import client_errors, heartbeat_outage, private_logs, selection_outage
+from mongo80 import client_errors, grid_removal, heartbeat_outage, private_logs, selection_outage
 from mongo80 import implicit_reads, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -227,6 +227,11 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, limits, peer.bindings, ("count",))
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
+                    elif peer.grid:
+                        if event["name"] == "delete":
+                            verify_sequences(message, event, limits, peer.bindings, "delete", {"deletes"})
+                        else:
+                            verify_command(message, event, limits, peer.bindings, ("listIndexes", "createIndexes", "find"))
                     elif peer.write_error:
                         verb = event["name"]
                         section = {"insert": "documents", "update": "updates", "delete": "deletes"}[verb]
@@ -318,6 +323,7 @@ def exercise(binary, case, plan, replies):
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
+        peer.grid = isinstance(case, grid_removal.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
@@ -330,10 +336,15 @@ def exercise(binary, case, plan, replies):
         server = threading.Thread(target=peer.serve_forever, args=(0.01,))
         server.start()
         try:
-            observations = driver.invoke(binary, peer.server_address[1], plan)
-        finally:
-            peer.shutdown()
-            server.join()
+            try:
+                observations = driver.invoke(binary, peer.server_address[1], plan)
+            finally:
+                peer.shutdown()
+                server.join()
+        except driver.MalformedReply as bad:
+            if peer.errors:
+                raise Violation(f"peer request: {peer.errors[0]}. Callback: {bad}") from bad
+            raise
         if peer.metadata and select.select([peer], [], [], 0)[0]:
             raise Violation("additional connection queued during metadata update")
     if peer.errors:
@@ -355,7 +366,7 @@ def exercise(binary, case, plan, replies):
                 "attempts": sum(e["name"] == "insert" for e in events)}
     if peer.exhaust:
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
-    if peer.versioned or peer.visibility or peer.metadata:
+    if peer.versioned or peer.visibility or peer.metadata or peer.grid:
         return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}

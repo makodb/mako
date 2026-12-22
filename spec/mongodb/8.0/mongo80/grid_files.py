@@ -6,7 +6,7 @@ from . import grid_retries, gridfs, stable_client
 from .catalog_client import CatalogClient
 from .client import ClientHistory
 from .grid_client import Bucket, chunk_delete, exact, issue
-from .terms import Bag, Binary, Bind, Contains, Kind, Long, Ref, require
+from .terms import Bag, Binary, Bind, Contains, Kind, Long, Number, Ref, ok, require
 
 
 SUITE = "grid-files"
@@ -28,6 +28,14 @@ def attributes(file):
 def record(file):
     return {**file.info(DATE), "md5": file.legacy_digest, "contentType": ATTRIBUTES["content_type"],
             "aliases": ATTRIBUTES["aliases"]}
+
+
+def by_name(bucket, ids):
+    find = {"find": bucket.files, "filter": {"filename": "abc"}, "projection": {"_id": 1}}
+    deletes = [{"delete": name, "ordered": False,
+                "deletes": [{"q": {field: {"$in": ids}}, "limit": 0}]}
+               for name, field in ((bucket.files, "_id"), (bucket.chunks, "files_id"))]
+    return [find, *deletes]
 
 
 class Files(Bucket):
@@ -178,14 +186,23 @@ class Files(Bucket):
         self.call("gridfs_file_list_error", "files_list", result=result)
         self.call("gridfs_file_list_destroy", "files_list")
 
-    def remove_all(self):
-        for selected in (grid_retries.FILES, ()):
-            ids = Bag([file.id for file, _ in selected])
-            find = {"find": self.files, "filter": {"filename": "abc"}, "projection": {"_id": 1}}
-            deletes = [{"delete": name, "ordered": False,
-                        "deletes": [Contains({"q": {field: {"$in": ids}}, "limit": 0})]}
-                       for name, field in ((self.files, "_id"), (self.chunks, "files_id"))]
-            self.call("gridfs_remove_by_filename", "files_by_name", [find, *deletes], filename="abc")
+    def remove_all(self, revisions, *, direct):
+        for selected in (revisions, ()):
+            ids = [file.id for file, _ in selected]
+            find, *deletes = by_name(self, ids)
+            if direct:
+                # Construct both requests from the original seed. Observed
+                # identifiers cannot supply the next request or its expected count.
+                self.call("collection_find_with_opts", "files_direct", [find], collection=self.files,
+                          filter=find["filter"], opts={"projection": find["projection"]},
+                          result={"rows": Bag([{"_id": id} for id in ids])})
+                counts = (len(ids), sum(len(file.chunks()) for file, _ in selected))
+                for cmd, n in zip(deletes, counts, strict=True):
+                    self.call("client_command_simple", "files_direct", [cmd], command=cmd,
+                              database="contract", result={"reply": ok(n=Number(n, True))})
+            else:
+                require(len(ids) <= 1, "multiple ids require the strict driver peer")
+                self.call("gridfs_remove_by_filename", "files_by_name", [find, *deletes], filename="abc")
             self.scan()
         self.call("gridfs_drop", "files_drop", [{"drop": self.files}, {"drop": self.chunks}])
         catalog = CatalogClient(self.name)
@@ -212,7 +229,11 @@ def programs(rows):
         yield bucket.finish()
     bucket = Files("revisions", grid_retries.FILES)
     bucket.listing()
-    bucket.remove_all()
+    bucket.remove_all(grid_retries.FILES, direct=True)
+    yield bucket.finish()
+    one = grid_retries.FILES[:1]
+    bucket = Files("single", one)
+    bucket.remove_all(one, direct=False)
     yield bucket.finish()
     bucket = Files("damaged")
     damaged = {**grid_retries.documents(grid_retries.FILES)[0][0], "chunkSize": 0}

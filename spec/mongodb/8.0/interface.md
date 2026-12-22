@@ -5702,10 +5702,22 @@ miss and only the control file and chunk.
 Exercise the [file list](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-file-list.c#L74-L127)
 separately. Check lazy execution, ascending revisions and clean
 exhaustion. A record with zero chunk size must report corruption.
-For removal by filename check the complete set of projected ids in
-both unordered deletes, including a second call with no matches.
+For removal by filename exercise one match and an empty selection
+through the public wrapper. In the three-revision case verify the
+projected ids, issue both canonical unordered delete commands with
+the ids from the seed, check both counts and repeat with no matches.
 Finally drop both collections and check the absence of each name.
 Concurrent modification and writes beyond EOF remain open.
+
+The [private removal peer](mongo80/grid_removal.py) checks the
+[public wrapper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs.c#L329-L416)
+with zero, one and three projected ids. Both delete sequences and
+both command events must use [canonical BSON arrays](https://bsonspec.org/spec.html)
+with every id in projection order. In particular the three keys
+must be `0`, `1`, `2`. Keep the multi-file wrapper under mandatory
+review. The pinned C loop formats the index without incrementing it.
+Neither the peer nor the callback decoder repairs the array. The
+separate direct commands establish only the server's data effects.
 
 ### Transfers on caller streams
 

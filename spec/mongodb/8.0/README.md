@@ -661,6 +661,12 @@ request flags and sections for unacknowledged operations. Use
 `run memory --suite silent-hints` for the corresponding
 [collection and bulk programs](interface.md#unacknowledged-index-hints).
 
+Use `driver-model --offline --suite grid-removal` for the
+[GridFS filename removal requests](interface.md#legacy-gridfs-file-handles).
+The peer supplies zero, one or three projected ids. Both unordered
+deletes must contain canonical arrays. The multiple-match case
+retains a mandatory review of the driver's repeated zero index.
+
 Use `driver-model --offline --suite error-api` for the
 [legacy and current write error domains](interface.md#error-api-selection)
 on a private peer. Use `run memory --suite client-errors` for the

@@ -34,7 +34,7 @@ from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_client, grid_copy, grid_files, grid_ids, runner_grid
+from mongo80 import grid_client, grid_copy, grid_files, grid_ids, grid_removal, runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -1260,6 +1260,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (write_responses, {"insert", "delete", "update"}),
                  "error-api": (client_errors, {"insert"}),
+                 "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
                  "silent-hints": (silent_hints, {"update", "delete", "findAndModify"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 

@@ -5,8 +5,10 @@ import unittest
 
 import contract
 import driver
+import driver_model
 import sources
-from mongo80 import grid_files as files, grid_retries, gridfs
+import wire
+from mongo80 import grid_files as files, grid_removal, grid_retries, gridfs
 from mongo80.terms import Binary, Long, Millis, Violation, check, resolve
 
 
@@ -21,7 +23,7 @@ class FilesTests(unittest.TestCase):
                      for p in contract.compile_plans(files.SUITE)}
 
     def test_all_three_headers_and_the_seven_input_files(self):
-        self.assertEqual(set(self.plans), {"0", "1", "3", "4", "5", "8", "stream", "revisions", "damaged"})
+        self.assertEqual(set(self.plans), {"0", "1", "3", "4", "5", "8", "stream", "single", "revisions", "damaged"})
         group = list(self.plans.values())
         apis = {s.request["api"] for plan in [*group, *grid_retries.histories()] for s in plan.steps}
         headers = {"mongoc-gridfs.h", "mongoc-gridfs-file.h", "mongoc-gridfs-file-list.h"}
@@ -86,10 +88,20 @@ class FilesTests(unittest.TestCase):
         self.assertEqual([s.expect.fields["found"] for s in calls(p, "file_list_next")], [True] * 3 + [False])
         self.assertFalse(calls(p, "file_list_error")[0].expect.fields["hasError"])
         self.assertTrue(calls(self.plans["damaged"], "file_list_error")[0].expect.fields["hasError"])
-        for i, step in enumerate(calls(p, "remove_by_filename")):
+        self.assertFalse(calls(p, "remove_by_filename"))
+        direct = [s for s in p.steps if s.command == "delete"]
+        self.assertEqual(len(direct), 4)
+        for i, step in enumerate(direct):
+            field = "_id" if i % 2 == 0 else "files_id"
+            ids = [gridfs.oid(n) for n in (1, 3, 5)] if i < 2 else []
+            delete = step.request["command"]["deletes"]
+            self.assertEqual(delete, [{"q": {field: {"$in": ids}}, "limit": 0}])
+            with self.assertRaises(Violation):
+                check(step.expect.fields["reply"], {"ok": 1, "n": len(ids) + 1}, {})
+        for i, step in enumerate(calls(self.plans["single"], "remove_by_filename")):
             for event, field in zip(step.expect.fields["events"][1:], ("_id", "files_id"), strict=True):
-                pattern = event["command"].fields["deletes"][0].fields["q"][field]["$in"]
-                ids = [] if i else [gridfs.oid(n) for n in (3, 5, 1)]
+                pattern = event["command"].fields["deletes"][0]["q"][field]["$in"]
+                ids = [] if i else [gridfs.oid(1)]
                 check(pattern, ids, {})
                 with self.assertRaises(Violation):
                     check(pattern, [*ids, files.CONTROL[0].id], {})
@@ -97,6 +109,23 @@ class FilesTests(unittest.TestCase):
             if "client.grid_files_scan" in step.rules:
                 with self.assertRaises(Violation):
                     check(step.expect.fields["rows"], [], {})
+
+    def test_private_peer_requires_canonical_delete_arrays(self):
+        for case in grid_removal.CASES:
+            plan, replies = case.compile()
+            self.assertEqual(len(replies), 7)
+            self.assertEqual(len(replies[4]["cursor"]["firstBatch"]), case.count)
+            self.assertEqual(bool(contract.mandatory_reviews([plan], contract.rulebook())), case.count > 1)
+            _, first, second = plan.steps[1].expect.fields["events"]
+            for event in (first, second):
+                body = {**event["command"].fields, "$db": "contract"}
+                frame = wire.frame(1, body, "deletes")
+                driver_model.verify_sequences(frame, event, case.hello(), {}, "delete", {"deletes"})
+                if case.count > 1:
+                    self.assertEqual(frame.count(b"\x071\0"), 1)
+                    malformed = frame.replace(b"\x071\0", b"\x070\0")
+                    with self.assertRaisesRegex(Violation, "duplicate BSON key"):
+                        driver_model.verify_sequences(malformed, event, case.hello(), {}, "delete", {"deletes"})
 
     def test_refuse_an_unregistered_action_before_any_call(self):
         plan = self.plans["stream"]

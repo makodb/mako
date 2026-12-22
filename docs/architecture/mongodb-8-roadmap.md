@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `845b7620ba3324e1`, all 910 ordinary 8.0 candidates and four conditional
+On contract `f6025a26e033a343`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -181,7 +181,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    domain on a private peer.
    All 12 GridFS bucket declarations and all 36 declarations in the
    [legacy file, list and GridFS headers](../../spec/mongodb/8.0/interface.md#legacy-gridfs-file-handles)
-   now have calls. Extend file editing to writes beyond EOF. Test
+   now have calls. Keep multi-file deletion by filename under review
+   on the C peer. Check canonical delete requests and their data
+   effects in deployment runs. Extend file editing to writes beyond EOF. Test
    [caller-owned transfers](../../spec/mongodb/8.0/interface.md#transfers-on-caller-streams)
    across I/O boundaries and faults. Extend to short writes and partial
    failure after a successful prefix.
