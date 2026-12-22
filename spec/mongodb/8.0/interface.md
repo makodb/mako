@@ -3616,7 +3616,10 @@ In the [metadata upload case](https://github.com/mongodb/mongo-c-driver/blob/278
 skip one chunk insert. Require its successful acknowledgment before
 the metadata error. The cumulative counter advances only once.
 
-For [retryable writes](mongo80/server_writes.py) correlate each
+For [retryable writes](mongo80/server_writes.py), load each nonempty
+[initial data set](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3055-L3072)
+in a fresh namespace through a separate client with majority write
+concern. Install the fault only after that insert. Correlate each
 start with its completion by request ID and command name. A
 disconnect produces a failed attempt. A labeled rejection includes
 the supplied code and labels. In the

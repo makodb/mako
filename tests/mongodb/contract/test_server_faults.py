@@ -123,6 +123,22 @@ class ServerFaultTests(unittest.TestCase):
                 self.assertEqual(start["requestId"].name, end["requestId"].name)
         self.assertFalse(any("onPrimaryTransactionalWrite" in str(p) for p in writes))
 
+    def test_bulk_seed_precedes_install_and_uses_a_separate_majority_client(self):
+        for p in self.plans:
+            if not any(server_writes.RULE in s.rules for s in p.steps):
+                continue
+            install = next(i for i, s in enumerate(p.steps) if model.CONTROL in s.rules)
+            first = next(s for s in p.steps[install + 1:] if s.command is not None)
+            self.assertIn(server_writes.RULE, first.rules)
+            if p.suite.endswith("/insertOne-noWritesPerformedError"):
+                self.assertEqual(install, 0)
+            else:
+                prepare, seed = p.steps[:install]
+                self.assertEqual(prepare, model.actor())
+                self.assertEqual(seed.request["clientSlot"], 1)
+                self.assertEqual(seed.request["opts"], {"writeConcern": {"w": "majority"}})
+                self.assertEqual(seed.expect.fields["events"][0]["command"].fields["writeConcern"], {"w": "majority"})
+
     def test_no_writes_performed_must_appear_on_both_failed_attempts(self):
         plan = next(p for p in self.plans if p.suite.endswith("/insertOne-noWritesPerformedError"))
         call = next(s for s in plan.steps if server_writes.RULE in s.rules)

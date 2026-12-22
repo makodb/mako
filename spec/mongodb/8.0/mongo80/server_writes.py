@@ -56,6 +56,24 @@ def callbacks(events, actions, receipts):
     return result
 
 
+def seed_before_install(steps, target):
+    """The collection bulk constructor may precede initialData in the fast client history."""
+    seeds = [i for i, step in enumerate(steps[:target]) if step.command is not None]
+    if not seeds:
+        return steps, 0
+    i, = seeds
+    seed = steps.pop(i)
+    require(seed.request["api"] == "mongoc_collection_insert_many" and not seed.request.get("opts"),
+            "one separate initialData insert")
+    event, = seed.expect.fields["events"]
+    command = event["command"]
+    wc = {"writeConcern": {"w": "majority"}}
+    observed = {**event, "command": replace(command, fields={**command.fields, **wc})}
+    seed = replace(seed, request={**seed.request, "clientSlot": 1, "opts": wc},
+                   expect=replace(seed.expect, fields={**seed.expect.fields, "events": [observed]}))
+    return [server_faults.actor(), seed, *steps], 2
+
+
 def native(plan, suite, index, owner, published=None):
     plan, = stable_client.ordinary([plan])
     steps = list(plan.steps)
@@ -73,7 +91,10 @@ def native(plan, suite, index, owner, published=None):
     steps[target] = replace(call, rules=(*call.rules, RULE),
                             request={**request, "observeAttempts": True, "observeServerReplies": True},
                             expect=replace(call.expect, fields=fields))
-    start, end = (0, len(steps) - 1) if suite.endswith("/" + retry_batches.CONCERN) else (target, target + 1)
+    steps, start = seed_before_install(steps, target)
+    end = len(steps) - 1
+    first = next(s for s in steps[start:end] if s.command is not None)
+    require(RULE in first.rules, "initialData precedes the installed fault")
     return server_faults.with_control(replace(plan, steps=tuple(steps)), suite, index, 0, fault, start, end,
                                       fault["mode"]["times"], shared=True, owner=owner)
 
