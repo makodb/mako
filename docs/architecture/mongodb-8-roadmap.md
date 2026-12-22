@@ -143,7 +143,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and verify the other process survives. Exercise the [three durable boundaries](../../spec/mongodb/8.0/interface.md#known-commit-boundaries-on-durable-mako)
    separately on Mako with zero or one surviving voter. Check
    [loss of access to a router](../../spec/mongodb/8.0/interface.md#losing-access-to-the-first-router)
-   from a C client with both voters alive. Keep physical router
+   from a C client with both voters alive. Establish a causal snapshot
+   after reading both starting balances, including when the first
+   transaction statement is a write. Keep physical router
    termination separate from this network interruption. Track the
    latest token across successful commit replies. The explicit
    retry after automatic recovery needs further source review.

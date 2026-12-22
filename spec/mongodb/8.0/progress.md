@@ -6267,6 +6267,30 @@ client seed each database and no causal dependency from the first
 transaction statement on both inserts. Establish that dependency
 before attributing intermittent failures to any implementation.
 
+### Causal preconditions for a transfer
+
+Contract `fb56a72b474ad478` connects both starting balances to the
+debit through majority reads, two observed operation times and the
+causal snapshot of the application session. The two-compiler-seed check
+produced 3,252 identical histories. All 1,521 offline tests passed.
+In a fresh MongoDB 8.0.38 check both setup reads and all transaction
+statements passed. The explicit retries after a successful switch
+remain under review. The result was 5/7 histories and 236/250 steps.
+
+Both Mako profiles initially passed only the setup. A member could
+time out waiting for a timestamp applied by its peer. Including an
+operation time also prevented the router from establishing a shared
+snapshot. Commit `c073fbf5c` checks the configured peer's applied
+position before writing a no-op journal entry on the lagging voter.
+A client timestamp by itself cannot justify the entry. Check both
+applied bounds and retain the original stable local sample test.
+
+All 19 selected Rust tests passed. Both Mako profiles passed 7/7 and
+250/250 on the focused handoff run. The combined transfer suite
+passed 26/26 and 826/826 in 14.623 seconds in memory and 14.998 seconds
+on durable storage. The mandatory review of `client.handoff_repeat`
+still prevents a clean verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
