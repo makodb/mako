@@ -6605,6 +6605,29 @@ contained a double. Keep `jumbo.size` mandatory alongside the existing
 `placement.compliant` review. Later transitions in that history have
 no 8.0 execution credit.
 
+### Cross-shard index diagnostics and repairs
+
+Contract `5a182a6ba33b49e0` has 3,740 locked histories. The offline
+model now describes all 18 published metadata inconsistency names.
+On the new [index schedules](interface.md#cross-shard-index-diagnostics),
+the first memory check passed four bootstraps and stopped in all
+four application histories. It omitted a missing secondary index on a
+chunk owner.
+
+Mako commit `15c0a9256` now snapshots the local catalog, releases the
+storage transaction and reads the other owner's index cursor over its
+verified connection. Eleven focused Rust tests and Clippy passed.
+They cover getMore, numeric widths, compound key order, a missing
+peer and local fixtures for an absent database and a misplaced
+collection. No private deployment had its config tables edited.
+
+Memory passed 8/8 histories and 256/256 steps in 0.59 seconds.
+Durable passed 8/8 and 256/256 in 0.47 seconds. The separate MongoDB
+8.0.38 run passed 8/8 and 256/256 in 4.74 seconds. Only ordinary
+ascending indexes, missing copies and differences in TTL seconds
+have this cross-shard execution evidence. Live diagnostics on damaged
+catalogs, simultaneous catalog changes and larger clusters remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
