@@ -5077,6 +5077,15 @@ and two replica bootstraps. The unordered duplicate case permits
 either duplicate input to incur the error, requires the third insert
 to survive and checks the collection after the write.
 
+### Application greeting visibility
+
+On contract `6947e9b46cabe1b6` (tree `30f1d74add83`), 1,348
+offline checks passed. Each independent `--suite runner-programs`
+run passed 25 histories and 186 steps. The [greeting programs](interface.md#application-greeting-visibility)
+observe started and succeeded callbacks for 18 application calls
+across 12 isolated C clients. Event filtering uses the actual
+callbacks. Checks for raw redaction apply before that filter.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
