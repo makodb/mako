@@ -22,7 +22,7 @@ fn unsupported() -> Error {
 }
 
 impl DocumentTransaction<'_> {
-    pub(super) fn foreign_collection(
+    pub(crate) fn foreign_collection(
         &mut self,
         row: &Document,
     ) -> Result<Option<(String, String)>> {

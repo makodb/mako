@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 mod batches;
 pub(crate) use batches::Batch;
 mod ranges;
+mod transaction;
+pub(crate) use transaction::Route as TransactionRoute;
 mod transfer;
 pub(crate) use ranges::gather;
 
@@ -390,6 +392,14 @@ pub(crate) fn route(
     if matches!(db, "admin" | "config" | "local") {
         return Ok(None);
     }
+    if command.get_bool("autocommit") == Ok(false)
+        && command.contains_key("txnNumber")
+        && node.initialized()
+    {
+        // The session checks and routing for each statement, including
+        // its terminal admin command, belong to transaction_command.
+        return Ok(None);
+    }
     let coll = command
         .get_str(if name == "getMore" {
             "collection"
@@ -443,8 +453,19 @@ pub(crate) fn route(
             "Command outside the remote unsharded database profile",
         ));
     }
+    forward(peer, node, name, command, raw, sequences).map(Some)
+}
+
+fn forward(
+    peer: &Peer,
+    node: &Node,
+    name: &str,
+    command: &Document,
+    raw: Option<&[u8]>,
+    sequences: bool,
+) -> Result<Document> {
     let mut session = peer.connect(&node.config_address()?.0)?;
-    let result = if sequences {
+    if sequences {
         let field = match name {
             "insert" => "documents",
             "update" => "updates",
@@ -459,11 +480,10 @@ pub(crate) fn route(
             .filter(|(k, _)| k.as_str() != Some(field))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        session.send(&codec::encode(&body)?, Some((field, rows)))?
+        session.send(&codec::encode(&body)?, Some((field, rows)))
     } else if let Some(bytes) = raw {
-        session.send(bytes, None)?
+        session.send(bytes, None)
     } else {
-        session.exchange(command)?
-    };
-    Ok(Some(result))
+        session.exchange(command)
+    }
 }

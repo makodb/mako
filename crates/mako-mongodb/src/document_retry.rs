@@ -8,6 +8,13 @@ use crate::replica::{
 };
 use std::collections::BTreeSet;
 
+/// A participant on a different member has already applied its own
+/// acknowledgment policy and attached its operation and cluster times.
+pub(super) enum NumberedReply {
+    Local(Document),
+    Forwarded(Document),
+}
+
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(72, "InvalidOptions", message)
 }
@@ -96,7 +103,7 @@ impl Context {
         raw: Option<&[u8]>,
         sequences: bool,
         connection: i64,
-    ) -> Result<Document> {
+    ) -> Result<NumberedReply> {
         let _session = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
         let metadata = crate::session::Metadata::parse(command)?;
@@ -144,7 +151,7 @@ impl Context {
         for field in ["txnNumber", "stmtId", "stmtIds"] {
             clean.remove(field);
         }
-        match name {
+        let reply = match name {
             "findAndModify" | "findandmodify" => {
                 let request = crate::find_modify::Request::parse(&clean)?;
                 crate::operation::set_deadline(request.deadline);
@@ -266,7 +273,8 @@ impl Context {
                 }
                 Ok(response)
             }
-        }
+        }?;
+        Ok(NumberedReply::Local(reply))
     }
 
     // A concurrent write can invalidate the selection before publication.

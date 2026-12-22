@@ -221,8 +221,11 @@ impl Context {
                     ),
             );
         } else if node.initialized() && command.contains_key("txnNumber") {
-            self.run_numbered(node, command, name, raw, sequences, connection)
-                .unwrap_or_else(|err| err.response())
+            match self.run_numbered(node, command, name, raw, sequences, connection) {
+                Ok(super::retry::NumberedReply::Forwarded(reply)) => return reply,
+                Ok(super::retry::NumberedReply::Local(reply)) => reply,
+                Err(error) => error.response(),
+            }
         } else if private {
             self.local_command(command, name, raw, sequences, connection)
                 .unwrap_or_else(|err| err.response())

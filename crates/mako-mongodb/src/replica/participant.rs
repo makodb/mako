@@ -27,6 +27,7 @@ enum State {
 pub(crate) struct Open {
     pub(crate) activity: metrics::Activity,
     pub(crate) pending: Box<crate::storage::batch::Pending>,
+    pub(crate) route: Option<Box<crate::router::peer::TransactionRoute>>,
     pub(crate) level: String,
     pub(crate) provenance: &'static str,
     deadline: Instant,
@@ -216,6 +217,7 @@ impl Participant {
             return Ok(Some(Open {
                 activity: node.metrics.start(),
                 pending,
+                route: None,
                 level,
                 provenance,
                 deadline: Instant::now() + node.limits.lifetime(),

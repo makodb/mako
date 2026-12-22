@@ -1,9 +1,11 @@
 //! Transaction admission precedes checkout. A checked-out statement is
 //! executed through the ordinary command path with one retained storage view.
 //! Only commit publishes the writes and the durable transaction decision.
+use super::retry::NumberedReply;
 use super::*;
 use crate::replica::participant::{Attempt, Participant};
 use crate::request_fields::Fields;
+use crate::router::peer::TransactionRoute;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(72, "InvalidOptions", message)
@@ -234,7 +236,7 @@ impl Context {
         raw: Option<&[u8]>,
         sequences: bool,
         connection: i64,
-    ) -> Result<Document> {
+    ) -> Result<NumberedReply> {
         let engine = Arc::clone(&self.engine);
         let store = &engine.store;
         let node = store.replica.get().expect("replica set member");
@@ -244,12 +246,16 @@ impl Context {
         if control {
             let parsed = crate::transaction_command::member(command, raw, name)?;
             if parsed.contains_key("help") {
-                return Ok(parsed);
+                return Ok(NumberedReply::Local(parsed));
             }
         }
-        // Wait before checking out the participant and choosing its initial
-        // storage view. A causal dependency may need another writer to run.
-        if start {
+        let routed = self.endpoint.routed();
+        let first = (routed && start)
+            .then(|| TransactionRoute::resolve(store, &mut self.worker, name, command))
+            .transpose()?;
+        // Only the selected member waits for the causal dependency before
+        // choosing its initial view. A router's clock can lag the data member.
+        if start && !first.as_ref().is_some_and(TransactionRoute::remote) {
             if let Ok(concern) = command.get_document("readConcern") {
                 node.admit_read(store, command, concern)?;
                 node.check_writable_term()?;
@@ -260,7 +266,7 @@ impl Context {
         let Some(mut active) =
             owner.transaction(store, &mut self.worker, attempt, name, command, start)?
         else {
-            return Ok(doc! {"ok":1.0});
+            return Ok(NumberedReply::Local(doc! {"ok":1.0}));
         };
         if command.get_bool("coordinator") == Ok(true) {
             owner.coordinator_failed();
@@ -270,8 +276,59 @@ impl Context {
                 "Transaction coordinator is not a primary",
             ));
         }
+        if let Some(first) = first {
+            active.route = Some(Box::new(first));
+        }
+        if active.route.is_some() != routed {
+            owner.retain(active);
+            return Err(unsupported(
+                "Cannot switch between member and router during a transaction",
+            ));
+        }
+        if let Some(route) = &mut active.route {
+            let placement = if name == "commitTransaction" {
+                route.verify(store, &mut self.worker)
+            } else if !start && !control {
+                TransactionRoute::resolve(store, &mut self.worker, name, command)
+                    .and_then(|next| route.extend(next))
+            } else {
+                Ok(())
+            };
+            if let Err(error) = placement {
+                route.abort(node, command);
+                return Err(error);
+            }
+            if route.remote() {
+                let report = (name == "commitTransaction")
+                    .then(|| active.pending.commit_report(node.effective_write(command)?))
+                    .transpose()?;
+                let mut reply = match route.send(node, name, command, raw, sequences) {
+                    Ok(reply) => reply,
+                    Err(error) => {
+                        // A lost commit reply leaves the decision unknown.
+                        // A retry must still reach the same participant.
+                        if name == "commitTransaction" {
+                            owner.retain(active);
+                        } else if !control {
+                            route.abort(node, command);
+                        }
+                        return Err(error);
+                    }
+                };
+                if succeeded(&reply) {
+                    if let Some(report) = report {
+                        active.activity.commit(false, report);
+                        owner.committed();
+                    } else if !control {
+                        reply.insert("recoveryToken", route.token(name));
+                        owner.retain(active);
+                    }
+                }
+                return Ok(NumberedReply::Forwarded(reply));
+            }
+        }
         if name == "abortTransaction" {
-            return Ok(doc! {"ok":1.0});
+            return Ok(NumberedReply::Local(doc! {"ok":1.0}));
         }
         if name == "commitTransaction" {
             if command.get_timestamp("commitTimestamp").is_ok() {
@@ -290,7 +347,7 @@ impl Context {
             }
             active.activity.commit(changed, report);
             owner.committed();
-            return Ok(doc! {"ok":1.0});
+            return Ok(NumberedReply::Local(doc! {"ok":1.0}));
         }
         if let Ok(concern) = command.get_document("readConcern") {
             if let Ok(at) = concern.get_timestamp("atClusterTime") {
@@ -350,8 +407,7 @@ impl Context {
                 })?;
             }
             if self.endpoint.routed() {
-                // The embedded router admits only local, single-participant
-                // transactions. Keep the writer across subsequent reads.
+                // Preserve the local writer across subsequent reads.
                 let token = if active.pending.changed() {
                     doc! {"recoveryShardId": "config"}
                 } else {
@@ -361,7 +417,7 @@ impl Context {
             }
             owner.retain(active);
         }
-        Ok(reply)
+        Ok(NumberedReply::Local(reply))
     }
 
     fn run_statement(

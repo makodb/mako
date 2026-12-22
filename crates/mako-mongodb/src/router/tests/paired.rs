@@ -203,6 +203,19 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
         96,
     );
     code(&mut router, doc! {"find":"items","$db":"inventory"}, 96);
+    let session = ok(&mut router, doc! {"startSession":1})["id"].clone();
+    code(
+        &mut router,
+        doc! {"insert":"items","documents":[{"_id":24}],"$db":"inventory",
+        "lsid":session.clone(),"txnNumber":1_i64,"autocommit":false,"startTransaction":true},
+        96,
+    );
+    code(
+        &mut router,
+        doc! {"commitTransaction":1,"lsid":session,"txnNumber":1_i64,"autocommit":false,
+        "recoveryToken":{"recoveryShardId":"config"}},
+        251,
+    );
     router.endpoint = Endpoint::Member;
     assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
 }
@@ -222,12 +235,21 @@ fn primary_changes_and_draining_commit_as_catalog_operations() {
                 tx.set_balancing(false)
             })
             .unwrap();
+        let route = peer::TransactionRoute::resolve(
+            &store,
+            &mut worker,
+            "find",
+            &doc! {"find":"items","$db":"sample"},
+        )
+        .unwrap();
+        assert!(route.remote());
         let aborted: Result<()> = store.transaction(&mut worker, |tx| {
             tx.move_empty_primary("sample", "config", peer)?;
             assert!(tx.remote_database("sample")?.is_none());
             Err(Error::bad_value("rolled back"))
         });
         assert!(aborted.is_err());
+        route.verify(&store, &mut worker).unwrap();
         store
             .transaction(&mut worker, |tx| {
                 let started = tx.drain_empty_shard("east", peer)?;
@@ -253,6 +275,7 @@ fn primary_changes_and_draining_commit_as_catalog_operations() {
                 Ok(())
             })
             .unwrap();
+        assert_eq!(route.verify(&store, &mut worker).unwrap_err().code, 117);
         store
             .transaction(&mut worker, |tx| {
                 tx.set_balancing(true)?;
