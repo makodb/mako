@@ -7,7 +7,7 @@ import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
-from mongo80 import boundaries, dedicated_auto, exhaust, index_outage, jumbo, partition_drain, partition_pause, retention
+from mongo80 import boundaries, cursor_outage, dedicated_auto, exhaust, index_outage, jumbo, partition_drain, partition_pause, retention
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -174,7 +174,7 @@ def completion(connection, number, step):
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.
     outage = bool({"outage.required", "outage.partial", "outage.restore",
-                   index_outage.REJECT, index_outage.RECOVER}.intersection(step.rules))
+                   index_outage.REJECT, index_outage.RECOVER, *cursor_outage.WAITS}.intersection(step.rules))
     waiting = outage or dedicated_auto.ORPHANS in step.rules
     if not waiting and step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
                              "abortReshardCollection", "moveCollection", "abortUnshardCollection"):

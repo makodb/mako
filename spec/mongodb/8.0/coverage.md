@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `26d478cd3615d126`. Regenerate with `coverage --matrix`.
+Snapshot `8c4a1d149751b0cf`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -32,7 +32,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
-| two-shards | 220 | 47 | 7966 | 0 | 0 | 681 | 0 | 382 | 0 |
+| two-shards | 229 | 47 | 8201 | 0 | 0 | 681 | 0 | 382 | 0 |
 | voters | 18 | 1 | 116 | 0 | 0 | 76 | 158 | 13 | 0 |
 
 ### Source questions
@@ -143,14 +143,14 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1980 | 912 | 33 | 30 | 2 | 44 | 5472 | 22 | 68 | 22 | 7966 | 116 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 567 | 180 | 4 | 0 | 0 | 4 | 2400 | 0 | 22 | 0 | 1144 | 0 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 1980 | 912 | 33 | 30 | 2 | 44 | 5472 | 22 | 68 | 22 | 8201 | 116 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 567 | 180 | 4 | 0 | 0 | 4 | 2400 | 0 | 22 | 0 | 1162 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1980 | 912 | 33 | 30 | 2 | 44 | 5472 | 22 | 68 | 22 | 7948 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 1980 | 912 | 33 | 30 | 2 | 44 | 5472 | 22 | 68 | 22 | 8183 | 116 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -200,7 +200,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 4 | 2/2 |
 | `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 22 | 0 | 49 | 24 | 24 | 3/3 |
 | `filemd5` | partial, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 14 | — |
-| `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 1 | 32 | 0 | 0 | 0 | 104 | 0 | 142 | 0 | 2 | 3/3 |
+| `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 1 | 32 | 0 | 0 | 0 | 113 | 0 | 151 | 0 | 2 | 3/3 |
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 2 | — |
 | `getAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 1 | 10 | — |
@@ -287,7 +287,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 155 | 16 | 0 | 0 | 0 | 3 | 83 | 0 | 0 | 0 | 76 | 0 | 290 | 43 | 367 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 155 | 16 | 0 | 0 | 0 | 3 | 83 | 0 | 0 | 0 | 88 | 0 | 298 | 43 | 367 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -304,9 +304,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 23 | 2 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 18 | 0 | 118 | 0 | 200 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 353 | 96 | 2 | 0 | 0 | 6 | 1631 | 0 | 14 | 0 | 3826 | 45 | 5897 | 91 | 2094 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 353 | 96 | 2 | 0 | 0 | 6 | 1631 | 0 | 14 | 0 | 3967 | 45 | 6038 | 91 | 2094 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 15 | 0 | 55 | 16 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 246 | 101 | 2 | 0 | 0 | 1 | 969 | 0 | 8 | 0 | 341 | 18 | 1670 | 9 | 1782 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 246 | 101 | 2 | 0 | 0 | 1 | 969 | 0 | 8 | 0 | 350 | 18 | 1679 | 9 | 1782 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 209 | 0 | 4 | 0 | 423 | 0 | 685 | 2 | 460 | 16/16 |
 
 ### Replication Commands
@@ -315,7 +315,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 21 | 4 | 17 | 1 | 2 | 42 | 16 | 3 | 5 | 265 | 11 | 408 | 6 | 78 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 21 | 4 | 17 | 1 | 2 | 42 | 16 | 3 | 5 | 266 | 11 | 409 | 6 | 78 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 1 | 22 | 0 | 2 | 2/2 |
@@ -368,7 +368,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `balancerCollectionStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 12 | 0 | 5 | — |
 | `balancerStart` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 0 | 54 | 1 | 2 | 1/1 |
 | `balancerStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 0 | 41 | 1 | 0 | — |
-| `balancerStop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 132 | 0 | 154 | 1 | 11 | 1/1 |
+| `balancerStop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 141 | 0 | 163 | 1 | 11 | 1/1 |
 | `checkMetadataConsistency` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 99 | 0 | 103 | 0 | 1 | 4/4 |
 | `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 7 | 2 | 0 | — |
 | `cleanupReshardCollection` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | — |
@@ -376,14 +376,14 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `commitReshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | — |
 | `configureCollectionBalancing` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 36 | 0 | 4 | 4/4 |
 | `configureQueryAnalyzer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 4 | 4 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 30 | 6 | 9 | 2/2 |
-| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 248 | 0 | 244 | 9 | 58 | 1/1 |
+| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 257 | 0 | 253 | 9 | 58 | 1/1 |
 | `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2 | 1 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |
 | `listShards` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 6 | 122 | 0 | 168 | 2 | 8 | — |
 | `mergeAllChunksOnShard` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2/2 |
 | `mergeChunks` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 6 | 2 | 1/1 |
-| `moveChunk` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 171 | 0 | 98 | 81 | 7 | 7/7 |
+| `moveChunk` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/moveChunk.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 189 | 0 | 107 | 90 | 7 | 7/7 |
 | `moveCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 4 | 3 | 1 | 1/1 |
 | `movePrimary` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 30 | 1 | 1 | — |
 | `moveRange` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 0 | 18 | 8 | 1 | 6/6 |
@@ -392,9 +392,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `removeShardFromZone` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
 | `reshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 0 | 7/7 |
 | `setAllowMigrations` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 24 | 0 | 2 | 1/1 |
-| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 74 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 117 | 0 | 178 | 13 | 21 | 8/8 |
+| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 74 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 126 | 0 | 187 | 13 | 21 | 8/8 |
 | `shardingState` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 3 | 57 | 0 | 63 | 1 | 0 | — |
-| `split` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 206 | 0 | 241 | 6 | 21 | 3/3 |
+| `split` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 224 | 0 | 259 | 6 | 21 | 3/3 |
 | `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 16 | 0 | 19 | 0 | 0 | — |
 | `transitionToDedicatedConfigServer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 98 | 0 | 98 | 1 | 0 | — |
 | `unsetSharding` | removed in 5.0, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/unsetSharding.txt#L20) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |

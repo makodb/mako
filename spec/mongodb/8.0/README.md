@@ -1300,6 +1300,8 @@ restores the same data path and endpoint. The memory profile exercises
 only the loss and checks before restoration.
 Use `--suite index-outage` for [index requests with an unavailable owner](interface.md#index-requests-with-an-unavailable-owner),
 including repair and removal after the original voter returns.
+Use `--suite cursor-outage` to check [batched reads during shard loss](interface.md#cursor-batches-during-shard-loss)
+before a find or between find and getMore.
 
 The [query-analyzer suite](mongo80/query_analyzer.py) checks configuration,
 empty listings, catalog changes and role boundaries. The separate

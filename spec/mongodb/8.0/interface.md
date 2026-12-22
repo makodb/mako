@@ -1137,8 +1137,36 @@ own directory at its previous port. Check its identity and primary
 state before querying 0 through the router again. Require the full
 union, no positive partial flag, the original collection UUID, the
 same chunk boundaries and owners, and exclusive residence of all
-eleven rows. Loss after the first batch and election of another
-member of the affected set are outside these histories.
+eleven rows. Election of another member of the affected set remains
+outside these histories.
+
+### Cursor batches during shard loss
+
+The [cursor histories](mongo80/cursor_outage.py) use two disjoint
+sets of identifiers and a total ascending order. Bind the returned
+64-bit handle on every open batch. Send `allowPartialResults` only
+on [find](https://www.mongodb.com/docs/v8.0/reference/command/find/).
+The permission governs [getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/)
+for the life of that cursor.
+
+- Stop the second member before the find. Require the five available
+  rows over three batches, each with `cursor.partialResultsReturned`
+  set to true. Exhaust the handle on the last batch. A new query
+  targeting only the available range must have a complete result.
+  Restore the voter on persistent storage and require a fresh complete
+  scan of all eleven rows.
+- With both members available, request a first batch of zero or one.
+  Flush and stop the second member before a single large continuation.
+  A router that has already buffered all results can return the complete
+  remainder without marking it partial. Otherwise require an error
+  without a cursor for the default and explicit false policy. With
+  permission, require a marked partial batch that includes every
+  remaining local row. Of the stopped owner's ordered rows, accept
+  only a prefix received before the loss. Reject a gap, a duplicate,
+  an out-of-order row or a positive marker on the healthy first batch.
+
+The last case checks the observable result. A complete buffered
+continuation establishes no new contact with the unavailable shard.
 
 ### Index requests with an unavailable owner
 
@@ -1564,8 +1592,8 @@ hold all shards available. Run the same sorted query with
 and the continuation must contain their full expected rows. Neither
 cursor document may indicate a partial result. Under the C driver,
 require omission by default, exact forwarding of explicit flags on
-find, and omission on getMore. Shard loss during either batch remains
-open.
+find, and omission on getMore. [Separate wire histories](#cursor-batches-during-shard-loss)
+cover member loss. C driver iteration during loss remains open.
 
 ## Three voting members
 

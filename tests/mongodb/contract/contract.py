@@ -45,7 +45,7 @@ from mongo80 import geo_near_cases
 from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
-from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
+from mongo80 import collection_move, cursor_outage, interval_moves, outage, owners, partition_batches, partition_growth, partitions
 from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_distribution, partition_moves, partition_reduce
@@ -479,6 +479,7 @@ def paired_schedules(layer):
                 *index_removal.histories(), index_removal.recovery(),
                 *index_cleanup.histories(), *index_cleanup.recovery(),
                 *index_outage.histories(restore=False), *index_outage.histories(restore=True),
+                *cursor_outage.histories(), cursor_outage.recovery(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1883,6 +1884,8 @@ def _suites():
     plans.extend(intervals)
     loss = outage.loss()
     plans.append(loss)
+    cursor_losses = cursor_outage.histories()
+    plans.extend(cursor_losses)
     exhaust_wire = exhaust.histories()
     plans.extend(exhaust_wire)
     boundaries_wire = boundaries.histories()
@@ -1973,6 +1976,8 @@ def _suites():
     storage.append(move_restart)
     rejoin = outage.loss(restore=True)
     storage.append(rejoin)
+    cursor_rejoin = cursor_outage.recovery()
+    storage.append(cursor_rejoin)
     storage.append(schema_restart)
     storage.append(text_restart)
     maintenance_restart = maintenance.background(reopen=True)
@@ -2453,6 +2458,7 @@ def _suites():
             "partitions": list(split_owners),
             metadata_indexes.SUITE: [owners.bootstrap(), *index_diagnostics],
             "partition-loss": [loss, rejoin],
+            cursor_outage.SUITE: [owners.bootstrap(), *cursor_losses, cursor_rejoin],
             "partition-batches": mixed + mixed_clients,
             "intervals": intervals + [interval_client],
             "partition-growth": growth + [grown_client],
