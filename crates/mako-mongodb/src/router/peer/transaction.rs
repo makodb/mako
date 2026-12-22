@@ -250,12 +250,17 @@ impl Route {
                 canonical(name),
                 "insert" | "delete" | "update" | "findAndModify"
             );
+        self.recovery_shard(local_changes)
+            .map_or_else(Document::new, |id| doc! {"recoveryShardId":id})
+    }
+
+    pub(crate) fn recovery_shard(&self, local_changes: bool) -> Option<&str> {
         if let Some((id, _)) = self.owner.as_ref().filter(|_| self.wrote) {
-            doc! {"recoveryShardId": id}
+            Some(id)
         } else if local_changes {
-            doc! {"recoveryShardId": "config"}
+            Some("config")
         } else {
-            Document::new()
+            None
         }
     }
 }
@@ -276,7 +281,9 @@ mod tests {
         assert!(selected.extend(route("east", "rs/localhost:8002")).is_err());
         assert!(selected.extend(Route::default()).is_err());
         assert!(selected.token("find", false).is_empty());
+        assert_eq!(selected.recovery_shard(false), None);
         let token = selected.token("update", false);
+        assert_eq!(selected.recovery_shard(false), Some("east"));
         selected.extend(route("east", "rs/localhost:8001")).unwrap();
         assert_eq!(token, doc! {"recoveryShardId": "east"});
         assert_eq!(selected.token("getMore", false), token);
@@ -313,6 +320,7 @@ mod tests {
         assert!(!route.forward("find", false).unwrap());
         assert!(!route.forward("delete", false).unwrap());
         assert!(route.distributed_commit(true));
+        assert_eq!(route.recovery_shard(true), Some("east"));
         assert!(!route.distributed_commit(false));
         assert_eq!(route.token("find", false), token);
         assert!(route.forward("abortTransaction", false).unwrap());

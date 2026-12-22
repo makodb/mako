@@ -449,7 +449,9 @@ fn routed_transaction_recovery_belongs_to_the_receiving_listener() {
         "autocommit":false, "recoveryToken":reply.get_document("recoveryToken").unwrap(),
         "writeConcern":{"w":"majority"}
     };
-    ok(&mut ctx, terminal.clone());
+    let committed = ok(&mut ctx, terminal.clone());
+    let writer = committed.get_document("recoveryToken").unwrap();
+    assert_eq!(writer.get_str("recoveryShardId"), Ok("config"));
     let recovery = |ctx: &mut Context| {
         let reply = ok(ctx, doc! {"serverStatus":1});
         let categories = reply
@@ -470,7 +472,12 @@ fn routed_transaction_recovery_belongs_to_the_receiving_listener() {
         )
     };
     assert_eq!(recovery(&mut ctx), (0, 0, 1));
-    ok(&mut ctx, terminal.clone());
+    let mut repeat = terminal.clone();
+    repeat.insert("recoveryToken", doc! {"recoveryShardId":"untrusted"});
+    assert_eq!(
+        ok(&mut ctx, repeat).get_document("recoveryToken").unwrap(),
+        writer
+    );
     assert_eq!(recovery(&mut ctx), (0, 0, 1));
     ctx.endpoint = Endpoint::SecondRouter;
     assert_eq!(recovery(&mut ctx), (0, 0, 0));
@@ -478,7 +485,12 @@ fn routed_transaction_recovery_belongs_to_the_receiving_listener() {
     wrong_number.insert("txnNumber", 2_i64);
     code(&mut ctx, wrong_number, 251);
     assert_eq!(recovery(&mut ctx), (0, 0, 0));
-    ok(&mut ctx, terminal);
+    assert_eq!(
+        ok(&mut ctx, terminal)
+            .get_document("recoveryToken")
+            .unwrap(),
+        writer
+    );
     assert_eq!(recovery(&mut ctx), (1, 1, 0));
     ctx.endpoint = Endpoint::FirstRouter;
     assert_eq!(recovery(&mut ctx), (0, 0, 1));
@@ -516,10 +528,13 @@ fn routed_transaction_reports_the_writer_until_completion() {
         } else {
             "abortTransaction"
         };
-        ok(
+        let completed = ok(
             &mut router,
             statement(number, false, doc! {name:1,"recoveryToken":writer.clone()}),
         );
+        if commit {
+            assert_eq!(completed.get_document("recoveryToken").unwrap(), writer);
+        }
         let outside = ok(&mut router, find.clone());
         assert!(!outside.contains_key("recoveryToken"));
         let rows = outside
@@ -529,13 +544,20 @@ fn routed_transaction_reports_the_writer_until_completion() {
             .unwrap();
         assert_eq!(rows, &vec![Bson::Document(doc! {"_id":1_i64})]);
     }
+    ok(&mut router, statement(3, true, find.clone()));
+    let end = statement(3, false, doc! {"commitTransaction":1});
+    for _ in 0..2 {
+        let receipt = ok(&mut router, end.clone());
+        assert!(receipt.get_document("recoveryToken").unwrap().is_empty());
+    }
     router.endpoint = Endpoint::Member;
-    let direct = ok(&mut router, statement(3, true, find));
+    let direct = ok(&mut router, statement(4, true, find));
     assert!(!direct.contains_key("recoveryToken"));
-    ok(
+    let direct = ok(
         &mut router,
-        statement(3, false, doc! {"abortTransaction":1}),
+        statement(4, false, doc! {"commitTransaction":1}),
     );
+    assert!(!direct.contains_key("recoveryToken"));
 }
 
 #[test]

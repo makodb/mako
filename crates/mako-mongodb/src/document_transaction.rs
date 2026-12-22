@@ -227,6 +227,14 @@ fn succeeded(reply: &Document) -> bool {
         && reply.get_i32("nErrors").unwrap_or(0) == 0
 }
 
+fn committed_reply(owner: &Participant, routed: bool) -> NumberedReply {
+    let mut reply = doc! {"ok":1.0};
+    if routed {
+        reply.insert("recoveryToken", owner.commit_token());
+    }
+    NumberedReply::Local(reply)
+}
+
 impl Context {
     pub(super) fn transaction_command(
         &mut self,
@@ -267,7 +275,7 @@ impl Context {
         let Some(mut active) =
             owner.transaction(store, &mut self.worker, attempt, name, command, start)?
         else {
-            return Ok(NumberedReply::Local(doc! {"ok":1.0}));
+            return Ok(committed_reply(&owner, routed));
         };
         if command.get_bool("coordinator") == Ok(true) {
             owner.coordinator_failed();
@@ -335,7 +343,7 @@ impl Context {
                         active.pending,
                         &mut active.activity,
                     )?;
-                    owner.committed();
+                    owner.committed(route.recovery_shard(changed));
                     active.activity.commit(true, report);
                     if outcome == crate::router::peer::Outcome::AwaitingConfirmation {
                         return Err(Error::new(
@@ -345,7 +353,7 @@ impl Context {
                         )
                         .with_details(doc! {"errorLabels":["UnknownTransactionCommitResult"]}));
                     }
-                    return Ok(NumberedReply::Local(doc! {"ok":1.0}));
+                    return Ok(committed_reply(&owner, routed));
                 }
                 let report = (name == "commitTransaction")
                     .then(|| active.pending.commit_report(node.effective_write(command)?))
@@ -374,7 +382,8 @@ impl Context {
                 if !changed || name == "abortTransaction" {
                     if let Some(report) = report {
                         active.activity.commit(false, report);
-                        owner.committed();
+                        owner.committed(route.recovery_shard(changed));
+                        reply.insert("recoveryToken", owner.commit_token());
                     }
                     return Ok(NumberedReply::Forwarded(reply));
                 }
@@ -408,8 +417,13 @@ impl Context {
                 })?;
             }
             active.activity.commit(changed, report);
-            owner.committed();
-            return Ok(NumberedReply::Local(doc! {"ok":1.0}));
+            owner.committed(
+                active
+                    .route
+                    .as_ref()
+                    .and_then(|r| r.recovery_shard(changed)),
+            );
+            return Ok(committed_reply(&owner, routed));
         }
         // An error on the local member also ends any open remote view.
         // Keep its route outside the statement so even early exits release it.

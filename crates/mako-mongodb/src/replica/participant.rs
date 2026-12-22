@@ -22,9 +22,16 @@ enum State {
     Open(Open),
     // Listener identity is process-local. A decision loaded from storage
     // cannot have been made by one of this process's router instances.
-    Committed(Option<Endpoint>),
+    Committed(Option<Commit>),
     Aborted,
     CoordinatorFailed,
+}
+
+struct Commit {
+    listener: Endpoint,
+    // Keep only the chosen shard name after releasing the private snapshot.
+    // An empty token represents a read-only transaction.
+    writer: Option<Box<str>>,
 }
 
 pub(crate) struct Open {
@@ -239,7 +246,8 @@ impl Participant {
             return Err(Error::new(251,"NoSuchTransaction",format!("Given transaction number {number} on session {id} using txnRetryCounter 0 does not match any in-progress transactions. The active transaction number is {active}")));
         }
         match self.state {
-            State::Committed(original) if name == "commitTransaction" => {
+            State::Committed(ref receipt) if name == "commitTransaction" => {
+                let original = receipt.as_ref().map(|c| c.listener);
                 if let Some(started) = recovery.filter(|_| original != Some(endpoint())) {
                     node.metrics.recovered(started);
                 }
@@ -297,16 +305,31 @@ impl Participant {
 
     pub(crate) fn resolve(&mut self, number: i64, commit: bool) {
         if self.highest == Some(number) {
-            self.state = if commit {
-                State::Committed(Some(endpoint()))
+            if commit {
+                self.committed(None);
             } else {
-                State::Aborted
-            };
+                self.state = State::Aborted;
+            }
         }
     }
 
-    pub(crate) fn committed(&mut self) {
-        self.state = State::Committed(Some(endpoint()));
+    pub(crate) fn committed(&mut self, writer: Option<&str>) {
+        self.state = State::Committed(Some(Commit {
+            listener: endpoint(),
+            writer: writer.map(Box::from),
+        }));
+    }
+
+    pub(crate) fn commit_token(&self) -> Document {
+        // Only mutations persist a local transaction record. On a fresh
+        // router the local config shard can therefore recover this decision.
+        // Never reflect a token supplied by the caller.
+        let writer = match &self.state {
+            State::Committed(None) => Some("config"),
+            State::Committed(Some(commit)) => commit.writer.as_deref(),
+            _ => unreachable!("recovery token requires a committed transaction"),
+        };
+        writer.map_or_else(Document::new, |id| doc! {"recoveryShardId":id})
     }
 
     pub(crate) fn coordinator_failed(&mut self) {
