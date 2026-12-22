@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `3abe20e3a7b9784b`. Regenerate with `coverage --matrix`.
+Snapshot `fd35812d9ec296fa`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -23,16 +23,16 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
 | replica | 617 | 4 | 1550 | 0 | 9 | 3945 | 765 | 2156 | 20 |
-| router | 121 | 0 | 912 | 0 | 0 | 377 | 12 | 187 | 0 |
+| router | 122 | 0 | 912 | 0 | 0 | 384 | 24 | 187 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1495 | 28 | 5398 | 6 | 1 | 5054 | 2468 | 2507 | 0 |
+| standalone | 1497 | 28 | 5398 | 6 | 1 | 5068 | 2533 | 2507 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
-| two-routers | 70 | 0 | 10 | 0 | 0 | 909 | 14 | 394 | 0 |
+| two-routers | 71 | 0 | 10 | 0 | 0 | 916 | 76 | 394 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 0 | 120 | 0 |
-| voters | 13 | 1 | 116 | 0 | 0 | 25 | 47 | 4 | 0 |
+| voters | 15 | 1 | 116 | 0 | 0 | 39 | 148 | 4 | 0 |
 
 ### Source questions
 
@@ -503,15 +503,15 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 28 | 28 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 36 | 36 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 54 | 54 |
-| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 7 | 7 |
+| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 13 | 13 |
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 10 | 10 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 826 | 826 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 832 | 832 |
 
-The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 43 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
+The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 48 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
 ### Published assertions
 
@@ -519,16 +519,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 695 | 341 | 297 | 936 | 0 |
+| success | 2269 | 711 | 341 | 281 | 936 | 0 |
 | result | 921 | 447 | 22 | 39 | 413 | 0 |
 | error | 698 | 302 | 17 | 27 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 606 | 4 | 69 | 522 | 0 |
 | events | 2953 | 1345 | 4 | 154 | 1450 | 0 |
-| expectLogMessages | 50 | 33 | 2 | 9 | 6 | 0 |
-| messages | 144 | 81 | 4 | 38 | 21 | 0 |
+| expectLogMessages | 50 | 36 | 5 | 3 | 6 | 0 |
+| messages | 144 | 108 | 10 | 5 | 21 | 0 |
 | outcome | 467 | 282 | 1 | 40 | 144 | 0 |
-| Total | 8705 | 3791 | 395 | 673 | 3844 | 2 |
+| Total | 8705 | 3837 | 404 | 618 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -548,13 +548,13 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | read_write_concern | 70 | 27 | 33 | 0 | 10 | 0 |
 | retryable_reads | 618 | 147 | 55 | 0 | 416 | 0 |
 | retryable_writes | 497 | 173 | 47 | 0 | 277 | 0 |
-| server_discovery_and_monitoring | 534 | 55 | 0 | 376 | 103 | 0 |
+| server_discovery_and_monitoring | 534 | 101 | 9 | 321 | 103 | 0 |
 | server_selection | 64 | 55 | 4 | 0 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 3791 | 395 | 673 | 3844 | 2 |
+| Total | 8705 | 3837 | 404 | 618 | 3844 | 2 |
 
 ## C driver entry points
 

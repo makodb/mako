@@ -11,7 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
-from mongo80 import heartbeat_modes, ordinary_connection, selection_logs, topology_events
+from mongo80 import heartbeat_modes, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -251,6 +251,10 @@ def connection_string(port, plan, trust):
         if plan.direct is not False or plan not in topology_events.histories():
             raise ValueError("invalid topology lifecycle")
         direct = "false"
+    if type(plan) is topology_logs.Journal:
+        if plan.direct is not False or plan not in topology_logs.histories():
+            raise ValueError("invalid topology log profile")
+        direct = "false"
     balance = ""
     if type(plan) is ordinary_connection.Connection:
         if type(plan.load_balanced) is not bool or plan not in ordinary_connection.histories():
@@ -334,6 +338,23 @@ def catalog_batches(iterations):
                               received=sum(batch["count"] for batch in all_batches))
 
 
+def project_topology(step, observed):
+    """Apply just the published debug ignore list and explicit prefix limit."""
+    if "heartbeatEvents" in observed:
+        key = "mongoc_apm_server_heartbeat_" + step.request["waitFor"] + "_get_awaited"
+        observed["matchedBeats"] = [item[key] for item in observed.pop("heartbeatEvents") if key in item]
+    if "ignoreMessages" in step.request:
+        ignored = step.request["ignoreMessages"]
+        rows = []
+        for row in observed["logs"]:
+            calls = row["calls"]
+            if (calls[topology_logs.log.LEVEL] == "Debug" and calls[topology_logs.log.COMPONENT] == "topology"
+                    and calls[topology_logs.GET_MESSAGE] in ignored):
+                continue
+            rows.append(row)
+        observed["logs"] = rows[:step.request.get("prefixMessages")]
+
+
 def invoke(binary, port, plan, *, trust=None):
     uri = connection_string(port, plan, trust)
     steps = plan.steps
@@ -341,7 +362,8 @@ def invoke(binary, port, plan, *, trust=None):
     batch = b"".join(inputs(plan))
     try:
         args = [binary, uri]
-        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor):
+        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
+                          topology_logs.Journal):
             args.append("--pool")
         env = build_driver.env()
         if type(plan) is heartbeat_modes.Monitor:
@@ -368,6 +390,8 @@ def invoke(binary, port, plan, *, trust=None):
         raise ValueError("unexpected extra libmongoc output")
     terminal = []
     for step, result in zip(steps, observations, strict=True):
+        if type(plan) is topology_logs.Journal:
+            project_topology(step, result)
         if "observeCleanup" in step.request:
             native = {k: result.pop(k) for k in ("success", "error") if k in result}
             result["native"] = native

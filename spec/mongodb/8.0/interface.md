@@ -3732,6 +3732,26 @@ its command event and a successful reply. These cases leave a live
 load balancer, service identifiers, generation changes and connection
 pinning open.
 
+### Structured topology logs
+
+The [topology logger](mongo80/topology_logs.py) observes a pool
+from setup through destruction. For each standalone, two-router
+or replica set lifecycle apply only the published debug exclusions.
+Check the complete remaining sequence, including the final change
+and stop. Require the same topology ID as the opening callback.
+For heartbeat examples require the published prefix and independently
+wait for a matching public callback count. A successful heartbeat
+must report an address, awaited status, nonnegative duration and a
+JSON reply with a successful status.
+
+[Connection identifiers](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-logging-and-monitoring.md#L398-L410)
+are checked when available. The [C runner exclusions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L72-L76)
+identify a missing driver connection identifier. The logger uses the
+[initial monitor description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-monitor.c#L201-L210)
+which can [omit an unknown server connection identifier](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-server-description.c#L1308-L1315).
+Keep the published presence assertions and their enclosing groups
+partial. The unrelated log entries retain their own status.
+
 ### Background heartbeat modes
 
 The [four ordinary 8.0 programs](mongo80/heartbeat_modes.py) use

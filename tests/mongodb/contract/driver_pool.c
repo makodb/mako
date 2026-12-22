@@ -22,12 +22,14 @@ struct pool_observer {
     uint32_t beats;
     uint32_t beat_starts;
     uint32_t beat_successes;
+    uint32_t beat_failures;
     uint32_t descriptions;
     uint32_t unknown;
     uint32_t commands;
     bool active;
     bool observe_lifecycle;
     bool observe_beats;
+    bool topology_logs;
     command_log_t logs;
 };
 
@@ -144,11 +146,16 @@ static void command_started(const mongoc_apm_command_started_t *event) {
     pthread_mutex_unlock(&state->lock);
 }
 
-static void BSON_CALL selection_message(const mongoc_structured_log_entry_t *entry, void *data) {
+static mongoc_structured_log_component_t component(const pool_observer_t *state) {
+    return state->topology_logs ? MONGOC_STRUCTURED_LOG_COMPONENT_TOPOLOGY
+                                : MONGOC_STRUCTURED_LOG_COMPONENT_SERVER_SELECTION;
+}
+
+static void BSON_CALL pool_message(const mongoc_structured_log_entry_t *entry, void *data) {
     pool_observer_t *state = data;
-    if (mongoc_structured_log_entry_get_component(entry) != MONGOC_STRUCTURED_LOG_COMPONENT_SERVER_SELECTION) return;
+    if (mongoc_structured_log_entry_get_component(entry) != component(state)) return;
     pthread_mutex_lock(&state->lock);
-    if (state->active) capture_entry(entry, &state->logs);
+    if (state->topology_logs || state->active) capture_entry(entry, &state->logs);
     pthread_mutex_unlock(&state->lock);
 }
 
@@ -156,7 +163,7 @@ static void beat(pool_observer_t *state, const char *key, bool awaited, uint32_t
     bson_t row = BSON_INITIALIZER;
     BSON_APPEND_BOOL(&row, key, awaited);
     pthread_mutex_lock(&state->lock);
-    if (counter) (*counter)++;
+    (*counter)++;
     append_event(&state->heartbeats, state->beats++, &row);
     pthread_cond_signal(&state->change);
     pthread_mutex_unlock(&state->lock);
@@ -178,7 +185,7 @@ static void heartbeat_succeeded(const mongoc_apm_server_heartbeat_succeeded_t *e
 static void heartbeat_failed(const mongoc_apm_server_heartbeat_failed_t *event) {
     pool_observer_t *state = mongoc_apm_server_heartbeat_failed_get_context(event);
     beat(state, "mongoc_apm_server_heartbeat_failed_get_awaited",
-         mongoc_apm_server_heartbeat_failed_get_awaited(event), NULL);
+         mongoc_apm_server_heartbeat_failed_get_awaited(event), &state->beat_failures);
 }
 
 static bool callbacks(pool_observer_t *state) {
@@ -202,10 +209,10 @@ static bool callbacks(pool_observer_t *state) {
 
 static bool logger(pool_observer_t *state) {
     mongoc_structured_log_opts_t *opts = mongoc_structured_log_opts_new();
-    mongoc_structured_log_opts_set_handler(opts, selection_message, state);
+    mongoc_structured_log_opts_set_handler(opts, pool_message, state);
     bool ok = mongoc_structured_log_opts_set_max_level_for_all_components(opts, MONGOC_STRUCTURED_LOG_LEVEL_EMERGENCY)
               && mongoc_structured_log_opts_set_max_level_for_component(
-                     opts, MONGOC_STRUCTURED_LOG_COMPONENT_SERVER_SELECTION, MONGOC_STRUCTURED_LOG_LEVEL_DEBUG)
+                     opts, component(state), MONGOC_STRUCTURED_LOG_LEVEL_DEBUG)
               && mongoc_structured_log_opts_set_max_document_length(opts, 16384)
               && mongoc_client_pool_set_structured_log_opts(state->pool, opts);
     mongoc_structured_log_opts_destroy(opts);
@@ -262,6 +269,7 @@ static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson
     else if (!strcmp(name, "unknown")) value = &state->unknown;
     else if (!strcmp(name, "started")) value = &state->beat_starts;
     else if (!strcmp(name, "succeeded")) value = &state->beat_successes;
+    else if (!strcmp(name, "failed")) value = &state->beat_failures;
     else exit(2);
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
@@ -273,7 +281,9 @@ static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson
         if (rc) exit(2);
     }
     const bool ready = *value >= count;
-    if (state->observe_beats) {
+    if (state->observe_beats && state->topology_logs) {
+        if (!BSON_APPEND_ARRAY(result, "heartbeatEvents", &state->heartbeats)) exit(2);
+    } else if (state->observe_beats) {
         capture_beats(state, request, result);
     } else {
         BSON_APPEND_ARRAY(result, "topologies", &state->topology);
@@ -305,6 +315,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         state->observe_beats = bson_has_field(req, "observeHeartbeats");
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
+        state->topology_logs = bson_has_field(req, "topologyLogs");
         ok = logger(state);
     } else if (!strcmp(api, "mongoc_client_pool_pop")) {
         if (*client) exit(2);
@@ -341,9 +352,18 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
 
 void pool_collect(pool_observer_t *state, bson_t *events, bson_t *result) {
     pthread_mutex_lock(&state->lock);
-    if (!bson_concat(events, &state->started) || !BSON_APPEND_ARRAY(result, "logs", &state->messages)) exit(2);
+    if (!bson_concat(events, &state->started)) exit(2);
     bson_reinit(&state->started);
-    bson_reinit(&state->messages);
-    state->commands = state->logs.count = 0;
+    state->commands = 0;
+    if (state->topology_logs && state->pool) {
+        // Keep discovery messages across checkout and return, through teardown.
+        bson_t empty = BSON_INITIALIZER;
+        if (!BSON_APPEND_ARRAY(result, "logs", &empty)) exit(2);
+        bson_destroy(&empty);
+    } else {
+        if (!BSON_APPEND_ARRAY(result, "logs", &state->messages)) exit(2);
+        bson_reinit(&state->messages);
+        state->logs.count = 0;
+    }
     pthread_mutex_unlock(&state->lock);
 }

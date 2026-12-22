@@ -38,6 +38,19 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"].startswith("server_discovery_and_monitoring/unified/logging-"):
+        if kind == "success" and subject in ("createEntities", "waitForEvent", "close"):
+            return evidence(subject)
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind in ("expectLogMessages", "messages"):
+            incomplete = [a for a in audited if a.startswith("connectionIdPresence")]
+            if kind == "messages":
+                incomplete = [a for a in incomplete if a == "connectionIdPresence" + site["path"].split("/")[-1]]
+            if incomplete:
+                evidence("topologyLogs")
+                return evidence(incomplete[0], partial=True)
+            return evidence("topologyLogs")
     if row["suite"] == "server_discovery_and_monitoring/unified/serverMonitoringMode.json":
         if event:
             return evidence("heartbeatEvents")

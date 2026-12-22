@@ -1001,6 +1001,7 @@ def inventory(offline, write):
         audited.extend(published_selection.ordinary(root))
         audited.extend(published_topology.lifecycles(root))
         audited.extend(published_topology.modes(root))
+        audited.extend(published_topology.logs(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))
