@@ -180,6 +180,25 @@ An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
 
+### Pool events
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`
+for the [six connection pool histories](interface.md#background-pool-creation-and-interruption).
+Use `durable` or `mongodb` in a separate invocation for that target.
+The first run obtains two verified Python archives. Subsequent runs
+can add `--offline`. The adapter loads the Python modules from the
+archives, without installation or native extensions. The build image
+uses Python 3.12. [PyMongo 4.20.3](https://pymongo.readthedocs.io/en/4.20.3/api/pymongo/monitoring.html)
+exposes the needed public callbacks. It supplies observations only.
+The source of assertions remains the driver specifications and the
+audited libmongoc tests.
+
+This is a separate gate. Neither `run memory` with the default suite
+nor `driver-model` executes it. The history manifest and source ledger
+include these cases. Keep their verdict and driver identity separate
+from the main deployment numbers. Each interruption example gets a
+fresh replica and a separate connection for its final read.
+
 ### Published driver cases
 
 Inspect a unified JSON file from the pinned C driver. Append a

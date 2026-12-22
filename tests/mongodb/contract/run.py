@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import routed_txn
+from mongo80 import pool_events, routed_txn
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -89,7 +89,13 @@ def execute(target, plans, deployment, report, adapter):
         try:
             if logging:
                 log_target.ready(deployment)
-            if "api" in step.request:
+            if type(plan) is pool_events.Program:
+                import pool_target
+                index = 1
+                check(step.expect, pool_target.observe(deployment.port, plan), env, "pool")
+                passed.update(step.rules)
+                report["passedSteps"] += 1
+            elif "api" in step.request:
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
@@ -342,7 +348,8 @@ def deployment_groups(plans):
                 continue
             shared, private = [], []
             for plan in rest:
-                isolated = any(step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
+                isolated = type(plan) is pool_events.Program or any(
+                    step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
                 (private if isolated else shared).append(plan)
             if shared or not private:
                 yield profile, [primary, *shared]
@@ -493,6 +500,9 @@ def run(args):
         if any(plan.profile in replica.ROUTED for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
+        if any(type(h) is pool_events.Program for h in plans):
+            import pool_target
+            report["poolObserver"] = pool_target.prepare(args.offline)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)

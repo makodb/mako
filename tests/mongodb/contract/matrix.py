@@ -333,6 +333,10 @@ def markdown(report):
                       for name, ids in sorted(report["operatorSources"].items()) if name in notices or not ids))
     yield "## Published C driver tests"
     yield ""
+    yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
+           "published cases with a second driver. Run it explicitly. The default deployment "
+           "and libmongoc totals exclude those programs.")
+    yield ""
     corpus = info["unifiedCases"]
     counts = corpus["total"]
     yield (f"The {info['unifiedSuites']} unified files contain {counts['total']} cases and "

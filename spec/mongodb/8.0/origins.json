@@ -12,6 +12,18 @@
   "ietf": {
     "url": "https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt"
   },
+  "poolObserver": [
+    {
+      "url": "https://files.pythonhosted.org/packages/03/0f/113c5e2f4f12d6beb964276c73fbcf0a82fcbbe46700046c0ab32d95de0a/pymongo-4.20.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "9d87dbf0e7ce9cf1b1d3ba6afb29fb947fbeb682232d3a497a5569a5c3913e84",
+      "version": "4.20.3"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ba/5a/18ad964b0086c6e62e2e7500f7edc89e3faa45033c71c1893d34eed2b2de/dnspython-2.8.0-py3-none-any.whl",
+      "sha256": "01d9bbc4a2d76bf0db7c1f729812ded6d912bd318d3b1cf81d30c0f845dbf3af",
+      "version": "2.8.0"
+    }
+  ],
   "libmongoc": {
     "repository": "mongodb/mongo-c-driver",
     "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",

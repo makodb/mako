@@ -51,7 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
-from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
+from mongo80 import monitor_recovery, pool_events, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
@@ -243,7 +243,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         required = {"server": "manual", "client": "libmongoc", "wire": "manual"}
         if "mandatoryReview" in rule and (rule.get("sourceReview") or not rule["mandatoryReview"].strip()):
             raise ValueError(f"inconsistent mandatory review for {key}")
-        if "witness" in rule and (rule["witness"] != "driver-model" or rule["layer"] != "client"
+        if "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events") or rule["layer"] != "client"
                                   or "sourceReview" in rule):
             raise ValueError(f"invalid witness profile for {key}")
         if required[rule["layer"]] not in domains:
@@ -1179,6 +1179,20 @@ def unshards(plan):
                for s in plan.steps)
 
 
+def pool_programs(rules):
+    programs = pool_events.histories()
+    active = set()
+    for program in programs:
+        step, = program.steps
+        for key in step.rules:
+            if rules[key].get("witness") != "pool-events" or step.command not in rules[key]["commands"]:
+                raise ValueError("unregistered CMAP rule " + key)
+            active.add(key)
+    if active != {k for k, r in rules.items() if r.get("witness") == "pool-events"}:
+        raise ValueError("unwitnessed CMAP rule")
+    return programs
+
+
 def long_replacement(plan):
     return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer"}.intersection(s.rules)
                                  for s in plan.steps)
@@ -1845,7 +1859,9 @@ def _suites():
     validate(clients, rules, "client")
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
-    unified.validate_links(sources.rows("unified"), {p.name: p.profile for p in plans + clients + storage}, peers, guards)
+    pools = pool_programs(rules)
+    deployed = {p.name: p.profile for p in plans + clients + storage + pools}
+    unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
     # in their own suites and in the default gate.
@@ -1860,7 +1876,7 @@ def _suites():
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
-            "fast": fast,
+            "fast": fast, "pool-events": pools,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2066,6 +2082,7 @@ def coverage(details=False, command=None):
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "driverModel": driver_cases(registry),
+              "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),

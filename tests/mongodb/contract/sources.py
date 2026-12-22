@@ -945,6 +945,7 @@ def inventory(offline, write):
         import published_logs
         import published_selection
         import published_topology
+        import published_pool_events
         import published_recovery
         import published_primary
         import published_runner
@@ -1013,6 +1014,7 @@ def inventory(offline, write):
         audited.extend(published_topology.lifecycles(root))
         audited.extend(published_topology.modes(root))
         audited.extend(published_topology.logs(root))
+        audited.extend(published_pool_events.extract(root))
         audited.extend(published_recovery.handshakes(root))
         audited.extend(published_primary.extract(root))
         audited.extend(published_runner.extract(root))

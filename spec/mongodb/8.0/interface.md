@@ -3991,6 +3991,41 @@ precondition under mandatory review. An independent manual case
 uses 31 seconds for stepdown and 30 seconds for catch-up. Only
 the equal-period case is counted as the published witness.
 
+### Background pool creation and interruption
+
+The [pool model](mongo80/pool_events.py) uses a single application
+borrower and a polling monitor. A newly discovered server makes
+the pool ready. Another successful check cannot repeat that event
+until a clear pauses the pool. A [clear](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/connection-monitoring-and-pooling.md#L666-L693)
+advances the generation. Returning a connection from an older
+generation produces a check-in and a close.
+
+The [population programs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/minPoolSize-error.json)
+arm a private relay before discovery. A shutdown error after three
+successful handshakes must yield an unknown server, a clear and a
+failed ping. After disabling the fault, require a successful ping and
+a second ready event. In the two backpressure examples close the
+handshake after the first greeting with only one connection being
+established at a time. Require a closed connection. One program
+checks zero clears and the other checks that discovery remains stable.
+
+The [interruption programs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/interruptInUse-pool-clear.json)
+first write a known key. Dispatch the published find or update on
+another thread, then delay four greetings by 1,500 milliseconds
+each. Require a monitor timeout during the application operation
+and a [clear with interruption enabled](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L498-L511).
+Check matching checkout, check-in and close identities. With retries
+disabled require the read to fail. With the corresponding policy
+enabled require one new checkout, a different connection and one
+successful retry. Verify command event order and independently
+read back the final collection.
+
+The C runner skips these examples. The supplemental driver observes
+public events on a single direct seed. The relay limits the delay
+to the first four matching greetings during the operation. Each
+fault installation remains partial because the relay cannot attest
+to a server-side failpoint. See the [separate gate](README.md#pool-events).
+
 ### Initial pool state
 
 The [unused client example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/assertNumberConnectionsCheckedOut.json#L1-L27)
