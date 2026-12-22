@@ -4,14 +4,14 @@ from copy import deepcopy
 import json
 
 from examples import implies, require_success
-from mongo80 import watch_changes as model, watch_programs
+from mongo80 import watch_catalog, watch_changes as model, watch_programs
 from mongo80.terms import Bind, Contains, IfPresent, Kind, Ref
 from published_watch_scope import actors
 from published_watches import COLL, DB, STREAM, audit_started
 from unified import eligible
 
 
-def inputs(data, suite, index):
+def inputs(data, suite, index, *, catalog=False):
     test = data["tests"][index]
     gate = eligible(data, test)
     known = {next(iter(e.values()))["id"]: e for e in data["createEntities"]}
@@ -31,12 +31,16 @@ def inputs(data, suite, index):
         name, owner = op["name"], op["object"]
         keys = {"name", "object", "arguments"}
         if name == "createChangeStream":
-            if owner != COLL or op["saveResultAsEntity"] != STREAM:
+            if owner not in ((DB, COLL) if catalog else (COLL,)) or op["saveResultAsEntity"] != STREAM:
                 raise ValueError("expected a saved collection stream")
             keys.add("saveResultAsEntity")
         elif name == "iterateUntilDocumentOrError" and owner == STREAM:
             keys = {"name", "object", "expectResult"}
-        elif name in ("insertOne", "updateOne", "replaceOne", "deleteOne"):
+        elif catalog and name in ("dropCollection", "createCollection", "runCommand"):
+            if owner != DB:
+                raise ValueError("unrecognized database operation")
+        elif (name in ("insertOne", "updateOne", "replaceOne", "deleteOne")
+              or catalog and name in ("createIndex", "dropIndex", "rename")):
             if owner != COLL and (owner != model.GLOBAL or owner not in actors(data)):
                 raise ValueError("unrecognized change writer")
         else:
@@ -101,6 +105,52 @@ def audit(plan, offsets, test):
         checks.append("resultFields")
     return list(dict.fromkeys([*checks, *audit_started(test, [s for s in calls if "clientSlot" not in s.request],
                                                       collection)]))
+
+
+def audit_catalog(plan, offsets, test):
+    calls = [plan.steps[i] for i in offsets]
+    collection = calls[next(i for i, op in enumerate(test["operations"])
+                            if op["name"] == "createChangeStream")].request.get("collection")
+    checks = ["operationStatus"]
+    for op, step in zip(test["operations"], calls, strict=True):
+        if watch_catalog.CLEAN in step.rules:
+            accepted, absent = step.expect.fields["native"].choices
+            if (op["name"] != "dropCollection" or accepted != Contains({"success": True}, ("error",))
+                    or absent.fields["success"] is not False
+                    or absent.fields["error"].fields != {"code": 26, "domain": "server", "message": Kind.NONEMPTY}):
+                raise ValueError("only namespace absence may be ignored during cleanup")
+        else:
+            require_success(step)
+        if (op["object"] == model.GLOBAL) != (step.request.get("clientSlot") == 1):
+            raise ValueError("catalog writer mismatch")
+        if "expectResult" not in op:
+            continue
+        expected = deepcopy(op["expectResult"])
+        if "ns" in expected:
+            if expected["ns"] != {"db": DB, "coll": COLL} or not collection:
+                raise ValueError("unknown change namespace")
+            expected["ns"] = {"db": "contract", "coll": collection}
+        for doc in (expected, expected.get("operationDescription", {})):
+            if "to" in doc:
+                rename, = [o for o in test["operations"] if o["name"] == "rename"]
+                if doc["to"] != {"db": DB, "coll": rename["arguments"]["to"]}:
+                    raise ValueError("wrong published destination")
+                doc["to"] = {"db": "contract", "coll": collection + "_target"}
+        asserted(expected, step.expect.fields["event"])
+        checks.append("resultFields")
+    return list(dict.fromkeys([*checks, *audit_started(test, [s for s in calls if "clientSlot" not in s.request],
+                                                      collection)]))
+
+
+def catalog(root):
+    for suite, indices in watch_catalog.INDEX.items():
+        name = watch_programs.PREFIX + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        for i in indices:
+            row = inputs(data, suite, i, catalog=True)
+            plan, offsets = watch_catalog.compile_program(row)
+            yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name,
+                        "assertions": audit_catalog(plan, offsets, data["tests"][i])}
 
 
 def extract(root):

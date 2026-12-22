@@ -1365,6 +1365,26 @@ The [published prefix example](https://github.com/mongodb/mongo-c-driver/blob/27
 selects the latter. Its pipeline preserves the first two elements
 unchanged. This narrower assertion applies to that example only.
 
+The [catalog watch programs](mongo80/watch_catalog.py) record native
+drop success or the [specific setup exception for code 26](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1216-L1225).
+They use independent listCollections calls to bind identities. The
+renamed handle must read the original rows. Its new namespace must
+retain the source UUID. The old name must be absent. When a rename
+displaces a collection, check its UUID in the expanded operation
+description. The [8.0 rename event table](https://www.mongodb.com/docs/v8.0/reference/change-events/rename/)
+lists collectionUUID while the [driver list of event types](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L208-L228)
+omits rename. Presence on that event remains open. Enforce the
+original identity whenever supplied.
+
+After a drop or rename of the watched collection, require a terminal
+[invalidate event](https://www.mongodb.com/docs/v8.0/reference/change-events/invalidate/).
+A previous call may already have buffered it. Keep every cursor reply,
+require the final ID to be zero, and account for every returned row.
+The next public iteration must yield neither an event nor an error.
+Check the same closure after a published prefix ending at rename, as a
+separate probe. Database watches remain live after collection creation.
+Expanded creation of a view omits the collection UUID.
+
 For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
 use the collectionless aggregate argument 1. The deployment watch
 runs on admin with `allChangesForCluster`. Require a cursor namespace

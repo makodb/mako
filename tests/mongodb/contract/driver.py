@@ -277,6 +277,19 @@ def connection_string(port, plan, trust):
     return uri
 
 
+def catalog_batches(iterations):
+    """Record the last cursor reply even when invalidate was buffered."""
+    all_batches = []
+    for result in iterations:
+        batches = result.pop("batches")
+        if len(batches) != len(result["continuations"]):
+            raise ValueError("unmatched catalog watch continuation")
+        all_batches.extend(batches)
+    if all_batches:
+        iterations[-1].update(previousBatches=all_batches[:-1], terminalBatch=all_batches[-1],
+                              received=sum(batch["count"] for batch in all_batches))
+
+
 def invoke(binary, port, plan, *, trust=None):
     uri = connection_string(port, plan, trust)
     steps = plan.steps
@@ -301,4 +314,13 @@ def invoke(binary, port, plan, *, trust=None):
             raise MalformedReply(index, error) from error
     if stream.pos != stream.end:
         raise ValueError("unexpected extra libmongoc output")
+    terminal = []
+    for step, result in zip(steps, observations, strict=True):
+        if "observeCleanup" in step.request:
+            native = {k: result.pop(k) for k in ("success", "error") if k in result}
+            result["native"] = native
+        if "watchUntilInvalidation" in step.request:
+            terminal.append(result)
+    if terminal:
+        catalog_batches(terminal)
     return observations

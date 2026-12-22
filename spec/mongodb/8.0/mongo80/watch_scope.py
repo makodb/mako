@@ -52,18 +52,24 @@ def opening(c, pipeline, scope, *, expanded=None, check_omission=False):
 
 
 def insert(c, actor, args, index):
-    require(actor in GLOBAL and set(args) == {"document"} and "_id" not in args["document"],
-            "identified writer and generated event id")
-    ns = address(c, actor)
+    require(actor in GLOBAL, "identified writer")
+    return generated(c, address(c, actor), args, index, external=True)
+
+
+def generated(c, ns, args, index, *, external):
+    require(set(args) == {"document"} and "_id" not in args["document"], "generated event id")
     oid = Ref("changeId" + str(index), Kind.OBJECT_ID)
     sent = {"_id": Bind(oid.name, oid.kind, fresh=True), **args["document"]}
     cmd = event({"insert": ns["coll"], "documents": [sent]})
-    request = {"api": "mongoc_collection_insert_one", "clientSlot": 1,
+    request = {"api": "mongoc_collection_insert_one",
                "database": ns["db"], "collection": ns["coll"], **args}
+    if external:
+        request["clientSlot"] = 1
     result = Contains({"events": [{**cmd, "database": ns["db"]}], "success": True,
                        "reply": Contains({"insertedCount": 1, "insertedId": oid})}, ("error",))
     c.offsets.append(len(c.calls))
-    c.calls.append(Call((ACTOR, "client.monitor", "client.oid"), "insert", request, result))
+    rules = (ACTOR if external else "client.insert", "client.monitor", "client.oid")
+    c.calls.append(Call(rules, "insert", request, result))
     return {"_id": oid, **args["document"]}
 
 
