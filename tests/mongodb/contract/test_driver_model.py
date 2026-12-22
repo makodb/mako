@@ -42,7 +42,7 @@ class DriverModelTests(unittest.TestCase):
     def test_local_profile_detects_a_connection_even_if_no_events_were_emitted(self):
         plan = client_settings.optional()
         values = [step.expect.fields for step in plan.steps]
-        with (patch("driver_model.socket.socket") as sock, patch("driver_model.select.select") as select,
+        with (patch("driver.socket.socket") as sock, patch("driver.select.select") as select,
               patch("driver_model.driver.invoke", return_value=values)):
             listener = sock.return_value.__enter__.return_value
             listener.getsockname.return_value = ("127.0.0.1", 4321)

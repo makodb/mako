@@ -3,7 +3,9 @@
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import replace
+import select
 import shlex
+import socket
 import subprocess
 from urllib.parse import quote
 
@@ -141,7 +143,24 @@ def greeting_events(callbacks, setting):
     return events
 
 
+def invoke_local(binary, plan):
+    # Never accept. A queued connection remains visible even if the
+    # application closes the socket before we inspect the listener.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        try:
+            return invoke(binary, listener.getsockname()[1], plan)
+        finally:
+            if select.select([listener], [], [], 0)[0]:
+                raise Violation("local driver call attempted to connect")
+
+
 def observe(binary, port, plan):
+    if any(runner_cases.NO_CHECKOUT in s.rules for s in plan.steps):
+        if plan != runner_cases.idle_pool():
+            raise ValueError("unreviewed idle pool")
+        return invoke_local(binary, plan)
     if type(plan) is runner_sensitive.Program:
         if plan not in runner_sensitive.histories():
             raise ValueError("unreviewed greeting program")

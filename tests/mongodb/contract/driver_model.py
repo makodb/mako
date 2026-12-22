@@ -3,7 +3,6 @@
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import select
-import socket
 import socketserver
 import struct
 import tempfile
@@ -19,7 +18,7 @@ import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import heartbeat_outage, private_logs, selection_outage
-from mongo80 import implicit_reads
+from mongo80 import implicit_reads, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -381,6 +380,7 @@ def local_plans():
                 and step.expect.fields["events"] == [] for step in plan.steps)):
             plans.append(plan)
     plans.extend(contract.compile_plans("cursor-replies"))
+    plans.extend(p for p in contract.compile_plans("runner-programs") if p == runner_cases.idle_pool())
     local = (*bulk_handles.local(), *collection_bulk.local())
     plans.extend(plan for plan in contract.compile_plans("bulk-api") if plan in local)
     return plans
@@ -389,16 +389,7 @@ def local_plans():
 def exercise_local(binary, plan):
     if plan not in local_plans():
         raise ValueError("expected a registered local driver plan")
-    # No accept or reply. An attempted connection stays visible to select
-    # even if the driver closes its socket before returning.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen(1)
-        try:
-            values = driver.invoke(binary, listener.getsockname()[1], plan)
-        finally:
-            if select.select([listener], [], [], 0)[0]:
-                raise Violation("local driver call attempted to connect")
+    values = driver.invoke_local(binary, plan)
     bindings = {}
     for index, (step, value) in enumerate(zip(plan.steps, values, strict=True), 1):
         check(step.expect, value, bindings, f"{step.request['api']}[{index}]")

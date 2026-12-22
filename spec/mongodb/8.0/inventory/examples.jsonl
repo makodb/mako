@@ -298,6 +298,7 @@
 {"suite": "unified/entity-client-storeEventsAsEntities", "testIndex": 0, "history": "driver-runner_stored", "status": "checked", "assertions": ["rows", "eventEntities"]}
 {"suite": "unified/entity-find-cursor", "testIndex": 0, "history": "driver-runner_find_cursor", "status": "checked", "assertions": ["createFindCursor", "rows", "close", "commandEvents"]}
 {"suite": "unified/poc-command-monitoring", "testIndex": 1, "history": "driver-runner_rejected_find", "status": "checked", "assertions": ["operationError", "commandEvents"]}
+{"suite": "unified/assertNumberConnectionsCheckedOut", "testIndex": 0, "history": "driver-runner_idle_pool", "status": "checked", "assertions": ["noConnection"]}
 {"suite": "unified/poc-transactions-convenient-api", "testIndex": 0, "history": "driver-txn_runner_callback_none", "status": "checked", "assertions": ["callbackStatus", "insertResult", "commandEvents", "finalDocuments"]}
 {"suite": "unified/poc-transactions-convenient-api", "testIndex": 1, "history": "driver-txn_runner_callback_client", "status": "checked", "assertions": ["callbackStatus", "insertResult", "commandEvents", "finalDocuments"]}
 {"suite": "unified/poc-transactions-convenient-api", "testIndex": 2, "history": "driver-txn_runner_callback_session", "status": "checked", "assertions": ["callbackStatus", "insertResult", "commandEvents", "finalDocuments"]}

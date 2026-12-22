@@ -3956,6 +3956,19 @@ precondition under mandatory review. An independent manual case
 uses 31 seconds for stepdown and 30 seconds for catch-up. Only
 the equal-period case is counted as the published witness.
 
+### Initial pool state
+
+The [unused client example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/assertNumberConnectionsCheckedOut.json#L1-L27)
+requires zero checked-out connections. The C runner
+[skips this assertion](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L3456-L3466).
+The adapter constructs a new libmongoc pool with one isolated
+loopback seed, never borrows a client, then destroys the pool.
+Require success, no started commands and no pending connection
+on the listener. This local check covers the initial state only.
+The [event counter](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L412-L416)
+and checkouts after first use remain unobserved. Keep the assertion
+partial even when the local check passes.
+
 ### Application greeting visibility
 
 The [four greeting programs](mongo80/runner_sensitive.py) use three

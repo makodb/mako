@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import replace
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,25 @@ from mongo80.terms import Violation, check
 
 
 class UnifiedRunnerTests(unittest.TestCase):
+    def test_unused_pool_requires_silence_at_the_only_seed(self):
+        plan = model.idle_pool()
+        def connect(binary, port, case):
+            self.assertEqual(plan, case)
+            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                return [step.expect.fields for step in plan.steps]
+        with patch.object(driver, "invoke", side_effect=connect) as invoke:
+            with self.assertRaisesRegex(ValueError, "idle pool"):
+                driver.observe(None, None, replace(plan, steps=plan.steps[:1]))
+            invoke.assert_not_called()
+            with self.assertRaisesRegex(Violation, "attempted to connect"):
+                driver.observe(None, None, plan)
+
+    def test_zero_checkout_is_an_indirect_source_witness(self):
+        (row,) = [r for r in sources.rows("unified") if r["suite"] == "unified/" + model.IDLE + ".json"]
+        self.assertEqual(row["history"], model.idle_pool().name)
+        self.assertEqual(row["checked"], ["noConnection"])
+        self.assertIn("runnerSkipLine", row)
+
     def test_prefix_is_scoped_to_operations_and_requires_an_ordered_match(self):
         plan = model.inserts(model.EXTRA, 1)
         setup = {"events": ["unrelated setup"]}

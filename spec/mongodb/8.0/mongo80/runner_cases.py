@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import apm, crud_programs, cursor_client, monitored_reads, query, stable_client
+from . import apm, crud_programs, cursor_client, monitored_reads, query, selection_logs, stable_client
 from .client import Client, ClientHistory
 from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, ok, require
 
@@ -10,6 +10,8 @@ from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, ok, requi
 EXTRA = "expectedEventsForClient-ignoreExtraEvents"
 TYPE = "expectedEventsForClient-eventType"
 CMAP = "entity-client-cmap-events"
+IDLE = "assertNumberConnectionsCheckedOut"
+NO_CHECKOUT = "client.runner_empty_pool"
 IGNORE = "ignoreResultAndError"
 STORE = "entity-client-storeEventsAsEntities"
 DISTINCT = "distinct-comment"
@@ -138,5 +140,11 @@ def rejected_find():
     return Program("driver-" + c.name, (seed, *apm.start(), *c.calls, apm.registration(apm.INSTALL, clear=True)))
 
 
+def idle_pool():
+    steps = tuple(selection_logs.local(api, NO_CHECKOUT) for api in ("new_with_error", "destroy"))
+    return selection_logs.Selection("driver-runner_idle_pool", steps)
+
+
 def histories():
-    return [inserts(*key) for key in INSERTS] + [distinct(0), distinct(1), stored(), cursor(), rejected_find()]
+    return [inserts(*key) for key in INSERTS] + [distinct(0), distinct(1), stored(), cursor(), rejected_find(),
+                                                 idle_pool()]

@@ -212,6 +212,20 @@ def rejected_find(data, plan):
     return ["operationError", "commandEvents"]
 
 
+def idle_pool(data, plan):
+    entity = {"client": {"id": "client0", "useMultipleMongoses": True}}
+    operation = {"name": model.IDLE, "object": "testRunner", "arguments": {"client": "client0", "connections": 0}}
+    test, = data["tests"]
+    if (set(data) != {"description", "schemaVersion", "createEntities", "tests"}
+            or data["createEntities"] != [entity] or set(test) != {"description", "operations"}
+            or eligible(data, test)["gate"] != "candidate"
+            or json.dumps(test["operations"], sort_keys=True) != json.dumps([operation], sort_keys=True)
+            or [s.request for s in plan.steps] != [{"api": "mongoc_client_pool_new_with_error"},
+                                                   {"api": "mongoc_client_pool_destroy"}]):
+        raise ValueError("expected an unused pool and a zero checkout assertion")
+    return ["noConnection"]
+
+
 def extract(root):
     def record(suite, index, plan, assertions):
         return {"suite": "unified/" + suite, "testIndex": index, "history": plan.name,
@@ -228,3 +242,5 @@ def extract(root):
     yield record(model.CURSOR, 0, plan, cursor(series(model.CURSOR, root), plan))
     plan = model.rejected_find()
     yield record(model.FAILED, 1, plan, rejected_find(series(model.FAILED, root), plan))
+    plan = model.idle_pool()
+    yield record(model.IDLE, 0, plan, idle_pool(series(model.IDLE, root), plan))
