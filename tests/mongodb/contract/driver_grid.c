@@ -5,6 +5,9 @@
 #include <string.h>
 
 void destroy_grid(grid_state_t *grid) {
+    destroy_caller(&grid->caller);
+    if (grid->generated_id.value_type != BSON_TYPE_EOD) bson_value_destroy(&grid->generated_id);
+    grid->generated_id = (bson_value_t){0};
     if (grid->file) {
         mongoc_gridfs_file_destroy(grid->file);
         grid->file = NULL;
@@ -36,6 +39,7 @@ static void grid_error(bson_t *output, const bson_error_t *err) {
     if (err->domain == MONGOC_ERROR_GRIDFS) {
         switch (err->code) {
         case MONGOC_ERROR_GRIDFS_BUCKET_FILE_NOT_FOUND: kind = "file"; break;
+        case MONGOC_ERROR_GRIDFS_BUCKET_STREAM: kind = "stream"; break;
         case MONGOC_ERROR_GRIDFS_CHUNK_MISSING: kind = "chunk"; break;
         case MONGOC_ERROR_GRIDFS_CORRUPT: kind = "corrupt"; break;
         case MONGOC_ERROR_GRIDFS_PROTOCOL_ERROR: kind = "protocol"; break;
@@ -127,6 +131,9 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         ok = grid->bucket != NULL;
     } else if (!grid->bucket) {
         ok = false;
+    } else if (!strcmp(api, "mongoc_stream_file_new") || grid->caller.handle) {
+        if (grid->stream) exit(2);
+        ok = invoke_copy(grid, req, output, &err);
     } else if (!strcmp(api, "mongoc_gridfs_bucket_destroy") && !grid->stream) {
         destroy_grid(grid);
         ok = true;

@@ -34,7 +34,7 @@ from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_client, grid_ids, runner_grid
+from mongo80 import grid_client, grid_copy, grid_ids, runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -882,6 +882,11 @@ def validate(plans, rules, layer="wire"):
         if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
             if plan not in stable_client.ordinary(grid_ids.histories()):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
+        if layer == "client" and (plan.name.startswith("driver-grid_copy_") or any(
+                s.request["api"] in grid_copy.APIS or s.request["api"].startswith("mongoc_stream_file_")
+                or "callerFile" in s.request or "useGenerated" in s.request for s in plan.steps)):
+            if plan not in stable_client.ordinary(grid_copy.histories()):
+                raise ValueError(f"invalid GridFS caller stream in {plan.name}")
         if plan.profile == measurements.DRIVER or any("client.series_write" in s.rules for s in plan.steps):
             expected = stable_client.ordinary(measurements.clients(sources.rows("time_series")))
             if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
@@ -1673,6 +1678,8 @@ def _suites():
                                                 *grid_client.histories(grid_vectors),
                                                 *grid_client.broken(sources.rows("gridfs_downloads"))]))
     file_clients.extend(runner_grid.histories())
+    file_transfers = list(stable_client.ordinary(grid_copy.histories()))
+    file_clients.extend(file_transfers)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -2031,6 +2038,7 @@ def _suites():
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
             "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart, *retry_downloads],
+            grid_copy.SUITE: file_transfers,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],

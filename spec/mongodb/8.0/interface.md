@@ -5414,6 +5414,38 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+### Transfers on caller streams
+
+The [whole-file model](mongo80/grid_copy.py) applies the
+[GridFS transfer rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L491-L634)
+to the [C copy operations](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L242-L329).
+Use one private bucket per file. Generate byte `i` as `i mod 256`.
+The adapter selects only temporary files and private pipe ends. It
+accepts no external path or numeric descriptor.
+
+| Bytes | Chunk bytes | Identifier | Boundary |
+| --- | --- | --- | --- |
+| 0 | 8 | Generated | No chunks or download query against the chunks collection |
+| 1 | 2 | Supplied | One partial chunk |
+| 1,024 | 256 | Supplied | Exactly four chunks |
+| 1,051 | 257 | Generated | Four full chunks and 23 trailing bytes |
+| 513 | 128 | Supplied | One byte beyond a source read and four chunks |
+
+Require the file and every chunk to share the chosen parent. A generated
+identifier binds at the first insert that uses it and must also equal
+the public return value. Require the upload date and distinct chunk
+identities to survive a scan of both collections. Check the original
+descriptor before and after each transfer, including errors. On successful
+upload a further read must return EOF. On download check the full contents
+and length after the caller closes and releases the stream.
+
+The last case first attempts to download an absent file, then supplies
+an unreadable stream. Require an abort scoped to that file and verify
+both collections are empty before retrying the upload. Supply an
+unwritable destination and check that another download succeeds. These
+faults precede the first successful byte. Partial I/O errors and short
+destination writes remain open.
+
 ### Metadata retries and file revisions
 
 The [download model](mongo80/grid_retries.py) covers the pinned

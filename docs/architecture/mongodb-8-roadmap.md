@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `879694c1cd12e3b8`, all 910 ordinary 8.0 candidates and four conditional
+On contract `1fd1a603280ee375`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -149,6 +149,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    The [direct collection checks](../../spec/mongodb/8.0/interface.md#direct-collection-calls)
    exercise write flags, returned images, rename effects, owner preference
    and index model lifetime. Track the remaining options separately.
+   All 12 GridFS bucket declarations now have a call. Test
+   [caller-owned transfers](../../spec/mongodb/8.0/interface.md#transfers-on-caller-streams)
+   across I/O boundaries and faults. Extend to short writes and partial
+   failure after a successful prefix.
 
    The [driver helper suite](../../spec/mongodb/8.0/README.md#driver-helpers)
    separately checks 17 by-name downloads and four disabled-retry
