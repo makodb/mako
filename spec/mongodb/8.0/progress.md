@@ -5086,6 +5086,25 @@ observe started and succeeded callbacks for 18 application calls
 across 12 isolated C clients. Event filtering uses the actual
 callbacks. Checks for raw redaction apply before that filter.
 
+### Transactional creation and existing indexes
+
+[Wire histories](interface.md#first-statements-and-catalog-visibility)
+at `4869e5fee` covered collection and index eligibility, implicit
+creation and observation after commit or abort. On contract
+`9054f4decfb9bad4` (`082a020e9`), 1,357 offline tests passed. The
+independent MongoDB 8.0 run passed 41 of 47 histories and 423
+of 487 steps. Six failures affect `txn.catalog_recreate` and
+`txn.catalog_automatic`, with 58 dependent steps left unchecked.
+Both conditions remain mandatory.
+
+Mako `74600e3a8` lets the catalog resolve identical declarations
+and checks the original snapshot and private data before adding a
+new index. The two independent `--suite transaction-catalog` runs
+on tree `308ab633f116` each passed 47 histories and 487 steps with
+those two questions still open. Six Rust storage tests passed,
+including the new test on both backends. Formatting and Clippy
+passed for mako-mongodb.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
