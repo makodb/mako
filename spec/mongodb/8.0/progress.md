@@ -5001,6 +5001,36 @@ MongoDB 8.0. The reopen case needs persistent storage. The upload
 and download histories use libmongoc 2.6.1 with a fresh bucket
 prefix for each case.
 
+### Full checkpoint through runner retries
+
+Contract `19c73551bfd0b91f` at `17017a465` pins 1,335 documents and
+libmongoc 2.6.1. All 1,325 offline tests passed. The deployment
+adapter was `bca08be6717ee1b4` on tree `88d3aa8fc136`. No profile
+was blocked. The 2,610 source histories include shared deployment
+setup. An execution can need additional bootstraps.
+
+- Memory Mako passed 2,595 histories and 21,323 steps in 460.871 seconds.
+  It excluded 56 histories and made 160 extra bootstraps. The verdict
+  remains under review for 65 mandatory rules and 19 other questions.
+- Durable Mako passed 2,668 histories and 22,353 steps in 480.583 seconds.
+  It made 177 extra bootstraps. The verdict remains under review for
+  67 mandatory rules and 20 other questions.
+- MongoDB 8.0 passed 2,550 of 2,668 histories and 22,027 of 22,353
+  steps in 672.130 seconds. It made 177 extra bootstraps. Each of the
+  118 failures involves at least one of 60 mandatory rules. Another
+  208 steps depended on those failures. Keep all 67 mandatory reviews
+  and 20 other questions open.
+- Libmongoc passed 16 local programs and 112 of 119 private peer
+  programs in 28.110 seconds, including 12.614 seconds of preparation.
+  Keep the seven failures on metadata, exhaust and ordered batch
+  interruption under five separate mandatory reviews.
+
+The runner retries include client option selection, one retry with
+no operation timeout, the two affected statements of a sharded
+transaction and readback of stored effects. The source audit credits
+fault placement at a relay only partially. Direct server failpoint
+installation and connection pool callbacks remain separate questions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

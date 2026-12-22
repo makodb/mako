@@ -86,19 +86,19 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through monitor recovery](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-monitor-recovery)
+Use the [full checkpoint through runner retries](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-runner-retries)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `3a075fabea4e42b0`, 839 of 910 ordinary 8.0 candidates and four conditional
+On contract `19c73551bfd0b91f`, 877 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 3,906 have a complete source mapping,
-426 have a partial check, 527 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,107 have a complete source mapping,
+460 have a partial check, 292 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -134,13 +134,15 @@ An execution verdict belongs to a specific contract, adapter and profile.
    checks cover two pool waits, six driver connection identifiers
    and six fault installations.
 
-   At this checkpoint 71 ordinary cases still need a witness. These
-   comprise 52 unified runner cases and 19 server discovery and monitoring
-   cases. For [monitor recovery](../../spec/mongodb/8.0/interface.md#established-monitor-recovery),
-   distinguish a greeting failure from a dropped application connection
-   or an established read timeout. Track unobservable pool events
-   separately from connection identity. A runner conformance test
-   can validate the test harness without establishing a server guarantee.
+   At this checkpoint 33 ordinary cases still need a witness. These
+   comprise 27 unified runner cases and six server discovery and
+   monitoring cases. Extend [runner examples](../../spec/mongodb/8.0/interface.md#runner-retry-and-transaction-examples)
+   through file transfers, session ownership, transaction options
+   and command redaction. For [monitor recovery](../../spec/mongodb/8.0/interface.md#established-monitor-recovery),
+   distinguish background pool population and interruption of checked
+   out connections from the behavior of the C client's application
+   sockets. A runner conformance test can validate the test harness
+   without establishing a server guarantee.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve
