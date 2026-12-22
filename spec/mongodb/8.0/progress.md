@@ -6728,6 +6728,73 @@ expiration checks in isolated processes. The MongoDB deployment
 retains six workers and starts the long cleanup paths first. The two
 snapshots also differ in coverage. The timings describe these runs only.
 
+### Full checkpoint with automatic range migration
+
+Commit `d8fdbbf3e` used contract `b732ed5e54d72d09` and harness
+`c5ccb96ca8f3c693`. The manifest contains 3,755 histories. Each run
+passed all 1,594 offline tests across 275 modules in 10.48 to 11.54
+seconds on six workers. All ten literal examples matched on each target.
+The table includes deployment startup and excludes builds and offline tests.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,848 / 2,848 | 27,461 / 27,461 | 300.595 | 184 |
+| Durable Mako | 2,989 / 2,989 | 30,468 / 30,468 | 320.210 | 235 |
+| MongoDB 8.0.38 | 2,857 / 2,989 | 30,033 / 30,468 | 1,249.685 | 235 |
+
+Memory excluded 90 histories and kept 73 mandatory and 19 additional
+reviews. Persistent profiles kept 75 mandatory and 20 additional
+reviews. Of the 132 failed histories in the MongoDB audit, 131
+intersect 67 mandatory rules. The remaining failure stopped after
+1,020 seconds waiting for conversion of the config shard. This also
+happened in the focused audit, which passed 5/6 histories and 160/169
+steps. The [cleanup parameter](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.orphanCleanupDelaySecs)
+is a minimum. The test budget gives no guarantee about the actual
+time required. Keep the completion requirement and timeout open.
+Another 303 steps were not reached in the full run.
+
+Libmongoc 2.6.1 passed 507/560 programs in 44.38 seconds including
+24.21 seconds of preparation. Local helpers passed 17/17, URI parsing
+277/313, URI settings 88/88, sockets 8/8 and private peers 117/134.
+The separate commit interruption check passed 18/18 schedules in 6.75
+seconds. Source reviews and the 53 unresolved C programs remain open.
+
+### Evacuating one range with its UUID and indexes
+
+The first memory check stopped after 120 seconds waiting for the
+application range to move. With commit `d8fdbbf3e` the focused checks
+passed 111/111 steps in memory and 169/169 on durable storage.
+The donor offers the bounded collection to its startup-approved peer.
+The recipient verifies the image with the live donor, writes the records
+under the original UUID and flushes before acknowledging. The donor
+rechecks the data and placements in the transaction that publishes
+ownership. Conflicts preserve the donor. Changed copies after a lost
+acknowledgement can require intervention.
+
+Contract `584b8476f5ed3ec3` added two schedules for ready indexes.
+The indexed move initially reached the 120-second limit. With commit
+`4756e3fcd`, 26 focused Rust tests and 1,596 offline tests passed.
+The migration suite passed 6/6 histories and 172/172 steps in memory
+and 10/10 histories and 298/298 steps on durable storage. These runs
+still used immediate physical cleanup. The next snapshot changes that
+timing. Limits include one ordinary collection with one ascending
+identifier range, 256 records, 4 MiB of encoded rows and definitions,
+no overlapping application writes and a vacant recipient.
+
+### Donor deletion timing
+
+Contract `32d4e6788c65147a` added the short delay schedule. Memory
+initially failed on the parameter read. Commit `a115ff4df` captures
+the configured deadline and physical tree ids in the ownership change.
+The background worker reclaims them in batches. A restart test covers
+the waiting and reclaiming phases and reuse of the old namespace.
+
+All 1,598 offline checks, 31 focused Rust tests and the package lint
+check passed. The focused short delay case and its bootstrap passed
+70/70 steps in 25.508 seconds in memory, 25.344 seconds on durable
+storage and 29.069 seconds on MongoDB. These results apply only to
+the configured schedule. The full default delay audit remains separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
