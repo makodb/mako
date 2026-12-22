@@ -2,7 +2,7 @@
 set -euo pipefail
 if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh ]]; then
   case "${3:-check}" in
-    native) ;;
+    native|commit-boundaries) ;;
     run) [[ "${4:-}" == mongodb ]] && exec "$@" ;;
     *) exec "$@" ;;
   esac

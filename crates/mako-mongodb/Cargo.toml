@@ -15,6 +15,10 @@ test-memory = []
 name = "contract_memory"
 required-features = ["test-memory"]
 
+[[example]]
+name = "contract_commit"
+required-features = ["test-memory"]
+
 [dependencies]
 base64 = "=0.22.1"
 bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }

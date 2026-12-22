@@ -47,7 +47,8 @@ else
   # mount, particularly for submodules on a network filesystem. Preserve
   # the same Git revision and dirty marker for the production binary.
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
-        ( "${3:-}" == native || ( "${3:-}" == run && "${4:-}" == durable ) ) ]]; then
+        ( "${3:-}" == native || "${3:-}" == commit-boundaries ||
+          ( "${3:-}" == run && "${4:-}" == durable ) ) ]]; then
     revision=$(git -C "$checkout" rev-parse HEAD)
     if ! changes=$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=normal); then
       revision+=-unverified

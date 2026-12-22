@@ -26,6 +26,27 @@ pub(super) struct Decisions {
     // Status callbacks must never wait on this lock.
     gate: Mutex<Option<PreparedActivity>>,
     active: Mutex<Option<Ticket>>,
+    #[cfg(feature = "test-memory")]
+    probe: Option<fn(&'static str)>,
+}
+
+// Only the opt-in contract example installs a probe. It runs on the
+// coordinator, after storage has released its publication lock. The
+// normal server has no command, environment switch or flag for this.
+#[cfg(feature = "test-memory")]
+impl crate::startup::Startup {
+    pub fn install_commit_probe(&mut self, notify: fn(&'static str)) -> Result<()> {
+        let peer = self
+            .shard_peer
+            .as_mut()
+            .filter(|p| !p.config)
+            .ok_or_else(unavailable)?;
+        if peer.decisions.probe.is_some() {
+            return Err(invalid());
+        }
+        peer.decisions.probe = Some(notify);
+        Ok(())
+    }
 }
 
 // The storage record survives restart. Process statistics live only until
@@ -194,8 +215,16 @@ impl Member<'_> {
             return Ok(());
         };
         self.store.sync_decision()?;
+        #[cfg(feature = "test-memory")]
+        if let Some(notify) = self.peer.decisions.probe.filter(|_| committed) {
+            notify("decided");
+        }
         if self.exchange("finish", &ticket)? != decision(committed) {
             return Err(invalid());
+        }
+        #[cfg(feature = "test-memory")]
+        if let Some(notify) = self.peer.decisions.probe.filter(|_| committed) {
+            notify("confirmed");
         }
         self.store
             .transaction(self.worker, |tx| tx.forget_decision(&ticket, committed))?;
@@ -224,6 +253,10 @@ impl Member<'_> {
             self.store.sync_decision()?;
             if self.exchange("prepare", &ticket)? != "prepared" {
                 return Err(invalid());
+            }
+            #[cfg(feature = "test-memory")]
+            if let Some(notify) = self.peer.decisions.probe {
+                notify("prepared");
             }
             self.store.commit_batch(self.worker, pending, |tx| {
                 // The local participant votes only after validating its
