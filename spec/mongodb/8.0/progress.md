@@ -4722,6 +4722,16 @@ The 67 new source sites include five partial failpoint installations.
 Of 8,705 sites, 3,656 are modeled, 383 partial, 820 open, 3,844 gated
 and two ignored.
 
+### Operation identifiers in bulk logs
+
+Contract `aafc7552ae477734` at `d0aafa269` adds two public collection
+bulks and ten published assertions. All 1,259 offline tests passed.
+Memory passed 7 log histories and 145 steps in 0.262 s. Durable
+passed 7 histories and 145 steps in 0.184 s. MongoDB 8.0.38 passed
+7 histories and 145 steps in 1.006 s. The successful bulk required
+one operation id across commands. The failed bulk correlated the
+public rejection and failed command with the log.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
