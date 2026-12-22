@@ -4784,6 +4784,17 @@ seconds. Independent MongoDB validation passed eight histories and
 67 steps in 29.227 seconds. The unreachable-server cases and the
 load-balanced topology remain outside these runs.
 
+### Unreachable server selection
+
+Contract `28216f1c6369b642` names all ten ordinary server selection
+cases. Four driver-only programs passed in 16.635 seconds including
+8.505 seconds of preparation. Each listener closed at least one
+identified greeting. Three programs closed four and one closed five.
+The schedule permits repeated retries. The tests require an Unknown
+description, one wait, selection failure and no command event.
+Of 64 assertion sites, 55 are modeled, four fault installations are
+partial and five require a load-balanced deployment.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
