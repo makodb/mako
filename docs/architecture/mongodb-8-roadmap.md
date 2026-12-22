@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `4d1c8c0088f5566c`, all 910 ordinary 8.0 candidates and four conditional
+On contract `dfb6f70aae7a0362`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -197,12 +197,15 @@ An execution verdict belongs to a specific contract, adapter and profile.
 
    The [socket programs](../../spec/mongodb/8.0/interface.md#private-socket-and-stream-calls)
    cover both socket headers on private IPv4 pairs. Keep the units
-   for connect and accept under review. Extend to encrypted streams
-   and partial transfers before generalizing the transport claims.
+   for connect and accept under review. Exercise the [TLS stream header](../../spec/mongodb/8.0/interface.md#private-tls-streams)
+   with private issuers, name checks and buffered binary transfers.
+   Partial transfers and other TLS providers remain open.
 
    The [pool settings programs](../../spec/mongodb/8.0/interface.md#borrowing-and-configuring-pooled-clients)
    check independent borrowers, capacity increases, application names,
-   wrapper metadata and Stable API inheritance. Verify the effects of
+   wrapper metadata and Stable API inheritance. Check [TLS option overrides](../../spec/mongodb/8.0/interface.md#certificate-users)
+   on a standalone client and both pool checkout methods before the
+   first authenticated request. Verify the effects of
    resizing with blocked waiters, handshake contents on each new socket
    and pooled timeout restoration separately.
 

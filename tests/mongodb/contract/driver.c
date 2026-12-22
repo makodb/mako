@@ -703,13 +703,12 @@ static bool monitor_client(mongoc_client_t *client, monitor_t *monitor, bool set
     return ok;
 }
 
-static mongoc_client_t *new_account_client(const char *base, const bson_t *req) {
+mongoc_uri_t *account_uri(const char *base, const bson_t *req) {
     bson_error_t error = {0};
     mongoc_uri_t *uri = mongoc_uri_new_with_error(base, &error);
     if (!uri) {
         return NULL;
     }
-    mongoc_client_t *next = NULL;
     const bool x509 = bson_has_field(req, "authMechanism") &&
                       !strcmp(text(req, "authMechanism"), "MONGODB-X509");
     const bool username = bson_has_field(req, "username");
@@ -719,10 +718,35 @@ static mongoc_client_t *new_account_client(const char *base, const bson_t *req) 
         (x509 ? !bson_has_field(req, "password") : mongoc_uri_set_password(uri, text(req, "password"))) &&
         (!bson_has_field(req, "authMechanism") ||
          mongoc_uri_set_auth_mechanism(uri, text(req, "authMechanism")))) {
-        next = mongoc_client_new_from_uri_with_error(uri, &error);
+        return uri;
     }
     mongoc_uri_destroy(uri);
+    return NULL;
+}
+
+static mongoc_client_t *new_account_client(const char *base, const bson_t *req) {
+    bson_error_t error = {0};
+    mongoc_uri_t *uri = account_uri(base, req);
+    if (!uri) return NULL;
+    mongoc_client_t *next = mongoc_client_new_from_uri_with_error(uri, &error);
+    mongoc_uri_destroy(uri);
     return next;
+}
+
+/* These two fixed names exist only in the fixture's private directory.
+ * Both setters must copy the strings before returning to this caller. */
+void private_certificate(mongoc_client_t *client, mongoc_client_pool_t *pool) {
+    if (!!client == !!pool) exit(2);
+    mongoc_ssl_opt_t opt = *mongoc_ssl_opt_get_default();
+    if (opt.weak_cert_validation || opt.allow_invalid_hostname) exit(2);
+    char *ca = bson_strdup("ca.pem");
+    char *leaf = bson_strdup("client.pem");
+    opt.ca_file = ca;
+    opt.pem_file = leaf;
+    if (client) mongoc_client_set_ssl_opts(client, &opt);
+    else mongoc_client_pool_set_ssl_opts(pool, &opt);
+    bson_free(ca);
+    bson_free(leaf);
 }
 
 /* slot 0 runs ordinary histories. Two additional authenticated owners
@@ -866,9 +890,11 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
 }
 
 int main(int argc, char **argv) {
-    bool pooled = argc == 3 && !strcmp(argv[2], "--pool");
+    bool x509_pool = argc == 3 && !strcmp(argv[2], "--x509-pool");
+    bool x509_client = argc == 3 && !strcmp(argv[2], "--x509-client");
+    bool pooled = x509_pool || (argc == 3 && !strcmp(argv[2], "--pool"));
     bool error_api = argc == 3 && !strcmp(argv[2], "--error-api");
-    if (argc != 2 && !pooled && !error_api) {
+    if (argc != 2 && !pooled && !error_api && !x509_client) {
         return 2;
     }
     mongoc_init();
@@ -887,7 +913,7 @@ int main(int argc, char **argv) {
     }
     mongoc_log_set_handler(driver_log, NULL);
     actor_t actors[3] = {0};
-    pool_observer_t *pool = pooled ? pool_begin() : NULL;
+    pool_observer_t *pool = pooled ? pool_begin(x509_pool) : NULL;
     if (!pooled) actors[0].client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
     command_probe_t probe = {0};
@@ -957,7 +983,12 @@ int main(int argc, char **argv) {
         if (pooled && !pool_actor && (actor != actors + 1 ||
             (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl") &&
              !bson_has_field(req, "controlFixture")))) return 2;
-        if (!strcmp(text(req, "api"), "mongoc_client_set_error_api")) {
+        if (!strcmp(text(req, "api"), "mongoc_client_set_ssl_opts")) {
+            if (!x509_client || actor != actors || !actor->client) return 2;
+            private_certificate(actor->client, NULL);
+            x509_client = false;
+            BSON_APPEND_BOOL(&result, "success", true);
+        } else if (!strcmp(text(req, "api"), "mongoc_client_set_error_api")) {
             if (!error_api || actor != actors || !actor->client || bson_count_keys(req) != 2 ||
                 !bson_iter_init_find(&it, req, "version") || !BSON_ITER_HOLDS_INT32(&it)) return 2;
             logged_error = false;

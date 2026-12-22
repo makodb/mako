@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import bsoncodec
 import contract
@@ -14,6 +15,61 @@ import transport
 
 
 class CertificateUserTests(unittest.TestCase):
+    def test_settings_start_without_client_leaf_and_with_unrelated_trust(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            transport.arguments(root, client=True)
+            directory = root / "transport"
+            trust = directory / "ca.pem"
+            other = directory / "other" / "ca.pem"
+            for ca, succeeds in ((trust, True), (other, False)):
+                command = ["openssl", "verify", "-CAfile", ca, "-purpose", "sslserver", directory / "server.pem"]
+                result = subprocess.run(command, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode == 0, succeeds)
+            for plan in cert.settings():
+                uri = driver.connection_string(2345, plan, trust)
+                self.assertIn("tls=true&tlsCAFile=", uri)
+                self.assertTrue(uri.endswith("%2Fother%2Fca.pem"))
+                self.assertNotIn("tlsCertificateKeyFile", uri)
+                self.assertNotIn("username", uri)
+                batch = [bsoncodec.decode(s) for s in driver.inputs(plan)]
+                self.assertTrue(all("password" not in s for s in batch))
+                self.assertEqual(batch[0]["authMechanism"], cert.MECHANISM)
+                self.assertEqual("username" in batch[0], plan.name.endswith("_named"))
+                self.assertEqual([s.command for s in plan.steps if s.command],
+                                 ["connectionStatus", "find", "insert", "find"])
+                index = 2 if plan.pooled else 1
+                prefix = "mongoc_client_pool_" if plan.pooled else "mongoc_client_"
+                self.assertEqual(batch[index], {"api": prefix + "set_ssl_opts"})
+                if plan.pooled:
+                    self.assertIn(batch[index + 1]["api"], {prefix + "pop", prefix + "try_pop"})
+                    self.assertEqual([s["api"] for s in batch[-2:]], [prefix + "push", prefix + "destroy"])
+                with patch("driver.subprocess.run") as start:
+                    start.return_value.returncode = 2
+                    with self.assertRaisesRegex(ValueError, "account adapter"):
+                        driver.invoke("driver", 2345, plan, trust=trust)
+                    args, = start.call_args.args
+                    self.assertEqual(args[-1], "--x509-pool" if plan.pooled else "--x509-client")
+                    self.assertEqual(start.call_args.kwargs["cwd"], directory.resolve())
+
+    def test_settings_reject_altered_inputs_before_start(self):
+        plan = cert.configured(True, "pop")
+        setter = plan.steps[2]
+        changed = replace(setter, request={**setter.request, "pem_file": "other"})
+        invalid = (replace(plan, pooled=1), replace(plan, profile=replica.SECURE),
+                   replace(plan, steps=(*plan.steps[:2], changed, *plan.steps[3:])),
+                   replace(plan, steps=(*plan.steps[:2], plan.steps[3], setter, *plan.steps[4:])))
+        for case in invalid:
+            with self.assertRaises(ValueError):
+                contract.validate([case], contract.rulebook(), "client")
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                list(driver.inputs(case))
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                driver.connection_string(2345, case, Path("ca.pem"))
+        for port, path in ((True, "ca.pem"), ("2345", "ca.pem"), (2345, None), (2345, "other")):
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                driver.connection_string(port, plan, path)
+
     def test_leaf_profile_and_published_subject_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "transport"
@@ -62,7 +118,7 @@ class CertificateUserTests(unittest.TestCase):
             [(profile, group)] = list(run.deployments(run.selected("x509", case)))
             self.assertEqual(profile, replica.X509)
             self.assertEqual(group[0], cert.registration())
-            self.assertEqual(len(group), 6 if case is None else 1 if case == cert.SETUP else 2)
+            self.assertEqual(len(group), 12 if case is None else 1 if case == cert.SETUP else 2)
         for plan, explicit in zip(wire[:2], (False, True), strict=True):
             identity = plan.steps[1]
             self.assertEqual("user" in identity.request, explicit)

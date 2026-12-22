@@ -439,12 +439,20 @@ def observe(binary, port, plan):
     return observations
 
 
+def certificate_options(plan):
+    if (plan.profile == replica.X509 or type(plan) is certificate_users.Settings or
+            any(s.request.get("api") in ("mongoc_client_set_ssl_opts", "mongoc_client_pool_set_ssl_opts")
+                or s.request.get("authMechanism") == certificate_users.MECHANISM for s in plan.steps)):
+        import contract
+        contract.check_certificate_client(plan)
+    return type(plan) is certificate_users.Settings
+
+
 def inputs(plan):
     """Resolve accounts made by this plan only. Never put credentials in argv."""
     database_api.authorized(plan)
     client_errors.selected(plan, allow_peer=True)
-    if plan.profile == replica.X509 and plan not in certificate_users.clients():
-        raise ValueError("unexpected certificate account")
+    certificate_options(plan)
     passwords = {}
     for step in plan.steps:
         request = bsoncodec.prepare_request(step.request)
@@ -474,6 +482,9 @@ def command_timeout(plan):
 
 
 def connection_string(port, plan, trust):
+    settings = certificate_options(plan)
+    if settings and (type(port) is not int or not 0 < port < 65536 or trust is None or Path(trust).name != "ca.pem"):
+        raise ValueError("private certificate settings require one loopback port and test CA")
     if type(plan) is pool_settings.PoolHistory or any("poolSlot" in s.request for s in plan.steps):
         import contract
         contract.check_pool_settings(plan)
@@ -611,7 +622,10 @@ def connection_string(port, plan, trust):
         uri += "&compressors=" + plan.codec
     if (plan.profile in replica.TLS) != (trust is not None):
         raise ValueError("TLS configuration does not match the requested profile")
-    if trust is not None:
+    if settings:
+        other = Path(trust).resolve().parent / "other" / "ca.pem"
+        uri += "&tls=true&tlsCAFile=" + quote(str(other), safe="")
+    elif trust is not None:
         uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")
         if plan.profile == replica.X509 and plan.name != certificate_users.SETUP:
             uri += "&tlsCertificateKeyFile=" + quote(str(Path(trust).with_name("client.pem")), safe="")
@@ -674,6 +688,11 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     batch = list(inputs(plan))
     try:
         args = [binary, uri]
+        options = {}
+        if type(plan) is certificate_users.Settings:
+            args[0] = Path(binary).resolve()
+            args.append("--x509-pool" if plan.pooled else "--x509-client")
+            options["cwd"] = Path(trust).resolve().parent
         if server_discovery.matches(plan) or type(plan) in (
                 selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor, pool_settings.PoolHistory,
                 topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
@@ -694,7 +713,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
             result = after_rtt(args, env, batch, rtt, wait + 25, prefix=prefix)
         else:
             result = subprocess.run(args, env=env, input=b"".join(batch),
-                                    capture_output=True, timeout=wait + 25)
+                                    capture_output=True, timeout=wait + 25, **options)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:

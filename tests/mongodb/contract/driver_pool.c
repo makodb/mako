@@ -31,6 +31,7 @@ struct pool_observer {
     uint32_t commands;
     bool active;
     bool observe_lifecycle;
+    bool x509, configured;
     bool observe_beats;
     bool topology_logs;
     bool monitor_recovery;
@@ -41,11 +42,12 @@ struct pool_observer {
     command_log_t logs;
 };
 
-pool_observer_t *pool_begin(void) {
+pool_observer_t *pool_begin(bool x509) {
     void *storage = NULL;
     if (posix_memalign(&storage, _Alignof(pool_observer_t), sizeof(pool_observer_t))) exit(2);
     pool_observer_t *state = storage;
     memset(state, 0, sizeof *state);
+    state->x509 = x509;
     pthread_condattr_t attr;
     if (pthread_mutex_init(&state->lock, NULL) || pthread_condattr_init(&attr) ||
         pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) || pthread_cond_init(&state->change, &attr)) exit(2);
@@ -574,7 +576,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
     if (!strcmp(api, "mongoc_client_pool_new_with_error") || !strcmp(api, "mongoc_client_pool_new")) {
         if (state->pool || *client) exit(2);
         bson_error_t error = {0};
-        mongoc_uri_t *options = mongoc_uri_new_with_error(uri, &error);
+        mongoc_uri_t *options = state->x509 ? account_uri(uri, req) : mongoc_uri_new_with_error(uri, &error);
         if (!options) exit(2);
         state->pool = !strcmp(api, "mongoc_client_pool_new") ? mongoc_client_pool_new(options)
             : mongoc_client_pool_new_with_error(options, &error);
@@ -582,6 +584,19 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = state->pool != NULL;
     } else if (!state->pool) {
         exit(2);
+    } else if (!strcmp(api, "mongoc_client_pool_set_ssl_opts")) {
+        if (!state->x509 || *client || state->configured) exit(2);
+        private_certificate(NULL, state->pool);
+        state->configured = true;
+        ok = true;
+    } else if (state->x509 && (!strcmp(api, "mongoc_client_pool_pop") || !strcmp(api, "mongoc_client_pool_try_pop"))) {
+        if (!state->configured || *client) exit(2);
+        *client = !strcmp(api, "mongoc_client_pool_pop") ? mongoc_client_pool_pop(state->pool)
+                                                        : mongoc_client_pool_try_pop(state->pool);
+        ok = *client != NULL;
+        pthread_mutex_lock(&state->lock);
+        state->active = ok;
+        pthread_mutex_unlock(&state->lock);
     } else if (bson_has_field(req, "poolSlot")) {
         ok = borrower_call(state, client, req);
     } else if (!strcmp(api, "mongoc_client_pool_max_size")) {

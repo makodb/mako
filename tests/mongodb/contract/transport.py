@@ -53,6 +53,9 @@ def arguments(data, *, member_key=False, replacement=False, client=False):
     if member_key and replacement:
         raise ValueError("certificate file tests require an isolated standalone")
     ca, server = issue(data / "transport", replacement=replacement, client=client)
+    if client:
+        # Start the TLS setter cases with unrelated trust in the URI.
+        issue(ca.parent / "other")
     args = ["--noauth" if replacement else "--auth",
             "--tlsMode", "requireTLS", "--tlsCAFile", ca, "--tlsCertificateKeyFile", server,
             "--tlsAllowConnectionsWithoutCertificates"]

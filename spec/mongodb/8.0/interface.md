@@ -1860,6 +1860,18 @@ of access after logout on the external database. Independently exercise
 both login forms with libmongoc. Confirm identity on the first
 application request and check the read and insert outcomes. The C
 monitor cannot establish the contents of an internal login exchange.
+
+Run both identity forms with [client TLS options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_ssl_opts.rst#L20-L35)
+and with [pool TLS options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_pool_set_ssl_opts.rst#L20-L32).
+The initial connection string enables TLS but supplies an unrelated
+root and no client leaf. Before opening a connection, set the correct
+root and leaf and release the caller's copies of the option strings.
+A pool receives exactly one setter call before the first checkout.
+Test both blocking and immediate checkout. Require the same subject,
+role, read access and write denial on the first borrower, then return
+it and destroy the pool. No authentication or configuration operation
+may appear among the four monitored application commands.
+
 Complex subject escaping, certificate revocation, renewal during a
 session and membership authentication remain open.
 

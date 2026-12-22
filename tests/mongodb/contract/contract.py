@@ -586,8 +586,16 @@ def selection_cases():
 def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
-                  *pool_settings.histories())
+                  *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled))
     return [p for p in candidates if profile is None or p.profile == profile]
+
+
+def check_certificate_client(plan):
+    import contract_export
+    allowed = next((p for p in certificate_users.all_clients() if p.name == plan.name), None)
+    if allowed is None or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(
+            contract_export.term(allowed)):
+        raise ValueError("unexpected certificate identity or deployment")
 
 
 def check_pool_settings(plan):
@@ -987,12 +995,14 @@ def validate(plans, rules, layer="wire"):
         if any(type(s) is shard_analysis.Analyze or s.command == "analyzeShardKey" for s in plan.steps):
             if layer != "wire" or plan not in shard_analysis.histories():
                 raise ValueError(f"invalid collection method history {plan.name}")
-        if plan.profile == replica.X509 or any(
+        if plan.profile == replica.X509 or type(plan) is certificate_users.Settings or any(
                 s.command == "authenticate" or s.request.get("authMechanism") == certificate_users.MECHANISM
+                or s.request.get("api") in ("mongoc_client_set_ssl_opts", "mongoc_client_pool_set_ssl_opts")
                 or s.command == "createUser" and s.request.get("database") == certificate_users.EXTERNAL
                 for s in plan.steps):
-            allowed = certificate_users.histories() if layer == "wire" else certificate_users.clients()
-            if plan not in allowed:
+            if layer == "client":
+                check_certificate_client(plan)
+            elif plan not in certificate_users.histories():
                 raise ValueError("unexpected certificate identity or deployment")
         legacy = layer == "client" and (plan.name.startswith("driver-" + grid_files.PREFIX) or any(
             key.startswith("client.grid_files_") for s in plan.steps for key in s.rules))
@@ -2054,7 +2064,7 @@ def _suites():
     clients.extend(address_rules_clients)
     internal_info_clients = list(stable_client.ordinary([internal_info.client()]))
     clients.extend(internal_info_clients)
-    x509_clients = list(certificate_users.clients())
+    x509_clients = list(certificate_users.all_clients())
     clients.extend(x509_clients)
     logout_clients = [logout.reader()]
     clients.extend(logout_clients)
