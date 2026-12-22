@@ -7108,6 +7108,29 @@ all rows. The surviving owner's targeted index could be present or
 absent. The unrelated index was required throughout. A stop after
 dispatch is outside this schedule.
 
+### Cursor batches during owner loss
+
+Commit `0bcb267c5` froze contract `8c4a1d149751b0cf` with 3,887
+histories. The MongoDB 8.0.38 audit passed 18/18 histories and 397/397
+steps in 25.052 seconds. A complete continuation from a buffered merge
+is permitted. Otherwise an allowed subset needs the full available
+suffix, a prefix of the missing owner's rows and the partial marker.
+
+Before the fix, memory passed 14/16 histories and 340/346 steps.
+Durable storage passed 15/18 and 381/397. The first continuation
+lacked the partial marker when the merge began during an outage.
+Commit `1a2686bbe` keeps the marker with the merge. Memory passed
+16/16 and 346/346 in 0.399 seconds. Durable storage passed 18/18 and
+397/397 in 0.419 seconds, including the fresh query after recovery.
+The package lint passed.
+
+An overly broad Rust filter selected a historical replay test. The
+run was interrupted and discarded. The 18 focused tests passed
+separately. The new `units` command verified 70 exact names before
+running 70/70 tests in 2.59 seconds after compilation. Its list
+contributes to the harness digest. These Rust checks provide no
+interface verdict. The offline gate passed 1,675 checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
