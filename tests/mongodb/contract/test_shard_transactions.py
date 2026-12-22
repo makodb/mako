@@ -15,7 +15,7 @@ class ShardTransactions(unittest.TestCase):
     def test_owner_and_session_boundaries(self):
         plans = contract.compile_plans(model.SUITE)
         self.assertEqual(plans[0], owners.bootstrap())
-        self.assertEqual(len(plans), 13)
+        self.assertEqual(len(plans), 17)
         self.assertEqual(list(run.deployments(plans)), [(replica.SHARDS, plans)])
         for plan in plans[1:]:
             self.assertEqual(run.selected(model.SUITE, plan.name), [plans[0], plan])
@@ -101,6 +101,38 @@ class ShardTransactions(unittest.TestCase):
             model.shared("unknown", "abort")
         with self.assertRaises(Unsupported):
             model.shared(owners.SHARD, "discard")
+
+    def test_joint_decision_and_idempotence_for_each_writer_order(self):
+        for first in (routing.SHARD, owners.SHARD):
+            for commit in (False, True):
+                plan = model.transfer(first, commit)
+                private = [s for s in plan.steps if model.TRANSFER in s.rules]
+                self.assertEqual([s.command for s in private], ["update", "update", "find", "find"])
+                self.assertEqual(len({s.request["$db"] for s in private}), 2)
+                self.assertTrue(private[0].request["$db"].endswith("_" + first))
+                self.assertEqual([rows(s)[0]["balance"] for s in private[-2:]], [7, 13])
+                end = [s for s in plan.steps if model.PUBLISH in s.rules]
+                self.assertEqual(len(end), 2 if commit else 1)
+                token = private[-1].expect.fields["recoveryToken"]
+                for s in end:
+                    self.assertEqual(s.request["recoveryToken"], Ref(token.name, token.kind))
+                    self.assertEqual(s.request["lsid"], private[0].request["lsid"])
+                    self.assertEqual(s.request["txnNumber"], Long(1))
+                if commit:
+                    self.assertIn(model.REPEAT, end[1].rules)
+                    self.assertEqual(end[1].request, {**end[0].request, "writeConcern":
+                                                     {"w": "majority", "wtimeout": 10000}})
+                visible = [rows(s)[0]["balance"] for s in plan.steps if "owners.route" in s.rules]
+                self.assertEqual(visible, [10] * 4 + ([7, 13] * 2 if commit else [10, 10]))
+
+    def test_transfer_rejects_missing_or_repeated_side(self):
+        plan = model.transfer(owners.SHARD, True)
+        visible = [rows(s) for s in plan.steps if "owners.route" in s.rules][-2:]
+        for balances in ((10, 13), (7, 10), (4, 16), (10, 10)):
+            with self.assertRaises(Violation):
+                check(visible, [[{"_id": 1, "balance": n}] for n in balances], {})
+        with self.assertRaises(Unsupported):
+            model.transfer(routing.SHARD, None)
 
     def test_public_router_observations_and_terminal_database(self):
         for plan in contract.compile_plans(model.SUITE)[-2:]:

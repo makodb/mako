@@ -14,6 +14,9 @@ FINISH = "owners.transaction_finish"
 DRIVER = "client.owners_transaction"
 SHARED = "owners.shared_snapshot"
 DECIDE = "owners.shared_finish"
+TRANSFER = "owners.two_writers"
+PUBLISH = "owners.two_decision"
+REPEAT = "owners.repeat_decision"
 
 
 def statement(m, owner, request, position, rule=STATEMENT):
@@ -121,10 +124,36 @@ def shared(first, outcome):
     return replace(m.finish(), profile=replica.SHARDS)
 
 
+def transfer(first, commit):
+    require(type(commit) is bool, "transaction decision")
+    label = "transfer_" + first + ("_commit" if commit else "_abort")
+    m, shards = pair(label, first)
+    session = m.session()
+    m.begin(session, level="snapshot")
+    operations = [increment("origin", -3), increment("other", 3),
+                  transactions.read("origin"), transactions.read("other")]
+    for i, request in enumerate(operations):
+        token = statement(m, session, request, i, TRANSFER)
+    for name in shards:
+        outside(m, name)
+    finish(m, session, token, commit, PUBLISH)
+    terminal = m.steps[-1]
+    for name, shard in shards.items():
+        outside(m, name, direct=True, shard=shard)
+    if commit:
+        retry = {**terminal.request, "writeConcern": {"w": "majority", "wtimeout": 10000}}
+        m.steps.append(replace(terminal, rules=(*terminal.rules, REPEAT), request=retry))
+        for name, shard in shards.items():
+            outside(m, name, direct=True, shard=shard)
+    return replace(m.finish(), profile=replica.SHARDS)
+
+
 def histories():
     return ([remote(commit, read) for commit in (True, False) for read in (True, False)]
             + [shared(first, outcome) for first in (routing.SHARD, owners.SHARD)
-               for outcome in ("read", "commit", "abort")])
+               for outcome in ("read", "commit", "abort")]
+            + [transfer(first, commit) for first in (routing.SHARD, owners.SHARD)
+               for commit in (True, False)])
 
 
 def client(commit):

@@ -263,7 +263,9 @@ wire histories also read each member directly in quiescence to
 detect a wrong owner. Six [shared snapshot histories](interface.md#a-snapshot-across-two-primary-shards)
 also place one collection on each member. A separate write before
 the transaction's first read from the second member detects a late
-snapshot. The transaction has at most one writer.
+snapshot. Four [transfer histories](interface.md#a-transfer-with-two-writers)
+write on both members, check both outcomes and repeat an acknowledged
+commit with the same transaction identity.
 
 ### Driver helpers
 

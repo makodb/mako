@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `c2af0de54a870f16`, all 910 ordinary 8.0 candidates and four conditional
+On contract `7493cb410d1e62ef`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -120,8 +120,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    A separate [application exception check](../../spec/mongodb/8.0/interface.md#published-pin-transitions)
    covers the interrupted insert in both the transaction and runner suites.
    The [shared snapshot checks](../../spec/mongodb/8.0/interface.md#a-snapshot-across-two-primary-shards)
-   cover two participants with at most one writer. Two writers and
-   independent router loss still need dedicated histories.
+   cover two participants with at most one writer. The
+   [two-writer checks](../../spec/mongodb/8.0/interface.md#a-transfer-with-two-writers)
+   distinguish commit, repeated commit and abort in both directions.
+   Independent router loss still needs dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
    assertion sites, 383 are mapped and 154 are gated. Extend checks
@@ -294,8 +296,11 @@ on their original profile so that a new assumption cannot change them.
    transaction on the same session. Then test a snapshot with one
    writer and a second reader, including an outside write before the
    second read. Add one writer per shard, explicit abort and a durable
-   commit decision. Exercise participant
-   interruption and repeated completion before claiming recovery.
+   commit decision. Require the data member to preserve private changes
+   before the config member records its decision with its local writes.
+   Retain both records until the data member confirms completion.
+   Exercise interruption before and after that decision, durable
+   restart and repeated completion before claiming recovery.
 
 For each step first specify observable transitions and counterexamples.
 Run source, model and independent target gates before assigning credit.

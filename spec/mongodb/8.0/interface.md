@@ -242,6 +242,39 @@ the latest recovery document on each terminal request. After it
 returns, check the router and both members for placement and values.
 Only one participant accepts transactional writes in this exercise.
 
+### A transfer with two writers
+
+The [transfer histories](mongo80/shard_transactions.py) use two
+existing collections on separate primary shards, initialized as in
+the shared snapshot histories. No concurrent writer or placement
+change occurs. Start the transaction on the debit, at snapshot
+level. Run once in each direction for each terminal command.
+
+Write D for the balances visible outside and V for the private
+balances. These transitions specify the
+[atomic decision](https://www.mongodb.com/docs/v8.0/reference/command/commitTransaction/#atomicity).
+
+| Event | D | V |
+| --- | --- | --- |
+| Decrement origin by three | (10, 10) | (7, 10) |
+| Increment other by three | (10, 10) | (7, 13) |
+| Read both inside and both outside | (10, 10) | (7, 13) |
+| Acknowledged majority commit | (7, 13) | closed |
+| Acknowledged repeat of that commit | (7, 13) | closed |
+| Acknowledged abort instead of commit | (10, 10) | closed |
+
+Both statements must modify one existing document. The last private
+read supplies the opaque terminal token. Reuse it with the session
+and transaction number on a
+[repeated commit](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L335-L368)
+using majority and `wtimeout` of 10,000 ms. Check the router and
+the two stores after each acknowledgment. Require exact balances
+and placement. A conserved total alone would admit a double transfer.
+No reads are scheduled during commit. The
+[visibility rules during publication](https://www.mongodb.com/docs/v8.0/core/transactions-sharded-clusters/#outside-reads-during-commit)
+depend on read concern. Interrupted publication, concurrent writes
+and process restarts require additional schedules.
+
 ### Unsharded collection movement
 
 The [movement histories](mongo80/collection_move.py) each own a
