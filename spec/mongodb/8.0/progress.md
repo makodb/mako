@@ -5981,6 +5981,21 @@ The checks do not establish commit request totals after completion,
 recovery classification, empty transactions, abort cause breakdowns or
 the lifetime of a prepared vote recovered on another process.
 
+### Commit interruption at the application boundary
+
+Contract `883b73ad69b640a7` at `cdae6f7d3` adds twelve transfers
+covering all six request and reply loss schedules in each direction.
+Each independent run passed 1,481 offline tests. With router setup
+the `transfer-loss` suite passed 13/13 histories and 426/426 steps
+on each deployment. Execution took 11.383 seconds in memory, 11.794
+seconds on durable Mako and 15.328 seconds on MongoDB 8.0.38.
+
+For every double loss, the public C call failed with unknown outcome,
+the session was dirty and unpinned, and the caller's explicit retry
+succeeded. Reads between the two calls distinguished unsent commits
+from withheld successful replies. All final balances reflected one
+transfer. No participant process was interrupted by this suite.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
