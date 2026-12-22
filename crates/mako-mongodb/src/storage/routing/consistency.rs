@@ -56,14 +56,19 @@ impl Audit<'_> {
         if let Some(e) = error {
             return Err(e);
         }
-        let mut previous: Option<&Document> = None;
+        // Track every still-open range and the furthest covered endpoint.
+        // A nested chunk cannot shorten coverage or hide another overlap.
+        let mut active: Vec<(&Document, &Document)> = Vec::new();
+        let mut furthest: Option<(&Document, &Document)> = None;
+        let mut malformed = false;
         for row in rows.iter() {
             crate::session_cache::check_interrupt()?;
-            let min = row.get_document("min");
-            let max = row.get_document("max");
-            if !min.is_ok_and(|m| m.keys().eq(self.key.keys()))
-                || !max.is_ok_and(|m| m.keys().eq(self.key.keys()))
-            {
+            let bound_for = |field: &str| {
+                row.get_document(field)
+                    .ok()
+                    .filter(|m| m.keys().eq(self.key.keys()))
+            };
+            let (Some(lo), Some(hi)) = (bound_for("min"), bound_for("max")) else {
                 if zones {
                     self.report(
                         "CorruptedZoneShardKey",
@@ -77,42 +82,48 @@ impl Audit<'_> {
                         doc! {"collectionUUID":self.uuid,"chunk":row,"shardKeyPattern":self.key},
                     )?;
                 }
-            }
-            let Ok(lo) = row.get_document("min") else {
-                previous = None;
+                malformed = true;
                 continue;
             };
-            if let Some(prev) = previous {
-                if let Ok(end) = prev.get_document("max") {
-                    let ordering = compare(end, lo)?;
-                    if zones {
-                        if ordering.is_gt() {
-                            self.report(
-                                "ZonesRangeOverlap",
-                                "Found two overlapping zones",
-                                doc! {"collectionUUID":self.uuid,"zoneA":prev,"zoneB":row},
-                            )?;
-                        }
-                    } else if !ordering.is_eq() {
-                        let (kind, reason) = if ordering.is_lt() {
-                            (
-                                "RoutingTableRangeGap",
-                                "Found a gap between two consecutive chunks",
-                            )
-                        } else {
-                            ("RoutingTableRangeOverlap", "Found two overlapping chunks")
-                        };
-                        self.report(
-                            kind,
-                            reason,
-                            doc! {"collectionUUID":self.uuid,"chunkA":prev,"chunkB":row},
-                        )?;
-                    }
+            let mut i = 0;
+            while i < active.len() {
+                crate::session_cache::check_interrupt()?;
+                let (other, end) = active[i];
+                if !compare(end, lo)?.is_gt() {
+                    active.swap_remove(i);
+                    continue;
+                }
+                if zones {
+                    self.report(
+                        "ZonesRangeOverlap",
+                        "Found two overlapping zones",
+                        doc! {"collectionUUID":self.uuid,"zoneA":other,"zoneB":row},
+                    )?;
+                } else {
+                    self.report(
+                        "RoutingTableRangeOverlap",
+                        "Found two overlapping chunks",
+                        doc! {"collectionUUID":self.uuid,"chunkA":other,"chunkB":row},
+                    )?;
+                }
+                i += 1;
+            }
+            active.push((row, hi));
+            if let Some((previous, end)) = furthest {
+                if !zones && !malformed && compare(end, lo)?.is_lt() {
+                    self.report(
+                        "RoutingTableRangeGap",
+                        "Found a gap between two consecutive chunks",
+                        doc! {"collectionUUID":self.uuid,"chunkA":previous,"chunkB":row},
+                    )?;
+                }
+                if !compare(end, hi)?.is_lt() {
+                    continue;
                 }
             }
-            previous = Some(row);
+            furthest = Some((row, hi));
         }
-        if zones {
+        if zones || malformed {
             return Ok(());
         }
         let Some(first) = rows.first() else {
@@ -132,7 +143,7 @@ impl Audit<'_> {
                 )?;
             }
         }
-        if let Some(max) = rows.last().and_then(|r| r.get_document("max").ok()) {
+        if let Some((_, max)) = furthest {
             let global = bound(self.key, Bson::MaxKey);
             if !compare(max, &global)?.is_eq() {
                 self.report(

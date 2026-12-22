@@ -74,6 +74,7 @@ struct Cursors {
 
 struct Pinned {
     routed: bool,
+    metadata_check: bool,
     no_timeout: bool,
     owner: Option<crate::authorization::access::Owner>,
     database: String,
@@ -4477,6 +4478,7 @@ impl Context {
             id,
             Pinned {
                 routed: cursor.diagnostic.routed,
+                metadata_check: cursor.diagnostic.metadata_check(),
                 no_timeout: cursor.diagnostic.no_timeout(),
                 owner: cursor.diagnostic.owner.clone(),
                 database: cursor.database.clone(),

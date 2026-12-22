@@ -4,6 +4,40 @@ use super::*;
 use crate::replica::Node;
 
 impl Context {
+    // Checking a catalog is a router operation even if its subject has
+    // no usable placement. Only decide where to execute here. Normal cursor
+    // processing still enforces the namespace, session and owner.
+    fn local_metadata_check(&self, name: &str, command: &Document) -> Result<bool> {
+        if !self.routed {
+            return Ok(false);
+        }
+        if name == crate::router::consistency::NAME {
+            return Ok(true);
+        }
+        if !matches!(name, "getMore" | "killCursors") {
+            return Ok(false);
+        }
+        let cursors = self
+            .engine
+            .cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+        let local = |id: i64| {
+            cursors
+                .active
+                .get(&id)
+                .is_some_and(|c| c.diagnostic.metadata_check())
+                || cursors.pinned.get(&id).is_some_and(|p| p.metadata_check)
+        };
+        Ok(if name == "getMore" {
+            command.get_i64(name).is_ok_and(local)
+        } else {
+            command.get_array("cursors").is_ok_and(|ids| {
+                !ids.is_empty() && ids.iter().all(|value| value.as_i64().is_some_and(local))
+            })
+        })
+    }
+
     pub(super) fn run_member_command(
         &mut self,
         command: &Document,
@@ -107,6 +141,9 @@ impl Context {
             .and_then(|_| super::local::rename_boundary(name, command))
             .and_then(|_| node.admit_write_time(store, name, command))
             .and_then(|_| {
+                if self.local_metadata_check(name, command)? {
+                    return Ok(());
+                }
                 remote = crate::router::peer::route(
                     node,
                     store,

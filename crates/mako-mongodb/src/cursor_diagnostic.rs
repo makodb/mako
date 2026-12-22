@@ -30,6 +30,15 @@ impl Diagnostic {
                 .is_some_and(|name| name == "aggregate")
     }
 
+    pub(crate) fn metadata_check(&self) -> bool {
+        self.routed
+            && self
+                .command
+                .keys()
+                .next()
+                .is_some_and(|name| name == crate::router::consistency::NAME)
+    }
+
     pub(crate) fn no_timeout(&self) -> bool {
         self.command.get_bool("noCursorTimeout") == Ok(true)
     }

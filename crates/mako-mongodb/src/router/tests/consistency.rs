@@ -125,6 +125,56 @@ fn compare_physical_identity_required_index_and_tracked_collection_layout() {
     let b = batch(&mut router, "shop", "b".into());
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["type"].as_str(), Some("MissingRoutingTable"));
+    assert_eq!(b[0]["details"]["namespace"].as_str(), Some("shop.b"));
+    assert!(matches!(
+        &b[0]["details"]["collectionUUID"],
+        Bson::Binary(_)
+    ));
+
+    // A tracked collection with multiple chunks cannot be routed as a
+    // single-owner collection. The diagnostic cursor still belongs here.
+    let open = doc! {"checkMetadataConsistency":"a","cursor":{"batchSize":0},"$db":"shop"};
+    let cursor_id = |r: &Document| r["cursor"]["id"].as_i64().unwrap();
+    let id = cursor_id(&ok(&mut router, open.clone()));
+    assert_ne!(id, 0);
+    let next = ok(
+        &mut router,
+        doc! {"getMore":id,"collection":"a","$db":"shop"},
+    );
+    assert_eq!(next["cursor"]["nextBatch"].as_array().unwrap(), &a);
+    let id = cursor_id(&ok(&mut router, open));
+    let killed = ok(
+        &mut router,
+        doc! {"killCursors":"a","cursors":[id],"$db":"shop"},
+    );
+    assert_eq!(
+        killed["cursorsKilled"].as_array().unwrap(),
+        &[Bson::Int64(id)]
+    );
+}
+
+#[test]
+fn nested_chunks_report_both_overlaps_without_inventing_a_gap() {
+    let (store, mut router) = setup();
+    ok(&mut router, doc! {"split":"shop.a","middle":{"x":5}});
+    edit(&store, |tx| {
+        let row = tx.routing_entry("shop", "a")?.unwrap();
+        let mut chunks = tx.routing_chunks(&row)?;
+        chunks[0].insert("max", doc! {"x":Bson::MaxKey});
+        chunks[1].insert("max", doc! {"x":4});
+        chunks[2].insert("max", doc! {"x":6});
+        for chunk in &chunks {
+            tx.update_routing_row("chunks", chunk)?;
+        }
+        Ok(())
+    });
+    let issues = batch(&mut router, "shop", "a".into());
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    for (issue, lower) in issues.iter().zip([3, 5]) {
+        assert_eq!(issue["type"].as_str(), Some("RoutingTableRangeOverlap"));
+        assert_eq!(issue["details"]["chunkA"]["max"]["x"], Bson::MaxKey);
+        assert_eq!(issue["details"]["chunkB"]["min"]["x"], Bson::Int32(lower));
+    }
 }
 
 #[test]
