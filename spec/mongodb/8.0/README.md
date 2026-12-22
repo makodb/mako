@@ -11,6 +11,22 @@ check verifies their consistency and runs rejecting examples. Use
 [profile matrix](coverage.md) for a snapshot. Coverage
 reports describe the model independently of any endpoint verdict.
 
+## Quick offline iteration
+
+For a focused edit run the relevant test modules by exact filename
+without the `.py` extension. Repeat `--module` to include more modules.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh check --module test_router_options
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh check --module test_cursor_outage --module test_cursor_outage_client
+```
+
+These diagnostic checks neither build a database nor open a deployment.
+They compile the full registry only when a selected test needs it.
+Unknown, empty and repeated selections fail. Use `check` with no module
+selection for the complete offline gate. The deployment and commit
+interruption commands always run that gate before connecting.
+
 ## Inspect a contract before execution
 
 Use the one-way exporter without a server, driver build, or result

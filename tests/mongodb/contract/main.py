@@ -24,10 +24,27 @@ def check(jobs=offline_checks.DEFAULT_JOBS):
     return {**result, "preparationSeconds": preparation}
 
 
+def check_modules(names, jobs):
+    """Offline feedback only. A deployment always runs check() in full."""
+    files = {p.stem: p for p in sources.HOME.glob("test_*.py") if p.is_file()}
+    if not names or len(names) != len(set(names)) or any(n not in files for n in names):
+        raise ValueError("choose distinct test module names from tests/mongodb/contract without .py")
+    tests = unittest.TestSuite()
+    for name in names:
+        group = unittest.defaultTestLoader.discover(str(sources.HOME), pattern=files[name].name)
+        if not group.countTestCases():
+            raise ValueError(f"no offline tests discovered in {name}")
+        tests.addTest(group)
+    print(f"Selected offline modules only ({', '.join(names)}). Full contract check still required.",
+          file=sys.stderr, flush=True)
+    offline_checks.evaluate(tests, jobs)
+
+
 def command_line():
     parser = argparse.ArgumentParser(description=__doc__, prog="scripts/test_mongodb.sh")
     actions = parser.add_subparsers(dest="action")
     checks = actions.add_parser("check", help="check the specification offline (default)")
+    checks.add_argument("--module", action="append", help="only run this offline test module, can be repeated")
     export = actions.add_parser("export", help="publish symbolic histories without a target")
     selection = export.add_mutually_exclusive_group(required=True)
     selection.add_argument("--case", help="canonical JSON for one named history")
@@ -225,6 +242,8 @@ def main():
         else:
             import run as runner
         runner.run(args)
+    elif args.action == "check" and args.module:
+        check_modules(args.module, args.check_jobs)
     else:
         check(getattr(args, "check_jobs", offline_checks.DEFAULT_JOBS))
 

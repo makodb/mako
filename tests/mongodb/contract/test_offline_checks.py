@@ -8,11 +8,34 @@ from unittest.mock import patch
 
 import contract
 import contract_export
+import main
 import offline_checks as checks
 from mongo80.terms import Bind, Contains, IfPresent, Kind, Long, OneOf, Ref
 
 
 class OfflineTests(unittest.TestCase):
+    def test_module_selection_is_exact_and_cannot_filter_deployments(self):
+        names = ["test_router_options", "test_cursor_outage"]
+        parser = main.command_line()
+        args = parser.parse_args(["check", "--module", names[0], "--module", names[1]])
+        with (redirect_stderr(StringIO()), patch.object(checks, "evaluate") as evaluate,
+              patch.object(contract, "compile_plans", side_effect=AssertionError("unexpected full compilation"))):
+            main.check_modules(args.module, args.check_jobs)
+            evaluate.assert_called_once()
+            tests, jobs = evaluate.call_args.args
+            self.assertEqual(jobs, checks.DEFAULT_JOBS)
+            self.assertEqual(len(list(tests)), 2)
+            for group, name in zip(tests, names, strict=True):
+                self.assertEqual(group.countTestCases(),
+                                 unittest.defaultTestLoader.loadTestsFromName(name).countTestCases())
+            for action in (["run", "memory"], ["run", "durable"], ["run", "mongodb"], ["commit-boundaries"]):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args([*action, "--module", names[0]])
+            for bad in ([], [names[0]] * 2, ["test_*"], ["../test_router_options"], ["driver"], ["test_missing"]):
+                with self.assertRaises(ValueError):
+                    main.check_modules(bad, 1)
+            evaluate.assert_called_once()
+
     def test_compiler_restores_cycle_collection_even_for_a_failed_nested_export(self):
         initial = gc.isenabled()
         try:
