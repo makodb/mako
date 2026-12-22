@@ -5882,6 +5882,30 @@ The unit tests exercise individual storage boundaries. A coordinated
 process interruption needs separate evidence. No additional topology,
 DDL, collection type or prepared counter coverage follows from this run.
 
+### Restarting both members
+
+The six private deployments on `2eda1a00a` used contract
+`fc984d86fda1d06a` with 3,164 histories. Each run passed 1,459
+offline tests. Durable Mako passed all 12 histories including
+bootstraps and 336 steps in 0.429 seconds. The independent MongoDB
+8.0.38 check passed 12/12 and 336/336 in 8.134 seconds.
+The [recovery histories](interface.md#recovery-of-a-two-shard-transfer)
+test process loss before any terminal command, after acknowledged
+abort or after acknowledged commit. The two committed cases reacquire
+the outcome on a new router. An unanswered commit remains separate.
+
+### Public two-writer calls
+
+Contract `a90c8082324456f5`, commit `2f44d035d`, locked 3,168 histories
+and passed 1,460 offline tests. Each deployment ran one bootstrap,
+fourteen wire histories and six C programs, including the four
+[public transfers](interface.md#c-driver-transfer-across-databases).
+Memory Mako passed 21/21 and 572/572 in 2.775 seconds. Durable
+Mako passed 21/21 and 572/572 in 2.837 seconds. The independent
+MongoDB check passed 21/21 and 572/572 in 5.429 seconds.
+The C options adapter accepts a majority concern alongside the
+existing numeric write levels.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
