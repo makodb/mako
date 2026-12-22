@@ -52,6 +52,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_retries
+from mongo80 import runner_sessions
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -577,6 +578,12 @@ def validate(plans, rules, layer="wire"):
                 overload_plans = {p.name: p for p in [*overload_cases(), *overload_transactions()]}
             if plan != overload_plans.get(plan.name):
                 raise ValueError(f"invalid overload program in {plan.name}")
+        if layer == "client" and (type(plan) is runner_sessions.Program or any(
+                "interruptSession" in s.request or "interruptedCommand" in s.expect.fields
+                or runner_sessions.STATE in s.rules or any(key in s.rules for key in runner_sessions.RULES)
+                for s in plan.steps)):
+            if plan not in runner_sessions.histories():
+                raise ValueError(f"invalid runner session lifetime in {plan.name}")
         if layer == "client" and (plan.name.startswith("driver-runner_retry_read_")
                                   or any(runner_retries.READ in s.rules or "readFaults" in s.request
                                          or "readFaultsApplied" in s.expect.fields for s in plan.steps)):
@@ -1553,7 +1560,7 @@ def _suites():
     clients.extend(monitor_recoveries)
     elections = primary_change.histories()
     clients.extend(elections)
-    runner_programs = [*runner_cases.histories(), *runner_reads()]
+    runner_programs = [*runner_cases.histories(), *runner_reads(), *runner_sessions.histories()]
     clients.extend(runner_programs)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)

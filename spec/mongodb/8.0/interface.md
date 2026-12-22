@@ -2040,6 +2040,23 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Reuse and discard of server sessions
+
+The [runner session programs](mongo80/runner_sessions.py) use separate
+clients for setup, the application and final inspection. This gives
+the application a fresh server session pool. In the
+[explicit and implicit examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-sessions.json#L53-L255)
+observe the same session ID on the insert and the subsequent find.
+For the implicit case leave the separate explicit handle unused.
+
+For the [network error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-sessions.json#L256-L466)
+close the connection before dispatch of the first insert. Observe
+transaction numbers one, one and two on the same session. Inspect
+the dirty bit before the first write, after its successful retry
+and after the second write. The bit stays set. After destruction,
+the find must use a different session ID. Read back the three
+documents independently. Server failpoint installation stays open.
+
 ### Implicit retry sessions
 
 The [scripted finds](mongo80/implicit_reads.py) use one private replica

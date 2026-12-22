@@ -38,6 +38,16 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "unified/poc-sessions.json":
+        if event:
+            return evidence("commandEvents")
+        if kind == "outcome":
+            return evidence("finalDocuments")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind in ("success", "result"):
+            return evidence(subject)
+        return "open", None
     if row["suite"] == "unified/poc-transactions-convenient-api.json":
         if event:
             return evidence("commandEvents")

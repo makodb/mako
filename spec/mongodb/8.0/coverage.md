@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5e259fe0a454da25`. Regenerate with `coverage --matrix`.
+Snapshot `14aa249026cf2a3a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
-| replica | 633 | 4 | 1550 | 0 | 9 | 4052 | 765 | 2213 | 20 |
+| replica | 636 | 4 | 1550 | 0 | 9 | 4079 | 765 | 2227 | 20 |
 | router | 122 | 0 | 912 | 0 | 0 | 384 | 24 | 187 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
@@ -291,9 +291,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 23 | 2 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 14 | 0 | 114 | 0 | 155 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 96 | 2 | 0 | 0 | 6 | 1614 | 0 | 0 | 534 | 45 | 2465 | 90 | 1501 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 96 | 2 | 0 | 0 | 6 | 1614 | 0 | 0 | 534 | 45 | 2465 | 90 | 1507 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 14 | 0 | 48 | 16 | 136 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1387 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1395 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 6 | 1 | 0 | 0 | 0 | 206 | 0 | 0 | 35 | 0 | 285 | 1 | 276 | 16/16 |
 
 ### Replication Commands
@@ -508,9 +508,9 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 10 | 10 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
-| unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 34 | 34 |
+| unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 37 | 37 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 890 | 890 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 893 | 893 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 74 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -520,16 +520,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 847 | 390 | 96 | 936 | 0 |
-| result | 921 | 471 | 22 | 15 | 413 | 0 |
+| success | 2269 | 857 | 391 | 85 | 936 | 0 |
+| result | 921 | 478 | 22 | 8 | 413 | 0 |
 | error | 698 | 323 | 18 | 5 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 638 | 4 | 37 | 522 | 0 |
-| events | 2953 | 1404 | 4 | 95 | 1450 | 0 |
+| eventGroups | 1201 | 641 | 4 | 34 | 522 | 0 |
+| events | 2953 | 1412 | 4 | 87 | 1450 | 0 |
 | expectLogMessages | 50 | 36 | 8 | 0 | 6 | 0 |
 | messages | 144 | 110 | 13 | 0 | 21 | 0 |
-| outcome | 467 | 312 | 1 | 10 | 144 | 0 |
-| Total | 8705 | 4141 | 460 | 258 | 3844 | 2 |
+| outcome | 467 | 315 | 1 | 7 | 144 | 0 |
+| Total | 8705 | 4172 | 461 | 226 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -553,9 +553,9 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | server_selection | 64 | 55 | 4 | 0 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
-| unified | 312 | 125 | 14 | 151 | 21 | 1 |
+| unified | 312 | 156 | 15 | 119 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4141 | 460 | 258 | 3844 | 2 |
+| Total | 8705 | 4172 | 461 | 226 | 3844 | 2 |
 
 ## C driver entry points
 

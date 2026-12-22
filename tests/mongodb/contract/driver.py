@@ -12,7 +12,7 @@ import build_driver
 import client_frames
 import loss
 import monitor_relay
-from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases
+from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sessions
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
@@ -126,6 +126,22 @@ def runner_observations(plan, results):
 
 
 def observe(binary, port, plan):
+    if type(plan) is runner_sessions.Program:
+        if plan not in runner_sessions.histories():
+            raise ValueError("unreviewed session lifetime")
+        # Do not consume the application's first transaction number on setup.
+        first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1], profile=plan.profile))
+        app = replace(plan, steps=plan.steps[1:-1])
+        interrupted = [i for i, s in enumerate(app.steps) if s.request.get("interruptSession")]
+        if interrupted:
+            index, = interrupted
+            with loss.discard_first(port, "insert", before=True) as relay:
+                observations = invoke(binary, relay.server_address[1], app)
+            observations[index]["interruptedCommand"] = relay.closed_request
+        else:
+            observations = invoke(binary, port, app)
+        last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:], profile=plan.profile))
+        return [first, *observations, last]
     if type(plan) is runner_cases.Program:
         if plan not in runner_cases.histories():
             raise ValueError("unreviewed runner operation")

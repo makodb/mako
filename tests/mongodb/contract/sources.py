@@ -951,6 +951,7 @@ def inventory(offline, write):
         import published_runner_callbacks
         import published_runner_grid
         import published_runner_retries
+        import published_runner_sessions
         import published_management
         import published_grid_ids
         import published_grid_retries
@@ -1014,6 +1015,7 @@ def inventory(offline, write):
         audited.extend(published_runner_callbacks.extract(root))
         audited.extend(published_runner_grid.extract(root))
         audited.extend(published_runner_retries.extract(root))
+        audited.extend(published_runner_sessions.extract(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))
