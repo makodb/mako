@@ -2,7 +2,7 @@
 
 import json
 
-from mongo80 import command_logs as log, selection_logs as model
+from mongo80 import command_logs as log, selection_logs as model, selection_outage
 from mongo80.terms import Bind, Contains, Kind, Ref
 from unified import eligible
 
@@ -28,7 +28,7 @@ def entities(name):
     return items
 
 
-def inputs(data, name, i):
+def profile(data, name, i):
     test = data["tests"][i]
     profile = {"replica-set": "replicaset", "sharded": "sharded"}.get(name, "single")
     gate = eligible(data, test)
@@ -36,7 +36,11 @@ def inputs(data, name, i):
             or data["createEntities"] != entities(name)
             or set(test) - {"description", "operations", "expectLogMessages", "runOnRequirements"}):
         raise ValueError("unreviewed selection profile")
-    wait, op = test["operations"]
+
+
+def inputs(data, name, i):
+    profile(data, name, i)
+    wait, op = data["tests"][i]["operations"]
     args = wait["arguments"]
     if (wait != {"name": "waitForEvent", "object": "testRunner",
                  "arguments": {"client": "client", "event": {"topologyDescriptionChangedEvent": {}},
@@ -73,6 +77,14 @@ def message(raw, logged):
             raise ValueError("unproved selection log field " + key)
 
 
+def messages(test, fields):
+    group, = test["expectLogMessages"]
+    if set(group) != {"client", "messages"} or group["client"] != "client":
+        raise ValueError("unreviewed selection log group")
+    for raw, expected in zip(group["messages"], fields["logs"], strict=True):
+        message(raw, expected)
+
+
 def audit(test, plan):
     pop, = (s for s in plan.steps if s.request["api"] == model.POOL + "pop")
     if pop.expect.fields["topologies"].minimum != test["operations"][-2]["arguments"]["count"]:
@@ -86,23 +98,58 @@ def audit(test, plan):
             raise ValueError("missing selection error")
     elif fields.get("success") is not True and fields.get("server") is not Kind.POSITIVE:
         raise ValueError("missing selection success")
-    group, = test["expectLogMessages"]
-    if set(group) != {"client", "messages"} or group["client"] != "client":
-        raise ValueError("unreviewed selection log group")
-    for raw, expected in zip(group["messages"], fields["logs"], strict=True):
-        message(raw, expected)
+    messages(test, fields)
     return ["descriptionChanged", "operationStatus", "selectionLogs"]
 
 
+def outage(data, case):
+    profile(data, case.suite, case.index)
+    test = data["tests"][case.index]
+    fault, wait, op = test["operations"]
+    plan, script = case.compile()
+    pop, = (s for s in plan.steps if s.request["api"] == model.POOL + "pop")
+    change = {"serverDescriptionChangedEvent": {"newDescription": {"type": "Unknown"}}}
+    commands = {"failCommands": ["hello", "ismaster"], "appName": plan.application, "closeConnection": True}
+    disconnect = {"configureFailPoint": "failCommand", "mode": "alwaysOn", "data": commands}
+    if (script or case.hello() is not None or fault != {"name": "failPoint", "object": "testRunner",
+            "arguments": {"client": "failPointClient", "failPoint": disconnect}}):
+        raise ValueError("unreviewed unreachable server setup")
+    if (wait != {"name": "waitForEvent", "object": "testRunner",
+                 "arguments": {"client": "client", "event": change, "count": 1}}
+            or pop.request["waitFor"] != "unknown" or pop.request["count"] != 1
+            or pop.expect.fields["descriptions"].some != {"type": "Unknown"}):
+        raise ValueError("unreviewed server wait")
+    target = "client" if case.method == "clientBulkWrite" else "collection"
+    call, = (s for s in plan.steps if s.expect.fields["logs"])
+    fields = call.expect.fields
+    if (op != {"object": target, "name": case.method, "arguments": case.arguments(),
+               "expectError": {"isClientError": True}} or fields["events"]):
+        raise ValueError("unexpected operation during selection failure")
+    if case.method == "bulkWrite":
+        if fields["server"] != 0 or fields["selectionFailure"] is not True:
+            raise ValueError("bulk selection result")
+    else:
+        key = "exception" if target == "client" else "error"
+        if fields["success"] is not False or fields[key].fields["selectionFailure"] is not True:
+            raise ValueError("missing selection error")
+    messages(test, fields)
+    return {"suite": model.ROOT + case.suite, "testIndex": case.index, "status": "checked", "history": plan.name,
+            "assertions": ["descriptionChanged", "operationStatus", "selectionLogs", "faultPlacement"]}
+
+
 def extract(root):
+    peers = {(case.suite, case.index): case for case in selection_outage.CASES}
     for name in model.PROFILES:
         suite = model.ROOT + name
         data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
         for i, test in enumerate(data["tests"]):
             if test["operations"][0]["name"] == "failPoint":
+                yield None, outage(data, peers.pop((name, i)))
                 continue
             vector = inputs(data, name, i)
             plan = model.published(vector)
             checked = audit(test, plan)
             yield vector, {"suite": suite, "testIndex": i, "status": "checked",
                            "history": plan.name, "assertions": checked}
+    if peers:
+        raise ValueError("missing unreachable server examples")

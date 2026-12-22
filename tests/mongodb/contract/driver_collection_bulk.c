@@ -149,6 +149,10 @@ bool invoke_collection_bulk(mongoc_client_t *client, mongoc_client_session_t *se
         BSON_APPEND_INT64(out, "server", (int64_t) server);
         BSON_APPEND_DOCUMENT(out, "reply", &reply);
         if (!server) note_error(out, &err);
+        if (!server && bson_has_field(req, "selectionCheck")) {
+            BSON_APPEND_BOOL(out, "selectionFailure", err.domain == MONGOC_ERROR_SERVER_SELECTION &&
+                                                     err.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
+        }
         bson_destroy(&reply);
     } else if (CALL(destroy)) {
         mongoc_bulk_operation_destroy(b);

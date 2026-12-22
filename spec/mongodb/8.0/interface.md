@@ -3738,6 +3738,16 @@ must expose the public selection error and yield no command callback
 or rows. The two-second client timeout is independent of the harness
 deadline.
 
+Four [private discovery programs](mongo80/selection_outage.py)
+exercise the [unreachable-server inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_selection/logging/operation-id.json#L121-L230).
+The peer validates the application name on every greeting and closes
+without replying. A public server-description change to Unknown must
+precede the operation. Require the same operation ID on start, wait and
+failure. Each API must return a selection error without a command event.
+The client bulk also has no result or per-write error. These programs
+cannot install a server failpoint or verify a running router. Keep each
+fault installation partial.
+
 ### Private log redaction
 
 The [published redaction suite](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json)

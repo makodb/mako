@@ -17,7 +17,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
-from mongo80 import private_logs
+from mongo80 import private_logs, selection_outage
 from mongo80 import implicit_reads
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -251,7 +251,47 @@ class Peer(socketserver.BaseRequestHandler):
             peer.errors.append(str(error))
 
 
+class Unreachable(socketserver.BaseRequestHandler):
+    """Accept only a handshake with the expected application name. Never send a reply."""
+
+    def handle(self):
+        self.request.settimeout(4)
+        try:
+            message = loss.frame(self.request)
+            if not message:
+                raise Violation("empty discovery request")
+            check(self.server.handshake, client_frames.greeting(message, metadata=True), {}, "greeting")
+            self.server.closed += 1
+        except (OSError, Violation, ValueError, struct.error) as error:
+            self.server.errors.append(str(error))
+
+
+def unreachable(binary, case, plan, replies):
+    if case not in selection_outage.CASES or (plan, replies) != case.compile():
+        raise Violation("unreviewed discovery failure")
+    with socketserver.TCPServer(("127.0.0.1", 0), Unreachable) as peer:
+        peer.handshake = case.greeting()
+        peer.closed, peer.errors = 0, []
+        server = threading.Thread(target=peer.serve_forever, args=(0.01,))
+        server.start()
+        try:
+            observations = driver.invoke(binary, peer.server_address[1], plan)
+        finally:
+            peer.shutdown()
+            server.join()
+        if peer.errors:
+            raise Violation(peer.errors[0])
+        if not peer.closed or select.select([peer], [], [], 0)[0]:
+            raise Violation("incomplete greeting closures")
+    bindings = {}
+    for step, value in zip(plan.steps, observations, strict=True):
+        check(step.expect, value, bindings, step.request["api"])
+    return {"greetingsClosed": peer.closed}
+
+
 def exercise(binary, case, plan, replies):
+    if isinstance(case, selection_outage.Case):
+        return unreachable(binary, case, plan, replies)
     events = [e for step in plan.steps for e in step.expect.fields["events"]]
     with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
         peer.exhaust = isinstance(case, client_exhaust.Case)

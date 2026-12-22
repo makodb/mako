@@ -178,6 +178,10 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
             const char *domain = error.domain == MONGOC_ERROR_SERVER ? "server" :
                                  error.domain == MONGOC_ERROR_COMMAND ? "command" : "other";
             BSON_APPEND_UTF8(&exc, "domain", domain);
+            if (bson_has_field(req, "selectionCheck")) {
+                BSON_APPEND_BOOL(&exc, "selectionFailure", error.domain == MONGOC_ERROR_SERVER_SELECTION &&
+                                                          error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
+            }
             if (error.domain == MONGOC_ERROR_STREAM) {
                 BSON_APPEND_BOOL(&exc, "streamSocket", error.code == MONGOC_ERROR_STREAM_SOCKET);
             }
