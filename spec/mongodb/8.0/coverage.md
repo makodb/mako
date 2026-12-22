@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `3f895212bb7c9ec8`. Regenerate with `coverage --matrix`.
+Snapshot `d20786f2542b3799`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -114,6 +114,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
+- `owner_index.cleanup` remains mandatory during review. The manual recommends cleanup through the router after a partial build. It does not establish the combined status when a shard lacks the index. The MongoDB 8.0.38 audit returned IndexNotFound in all eight cases. Retain the success requirement and inspect the catalog effects separately without granting credit for a rejected command.
 - `owners.wait_balancer` remains mandatory during review. The 8.0 removeShard note requires an enabled balancer even for an empty shard. The independent 8.0.38 check did not stay in the draining state after an explicit stop. Keep the empty-shard barrier mandatory pending clarification of the published rule.
 - `placement.compliant` remains mandatory during review. The field definition explicitly requires an integer and the examples use BSON Long. This type failed the independent 8.0.38 check. Retain the integer requirement pending authoritative clarification.
 - `profile.note` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.

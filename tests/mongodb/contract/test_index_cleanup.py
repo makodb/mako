@@ -1,7 +1,10 @@
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
+from unittest.mock import call, patch
 
 import contract
+import run
 from mongo80 import index_cleanup as model, metadata_indexes, owner_indexes, owners
 from mongo80.terms import Unsupported, Violation, check
 
@@ -63,3 +66,34 @@ class IndexCleanup(unittest.TestCase):
                 contract.validate([bad], contract.rulebook())
         with self.assertRaises(Unsupported):
             model.program("unknown", "name")
+
+    def test_diagnostic_reads_after_rejection_never_pass_the_original_command(self):
+        plan = model.program("config", "name")
+        number, = [i for i, step in enumerate(plan.steps, 1) if model.DROP in step.rules]
+        deployment = SimpleNamespace(port=1234, data_port=2345, router_port=3456)
+        with patch("wire.observe", return_value={"ok": 0, "code": 27, "errmsg": "missing"}) as drop, \
+                patch("wire.connect") as connect, patch("wire.exchange") as read:
+            read.side_effect = [None, Violation("stale"), OSError(), None]
+            with self.assertRaisesRegex(Violation, "command error 27.*passed, failed, unavailable, passed"):
+                run.check_cleanup(None, deployment, plan, number, {})
+            drop.assert_called_once()
+            self.assertEqual(connect.call_args_list, [call(port) for port in (1234, 2345, 3456, 3456)])
+            self.assertEqual([c.args[2] for c in read.call_args_list], list(plan.steps[number:number+4]))
+            read.side_effect = None
+            with self.assertRaisesRegex(Violation, "passed, passed, passed, passed"):
+                run.check_cleanup(None, deployment, plan, number, {})
+
+    def test_no_diagnostic_on_success_bad_reply_or_unapproved_schedule(self):
+        plan = model.program("east", "restart")
+        number, = [i for i, step in enumerate(plan.steps, 1) if model.DROP in step.rules]
+        with patch("wire.observe", return_value={"ok": 1}) as drop, patch("wire.connect") as connect:
+            run.check_cleanup(None, None, plan, number, {})
+            drop.return_value = {"ok": 0, "code": "invalid"}
+            with self.assertRaises(Violation):
+                run.check_cleanup(None, None, plan, number, {})
+            with self.assertRaises(ValueError):
+                run.check_cleanup(None, None, replace(plan, steps=plan.steps[:-1]), number, {})
+            with self.assertRaises(ValueError):
+                run.check_cleanup(None, None, plan, number + 1, {})
+            self.assertEqual(drop.call_count, 2)
+            connect.assert_not_called()

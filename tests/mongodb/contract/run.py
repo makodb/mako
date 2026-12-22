@@ -19,9 +19,9 @@ import log_target
 import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
-from mongo80 import driver_helpers, retention, transfer_handoff, transfer_restart
+from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80.client import PublishedCall
-from mongo80.terms import InterruptCommit, ProcessExit, Violation, check
+from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
 from sources import CACHE
 import targets
 import shell_client
@@ -115,6 +115,39 @@ def example_verdict(plans, report):
             raise ValueError("missing or unexpected published example verdict")
         return "incomplete"
     return "matched" if all(result["matched"] for result in report["publishedExamples"]) else "different"
+
+
+def check_cleanup(connection, deployment, plan, index, env):
+    """Keep a rejected drop failed. Diagnose only its four frozen catalog reads."""
+    if plan not in (*index_cleanup.histories(), *index_cleanup.recovery()):
+        raise ValueError("unregistered partial index cleanup")
+    step = plan.steps[index - 1]
+    if index_cleanup.DROP not in step.rules:
+        raise ValueError("expected the single routed cleanup command")
+    reply = wire.observe(connection, index, step, env)
+    try:
+        check(step.expect, reply, env)
+    except Violation as error:
+        try:
+            check(fail(), reply, {})
+        except Violation:
+            raise error from None
+        results = []
+        targets = (deployment.port, deployment.data_port, deployment.router_port, deployment.router_port)
+        for number, (read, port) in enumerate(zip(plan.steps[index:index+4], targets, strict=True), index + 1):
+            if read.command not in ("listIndexes", "checkMetadataConsistency"):
+                raise ValueError("expected a read-only cleanup diagnostic")
+            try:
+                with wire.connect(port) as observer:
+                    wire.exchange(observer, number, read, dict(env))
+            except Violation:
+                results.append("failed")
+            except (OSError, ValueError):
+                results.append("unavailable")
+            else:
+                results.append("passed")
+        detail = "catalog diagnostics (config, data, router, consistency) " + ", ".join(results)
+        raise Violation(f"{error} (command error {reply.get('code')!r}), {detail}") from error
 
 
 def execute(target, plans, deployment, report, adapter):
@@ -286,6 +319,8 @@ def execute(target, plans, deployment, report, adapter):
                         elif type(step) is shard_analysis.Analyze:
                             check(step.expect, shell_client.invoke(adapter.shell, port, step), env, "mongosh")
                             matched = None
+                        elif index_cleanup.DROP in step.rules:
+                            matched = check_cleanup(connection, deployment, plan, index, env)
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):
                             matched = wire.exchange(connection, index, step, env, workload=plan.steps[index - 2])
                         elif {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):

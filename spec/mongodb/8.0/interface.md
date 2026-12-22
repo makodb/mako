@@ -1410,6 +1410,12 @@ the original UUID and all rows. Repeat with the other owner missing
 the definition. The persistent cases reopen both members before and
 after the removal.
 
+The recommended cleanup does not specify the reply when one owner
+lacks the index. Keep the success requirement under mandatory review.
+After an explicit rejection, run only the next four frozen catalog reads
+as diagnostics. Their results earn no credit. The drop and history
+remain failed and the runner stops before any further state change.
+
 Direct setup gives a known partial catalog without introducing a race.
 These cases leave the original cause of a partial build, concurrent
 operations, array selection and multiple differing definitions open.
