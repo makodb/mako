@@ -248,7 +248,9 @@ test](interface.md#server-controls-for-public-pool-events) uses
 the same pinned public Python observer described below. Each
 program has a private process. A separate client installs the
 published control, checks the entry count and disables it.
-Use `pool-events` for the independent relay observation.
+Eight [recovery programs](interface.md#pool-clear-counts-during-recovery)
+also count public notifications. Use `pool-events` for the fault-free
+streaming case and the independent relay observations.
 
 ### Pool events
 

@@ -3812,6 +3812,33 @@ connection, command and retry events. Disable the point and read
 the stored documents independently. The three cases exercise a
 non-retried read, a retried read and a retried update.
 
+### Pool clear counts during recovery
+
+The [supplemental schedules](mongo80/pool_recovery.py) attach the
+pool listener before opening the application client. Keep the setup
+client's activity outside that subscription. For the seven
+[wait operations](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2425-L2472)
+observe Unknown, then at least one pool clear within the specified
+deadlines. Include events already received. Take each exact count
+after the last acknowledged write, before closing the application
+client. Read the outcome on the setup connection.
+
+| Schedule | Wait for clear | Final count |
+| --- | --- | --- |
+| Streaming heartbeat with two seconds between writes | No | 0 |
+| Zero connect timeout with 750 ms between installation and the next write | No | 0 |
+| Established heartbeat interrupted by a command error | Yes | 1 |
+| Established heartbeat disconnected or delayed beyond its timeout | Yes | Unspecified |
+| Two concurrent finds or inserts with shutdown errors | Yes | 1 |
+| Monitor cancellation or six writers sharing one connection | Yes | 1 |
+
+Use the fault-free streaming schedule in `pool-events`. Each of the
+other eight runs in `pool-faults` installs its own control after the
+first acknowledgment and checks the entry count on cleanup. Preserve
+the [C driver programs](#installed-recovery-controls) as the witnesses
+for the published server controls. Replacing a connection alone does
+not establish that the driver delivered any pool notification.
+
 ### Pinned router faults
 
 The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)
@@ -4181,16 +4208,16 @@ to Unknown before the operation and a successful discovery before
 return. [Monitoring error handling](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L495-L522)
 governs recovery. Check the complete inserted pair in the command
 callback, its acknowledgment, and a sorted readback on an independent
-client after the pool closes. Installing a failpoint on a live server
-remains a partial check.
+client after the pool closes. Use the [installed recovery controls](#installed-recovery-controls)
+to verify the server-side installation separately.
 
 The [streaming timeout case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-timeout.json#L348-L514)
 requires two seconds between writes. A 250 ms connection timeout is
 shorter than the 500 ms heartbeat period. Check for an awaited heartbeat,
 no server change to Unknown and the same application socket for both
 writes. The monitor can receive multiple replies to an awaitable hello.
-The relay forwards them unchanged. Socket identity gives partial
-evidence for the absence of a pool clear. It cannot count CMAP events.
+The relay forwards them unchanged. The [separate listener](#pool-clear-counts-during-recovery)
+checks for the absence of a pool clear.
 
 ### Established monitor recovery
 
@@ -4269,11 +4296,10 @@ errors and a single change to Unknown. A second error from a
 must leave the topology alone.
 
 Require a successful recovery write on a third application socket.
-Independent readback must contain exactly keys 1 and 4. Replacing
-both affected sockets gives partial evidence for clearing the pool.
-It cannot establish the count of CMAP notifications. The fixture
-installs the error at the relay and leaves server failpoint
-installation partial.
+Independent readback must contain exactly keys 1 and 4.
+Require the [separate listener](#pool-clear-counts-during-recovery)
+for the pool clear count and the [installed control](#installed-recovery-controls)
+for the server fault.
 
 ### Monitor cancellation during write retry
 
@@ -4291,8 +4317,8 @@ must use the same identity on separate application connections.
 Check the public inserted identifiers for keys 2 and 3, one
 transition to Unknown and independent readback of keys 1 through 3.
 This covers the [replica case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/cancel-server-check.json).
-Cancellation in a routed deployment and direct observation of
-pool clearing remain open.
+Use the [pool observer](#pool-clear-counts-during-recovery) to count
+clears in the replica case. Cancellation in a routed deployment remains open.
 
 ### Waiters during a connection failure
 

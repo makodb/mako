@@ -137,7 +137,7 @@ def extract(root):
 
 def installed():
     from mongo80 import pool_faults
-    return {(monitor_recovery.ROOT + p.suite + ".json", p.index): p for p in pool_faults.histories()}
+    return {(monitor_recovery.ROOT + p.suite + ".json", p.index): p for p in pool_faults.published()}
 
 
 def installation(row, plan, data=None):

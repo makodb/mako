@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import fail_points, pool_events as pool, server_faults
+from . import fail_points, pool_events as pool, pool_recovery, server_faults
 from .terms import Advanced, Bind, Contains, Kind, Metric, OneOf, Ref, ok
 
 
@@ -44,5 +44,9 @@ def compile_program(program):
     return replace(program, name="native-" + program.name, profile=profile, steps=(control,))
 
 
-def histories():
+def published():
     return [compile_program(plan) for plan in pool.histories()]
+
+
+def histories():
+    return published() + pool_recovery.installed()

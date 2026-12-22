@@ -5,6 +5,7 @@ from functools import cache
 import json
 
 from mongo80 import monitor_recovery as recovery, overload, pool_supplement as model, primary_change, runner_cases
+from mongo80 import fail_points, pool_recovery, server_faults
 
 
 @dataclass(frozen=True)
@@ -154,8 +155,49 @@ def ping(plan, data=None):
     return Witness(primary, sites)
 
 
+def recovery_counts(plan, data=None):
+    import published_recovery as reviewed
+    suite = plan.suite.removeprefix(recovery.ROOT)
+    primary = pool_recovery.source(suite, plan.index)
+    wait, final = pool_recovery.SITES[suite, plan.index]
+    sites = {}
+    if wait is not None:
+        sites.update(operation(wait, "waitForEvent"))
+    if final is not None:
+        sites.update(operation(final, "assertEventCount"))
+    if data is not None:
+        test, create = reviewed.setup(data, suite, plan.index, primary)
+        ops = test["operations"]
+        req = plan.steps[0].request
+        exact(ops[0], create)
+        exact(req["options"], create["arguments"]["entities"][0]["client"]["uriOptions"])
+        exact(data["initialData"], [{"databaseName": req["database"], "collectionName": req["collection"],
+                                     "documents": []}])
+        exact(test["outcome"], [{"databaseName": req["database"], "collectionName": req["collection"],
+                                 "documents": plan.steps[0].expect["outcome"]}])
+        arg = "document" if primary.intercept else "documents"
+        exact(ops[1]["arguments"], {arg: req["before"]})
+        if primary.times:
+            exact(ops[2], reviewed.fault(primary))
+            exact(ops[2]["arguments"]["failPoint"], req["install"])
+        if "workers" in req:
+            workers = [op["arguments"]["operation"] for op in ops if op["name"] == "runOnThread"]
+            exact([w["arguments"] for w in workers or [ops[3]]], req["workers"])
+        if wait is not None:
+            exact(ops[wait - 1], reviewed.count_event(reviewed.UNKNOWN, 1, wait=True))
+            exact(ops[wait], reviewed.count_event(reviewed.CLEAR, 1, wait=True))
+            after = wait + 1
+        else:
+            after = final - 2
+            exact(ops[after - 1], {"name": "wait", "object": "testRunner", "arguments": {"ms": req["intervalMS"]}})
+        exact(ops[after]["arguments"], {arg: req["after"]})
+        if final is not None:
+            exact(ops[final], reviewed.count_event(reviewed.CLEAR, int(wait is not None)))
+    return Witness(primary.name, sites)
+
+
 def registered():
-    plans = model.histories()
+    plans = model.histories() + pool_recovery.installed()
     result = {(p.suite + ".json", p.index): p for p in plans}
     if len(result) != len(plans) or len({p.name for p in plans}) != len(plans):
         raise ValueError("duplicate supplemental CMAP program")
@@ -165,6 +207,7 @@ def registered():
 def describe(plan, row, data=None):
     audit = {model.RETURN: retries, model.ELECTION: election, model.SUBSCRIBE: runner, model.IDLE: runner,
              model.OPEN: ping, model.METADATA: ping}
+    audit.update(dict.fromkeys(pool_recovery.RULES, recovery_counts))
     witness = audit.get(plan.steps[0].rules[0], network)(plan, data)
     if (row.get("history") != witness.primary or row["gate"] != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (plan.suite + ".json", plan.index)):
@@ -180,7 +223,8 @@ def validate(row, program, deployed, peers):
         return
     binding, _ = describe(program, row)
     exact(row.get("poolObserver"), binding)
-    topology = {"standalone": "single", "replica": "replicaset", "voters": "replicaset"}
+    topology = {"standalone": "single", "replica": "replicaset", "voters": "replicaset",
+                fail_points.PROFILE: "single", server_faults.PROFILE: "replicaset"}
     if (deployed.get(program.name) != program.profile or program.name in peers
             or topology[program.profile] not in row["ordinary"]):
         raise ValueError("invalid supplemental CMAP deployment")

@@ -7,6 +7,7 @@ import unittest
 import contract
 import driver
 import monitor_relay
+import obligations
 import sources
 import wire
 from mongo80 import monitor_recovery as model
@@ -110,8 +111,11 @@ class MonitorRecovery(unittest.TestCase):
             check(plan.steps[5].expect.fields["elapsedMS"], Long(1999), {})
         rows = [(r, a) for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
                 if r.get("history") == plan.name]
-        (_, entry), = rows
-        self.assertEqual([s["basis"] for s in entry["sites"] if s["status"] == "partial"], ["socketIdentity"])
+        (row, entry), = rows
+        primary = {k: v for k, v in row.items() if k != "poolObserver"}
+        site, = [s for s in entry["sites"] if s.get("basis") == "poolEvents"]
+        self.assertEqual(site["status"], "modeled")
+        self.assertEqual(obligations.disposition(primary, site), ("partial", "socketIdentity"))
 
     def test_application_failure_touches_only_selected_command(self):
         for suite in model.APPLICATION:

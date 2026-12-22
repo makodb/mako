@@ -5,8 +5,9 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import time
 
-from mongo80 import pool_events as model, pool_faults, pool_supplement as extra, primary_change, replica
+from mongo80 import pool_events as model, pool_faults, pool_recovery, pool_supplement as extra, primary_change, replica
 from mongo80.terms import Long, Violation
 import pool_relay
 import sources
@@ -408,6 +409,69 @@ def installed(port, setup, log, options, req):
     return {**controller.results, "observed": observed}
 
 
+def recovery_workers(collection, requests, shutdown):
+    from pymongo.errors import NotPrimaryError, OperationFailure
+    start = threading.Barrier(len(requests), timeout=10)
+
+    def apply(call):
+        start.wait()
+        try:
+            if "filter" in call:
+                list(collection.find(call["filter"]))
+                return None
+            result = collection.insert_one(dict(call["document"]))
+            return result.inserted_id if result.acknowledged else None
+        except (NotPrimaryError, OperationFailure) as exc:
+            if not shutdown:
+                raise
+            return (exc.details or {}).get("code")
+
+    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+        return list(pool.map(apply, requests))
+
+
+def recovery_observer(port, setup, log, req):
+    from pymongo import MongoClient
+
+    def write(items):
+        if type(items) is list:
+            return collection.insert_many([dict(d) for d in items]).acknowledged
+        return collection.insert_one(dict(items)).acknowledged
+
+    controller = Control(setup, req, log)
+    saved = setup[req["database"]].create_collection(req["collection"])
+    options = {"serverSelectionTimeoutMS": 15000, **req["options"]}
+    if "workers" not in req:
+        options["serverMonitoringMode"] = "stream"
+    result = {}
+    with MongoClient("127.0.0.1", port, directConnection=True, event_listeners=listeners(log), **options) as client:
+        collection = client[req["database"]][req["collection"]]
+        result["before"] = write(req["before"])
+        if "install" in req:
+            controller.enable(True)
+        try:
+            if "workers" in req:
+                shutdown = "errorCode" in req["install"]["data"]
+                result["workers"] = recovery_workers(collection, req["workers"], shutdown)
+            if "intervalMS" in req:
+                start = time.monotonic_ns()
+                time.sleep(req["intervalMS"] / 1000)
+                result["elapsedMS"] = Long((time.monotonic_ns() - start) // 1000000)
+            else:
+                log.wait(lambda: "Unknown" in log.changes, "Unknown event")
+                log.wait(lambda: log.events(extra.CLEAR), "pool clear")
+                with log.changed:
+                    result.update(unknown="Unknown" in log.changes, waitCount=len(log.events(extra.CLEAR)))
+            result["after"] = write(req["after"])
+            if req["finalSnapshot"]:
+                with log.changed:
+                    result["finalCount"] = len(log.events(extra.CLEAR))
+        finally:
+            if "install" in controller.results:
+                controller.enable(False)
+    return {**controller.results, **result, "outcome": list(saved.find({}).sort("_id", 1))}
+
+
 def observe(port, plan):
     if type(plan) is not model.Program or plan not in model.histories() + extra.histories() + pool_faults.histories():
         raise ValueError("unreviewed observer input")
@@ -434,6 +498,8 @@ def observe(port, plan):
                    "socketTimeoutMS": 12000, **req["options"]}
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
+            if step.rules[0] in pool_recovery.RULES:
+                return recovery_observer(port, setup, log, req)
             if "initial" in req or "filter" in req:
                 collection = setup[model.DATABASE].create_collection(req["collection"])
                 if "initial" in req and not collection.insert_many([dict(d) for d in req["initial"]]).acknowledged:

@@ -11,7 +11,7 @@ import pool_relay
 import pool_target
 import run
 import sources
-from mongo80 import pool_events as model, pool_faults, server_faults
+from mongo80 import pool_events as model, pool_faults, pool_recovery, server_faults
 from mongo80.terms import Long, Unsupported, Violation, check
 import wire
 
@@ -45,29 +45,63 @@ class PoolObserverTests(unittest.TestCase):
 
     def test_installed_controls_use_a_private_process_for_each_published_case(self):
         plans = contract.compile_plans(pool_faults.SUITE)
-        self.assertEqual(len(plans), 6)
+        self.assertEqual(len(plans), 14)
         groups = list(run.deployments(run.selected(pool_faults.SUITE, None)))
-        self.assertEqual(len(groups), 6)
+        self.assertEqual(len(groups), len(plans))
         self.assertCountEqual([g[-1].name for _, g in groups], [p.name for p in plans])
         for profile, group in groups:
             plan = group[-1]
             self.assertEqual(group[:-1], [server_faults.bootstrap()] if profile == server_faults.PROFILE else [])
             req = plan.steps[0].request
             self.assertNotIn("fault", req)
-            self.assertEqual(req["install"]["data"]["appName"], req["options"]["appname"])
+            if "appName" in req["install"]["data"]:
+                self.assertEqual(req["install"]["data"]["appName"], req["options"]["appname"])
+            else:
+                self.assertTrue(plan.suite.endswith("/cancel-server-check"))
             self.assertEqual(req["off"], server_faults.OFF)
             with self.assertRaises(ValueError):
                 pool_target.observe(1, replace(plan, name="unpublished"))
             expected = plan.steps[0].expect
             env = {}
             check(expected["install"], {"ok": 1, "count": 7}, env)
-            check(expected["off"], {"ok": 1, "count": 8}, env)
+            increment = req["install"]["mode"].get("times", 1) if plan in pool_recovery.installed() else 1
+            check(expected["off"], {"ok": 1, "count": 7 + increment}, env)
             for bad in (7, 6, 8.0):
                 with self.assertRaises(Violation):
                     check(expected["off"], {"ok": 1, "count": bad}, env)
             if plan.suite == model.INTERRUPT:
                 with self.assertRaises(Violation):
                     check(expected["off"], {"ok": 1, "count": 12}, env)
+
+    def test_public_clear_counts_cannot_be_replaced_by_socket_identity_or_server_entries(self):
+        plans = {p.name: p for p in [pool_recovery.streaming(), *pool_recovery.installed()]}
+        self.assertEqual(len(plans), 9)
+        total = 0
+        for row, entry in zip(sources.rows("unified"), sources.rows("assertions"), strict=True):
+            name = row.get("poolObserver", {}).get("history")
+            if name not in plans:
+                continue
+            step, = plans.pop(name).steps
+            self.assertEqual("install" in step.request, "serverFault" in row)
+            sites = [s for s in entry["sites"] if s.get("observerHistory") == name]
+            self.assertEqual([s["subject"] for s in sites],
+                             (["waitForEvent"] if "waitCount" in step.expect else []) +
+                             (["assertEventCount"] if step.request["finalSnapshot"] else []))
+            primary = {k: v for k, v in row.items() if k != "poolObserver"}
+            for site in sites:
+                total += 1
+                self.assertEqual((site["status"], site["basis"]), ("modeled", "poolEvents"))
+                self.assertEqual(obligations.disposition(primary, site), ("partial", "socketIdentity"))
+            if "waitCount" in step.expect:
+                check(step.expect["waitCount"], 2, {})
+                with self.assertRaises(Violation):
+                    check(step.expect["waitCount"], 0, {})
+            if "finalCount" in step.expect:
+                with self.assertRaises(Violation):
+                    check(step.expect["finalCount"], 2, {})
+                check(step.expect["finalCount"], int("intervalMS" not in step.request), {})
+        self.assertFalse(plans)
+        self.assertEqual(total, 14)
 
     def test_pool_installation_must_cover_the_exact_on_and_off_paths(self):
         mapping = published_pool_events.installed()
@@ -179,7 +213,7 @@ class PoolObserverTests(unittest.TestCase):
         rows = [row for row in sources.rows("unified") if row.get("history") in names]
         self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
         extras = {row["poolObserver"]["history"] for row in sources.rows("unified") if "poolObserver" in row}
-        self.assertEqual({r["history"] for r in rows} | extras, names)
+        self.assertEqual({r["history"] for r in rows} | extras, names | {p.name for p in pool_recovery.installed()})
         self.assertTrue(all("runnerSkipLine" in row for row in rows))
         registry = contract.rulebook()
         for plan in plans:

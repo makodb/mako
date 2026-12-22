@@ -1,7 +1,7 @@
 """Public CMAP witnesses for sites with a separate libmongoc program."""
 
 from . import monitor_recovery as recovery, overload, primary_change, replica, runner_cases
-from . import client_metadata, command_logs, discovery_logs
+from . import client_metadata, command_logs, discovery_logs, pool_recovery
 from .pool_events import Check, Program, pair
 from .terms import Bind, DifferentFrom, Kind, Labels, Ref, require
 
@@ -155,4 +155,5 @@ def ping(metadata):
 
 
 def histories():
-    return [runner(*key) for key in RUNNER] + recoveries() + [retries(), election(), ping(False), ping(True)]
+    return [runner(*key) for key in RUNNER] + recoveries() + [
+        retries(), election(), ping(False), ping(True), pool_recovery.streaming()]
