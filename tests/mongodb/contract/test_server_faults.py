@@ -10,7 +10,7 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import server_faults as model
+from mongo80 import concern_errors, fail_points, server_faults as model
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,12 +21,13 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 152)
+        self.assertEqual(len(self.plans), 180)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertCountEqual(names, [r["serverFault"]["history"] for r in self.rows])
         for plan in self.plans:
-            self.assertEqual(plan.profile, model.PROFILE)
+            expected = fail_points.PROFILE if plan.suite.startswith(concern_errors.PREFIX) else model.PROFILE
+            self.assertEqual(plan.profile, expected)
             self.assertNotIn("overloadFaults", str(plan.steps))
             self.assertNotIn("overloadApplied", str(plan.steps))
             self.assertNotIn("injected command interruption", str(plan.steps))
@@ -67,6 +68,41 @@ class ServerFaultTests(unittest.TestCase):
         self.assertEqual(disabled.steps[0].request, {"api": "mongoc_client_new", "clientSlot": 1,
                                                     "defaultClient": True})
         self.assertNotIn("clientSlot", disabled.steps[-2].request)
+
+    def test_write_concerns_match_the_server_receipt_and_original_operation(self):
+        plans = [p for p in self.plans if p.suite.startswith(concern_errors.PREFIX)]
+        self.assertEqual(len(plans), 28)
+        self.assertEqual(list(run.deployments(plans)), [(fail_points.PROFILE, [p]) for p in plans])
+        self.assertEqual(run.selected(model.SUITE, plans[0].name), [plans[0]])
+        for plan in plans:
+            self.assertEqual(plan.owner, "client0")
+            self.assertTrue(all("injectConcern" not in s.request and "beforeConcern" not in s.expect.fields
+                                for s in plan.steps))
+            setup, disable = [s for s in plan.steps if model.CONTROL in s.rules]
+            write, = [s for s in plan.steps if s.request.get("observeServerReplies")]
+            replies = write.expect.fields["serverReplies"]
+            self.assertEqual(replies[-1]["reply"].fields["writeConcernError"].fields, concern_errors.ERROR)
+            self.assertEqual(disable.expect.fields["reply"].fields["count"].delta, 1)
+            skip = plan.suite.endswith("/gridfs") and plan.index == 1
+            self.assertEqual(setup.request["command"]["mode"], {"skip": 1} if skip else {"times": 1})
+            self.assertEqual(len(replies), 1 + int(skip))
+        grid = next(p for p in plans if p.suite.endswith("/gridfs") and p.index == 4)
+        rename = next(p for p in plans if p.suite.endswith("/db-coll-management") and p.index == 2)
+        self.assertEqual((grid.position, rename.position), (0, 1))
+        self.assertEqual([s.command for s in rename.steps if s.command in ("configureFailPoint", "renameCollection",
+                                                                         "drop")],
+                         ["drop", "configureFailPoint", "renameCollection", "configureFailPoint"])
+
+    def test_skipped_chunk_requires_a_success_before_the_file_error(self):
+        plan = next(p for p in self.plans if p.suite.endswith("/gridfs") and p.index == 1)
+        call = next(s for s in plan.steps if s.request.get("observeServerReplies"))
+        expected = call.expect.fields["serverReplies"]
+        first = {"name": "insert", "reply": {"ok": 1.0, "n": 1}}
+        failed = {"name": "insert", "reply": {**first["reply"], "writeConcernError": concern_errors.ERROR}}
+        check(expected, [first, failed], {})
+        for changed in ([failed], [failed, first], [first, first], [failed, failed]):
+            with self.assertRaises(Violation):
+                check(expected, changed, {})
 
     def test_dirty_session_setup_does_not_consume_the_first_application_number(self):
         plan = next(p for p in self.plans if p.suite == "unified/poc-sessions")

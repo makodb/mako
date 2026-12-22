@@ -112,6 +112,27 @@ def catalog_examples(root):
     return extract(root, (catalog.COLLECTIONS, catalog.INDEXES), catalog.compile_program)
 
 
+def file_inputs(data, suite, index):
+    test = data["tests"][index]
+    grid = suite == files.GRID
+    setup, op = test["operations"]
+    gate = eligible(data, test)
+    if (set(test) != {"description", "operations"} or gate["gate"] != "candidate"
+            or "single" not in gate["ordinary"] or op["object"] != ("bucket0" if grid else "collection0")
+            or set(op) != {"name", "object", "arguments", "expectError"}):
+        raise ValueError("unexpected file or mapReduce test")
+    skip = int(grid and index == 1)
+    fault = setup["arguments"]["failPoint"]
+    command, = fault["data"]["failCommands"]
+    control = {"configureFailPoint": "failCommand", "mode": {"skip": 1} if skip else {"times": 1},
+               "data": {"failCommands": [command], "writeConcernError": model.ERROR}}
+    if setup != {"name": "failPoint", "object": "testRunner",
+                 "arguments": {"client": "client0", "failPoint": control}}:
+        raise ValueError("unknown file or mapReduce failure")
+    return {"suite": suite, "testIndex": index, "operation": op["name"], "arguments": op["arguments"],
+            "command": command, "concern": fault["data"]["writeConcernError"], "skip": skip}
+
+
 def file_examples(root):
     for suite in (files.GRID, files.MAP):
         name = model.PREFIX + suite
@@ -130,22 +151,9 @@ def file_examples(root):
         if data["createEntities"] != actors or decode(data["initialData"]) != source:
             raise ValueError("unknown file or mapReduce input")
         for index, test in enumerate(data["tests"]):
-            setup, op = test["operations"]
-            gate = eligible(data, test)
-            if (set(test) != {"description", "operations"} or gate["gate"] != "candidate"
-                    or "single" not in gate["ordinary"] or op["object"] != ("bucket0" if grid else "collection0")
-                    or set(op) != {"name", "object", "arguments", "expectError"}):
-                raise ValueError("unexpected file or mapReduce test")
-            skip = int(grid and index == 1)
-            fault = setup["arguments"]["failPoint"]
-            command, = fault["data"]["failCommands"]
-            control = {"configureFailPoint": "failCommand", "mode": {"skip": 1} if skip else {"times": 1},
-                       "data": {"failCommands": [command], "writeConcernError": model.ERROR}}
-            if setup != {"name": "failPoint", "object": "testRunner",
-                         "arguments": {"client": "client0", "failPoint": control}}:
-                raise ValueError("unknown file or mapReduce failure")
-            vector = {"suite": suite, "testIndex": index, "operation": op["name"], "arguments": op["arguments"],
-                      "command": command, "concern": fault["data"]["writeConcernError"], "skip": skip}
+            vector = file_inputs(data, suite, index)
+            skip, command = vector["skip"], vector["command"]
+            op = test["operations"][-1]
             plan = files.compile_program(vector)
             call, = (s for s in plan.steps if model.INJECT in s.rules)
             response = call.expect.fields

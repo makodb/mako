@@ -14,6 +14,7 @@ typedef struct {
     uint32_t metadata_count;
     bool cursor;
     bool write_result;
+    bool server_replies;
     bool snapshot;
     bool attempts;
     bool router;
@@ -133,6 +134,9 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
             BSON_APPEND_UTF8(&fields, "path", "atClusterTime");
             bson_append_iter(&fields, "time", -1, &it);
         }
+    } else if (monitor->server_replies) {
+        BSON_APPEND_UTF8(&fields, "name", mongoc_apm_command_succeeded_get_command_name(event));
+        BSON_APPEND_DOCUMENT(&fields, "reply", reply);
     } else if (monitor->write_result) {
         bson_t counts = BSON_INITIALIZER;
         const char *keys[] = {"ok", "n", "nErrors", "nMatched", "nModified"};
@@ -755,10 +759,12 @@ int main(int argc, char **argv) {
                          bson_has_field(req, "observeCursor") ||
                          bson_has_field(req, "observeAttemptCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
+        monitor.server_replies = bson_has_field(req, "observeServerReplies");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
         monitor.attempts = bson_has_field(req, "observeAttempts");
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
+                           monitor.server_replies ||
                            monitor.router || bson_has_field(req, "observeTimes")
                                ? &metadata : NULL;
         monitor.metadata_count = 0;
@@ -857,7 +863,8 @@ int main(int argc, char **argv) {
             probe.host = NULL;
         }
         if (monitor.metadata) {
-            const char *key = monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
+            const char *key = monitor.server_replies ? "serverReplies" :
+                              monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
                               monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
                               monitor.snapshot ? "snapshotReplies" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);

@@ -48,7 +48,8 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if suite == server_faults.SUITE and plans[0].name != server_faults.INIT:
+    if (suite == server_faults.SUITE and plans[0].profile == server_faults.PROFILE
+            and plans[0].name != server_faults.INIT):
         plans = [server_faults.bootstrap(), *plans]
     if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
         setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)

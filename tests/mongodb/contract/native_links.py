@@ -3,7 +3,8 @@
 import json
 from functools import cache
 
-from mongo80 import grid_retries, overload, overload_txn, server_faults as model, server_retries
+from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
+from mongo80 import server_concern, server_faults as model, server_retries
 
 
 @cache
@@ -20,6 +21,8 @@ def registered():
     programs = [model.backpressure(row) for row in sources.rows("overload")]
     programs.extend(model.backpressure(row, transaction=True) for row in sources.rows("overload_txn"))
     programs.extend(retry_programs().values())
+    for key in ("concern_errors", "concern_catalog", "concern_files"):
+        programs.extend(server_concern.compile_program(row) for row in sources.rows(key))
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -34,7 +37,10 @@ def binding(row):
         audit = "interceptFind"
     elif suite.startswith(server_retries.TRANSACTIONS) and not suite.startswith(overload_txn.PREFIX):
         audit = "closeRequest"
-    if (row.get("gate") != "candidate" or "replicaset" not in row["ordinary"] or not row.get("history")
+    required = "replicaset"
+    if suite.startswith(concern_errors.PREFIX):
+        audit, required = "injectConcern", "single"
+    if (row.get("gate") != "candidate" or required not in row["ordinary"] or not row.get("history")
             or audit not in row.get("checked", []) or ops.count("failPoint") != 1):
         raise ValueError("missing primary fault placement audit")
     return {"history": "native-" + row["history"],
@@ -43,7 +49,8 @@ def binding(row):
 
 def describe(row, program, data=None):
     link = binding(row)
-    if (type(program) is not model.Native or program.profile != model.PROFILE
+    profile = fail_points.PROFILE if row["suite"].startswith(concern_errors.PREFIX) else model.PROFILE
+    if (type(program) is not model.Native or program.profile != profile
             or (row["suite"], row["testIndex"]) != (program.suite + ".json", program.index)
             or link["history"] != program.name or row["operations"].index("failPoint") != program.position):
         raise ValueError("incorrect server fault case or operation")
@@ -69,6 +76,11 @@ def extract(row, data):
     elif suite.startswith(overload_txn.PREFIX):
         from published_overload_txn import inputs
         program = model.backpressure(inputs(data, suite.removeprefix(overload_txn.PREFIX), index), transaction=True)
+    elif suite.startswith(concern_errors.PREFIX) and row["gate"] == "candidate":
+        from published_concern_errors import file_inputs, inputs
+        name = suite.removeprefix(concern_errors.PREFIX)
+        reader = file_inputs if name in (concern_files.GRID, concern_files.MAP) else inputs
+        program = server_concern.compile_program(reader(data, name, index))
     else:
         program = retry_programs().get((row["suite"], index))
         if program is None:
@@ -81,6 +93,6 @@ def validate(row, program, deployed, peers):
         if "serverFault" in row:
             raise ValueError("unregistered server fault witness")
         return
-    if (row.get("serverFault") != describe(row, program) or deployed.get(program.name) != model.PROFILE
+    if (row.get("serverFault") != describe(row, program) or deployed.get(program.name) != program.profile
             or program.name in peers):
         raise ValueError("missing or ambiguous server fault deployment")

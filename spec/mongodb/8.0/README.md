@@ -198,8 +198,9 @@ interface. The history manifest still covers every test step.
 ### Server faults
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite server-faults`.
-Choose `durable` or `mongodb` separately. This private replica set
-enables test commands and uses the real C driver. The
+Choose `durable` or `mongodb` separately. The private replica set
+and isolated standalone processes enable test commands and use
+the real C driver. The
 [control protocol](interface.md#published-server-faults) checks the
 installation, application behavior and cleanup in one history.
 Use `--case native-driver-overload_loop_0` to select one case and

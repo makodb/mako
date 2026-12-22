@@ -370,7 +370,7 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     if (type(plan) is server_faults.Native or plan.profile == server_faults.PROFILE or
-            any({"failPointControl", "defaultClient"}.intersection(s.request)
+            any({"failPointControl", "defaultClient", "observeServerReplies"}.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):
         import contract
         import contract_export

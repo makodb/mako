@@ -339,7 +339,7 @@ def markdown(report):
     yield "## Published C driver tests"
     yield ""
     yield (f"The [server fault suite](README.md#server-faults) exercises {len(report['serverFaults'])} "
-           "published libmongoc cases with a private replica set. Each installation has a separate "
+           "published libmongoc cases with a private standalone or replica set. Each installation has a separate "
            "assertion link. The default suite excludes these controls.")
     yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "

@@ -3566,7 +3566,7 @@ remain outside this model.
 
 The [native histories](mongo80/server_faults.py) use the
 [unified runner protocol](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L1995-L2019).
-On a private one-member replica set with test commands enabled,
+On a private standalone or one-member replica set with test commands enabled,
 execute the named operation in its declared position. Use the
 designated client without URI timeout options, primary read preference
 and the admin database for both installation and
@@ -3605,6 +3605,16 @@ number. The next insert advances it. Destroying that session discards
 its lease. In a transaction a first statement interrupted by a closed
 connection receives a transient transaction label and no retry.
 Check the abort, dirty session retirement and absence of visible writes.
+
+The [acknowledgment cases](mongo80/server_concern.py) use one fresh
+standalone server per history. A write returning `ok: 1` must produce
+a [successful command callback](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L56-L82)
+that carries the command result and supplied write concern error.
+Check that callback separately from the failing C operation. Read
+the resulting document, collection, index, output or stored file.
+In the [metadata upload case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/read_write_concern/write-concern-errors/gridfs.json#L91-L121)
+skip one chunk insert. Require its successful acknowledgment before
+the metadata error. The cumulative counter advances only once.
 
 The published operation, control document, source gate, actor and
 program name must agree before recording a `serverInstallation`
