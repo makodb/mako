@@ -411,6 +411,43 @@ def rejected_grid_uploads():
 
 
 @cache
+def permitted_transactions(layer, sharded):
+    """Build fresh allowlists independently of the schedules submitted to validate()."""
+    if sharded:
+        if layer == "client":
+            return (*stable_client.ordinary(shard_transactions.clients()), *transfer_cases())
+        return (*shard_transactions.histories(), *shard_transactions.recovery(),
+                *shard_statistics.histories(), *interrupted_commits())
+    return tuple(routed_txn.clients() if layer == "client" else routed_txn.histories())
+
+
+@cache
+def router_recoveries():
+    return (*routed_txn.recoveries(), *shard_transactions.recovery())
+
+
+@cache
+def replica_restarts():
+    return (query_settings.recovery(), oplog.recovery(), oplog.recovery(flush=True),
+            cluster_parameters.recovery(), session_store.synced(True), owners.recovery(),
+            *dedicated_load.recovery(), *dedicated_ranges.recovery(), *dedicated_auto.recovery(),
+            *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
+            *shard_transactions.recovery(), *interrupted_commits(),
+            collection_move.move(restart=True), partition_moves.recovery(),
+            partition_reduce.history(reopen=True))
+
+
+@cache
+def cluster_maintenance():
+    return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
+            owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
+            *dedicated_load.histories(), *dedicated_load.recovery(),
+            *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
+            *dedicated_auto.histories(), *dedicated_auto.recovery(), partition_distribution.waiting(),
+            *dedicated_writes.histories(), dedicated_writes.recovery(), transfer_handoff.bootstrap())
+
+
+@cache
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
@@ -420,8 +457,7 @@ def paired_schedules(layer):
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
                 *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
                 *jumbo.recovery(),
-                *shard_transactions.histories(),
-                *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
+                *permitted_transactions(layer, True),
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *partition_distribution.histories(),
@@ -680,7 +716,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid interrupted commit schedule in {plan.name}")
         if layer == "wire" and any(commit_counts.RECOVER in s.rules or routed_txn.RECOVER in s.rules
                                    for s in plan.steps):
-            if plan not in (*routed_txn.recoveries(), *shard_transactions.recovery()):
+            if plan not in router_recoveries():
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
         database_helpers = layer == "client" and database_api.authorized(plan)
         paired = plan.profile == replica.ROUTERS
@@ -700,13 +736,7 @@ def validate(plans, rules, layer="wire"):
                 routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
                 or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
                 for s in plan.steps):
-            if plan.profile == replica.SHARDS:
-                allowed = ([*stable_client.ordinary(shard_transactions.clients()), *transfer_cases()] if layer == "client"
-                           else [*shard_transactions.histories(), *shard_transactions.recovery(),
-                                 *shard_statistics.histories(), *interrupted_commits()])
-            else:
-                allowed = routed_txn.clients() if layer == "client" else routed_txn.histories()
-            if plan not in allowed:
+            if plan not in permitted_transactions(layer, plan.profile == replica.SHARDS):
                 raise ValueError(f"invalid router transaction in {plan.name}")
         if layer == "client" and (plan.name.startswith(("driver-overload_", "driver-txn_overload_")) or any(
                 (overload.RULES | overload_txn.RULES).intersection(s.rules)
@@ -1055,15 +1085,7 @@ def validate(plans, rules, layer="wire"):
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
             raise ValueError("member addressing outside three-voter profile")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
-            if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
-                                               owners.bootstrap(), owners.drain(), owners.drain(paused=True),
-                                               *dedicated.histories(), *dedicated.recovery(),
-                                               *dedicated_load.histories(), *dedicated_load.recovery(),
-                                               *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
-                                               *dedicated_auto.histories(), *dedicated_auto.recovery(),
-                                               partition_distribution.waiting(),
-                                               *dedicated_writes.histories(), dedicated_writes.recovery(),
-                                               transfer_handoff.bootstrap()):
+            if layer != "wire" or plan not in cluster_maintenance():
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
@@ -1150,16 +1172,7 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
                 replica_restart = step.reopen_before and plan.profile in replica.REOPEN
-                if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
-                                                     oplog.recovery(flush=True), cluster_parameters.recovery(),
-                                                     session_store.synced(True), owners.recovery(),
-                                                     *dedicated_load.recovery(),
-                                                     *dedicated_ranges.recovery(),
-                                                     *dedicated_auto.recovery(),
-                                                     *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
-                                                     *shard_transactions.recovery(), *interrupted_commits(),
-                                                     collection_move.move(restart=True), partition_moves.recovery(),
-                                                     partition_reduce.history(reopen=True)):
+                if replica_restart and plan not in replica_restarts():
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
