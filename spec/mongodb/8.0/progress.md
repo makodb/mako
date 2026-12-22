@@ -4899,6 +4899,33 @@ Of 8,705 published assertions, 3,906 have full source mappings,
 explicitly ignore both result and error. An ordinary endpoint with
 no service identifier cannot demonstrate live load balancing.
 
+### Application disconnects, timeouts and checkout
+
+The four established application cases on `e1363860338afa27`
+passed alongside the earlier monitors in 12 histories and 128
+steps on each of memory, durable Mako and MongoDB. Dropping a batch
+before dispatch preserved just the seed and the later acknowledged
+batch. A timed-out find kept the server known while the affected
+connection closed. CMAP waits and check-in order remain open.
+
+The initial checkout fixture on `5486d2650a893bfe` misclassified
+a second monitoring connection as an application socket. The pinned
+[C background monitor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-background-monitoring.c#L100-L111)
+starts a separate RTT monitor when a topology version is present.
+Contract `dcaa0ef712235368` at `a9c6a878f` gates the insert on
+that monitor's first poll. It retains both mandatory error labels,
+the ban on sending an insert, no change to Unknown and unchanged
+stored documents. A fourth connection fails the schedule.
+
+With 1,335 pinned documents and libmongoc 2.6.1, all 1,301 offline
+tests passed. The focused suite included 16 recovery programs and a
+replica bootstrap. Memory passed all 17 histories and 168 steps in
+27.275 seconds. Durable Mako passed in 27.091 seconds and the
+independent MongoDB check passed in 29.133 seconds. This covers
+single-node discovery, application failure and checkout. It leaves
+the four empty CMAP streams, server fault installation and
+multi-member recovery open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
