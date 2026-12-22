@@ -815,7 +815,7 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
-        if (pooled) pool_collect(pool, &events, &result);
+        if (pooled) pool_collect(pool, req, &events, &result);
         if (logs.messages) {
             BSON_APPEND_ARRAY(&result, "logs", &messages);
             logs.messages = NULL;

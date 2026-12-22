@@ -30,7 +30,7 @@ typedef struct pool_observer pool_observer_t;
 pool_observer_t *pool_begin(void);
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
                   const bson_t *req, bson_t *out);
-void pool_collect(pool_observer_t *state, bson_t *events, bson_t *result);
+void pool_collect(pool_observer_t *state, const bson_t *request, bson_t *events, bson_t *result);
 void pool_finish(pool_observer_t *state);
 
 typedef struct {

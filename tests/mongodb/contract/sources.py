@@ -945,6 +945,7 @@ def inventory(offline, write):
         import published_logs
         import published_selection
         import published_topology
+        import published_recovery
         import published_management
         import published_grid_ids
         import published_grid_retries
@@ -1002,6 +1003,7 @@ def inventory(offline, write):
         audited.extend(published_topology.lifecycles(root))
         audited.extend(published_topology.modes(root))
         audited.extend(published_topology.logs(root))
+        audited.extend(published_recovery.handshakes(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))

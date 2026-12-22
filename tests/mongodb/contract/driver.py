@@ -1,6 +1,7 @@
 """Compile the C adapter and exercise a history through private libmongoc clients."""
 
 from pathlib import Path
+from dataclasses import replace
 import shlex
 import subprocess
 from urllib.parse import quote
@@ -9,6 +10,9 @@ import bsoncodec
 import build_driver
 import client_frames
 import loss
+import monitor_relay
+from mongo80 import monitor_recovery
+from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
@@ -105,6 +109,18 @@ def watch_series(iterations, applied):
 
 
 def observe(binary, port, plan):
+    if type(plan) is monitor_recovery.Recovery:
+        if plan not in monitor_recovery.histories():
+            raise ValueError("unreviewed monitor recovery")
+        first, = invoke(binary, port, ClientHistory(plan.name, plan.steps[:1]))
+        with monitor_relay.observe(port, plan) as relay:
+            observed = invoke(binary, relay.server_address[1], plan)
+        snapshot, = (value for step, value in zip(plan.steps[1:-1], observed, strict=True)
+                     if step.request.get("snapshotMonitor"))
+        snapshot["greetingFaults"] = [relay.applied[key] for key in sorted(relay.applied)]
+        snapshot["writeConnections"] = relay.writes
+        last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:]))
+        return [first, *observed, last]
     if type(plan) is ordinary_connection.Connection:
         if plan not in ordinary_connection.histories():
             raise ValueError("unreviewed load balancing client")
@@ -297,6 +313,11 @@ def connection_string(port, plan, trust):
             uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
     if type(plan) is topology_logs.Journal and plan.application:
         uri += "&appName=" + quote(plan.application, safe="")
+    if type(plan) is monitor_recovery.Recovery:
+        if plan not in monitor_recovery.histories():
+            raise ValueError("invalid monitor recovery options")
+        uri += (f"&connectTimeoutMS={plan.connect_ms}&heartbeatFrequencyMS={plan.heartbeat_ms}"
+                "&appName=" + quote(plan.application, safe=""))
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
     if type(plan) is monitored_batches.ClientDefault:
@@ -361,16 +382,19 @@ def project_topology(step, observed):
 
 def invoke(binary, port, plan, *, trust=None):
     uri = connection_string(port, plan, trust)
+    if type(plan) is monitor_recovery.Recovery:
+        # The first and last calls run on independent, unmodified clients.
+        plan = replace(plan, steps=plan.steps[1:-1])
     steps = plan.steps
     wait = command_timeout(plan)
     batch = b"".join(inputs(plan))
     try:
         args = [binary, uri]
         if type(plan) in (selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
-                          topology_logs.Journal):
+                          topology_logs.Journal, monitor_recovery.Recovery):
             args.append("--pool")
         env = build_driver.env()
-        if type(plan) is heartbeat_modes.Monitor:
+        if type(plan) in (heartbeat_modes.Monitor, monitor_recovery.Recovery):
             # The published cases require a non-serverless process.
             for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
                 env.pop(key, None)

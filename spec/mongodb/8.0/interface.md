@@ -3732,6 +3732,28 @@ its command event and a successful reply. These cases leave a live
 load balancer, service identifiers, generation changes and connection
 pinning open.
 
+### Initial monitor recovery
+
+The [recovery model](mongo80/monitor_recovery.py) creates an empty
+private collection, then borrows a client from a new pool. An
+application-specific relay interrupts a finite number of initial
+greetings by closing, delaying or returning a command error.
+Check each delay with a monotonic clock. Require a public change
+to Unknown before the operation and a successful discovery before
+return. [Monitoring error handling](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-monitoring.md#L495-L522)
+governs recovery. Check the complete inserted pair in the command
+callback, its acknowledgment, and a sorted readback on an independent
+client after the pool closes. Installing a failpoint on a live server
+remains a partial check.
+
+The [streaming timeout case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/hello-timeout.json#L348-L514)
+requires two seconds between writes. A 250 ms connection timeout is
+shorter than the 500 ms heartbeat period. Check for an awaited heartbeat,
+no server change to Unknown and the same application socket for both
+writes. The monitor can receive multiple replies to an awaitable hello.
+The relay forwards them unchanged. Socket identity gives partial
+evidence for the absence of a pool clear. It cannot count CMAP events.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

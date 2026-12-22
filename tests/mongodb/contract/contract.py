@@ -51,6 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
+from mongo80 import monitor_recovery
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -443,7 +444,7 @@ def selection_cases():
 
 def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
-                  *topology_logs.histories())
+                  *topology_logs.histories(), *monitor_recovery.histories())
     return [p for p in candidates if profile is None or p.profile == profile]
 
 
@@ -622,6 +623,7 @@ def validate(plans, rules, layer="wire"):
                 or "observeLifecycle" in s.request
                 or "observeHeartbeats" in s.request or "deferWait" in s.request
                 or "topologyLogs" in s.request or "ignoreMessages" in s.request or "prefixMessages" in s.request
+                or {"observeIntervalMS", "monitorRecovery", "snapshotMonitor"}.intersection(s.request)
                 or s.request["api"].startswith(command_logs.OPTIONS) or s.request["api"] == command_logs.SET
                 or "observeLogs" in s.request or "logs" in s.expect.fields
                 or "observeDiscovery" in s.request or "discovery" in s.expect.fields
@@ -1522,6 +1524,8 @@ def _suites():
     clients.extend(heartbeat_callbacks)
     topology_messages = topology_logs.histories()
     clients.extend(topology_messages)
+    monitor_recoveries = monitor_recovery.histories()
+    clients.extend(monitor_recoveries)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1952,6 +1956,7 @@ def _suites():
             "topology-events": topology_callbacks,
             "heartbeat-modes": heartbeat_callbacks,
             "topology-logs": topology_messages,
+            "monitor-recovery": monitor_recoveries,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

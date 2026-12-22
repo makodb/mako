@@ -23,6 +23,7 @@ struct pool_observer {
     uint32_t beat_starts;
     uint32_t beat_successes;
     uint32_t beat_failures;
+    uint32_t awaited;
     uint32_t descriptions;
     uint32_t unknown;
     uint32_t commands;
@@ -30,6 +31,7 @@ struct pool_observer {
     bool observe_lifecycle;
     bool observe_beats;
     bool topology_logs;
+    bool monitor_recovery;
     command_log_t logs;
 };
 
@@ -164,6 +166,7 @@ static void beat(pool_observer_t *state, const char *key, bool awaited, uint32_t
     BSON_APPEND_BOOL(&row, key, awaited);
     pthread_mutex_lock(&state->lock);
     (*counter)++;
+    if (awaited && counter == &state->beat_starts) state->awaited++;
     append_event(&state->heartbeats, state->beats++, &row);
     pthread_cond_signal(&state->change);
     pthread_mutex_unlock(&state->lock);
@@ -197,7 +200,7 @@ static bool callbacks(pool_observer_t *state) {
     mongoc_apm_set_topology_changed_cb(table, topology_changed);
     mongoc_apm_set_server_changed_cb(table, server_changed);
     mongoc_apm_set_command_started_cb(table, command_started);
-    if (state->observe_beats) {
+    if (state->observe_beats || state->monitor_recovery) {
         mongoc_apm_set_server_heartbeat_started_cb(table, heartbeat_started);
         mongoc_apm_set_server_heartbeat_succeeded_cb(table, heartbeat_succeeded);
         mongoc_apm_set_server_heartbeat_failed_cb(table, heartbeat_failed);
@@ -313,6 +316,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
     } else if (!strcmp(api, "mongoc_client_pool_set_apm_callbacks")) {
         state->observe_lifecycle = bson_has_field(req, "observeLifecycle");
         state->observe_beats = bson_has_field(req, "observeHeartbeats");
+        state->monitor_recovery = bson_has_field(req, "monitorRecovery");
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
         state->topology_logs = bson_has_field(req, "topologyLogs");
@@ -333,6 +337,12 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         if (!*client) exit(2);
         ok = !state->observe_beats || wait_for_changes(state, req, out);
         pthread_mutex_lock(&state->lock);
+        if (bson_has_field(req, "snapshotMonitor")) {
+            if (!state->monitor_recovery) exit(2);
+            BSON_APPEND_ARRAY(out, "descriptions", &state->servers);
+            BSON_APPEND_INT32(out, "unknownCount", (int32_t)state->unknown);
+            BSON_APPEND_INT32(out, "awaitedChecks", (int32_t)state->awaited);
+        }
         state->active = false;
         pthread_mutex_unlock(&state->lock);
         mongoc_client_pool_push(state->pool, *client);
@@ -350,8 +360,13 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
     return true;
 }
 
-void pool_collect(pool_observer_t *state, bson_t *events, bson_t *result) {
+void pool_collect(pool_observer_t *state, const bson_t *request, bson_t *events, bson_t *result) {
     pthread_mutex_lock(&state->lock);
+    if (bson_has_field(request, "observeIntervalMS")) {
+        if (!state->monitor_recovery) exit(2);
+        int64_t elapsed = observe_interval(state, positive_option(request, "observeIntervalMS", 2000));
+        BSON_APPEND_INT64(result, "elapsedMS", elapsed);
+    }
     if (!bson_concat(events, &state->started)) exit(2);
     bson_reinit(&state->started);
     state->commands = 0;
