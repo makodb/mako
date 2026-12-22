@@ -53,9 +53,9 @@ def reserve(server, *, streaming, command="", ordinal=None):
         if command != server.plan.intercept or server.issued >= server.plan.times:
             return None
         if server.plan.after_insert:
-            # Begin with a streamed monitor response, never the initial
-            # application handshake or an unrelated RTT measurement.
-            if not server.acknowledged or (not streaming and not server.issued):
+            # An established monitor must first fail on a streamed reply.
+            # Paired operations instead wait for the acknowledged seed.
+            if not server.acknowledged or (not command and not streaming and not server.issued):
                 return None
         server.issued += 1
         return server.issued
@@ -65,6 +65,11 @@ class Monitor(socketserver.BaseRequestHandler):
     def interrupt(self, request, ordinal, *, response_to=None):
         action = dict(self.server.plan.action)
         observed = {}
+        if self.server.barrier is not None:
+            try:
+                self.server.barrier.wait()
+            except threading.BrokenBarrierError as exc:
+                raise Violation("application requests did not overlap") from exc
         if action.get("blockConnection"):
             observed["elapsedMS"] = delay(action["blockTimeMS"])
         if action.get("closeConnection"):
@@ -166,6 +171,9 @@ def observe(port, plan):
         relay.errors, relay.applied, relay.writes = [], {}, []
         relay.operations = []
         relay.rtt = threading.Event()
+        relay.overlap = threading.Event()
+        relay.barrier = (threading.Barrier(2, action=relay.overlap.set, timeout=5)
+                         if plan.intercept and plan.after_insert else None)
         relay.accepted = 0
         relay.issued = 0
         relay.acknowledged = False

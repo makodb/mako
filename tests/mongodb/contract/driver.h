@@ -32,6 +32,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
                   const bson_t *req, bson_t *out);
 void pool_collect(pool_observer_t *state, const bson_t *request, bson_t *events, bson_t *result);
 void pool_finish(pool_observer_t *state);
+void pool_statement(mongoc_client_t *client, const bson_t *request, bson_t *result);
 
 typedef struct {
     mongoc_optional_t flag;

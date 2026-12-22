@@ -18,6 +18,8 @@ def setup(data, suite, index, plan):
     docs = plan.steps[0].request.get("documents", [])
     initial = {"collectionName": collection, "databaseName": model.DATABASE, "documents": docs}
     keys = {"description", "operations", "expectEvents"}
+    if suite in model.PAIRS:
+        keys.remove("expectEvents")
     if suite != model.POOL and not plan.checkout:
         keys.add("outcome")
     topology = "replicaset" if plan.profile == "replica" else "single"
@@ -39,6 +41,9 @@ def setup(data, suite, index, plan):
         if plan.socket_ms:
             options["socketTimeoutMS"] = plan.socket_ms
         client["uriOptions"] = options
+        if suite in model.PAIRS:
+            options["heartbeatFrequencyMS"] = plan.heartbeat_ms
+            client["observeEvents"] = ["serverDescriptionChangedEvent", "poolClearedEvent"]
         if suite == model.POOL:
             client["observeEvents"] = ["poolClearedEvent", "connectionCheckedInEvent"]
     if plan.checkout:
@@ -243,6 +248,48 @@ def checkout(data, suite, plan):
     return ["createEntities", "waitForEvent", "faultPlacement", "handshakeLabels"]
 
 
+def shutdown(data, suite, plan):
+    test, create = setup(data, suite, 0, plan)
+    seed, pair, _, wait, recovery, status, _, last = plan.steps[5:]
+    observed = status.expect.fields
+    if (not plan.after_insert or plan.times != 2 or pair.command != plan.intercept or not observed["overlap"]
+            or not seed.expect.fields["success"] or not recovery.expect.fields["success"]
+            or observed["applicationFaults"] != [model.interrupt(dict(plan.action))] * 2
+            or wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
+            or wait.expect.fields["descriptions"].some != {"type": "Unknown"}
+            or not all(o["socket"].fresh for o in observed["operations"][2:])):
+        raise ValueError("unverified overlapping shutdown schedule")
+    def control(name, **args):
+        return {"name": name, "object": "testRunner", "arguments": args}
+
+    def insert(step):
+        return {"name": "insertOne", "object": "collection", "arguments": {"document": step.request["document"]}}
+
+    threads = ["thread0", "thread1"]
+    expected = [create, insert(seed), fault(plan),
+                control("createEntities", entities=[{"thread": {"id": name}} for name in threads])]
+    requests = [pair.request, pair.request["pairedCall"]]
+    results = [pair.expect.fields, pair.expect.fields["pairedResult"].fields]
+    for name, request, fields in zip(threads, requests, results, strict=True):
+        event, = fields["events"]
+        if (fields["success"] or fields["error"].fields["code"] != 91 or event["name"] != pair.command
+                or request["api"] != pair.request["api"] or request["collection"] != last.request["collection"]):
+            raise ValueError("unverified shutdown worker")
+        find = pair.command == "find"
+        arg = "filter" if find else "document"
+        operation = {"name": "find" if find else "insertOne", "object": "collection",
+                     "arguments": {arg: request[arg]}, "expectError": {"isError": True}}
+        expected.append(control("runOnThread", thread=name, operation=operation))
+    expected.extend(control("waitForThread", thread=name) for name in threads)
+    expected += [count_event(UNKNOWN, 1, wait=True), count_event(CLEAR, 1, wait=True), insert(recovery),
+                 count_event(UNKNOWN, observed["unknownCount"]), count_event(CLEAR, 1)]
+    outcome = {"collectionName": suite, "databaseName": last.request["database"], "documents": last.expect.fields["rows"]}
+    if test["operations"] != expected or test["outcome"] != [outcome]:
+        raise ValueError("unreviewed shutdown operations")
+    return ["createEntities", "insertOne", "faultPlacement", "runOnThread", "waitForThread",
+            "shutdownError", "waitForEvent", "unknownCount", "readback", *pool_sites(expected)]
+
+
 def handshakes(root):
     for suite, index in model.CASES:
         name = model.ROOT + suite
@@ -268,3 +315,9 @@ def handshakes(root):
         plan = model.checkout(suite)
         yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
                "assertions": checkout(data, suite, plan)}
+    for suite in model.PAIRS:
+        name = model.ROOT + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        plan = model.shutdown(suite)
+        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
+               "assertions": shutdown(data, suite, plan)}

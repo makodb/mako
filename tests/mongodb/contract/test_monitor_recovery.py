@@ -176,3 +176,39 @@ class MonitorRecovery(unittest.TestCase):
             ready = plan.steps[4].expect.fields["descriptions"]
             with self.assertRaises(Violation):
                 check(ready, [{"type": "Standalone" if plan.profile == "replica" else "RSPrimary"}], {})
+
+    def test_shutdown_cannot_steal_seed_or_recovery_insert(self):
+        plan = model.shutdown("insert-shutdown-error")
+        relay = SimpleNamespace(plan=plan, issued=0, acknowledged=False, lock=Lock())
+        self.assertIsNone(monitor_relay.reserve(relay, streaming=False, command="insert"))
+        relay.acknowledged = True
+        self.assertIsNone(monitor_relay.reserve(relay, streaming=True))
+        for ordinal in (1, 2, None):
+            self.assertEqual(monitor_relay.reserve(relay, streaming=False, command="insert"), ordinal)
+        pair = plan.steps[6]
+        self.assertEqual(pair.request["document"], {"_id": 2})
+        self.assertEqual(pair.request["pairedCall"]["document"], {"_id": 3})
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": 1}, {"_id": 4}])
+        with self.assertRaises(ValueError):
+            changed = replace(pair, request={**pair.request, "pairedCall": plan.steps[5].request})
+            driver.observe(None, 1234, replace(plan, steps=(*plan.steps[:6], changed, *plan.steps[7:])))
+
+    def test_shutdown_requires_two_overlapping_connections_and_one_transition(self):
+        for name in model.PAIRS:
+            plan = model.shutdown(name)
+            command = plan.intercept
+            snapshot = plan.steps[-3].expect.fields
+            for field, invalid in (("unknownCount", 2), ("unknownCount", 0), ("overlap", False)):
+                with self.assertRaises(Violation):
+                    check(snapshot[field], invalid, {})
+            def trace(sockets):
+                return [{"command": op, "socket": s} for op, s in
+                        zip(("insert", command, command, "insert"), sockets, strict=True)]
+            check(snapshot["operations"], trace((2, 2, 3, 4)), {})
+            for invalid in ((2, 2, 2, 4), (2, 2, 3, 3), (2, 2, 3, 2)):
+                with self.assertRaises(Violation):
+                    check(snapshot["operations"], trace(invalid), {})
+            result = plan.steps[6].expect.fields
+            for worker in (result, result["pairedResult"].fields):
+                with self.assertRaises(Violation):
+                    check(worker["error"], {"domain": "server", "code": 90, "message": "other"}, {})

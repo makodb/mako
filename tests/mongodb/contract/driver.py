@@ -120,6 +120,8 @@ def observe(binary, port, plan):
         faults = [relay.applied[key] for key in sorted(relay.applied)]
         if plan.intercept:
             snapshot.update(applicationFaults=faults, operations=relay.operations)
+            if relay.barrier is not None:
+                snapshot["overlap"] = relay.overlap.is_set()
         else:
             snapshot.update(greetingFaults=faults, writeConnections=relay.writes)
         if plan.checkout:

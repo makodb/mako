@@ -133,6 +133,20 @@ static void server_changed(const mongoc_apm_server_changed_t *event) {
     bson_destroy(&value);
 }
 
+/* Command callbacks are synchronous on the calling thread. Keep the
+ * second borrower's commands with its result, independent of arrival order. */
+typedef struct {
+    pool_observer_t *observer;
+    mongoc_client_t *client;
+    const bson_t *request;
+    bson_t *result;
+    bson_t *events;
+    uint32_t count;
+    bool done;
+} borrower_t;
+
+static _Thread_local borrower_t *borrower;
+
 static void command_started(const mongoc_apm_command_started_t *event) {
     pool_observer_t *state = mongoc_apm_command_started_get_context(event);
     pthread_mutex_lock(&state->lock);
@@ -142,7 +156,11 @@ static void command_started(const mongoc_apm_command_started_t *event) {
         BSON_APPEND_UTF8(&command, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_INT64(&command, "operationId", mongoc_apm_command_started_get_operation_id(event));
         BSON_APPEND_DOCUMENT(&command, "command", mongoc_apm_command_started_get_command(event));
-        append_event(&state->started, state->commands++, &command);
+        if (borrower && borrower->events) {
+            append_event(borrower->events, borrower->count++, &command);
+        } else {
+            append_event(&state->started, state->commands++, &command);
+        }
         bson_destroy(&command);
     }
     pthread_mutex_unlock(&state->lock);
@@ -298,6 +316,53 @@ static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson
     return ready;
 }
 
+static void *run_borrower(void *data) {
+    borrower = data;
+    pool_statement(borrower->client, borrower->request, borrower->result);
+    pool_observer_t *state = borrower->observer;
+    pthread_mutex_lock(&state->lock);
+    borrower->done = true;
+    pthread_cond_broadcast(&state->change);
+    pthread_mutex_unlock(&state->lock);
+    borrower = NULL;
+    return NULL;
+}
+
+static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const bson_t *request, bson_t *out) {
+    if (!first || !state->monitor_recovery) exit(2);
+    bson_t second, result = BSON_INITIALIZER, events = BSON_INITIALIZER;
+    subdoc(request, "pairedCall", &second);
+    if (strcmp(text(request, "api"), text(&second, "api")) ||
+        strcmp(text(request, "database"), text(&second, "database")) ||
+        strcmp(text(request, "collection"), text(&second, "collection"))) exit(2);
+    mongoc_client_t *other = mongoc_client_pool_pop(state->pool);
+    if (!other || first == other) exit(2);
+    borrower_t jobs[] = {
+        {.observer = state, .client = first, .request = request, .result = out},
+        {.observer = state, .client = other, .request = &second, .result = &result, .events = &events},
+    };
+    pthread_t threads[2];
+    for (int i = 0; i < 2; i++) {
+        if (pthread_create(&threads[i], NULL, run_borrower, &jobs[i])) exit(2);
+    }
+    for (int i = 0; i < 2; i++) {
+        struct timespec deadline;
+        if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
+        deadline.tv_sec += 10;
+        pthread_mutex_lock(&state->lock);
+        while (!jobs[i].done) {
+            if (pthread_cond_timedwait(&state->change, &state->lock, &deadline)) exit(2);
+        }
+        pthread_mutex_unlock(&state->lock);
+        if (pthread_join(threads[i], NULL)) exit(2);
+    }
+    mongoc_client_pool_push(state->pool, other);
+    if (!BSON_APPEND_ARRAY(&result, "events", &events) || !BSON_APPEND_DOCUMENT(out, "pairedResult", &result)) exit(2);
+    bson_destroy(&events);
+    bson_destroy(&result);
+    bson_destroy(&second);
+}
+
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
                   const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
@@ -312,6 +377,9 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = state->pool != NULL;
     } else if (!state->pool) {
         exit(2);
+    } else if (bson_has_field(req, "pairedCall")) {
+        paired_calls(state, *client, req, out);
+        return true;
     } else if (!strcmp(api, "mongoc_client_pool_set_error_api")) {
         ok = mongoc_client_pool_set_error_api(state->pool, MONGOC_ERROR_API_VERSION_2);
     } else if (!strcmp(api, "mongoc_client_pool_set_apm_callbacks")) {

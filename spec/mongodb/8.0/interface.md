@@ -3809,6 +3809,26 @@ set in the public insert reply. Require no transition to Unknown
 under the [discovery exception](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1052-L1062).
 The published empty CMAP stream still needs an event observer.
 
+### Simultaneous shutdown errors
+
+The [find](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/find-shutdown-error.json)
+and [insert](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/insert-shutdown-error.json)
+programs run two workers after the first acknowledged insert. Each
+borrows a separate client from the same pool. Associate callbacks
+with their own worker and wait at most ten seconds per join. The
+relay holds both requests at a barrier before delaying each at least
+500 ms and sending code 91. Require two distinct sockets, two server
+errors and a single change to Unknown. A second error from a
+[stale generation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1001-L1006)
+must leave the topology alone.
+
+Require a successful recovery write on a third application socket.
+Independent readback must contain exactly keys 1 and 4. Replacing
+both affected sockets gives partial evidence for clearing the pool.
+It cannot establish the count of CMAP notifications. The fixture
+installs the error at the relay and leaves server failpoint
+installation partial.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

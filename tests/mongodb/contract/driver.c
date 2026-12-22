@@ -651,6 +651,13 @@ static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
     }
 }
 
+void pool_statement(mongoc_client_t *client, const bson_t *request, bson_t *result) {
+    const char *api = text(request, "api");
+    if (strcmp(api, "mongoc_collection_find_with_opts") && strcmp(api, "mongoc_collection_insert_one")) exit(2);
+    actor_t actor = {.client = client};
+    invoke_selected(&actor, request, result);
+}
+
 /* Only the existing private client's URI can be copied. Settings may
  * change compressors, database and policy, never endpoints or credentials. */
 static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, monitor_t *monitor) {

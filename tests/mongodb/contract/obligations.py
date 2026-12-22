@@ -39,12 +39,15 @@ def disposition(row, site):
     if family == "crud":
         return crud_disposition(site, audited, evidence)
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
-            or (family == "server_discovery_and_monitoring" and {"applicationError", "handshakeLabels"}.intersection(audited))
+            or (family == "server_discovery_and_monitoring"
+                and {"applicationError", "handshakeLabels", "shutdownError"}.intersection(audited))
             or row["suite"] == "server_discovery_and_monitoring/unified/connectTimeoutMS.json"):
         if event:
             if "commandEvents" not in audited:
                 return "open", None
             return evidence("commandEvents")
+        if kind == "error" and "shutdownError" in audited and subject in ("find", "insertOne"):
+            return evidence("shutdownError")
         if kind == "error" and subject in ("find", "insertMany"):
             return evidence("handshakeLabels" if "handshakeLabels" in audited else "applicationError")
         if kind == "outcome":
@@ -56,7 +59,8 @@ def disposition(row, site):
             if "poolClearAt" + position in audited:
                 return evidence("socketIdentity", partial=True)
             return evidence("unknownCount" if subject == "assertEventCount" else "waitForEvent")
-        if kind == "success" and subject in ("createEntities", "insertMany", "insertOne", "wait"):
+        if kind == "success" and subject in ("createEntities", "insertMany", "insertOne", "wait",
+                                              "runOnThread", "waitForThread"):
             return evidence(subject)
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)

@@ -24,6 +24,9 @@ DROP = "client.application_disconnect"
 SLOW = "client.application_timeout"
 POOL = "pool-clear-application-error"
 PRESSURE = "client.application_handshake"
+SHUTDOWN = "client.concurrent_shutdown"
+PAIRS = {"find-shutdown-error": ("shutdownErrorFindTest", "find"),
+         "insert-shutdown-error": ("shutdownErrorInsertTest", "insert")}
 CHECKOUT = {f"backpressure-network-{failure}-fail-{topology}": (failure, topology)
             for failure in ("error", "timeout") for topology in ("single", "replicaset")}
 APPLICATION = {"find-network-error": ("findNetworkErrorTest", "find", 0),
@@ -228,6 +231,54 @@ def checkout(suite):
                     connect_ms=250 if timeout else 10000, socket_ms=250 if timeout else 0, checkout=True)
 
 
+def rejected(c, command, number):
+    """Construct one worker's request and local error without applying a write."""
+    worker = Client(c.name)
+    worker.data = dict(c.data)
+    if command == "find":
+        worker.find({"_id": 1})
+    else:
+        worker.insert([{"_id": number}])
+    step = pooled(worker, SHUTDOWN)
+    fields = {"success": False, "events": step.expect.fields["events"],
+              "error": Contains({"domain": "server", "code": 91, "message": Kind.NONEMPTY})}
+    if command == "find":
+        fields["rows"] = []
+    return replace(step, expect=Contains(fields))
+
+
+def shutdown(suite):
+    require(suite in PAIRS, "published concurrent shutdown")
+    app, command = PAIRS[suite]
+    c = Client("monitor_" + suite.replace("-", "_"))
+    control = topology_events.control
+    action = {"errorCode": 91, "blockConnection": True, "blockTimeMS": 500}
+    server = {"type": Kind.NONEMPTY}
+    ready = {"descriptions": Elements(server, minimum=1, some={"type": "Standalone"})}
+    calls = [prepare(c), control("new_with_error", READY), control("set_error_api", READY),
+             control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", READY, ready, waitFor="topology", count=2)]
+    c.insert([{"_id": 1}])
+    calls.append(pooled(c, SHUTDOWN))
+    first, second = (rejected(c, command, n) for n in (2, 3))
+    pair = replace(first, request={**first.request, "pairedCall": second.request},
+                   expect=Contains({**first.expect.fields, "logs": [], "pairedResult": second.expect}))
+    wait = {"descriptions": Elements(server, minimum=2, some={"type": "Unknown"})}
+    calls.extend([pair, control("push", SHUTDOWN),
+                  control("pop", SHUTDOWN, wait, waitFor="unknown", count=1)])
+    c.insert([{"_id": 4}])
+    calls.append(pooled(c, SHUTDOWN))
+    snapshot = {"unknownCount": 1, "overlap": True, "applicationFaults": [interrupt(action) for _ in range(2)],
+                "operations": [{"command": "insert", "socket": Kind.POSITIVE},
+                               {"command": command, "socket": Bind("faultA", Kind.POSITIVE)},
+                               {"command": command, "socket": Bind("faultB", Kind.POSITIVE, fresh=True)},
+                               {"command": "insert", "socket": Bind("recovered", Kind.POSITIVE, fresh=True)}]}
+    calls.extend([control("push", SHUTDOWN, snapshot, snapshotMonitor=True), control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), application=app, times=2, action=tuple(action.items()),
+                    intercept=command, after_insert=True)
+
+
 def histories():
     return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
-            + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT])
+            + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT]
+            + [shutdown(suite) for suite in PAIRS])
