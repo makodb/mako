@@ -38,6 +38,17 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if row["suite"] == "unified/poc-gridfs.json":
+        if kind == "outcome":
+            return evidence(subject)
+        if kind == "success" and subject == "delete":
+            return evidence("bucketDelete")
+        if kind == "error" and subject == "download":
+            return evidence("missingFile" if "missingFile" in audited else "missingChunk")
+        if kind == "result":
+            return evidence({"download": "downloadBytes", "upload": "generatedId",
+                             "deleteOne": "deletedCount", "find": "uploadedDocuments"}[subject])
+        return "open", None
     if row["suite"] == "unified/poc-retryable-reads.json":
         if event:
             return evidence("commandEvents")

@@ -298,6 +298,11 @@
 {"suite": "unified/entity-client-storeEventsAsEntities", "testIndex": 0, "history": "driver-runner_stored", "status": "checked", "assertions": ["rows", "eventEntities"]}
 {"suite": "unified/entity-find-cursor", "testIndex": 0, "history": "driver-runner_find_cursor", "status": "checked", "assertions": ["createFindCursor", "rows", "close", "commandEvents"]}
 {"suite": "unified/poc-command-monitoring", "testIndex": 1, "history": "driver-runner_rejected_find", "status": "checked", "assertions": ["operationError", "commandEvents"]}
+{"suite": "unified/poc-gridfs", "testIndex": 0, "history": "driver-grid_runner_0", "status": "checked", "assertions": ["bucketDelete", "fs.files", "fs.chunks"]}
+{"suite": "unified/poc-gridfs", "testIndex": 1, "history": "driver-grid_runner_1", "status": "checked", "assertions": ["downloadBytes"]}
+{"suite": "unified/poc-gridfs", "testIndex": 2, "history": "driver-grid_runner_2", "status": "checked", "assertions": ["missingFile"]}
+{"suite": "unified/poc-gridfs", "testIndex": 3, "history": "driver-grid_runner_3", "status": "checked", "assertions": ["deletedCount", "missingChunk"]}
+{"suite": "unified/poc-gridfs", "testIndex": 4, "history": "driver-grid_runner_4", "status": "checked", "assertions": ["generatedId", "uploadedDocuments"]}
 {"suite": "unified/poc-retryable-reads", "testIndex": 0, "history": "driver-runner_retry_read_0", "status": "checked", "assertions": ["faultPlacement", "rows", "commandEvents"]}
 {"suite": "unified/poc-retryable-reads", "testIndex": 1, "history": "driver-runner_retry_read_1", "status": "checked", "assertions": ["faultPlacement", "rows", "commandEvents"]}
 {"suite": "unified/poc-retryable-reads", "testIndex": 2, "history": "driver-runner_retry_read_2", "status": "checked", "assertions": ["faultPlacement", "readError", "commandEvents"]}

@@ -948,6 +948,7 @@ def inventory(offline, write):
         import published_recovery
         import published_primary
         import published_runner
+        import published_runner_grid
         import published_runner_retries
         import published_management
         import published_grid_ids
@@ -1009,6 +1010,7 @@ def inventory(offline, write):
         audited.extend(published_recovery.handshakes(root))
         audited.extend(published_primary.extract(root))
         audited.extend(published_runner.extract(root))
+        audited.extend(published_runner_grid.extract(root))
         audited.extend(published_runner_retries.extract(root))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))

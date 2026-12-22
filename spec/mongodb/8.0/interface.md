@@ -4625,6 +4625,23 @@ out of date order. For [revision](https://github.com/mongodb/specifications/blob
 `r >= 0` sort by upload time ascending and skip `r`. For `r < 0` sort
 descending and skip `-r - 1`. Select one file. Exercise 0, 1, -1 and -2.
 
+### Generated GridFS identifiers
+
+The [runner bucket examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-gridfs.json)
+start with one ten-byte file in three chunks. A failed file lookup
+ends before reading a chunk. Deleting chunk one still permits a
+successful file lookup, followed by a failed read with no bytes
+and a missing-chunk error from the stream. A successful bucket delete
+leaves both collections empty.
+
+The [upload history](mongo80/runner_grid.py) binds the generated
+ObjectId at stream creation. Check the first four bytes on write,
+the last byte on close, and the file record after the last chunk.
+Read back the latest record and the two chunks in sequence. Reuse
+the stream's file ID throughout and the record's upload timestamp
+on readback. The published case permits a legacy checksum. The
+current GridFS upload rule requires this field to be absent.
+
 ### Literal GridFS identifiers
 
 The [GridFS query rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L382-L396)

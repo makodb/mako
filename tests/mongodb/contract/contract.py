@@ -33,7 +33,7 @@ from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_client, grid_ids
+from mongo80 import grid_client, grid_ids, runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -592,7 +592,11 @@ def validate(plans, rules, layer="wire"):
                 published_retries = {p.name: p for p in published_retry_cases()}
             if plan != published_retries.get(plan.name):
                 raise ValueError(f"invalid retryable write program in {plan.name}")
-        if layer == "client" and any((concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
+        if layer == "client" and (plan.name.startswith("driver-grid_runner_")
+                                  or any(runner_grid.RULES.intersection(s.rules) for s in plan.steps)):
+            if plan not in runner_grid.histories():
+                raise ValueError(f"invalid runner bucket program in {plan.name}")
+        elif layer == "client" and any((concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
                                      or "injectConcern" in s.request or "beforeConcern" in s.expect.fields
                                      or "concernEvent" in s.request
                                      or s.request["api"] == "mongoc_gridfs_bucket_open_upload_stream"
@@ -1501,6 +1505,7 @@ def _suites():
     file_clients = list(stable_client.ordinary([gridfs.legacy_client(grid_vectors),
                                                 *grid_client.histories(grid_vectors),
                                                 *grid_client.broken(sources.rows("gridfs_downloads"))]))
+    file_clients.extend(runner_grid.histories())
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
