@@ -24,10 +24,17 @@ CHOICE = "transferRecovery"
 BOUNDARIES = ("prepared", "decided", "confirmed")
 
 
-def expected_after(notifications):
+def expected_after(notifications, member="both", resumed=()):
     """Select an atomic outcome only with proof of the exact stop point."""
     require(type(notifications) is tuple and 1 <= len(notifications) <= len(BOUNDARIES)
             and notifications == BOUNDARIES[:len(notifications)], "ordered durable commit notifications")
+    require(member in (*MEMBERS, "both") and type(resumed) is tuple, "bounded member interruption")
+    if member == "data":
+        # The coordinator never left the protocol. Hold it while the data
+        # member restarts and require the remaining decision and receipt.
+        require(notifications + resumed == BOUNDARIES, "live coordinator must reach confirmation")
+        return "transferred"
+    require(not resumed, "an interrupted coordinator cannot resume")
     # A private vote without a decision is abandoned under presumed abort.
     # A durable commit is binding, even before the second owner publishes.
     return "unchanged" if len(notifications) == 1 else "transferred"
@@ -128,3 +135,10 @@ def histories():
 def single_member():
     return [interrupted(first, delay, member) for first in (routing.SHARD, owners.SHARD)
             for member in MEMBERS for delay in DELAYS_MS]
+
+
+def barrier_member(plan):
+    cuts = [step.expect for step in plan.steps if type(step.expect) is InterruptCommit]
+    require(len(cuts) == 1 and cuts[0].delay_ms == 0 and cuts[0].member in ("both", *MEMBERS),
+            "one zero-delay interruption at a known barrier")
+    return cuts[0].member

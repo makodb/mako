@@ -25,7 +25,8 @@ def child(stack, messages):
 class CommitBoundaries(unittest.TestCase):
     def test_both_transfers_use_published_histories(self):
         setup, cases, hashes, _ = controls.locked_plans()
-        self.assertEqual(len(cases), 2)
+        self.assertEqual(len(cases), 6)
+        self.assertCountEqual([model.barrier_member(case) for case in cases], ["config", "data", "both"] * 2)
         self.assertEqual(set(hashes), {setup.name, *(p.name for p in cases)})
         with patch.object(contract, "compile_plans", return_value=[setup, cases[0]]):
             with self.assertRaisesRegex(ValueError, "zero-delay transfers"):
@@ -38,6 +39,44 @@ class CommitBoundaries(unittest.TestCase):
                 seen = controls.wait_for_stage(proc, stage)
                 self.assertEqual(seen, model.BOUNDARIES[:index+1])
                 self.assertEqual(proc.stdin.getvalue(), b"+" * index)
+
+    def test_only_live_coordinator_finishes_after_the_selected_member_returns(self):
+        for member in model.MEMBERS:
+            plan = model.interrupted(owners.SHARD, 0, member)
+            for index, stage in enumerate(model.BOUNDARIES):
+                with ExitStack() as stack, patch.object(targets.Deployment, "reopen_member") as restart:
+                    proc = child(stack, model.BOUNDARIES)
+                    pair = controls.Pair(Path("server"), Path("private"), None, stage)
+                    pair.endpoint = targets.Endpoint(proc, 30001)
+                    restart.side_effect = lambda role: self.assertEqual(proc.stdin.getvalue(), b"+" * index)
+                    pair.reopen_member(member)
+                    restart.assert_called_once_with(member)
+                    self.assertEqual(pair.observed, model.BOUNDARIES[:index+1])
+                    self.assertEqual(pair.resumed, model.BOUNDARIES[index+1:] if member == "data" else ())
+                    count = 3 if member == "data" else index
+                    self.assertEqual(proc.stdin.getvalue(), b"+" * count)
+                    outcome = "unchanged" if member == "config" and not index else "transferred"
+                    result = {"history": plan.name, "delayMS": 0, "outcome": outcome, "restartedMember": member}
+                    self.assertEqual(controls.check(stage, plan, pair.observed, [result], pair.resumed), outcome)
+                    with self.assertRaises(Violation):
+                        controls.check(stage, plan, pair.observed, [{**result, "restartedMember": "both"}], pair.resumed)
+                    with self.assertRaises(ValueError):
+                        pair.reopen_member(member)
+
+    def test_rejects_incomplete_or_unjustified_resumption(self):
+        for member, suffix in (("data", ()), ("data", ("confirmed",)), ("data", ("decided", "decided")),
+                               ("config", ("decided", "confirmed")), ("both", ("confirmed",)), ("unknown", ())):
+            with self.assertRaises(Unsupported):
+                model.expected_after(("prepared",), member, suffix)
+        with self.assertRaises(Unsupported):
+            model.barrier_member(model.interrupted(owners.SHARD, 2, "data"))
+        with self.assertRaises(Unsupported):
+            model.barrier_member(owners.bootstrap())
+        with ExitStack() as stack, patch.object(targets.Deployment, "reopen_member"):
+            pair = controls.Pair(Path("server"), Path("private"), None, "prepared")
+            pair.endpoint = targets.Endpoint(child(stack, ("prepared", "confirmed")), 30001)
+            with self.assertRaises(targets.StartupError):
+                pair.reopen_member("data")
 
     def test_missing_out_of_order_and_repeated_notifications_fail_closed(self):
         for stages in ((), ("decided",), ("prepared", "confirmed"), ("prepared", "prepared")):

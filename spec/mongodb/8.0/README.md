@@ -308,8 +308,10 @@ check the continuity of its peer.
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh commit-boundaries --offline`
 to exercise [known commit boundaries](interface.md#known-commit-boundaries-on-durable-mako).
 This separate test uses an instrumented coordinator for the first
-process lifetime only. It checks six schedules against locked public
-histories plus the private storage invariants. Reports go under
+process lifetime only. It checks eighteen schedules against locked public
+histories plus the private storage invariants. The controller interrupts
+both voters together, the config member alone or the data member alone.
+Reports go under
 `durable-boundaries` and receive no API coverage credit.
 
 ### Driver helpers

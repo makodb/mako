@@ -1,8 +1,8 @@
 """Supplemental interruption evidence for the private paired durable store.
 
-Only the initial coordinator has a test hook. Kill the owned processes at
-a verified barrier, then use the ordinary server for both reopens. Feed
-every public operation through the same locked transfer-restart history.
+Only the initial coordinator has a test hook. Kill the selected processes
+at a verified barrier and reopen them with the ordinary server. Feed
+every public operation through a locked transfer history.
 """
 
 from datetime import datetime, timezone
@@ -19,13 +19,20 @@ from mongo80 import owners, replica, routing, transfer_restart as model
 from mongo80.terms import Violation
 
 
-def wait_for_stage(proc, requested):
-    if requested not in model.BOUNDARIES:
-        raise ValueError("unknown commit stage")
+def release(proc):
+    if proc.stdin.write(b"+") != 1:
+        raise targets.StartupError("failed to release the commit barrier")
+    proc.stdin.flush()
+
+
+def wait_for_stage(proc, requested, *, after=()):
+    if (requested not in model.BOUNDARIES or after != model.BOUNDARIES[:len(after)]
+            or len(after) > model.BOUNDARIES.index(requested)):
+        raise ValueError("unknown or out-of-order commit stage")
     seen = []
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
-        for stage in model.BOUNDARIES:
+        for stage in model.BOUNDARIES[len(after):]:
             if not selector.select(15):
                 raise targets.StartupError("private coordinator did not reach the commit barrier")
             if proc.stdout.readline(64) != f"MAKO_COMMIT_BOUNDARY={stage}\n".encode("ascii"):
@@ -33,9 +40,7 @@ def wait_for_stage(proc, requested):
             seen.append(stage)
             if stage == requested:
                 return tuple(seen)
-            if proc.stdin.write(b"+") != 1:
-                raise targets.StartupError("failed to release the commit barrier")
-            proc.stdin.flush()
+            release(proc)
     raise targets.StartupError("missing commit barrier")
 
 
@@ -47,6 +52,7 @@ class Pair(targets.Deployment):
         self.instrumented = instrumented
         self.requested = stage
         self.observed = ()
+        self.resumed = ()
 
     def _config_program(self, replica_port):
         return self.instrumented if replica_port is None else self.binary
@@ -57,17 +63,35 @@ class Pair(targets.Deployment):
         self.observed = wait_for_stage(self.endpoint.proc, self.requested)
         super().reopen(interrupting_commit=True)
 
+    def reopen_member(self, member):
+        if member not in model.MEMBERS or self.observed:
+            raise ValueError("expected one private member interruption")
+        proc = self.endpoint.proc
+        self.observed = wait_for_stage(proc, self.requested)
+        super().reopen_member(member)
+        if member == "data":
+            # Only the data member died. Keep the original coordinator
+            # paused until the replacement is listening on the same port.
+            release(proc)
+            if self.observed != model.BOUNDARIES:
+                self.resumed = wait_for_stage(proc, "confirmed", after=self.observed)
+                release(proc)
 
-def check(stage, plan, observed, results):
-    expected = model.expected_after(observed)
-    if observed[-1] != stage or results != [{"history": plan.name, "delayMS": 0, "outcome": expected}]:
+
+def check(stage, plan, observed, results, resumed=()):
+    member = model.barrier_member(plan)
+    expected = model.expected_after(observed, member, resumed)
+    record = {"history": plan.name, "delayMS": 0, "outcome": expected}
+    if member != "both":
+        record["restartedMember"] = member
+    if observed[-1] != stage or results != [record]:
         raise Violation(f"expected the {stage} barrier and one {expected} recovery snapshot")
     return expected
 
 
 def evaluate(standard, instrumented, setup, plan, stage):
     counts = runner.empty_counts()
-    record = {"history": plan.name, "requested": stage, "passed": False}
+    record = {"history": plan.name, "requested": stage, "interrupted": model.barrier_member(plan), "passed": False}
     with tempfile.TemporaryDirectory(prefix="mongo-decision-") as tmp:
         pair = Pair(standard, instrumented, Path(tmp), stage)
         try:
@@ -75,21 +99,23 @@ def evaluate(standard, instrumented, setup, plan, stage):
                 runner.execute("durable", [setup, plan], pair, counts, None)
             if counts["failures"] or counts["blocked"] or counts["passedHistories"] != 2:
                 raise Violation("public transfer checks did not complete")
-            record["outcome"] = check(stage, plan, pair.observed, counts["interruptedCommits"])
+            record["outcome"] = check(stage, plan, pair.observed, counts["interruptedCommits"], pair.resumed)
             record["passed"] = True
         except (Violation, ValueError, OSError, RuntimeError) as error:
             record["reason"] = str(error)[:300]
-        record.update(observed=pair.observed, passedSteps=counts["passedSteps"], failures=counts["failures"])
+        record.update(observed=pair.observed, resumed=pair.resumed,
+                      passedSteps=counts["passedSteps"], failures=counts["failures"])
     return record
 
 
 def locked_plans():
     setup = owners.bootstrap()
-    cases = [model.interrupted(shard, 0) for shard in (routing.SHARD, owners.SHARD)]
+    cases = [model.interrupted(shard, 0, member) for member in ("both", *model.MEMBERS)
+             for shard in (routing.SHARD, owners.SHARD)]
     plans = [setup, *cases]
     # compile_plans validates the complete registry before selecting this
     # suite. A single experiment cannot witness unrelated obligations.
-    permitted = contract.compile_plans(model.SUITE)
+    permitted = [*contract.compile_plans(model.SUITE), *contract.compile_plans(model.SINGLE)]
     if any(plan not in permitted for plan in plans):
         raise ValueError("commit barriers require the locked zero-delay transfers")
     hashes = contract_export.verify((None, plan, ()) for plan in plans)

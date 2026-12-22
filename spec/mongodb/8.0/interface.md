@@ -455,9 +455,19 @@ the public atomicity check under additional premises. They make no
 claim about MongoDB's internal storage protocol.
 
 Repeat with the debit on each member. Keep the coordinator blocked
-at the chosen barrier until the controller interrupts both processes.
-Reopen both using the ordinary durable executable and the same store
-paths and member addresses. Check the entire locked history, including
+at the chosen barrier until the controller interrupts both processes
+or just the config member. In either case the coordinator has
+stopped. The table applies even if the remote participant survived.
+
+For a data-only interruption the coordinator stays alive. Reopen
+the data member before releasing the barrier. Require every remaining
+notification through confirmation in order. In this schedule a restart
+after the private vote does not abandon the coordinator. Require the
+transfer in all three cases, including the first one. Reject a missing
+or repeated notification and any attempt to resume a killed coordinator.
+
+Use the ordinary durable executable for each replacement and keep
+the same store paths and member addresses. Check the entire locked history, including
 the observer's majority commit, before checking the selected outcome.
 Report the initial coordinator identity and standard binary identity
 separately. Keep these runs out of ordinary deployment totals.
