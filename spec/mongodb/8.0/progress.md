@@ -4696,6 +4696,19 @@ Durable passed 4 histories and 45 steps in 0.131 s. MongoDB 8.0.38
 passed 4 histories and 45 steps in 1.015 s. All 1,248 offline tests
 passed. The logging subdirectory has 25 ordinary cases still open.
 
+### Structured logging on one C client
+
+Contract `a3aa90709de362d1` at `866951eb4` pins the logging
+specification in the 1,332-document inventory. The first five programs
+account for 27 assertions. The adapter now reads six public getters for
+each observed log record and preserves the original document strings.
+All 1,253 offline checks passed. Memory passed 5 histories and 100 steps
+in 0.152 s. Durable passed 5 histories and 100 steps in 0.145 s.
+MongoDB 8.0.38 passed 5 histories and 100 steps in 1.027 s.
+The source ledger contains 3,594 modeled, 378 partial, 887 open,
+3,844 gated and two ignored assertions. There are 783 ordinary cases
+with histories and four conditional cases.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
