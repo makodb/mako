@@ -1,6 +1,6 @@
 """Start exactly one isolated target and own its process for the whole run."""
 
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -112,18 +112,25 @@ _port_lock = Lock()
 _assigned_ports = set()
 
 
-def available_port():
-    # Concurrent deployments must never select the same still-unbound
-    # loopback port. Explicit restarts retain the member's existing port.
-    with _port_lock:
-        for _ in range(64):
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
-            if port not in _assigned_ports:
+@contextmanager
+def reserved_port():
+    """Keep the kernel reservation until the caller is ready to launch."""
+    for _ in range(64):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            with _port_lock:
+                if port in _assigned_ports:
+                    continue
                 _assigned_ports.add(port)
-                return port
+            yield port
+            return
     raise RuntimeError("could not allocate a distinct loopback port")
+
+
+def available_port():
+    with reserved_port() as port:
+        return port
 
 
 def wait_for_mongodb(proc, port):
@@ -183,11 +190,14 @@ class Deployment:
         config_dir, shard_dir = self.data / "config", self.data / "shard"
         config_dir.mkdir(exist_ok=True)
         shard_dir.mkdir(exist_ok=True)
-        port = self.data_port if replica_port else available_port()
-        self.endpoint = self.stack.enter_context(server(
-            self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port))
-        if port in (self.port, self.endpoint.router_port):
-            raise RuntimeError("data member needs its own endpoint")
+        # The config member and its embedded routers bind port zero.
+        # Exclude the promised peer port until they have all bound.
+        reservation = nullcontext(self.data_port) if replica_port else reserved_port()
+        with reservation as port:
+            self.endpoint = self.stack.enter_context(server(
+                self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port))
+            if port in (self.port, self.endpoint.router_port, self.endpoint.second_router):
+                raise RuntimeError("data member needs its own endpoint")
         # Keep every lifetime of the data member below the router in the
         # shutdown stack, even when only that member is replaced.
         self.shard_stack = self.stack.enter_context(ExitStack())

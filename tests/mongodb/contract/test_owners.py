@@ -2,6 +2,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 import signal
+import socket
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -199,6 +200,22 @@ class OwnerTests(unittest.TestCase):
         deployment.reopen.assert_called_once_with()
         self.assertEqual(exchange.call_args_list[boundary].args[3], self.env)
 
+    def test_data_port_remains_reserved_while_the_config_member_starts(self):
+        @contextmanager
+        def server(target, binary, data, profile, port, *, peer_port, data_member=False):
+            with socket.socket() as probe:
+                if not data_member:
+                    with self.assertRaises(OSError):
+                        probe.bind(("127.0.0.1", peer_port))
+                    probe.bind(("127.0.0.1", 0))
+                else:
+                    probe.bind(("127.0.0.1", port))
+                yield targets.Endpoint(Mock(), probe.getsockname()[1])
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(targets, "server", server):
+            with targets.Deployment("memory", Path("member"), Path(tmp), replica.SHARDS) as deployment:
+                self.assertNotEqual(deployment.port, deployment.data_port)
+
     def test_interruption_stops_both_processes_and_retains_each_data_path_and_port(self):
         deployment = targets.Deployment("mongodb", Path("mongod"), Path("temp"), replica.SHARDS)
         deployment.endpoint = targets.Endpoint(Mock(), self.config, router_port=self.router)
@@ -250,7 +267,7 @@ class OwnerTests(unittest.TestCase):
                 closed.append(self.config)
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(targets, "server", server), patch.object(
-                targets, "available_port", return_value=self.data):
+                targets, "reserved_port", return_value=nullcontext(self.data)):
             with self.assertRaises(targets.StartupError):
                 with targets.Deployment("memory", Path("member"), Path(tmp), replica.SHARDS):
                     self.fail("incomplete setup")
