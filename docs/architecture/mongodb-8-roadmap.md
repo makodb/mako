@@ -152,8 +152,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Run [server-faults](../../spec/mongodb/8.0/README.md#server-faults)
    for 112 backpressure programs, 32 GridFS downloads, five runner
    reads, three interrupted session or transaction programs and
-   28 standalone write concern cases, 13 retryable writes and seven
-   change stream cases.
+   28 standalone write concern cases, 13 retryable writes, 37
+   [commit interruption cases](../../spec/mongodb/8.0/mongo80/server_commit.py)
+   and seven change stream cases.
    Require installation, an exact entry count and cleanup for each
    source operation. Extend this protocol to lost transaction
    replies and failures after cursor checkout.

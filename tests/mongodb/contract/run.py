@@ -122,8 +122,11 @@ def execute(target, plans, deployment, report, adapter):
                 if type(plan) is server_faults.Native:
                     # The adapter completes the batch before any application assertion can fail.
                     # Reuse this private server only after an acknowledged disable.
-                    cleanup, = (actual for call, actual in zip(plan.steps, observations, strict=True)
-                                if call.request.get("failPointControl") and call.request["command"] == server_faults.OFF)
+                    (armed, _), (off, cleanup) = [(call.request["command"], actual)
+                                                  for call, actual in zip(plan.steps, observations, strict=True)
+                                                  if call.request.get("failPointControl")]
+                    if off != server_faults.disable(armed):
+                        raise ValueError("cleanup must disable the installed point")
                     safe_to_reuse = (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
                                      and cleanup["reply"].get("ok") == 1)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
@@ -139,7 +142,16 @@ def execute(target, plans, deployment, report, adapter):
                     pending = []
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
+                    probes = None
                     for index, step in enumerate(plan.steps, 1):
+                        if type(step) is fail_points.Probe:
+                            if probes is None:
+                                import failpoint_target
+                                probes = failpoint_target.Connections(sockets, deployment.port, plan)
+                            probes.check(index, step)
+                            passed.update(step.rules)
+                            report["passedSteps"] += 1
+                            continue
                         if logging:
                             before = log_target.prepare(deployment, step)
                             if "log.activity" in step.rules:

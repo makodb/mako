@@ -5,7 +5,7 @@ from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
-from mongo80 import pinning, server_routers
+from mongo80 import pinning, server_commit, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -29,12 +29,18 @@ def registered():
         programs.extend(server_writes.compile_program(row) for row in sources.rows(key)
                         if row["suite"] in (*server_writes.BATCH, *retry_client_bulk.SUITES))
     programs.extend(server_writes.runner(index) for index in (3, 4, 5))
+    for key in ("retry_writes", "retry_batches"):
+        programs.extend(server_commit.compile_program(row) for row in sources.rows(key)
+                        if row.get("fault", {}).get("configureFailPoint") == model.PRIMARY)
     programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume")
                     if row["fault"]["configureFailPoint"] == fail_points.POINT)
     programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
+    # published_runner_retries verifies equivalent operations and inputs.
+    for index in range(3):
+        table[server_writes.RUNNER + ".json", index] = table[retry_writes.PREFIX + server_commit.SAMPLE + ".json", index]
     return table
 
 
@@ -60,6 +66,10 @@ def operation(row):
     return "targetedFailPoint" if targeted(row) else "failPoint"
 
 
+def member_example(row):
+    return row["suite"] == server_writes.RUNNER + ".json" and row["testIndex"] < 3
+
+
 def binding(row):
     ops = row["operations"]
     suite = row["suite"]
@@ -75,6 +85,8 @@ def binding(row):
         audit = "getMoreFault"
     if targeted(row):
         audit, required = "targetedFault", "sharded"
+    if member_example(row) or suite in {retry_writes.PREFIX + name + ".json" for name in retry_writes.SINGLE}:
+        audit = "connectionLoss"
     op = operation(row)
     if (row.get("gate") != "candidate" or required not in row["ordinary"] or not row.get("history")
             or audit not in row.get("checked", []) or ops.count(op) != 1):
@@ -87,6 +99,8 @@ def describe(row, program, data=None):
     link = binding(row)
     profile = fail_points.PROFILE if row["suite"].startswith(concern_errors.PREFIX) else model.PROFILE
     suite = row["suite"].removesuffix(".json")
+    if member_example(row):
+        suite = retry_writes.PREFIX + server_commit.SAMPLE
     if targeted(row):
         profile = server_routers.PROFILE
         if suite == server_routers.RUNNER and row["testIndex"] in (0, 1):
@@ -99,7 +113,7 @@ def describe(row, program, data=None):
     control = server_routers.CONTROL if targeted(row) else model.CONTROL
     install, disable = [s for s in program.steps if control in s.rules]
     if (install.request.get("clientSlot") != disable.request.get("clientSlot")
-            or disable.request["command"] != model.OFF):
+            or disable.request["command"] != model.disable(install.request["command"])):
         raise ValueError("server control must disable on the designated client")
     if data is not None:
         source = data["tests"][program.index]["operations"][program.position]
@@ -131,8 +145,18 @@ def extract(row, data):
         name = suite.removeprefix(concern_errors.PREFIX)
         reader = file_inputs if name in (concern_files.GRID, concern_files.MAP) else inputs
         program = server_concern.compile_program(reader(data, name, index))
+    elif member_example(row):
+        import published_runner_retries
+        program = server_commit.compile_program(published_runner_retries.write_example(data, index))
     elif suite == server_writes.RUNNER and index in (3, 4, 5):
         program = server_writes.runner(index)
+    elif (row["gate"] == "candidate" and suite.startswith(retry_writes.PREFIX)
+          and suite.removeprefix(retry_writes.PREFIX) in server_commit.EXAMPLES):
+        import published_retry_writes
+        vector = published_retry_writes.inputs(data, suite.removeprefix(retry_writes.PREFIX), index)
+        if "fault" not in vector:
+            return
+        program = server_commit.compile_program(vector)
     elif suite == server_watch.RUNNER and index == 1:
         program = server_watch.compile_program(runner_watches.inputs(1), runner=True)
     elif (suite.startswith(watch_programs.PREFIX)

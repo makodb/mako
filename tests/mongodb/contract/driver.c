@@ -415,7 +415,9 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
                                 : mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
             mongoc_database_destroy(db);
         } else if (bson_has_field(req, "failPointControl")) {
-            if (strcmp(text(req, "database"), "admin") || strcmp(text(&cmd, "configureFailPoint"), "failCommand")) {
+            const char *point = text(&cmd, "configureFailPoint");
+            if (strcmp(text(req, "database"), "admin") ||
+                (strcmp(point, "failCommand") && strcmp(point, "onPrimaryTransactionalWrite"))) {
                 exit(2);
             }
             mongoc_read_prefs_t *primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);

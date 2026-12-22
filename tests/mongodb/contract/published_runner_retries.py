@@ -137,6 +137,12 @@ def insert(plan, test):
     return ["faultPlacement", flag, "finalDocuments"]
 
 
+def write_example(data, index):
+    projected = deepcopy(data)
+    projected["createEntities"] = projected["createEntities"][::2]
+    return inputs(projected, "findOneAndUpdate", index)
+
+
 def extract(root):
     suite = "findOneAndUpdate"
     path = root / "src/libmongoc/tests/json" / (writes.PREFIX + suite + ".json")
@@ -152,9 +158,7 @@ def extract(root):
             elif i < 3:
                 # Validate both published input sets. Omitting returnDocument
                 # selects the same preimage as an explicit Before.
-                projected = deepcopy(data)
-                projected["createEntities"] = projected["createEntities"][::2]
-                vector = inputs(projected, suite, i)
+                vector = write_example(data, i)
                 plan = writes.compile_program(vector)
                 if plan != writes.compile_program(inputs(baseline, suite, i)):
                     raise ValueError("runner write needs a separate execution")

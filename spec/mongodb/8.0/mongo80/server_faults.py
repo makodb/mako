@@ -14,6 +14,13 @@ ACTOR = "client.fault_actor"
 OVERLOAD = "client.fault_overload"
 BASE = "failCommandEntries"
 OFF = {fail_points.CONFIGURE: fail_points.POINT, "mode": "off"}
+PRIMARY = "onPrimaryTransactionalWrite"
+
+
+def disable(command):
+    name = command[fail_points.CONFIGURE]
+    require(name in (fail_points.POINT, PRIMARY), "unsupported server control")
+    return {fail_points.CONFIGURE: name, "mode": "off"}
 
 
 @dataclass(frozen=True)
@@ -25,7 +32,9 @@ class Native(ClientHistory):
 
 
 def bootstrap():
-    return replace(replica.bootstrap(), name=INIT, profile=PROFILE)
+    from . import server_commit
+    history = replica.bootstrap()
+    return replace(history, name=INIT, profile=PROFILE, steps=history.steps + server_commit.preflight())
 
 
 def control(command, count, shared):
@@ -45,10 +54,11 @@ def actor():
 
 def with_control(plan, suite, index, position, command, start, end, count, *, shared, owner):
     require(0 <= start < end <= len(plan.steps) and count > 0, "bounded control interval")
-    require(command.get(fail_points.CONFIGURE) == fail_points.POINT and command.get("mode") != "off",
-            "only failCommand installation is admitted")
+    require(command.get("mode") != "off", "installation must enable a fault")
+    off = disable(command)
+    require(off == OFF or plan.profile == "replica", "transactional write controls require a replica")
     steps = list(plan.steps)
-    steps.insert(end, control(OFF, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
+    steps.insert(end, control(off, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
     steps.insert(start, control(command, Bind(BASE, Kind.NONNEGATIVE), shared))
     if not shared and not any(s.request.get("clientSlot") == 1 and s.request["api"] == "mongoc_client_new"
                               for s in plan.steps[:start]):

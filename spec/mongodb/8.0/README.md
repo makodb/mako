@@ -205,6 +205,9 @@ the real C driver. The
 installation, application behavior and cleanup in one history.
 Use `--case native-driver-overload_loop_0` to select one case and
 its bootstrap. A missing cleanup acknowledgment stops the group.
+The replica bootstrap uses separate sockets to distinguish failure
+before commit from a lost response after commit. A later retry alone
+cannot establish which write succeeded.
 
 Each `serverHistory` in the [assertion index](inventory/assertions.jsonl)
 names a supplemental program. The primary C history keeps its own

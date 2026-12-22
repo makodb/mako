@@ -10,7 +10,7 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import concern_errors, fail_points, server_faults as model, server_writes
+from mongo80 import concern_errors, fail_points, server_commit, server_faults as model, server_writes
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,10 +21,11 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and not native_links.targeted(r)]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 200)
+        self.assertEqual(len(self.plans), 237)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
-        self.assertCountEqual(names, [r["serverFault"]["history"] for r in self.rows])
+        self.assertEqual(len(self.rows), 240)
+        self.assertEqual(names, {r["serverFault"]["history"] for r in self.rows})
         for plan in self.plans:
             expected = fail_points.PROFILE if plan.suite.startswith(concern_errors.PREFIX) else model.PROFILE
             self.assertEqual(plan.profile, expected)
@@ -36,7 +37,7 @@ class ServerFaultTests(unittest.TestCase):
             controls = [s for s in plan.steps if model.CONTROL in s.rules]
             self.assertEqual(len(controls), 2)
             install, disable = controls
-            self.assertEqual(disable.request["command"], model.OFF)
+            self.assertEqual(disable.request["command"], model.disable(install.request["command"]))
             separate = plan.suite.startswith(("backpressure/", "change_streams/")) or (
                 plan.suite == "unified/poc-retryable-reads" and not plan.retry_reads)
             slot = 1 if separate else None
@@ -45,6 +46,60 @@ class ServerFaultTests(unittest.TestCase):
                 self.assertEqual(call.expect.fields["events"], [])
                 self.assertEqual(call.request["database"], "admin")
                 self.assertTrue(call.request["failPointControl"])
+
+    def test_commit_probe_reads_before_retrying_the_identical_request(self):
+        steps = server_commit.preflight()
+        lost = [i for i, s in enumerate(steps) if s.dropped]
+        self.assertEqual(len(lost), 2)
+        for i, expected in zip(lost, (0, 2)):
+            loss, off, read, retry, verify = steps[i:i + 5]
+            self.assertEqual(off.request["mode"], "off")
+            self.assertNotEqual(read.lane, loss.lane)
+            self.assertEqual(retry.request, loss.request)
+            self.assertEqual(verify.request, read.request)
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "n": expected}])
+            self.assertFalse(retry.dropped)
+        self.assertEqual(steps[-4].request["data"], {"closeConnection": False})
+
+    def test_member_write_attempts_and_commit_counts(self):
+        programs = [p for p in self.plans if any(server_commit.RULE in s.rules for s in p.steps)]
+        self.assertEqual(len(programs), 37)
+        for plan in programs:
+            install, disable = [s for s in plan.steps if model.CONTROL in s.rules]
+            self.assertEqual(install.request["command"]["configureFailPoint"], model.PRIMARY)
+            self.assertEqual(disable.request["command"], {"configureFailPoint": model.PRIMARY, "mode": "off"})
+            call, = [s for s in plan.steps if server_commit.RULE in s.rules]
+            self.assertNotIn("writeFaults", call.request)
+            self.assertNotIn("lostWriteReplies", call.expect.fields)
+            events = call.expect.fields["attemptEvents"]
+            self.assertEqual(len(events), 2 * len(call.expect.fields["events"]))
+            for start, end in zip(events[::2], events[1::2]):
+                self.assertEqual(start["requestId"].name, end["requestId"].name)
+                self.assertEqual(start["commandName"], end["commandName"])
+            losses = sum(e["phase"] == "failed" for e in events)
+            self.assertGreater(losses, 0)
+            observed = {"events": [], "success": True, "reply": {"ok": 1.0, "count": 50 + losses}}
+            check(disable.expect, observed, {model.BASE: 50})
+            with self.assertRaises(Violation):
+                check(disable.expect, observed, {model.BASE: 51})
+            if "data" not in install.request["command"]:
+                for i, e in enumerate(events):
+                    if e["phase"] == "failed":
+                        self.assertNotIn("reply", e)
+                        self.assertEqual(events[i + 2]["phase"], "succeeded")
+                        self.assertTrue({"value", "n"}.intersection(events[i + 2]["reply"].fields))
+
+    def test_cleanup_cannot_switch_the_point_or_leave_it_armed(self):
+        plan = next(p for p in self.plans if any(server_commit.RULE in s.rules for s in p.steps))
+        row = next(r for r in self.rows if r["serverFault"]["history"] == plan.name)
+        steps = list(deepcopy(plan.steps))
+        arm, off = [s for s in steps if model.CONTROL in s.rules]
+        off.request["command"] = model.OFF
+        with self.assertRaises(ValueError):
+            native_links.describe(row, replace(plan, steps=tuple(steps)))
+        with self.assertRaises(ValueError):
+            driver.connection_string(27017, replace(plan, steps=tuple(steps)), None)
+        self.assertEqual(model.disable(arm.request["command"])["configureFailPoint"], model.PRIMARY)
 
     def test_retry_clients_and_lookup_limits(self):
         programs = list(native_links.retry_programs().values())

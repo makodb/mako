@@ -3629,8 +3629,27 @@ An acknowledgment error arrives in a successful callback. Retain
 the result counts and labels from that attempt. Require each retry
 to reuse the specified statement identity. Check visible effects
 independently, including the final state after an exhausted retry.
-The separate `onPrimaryTransactionalWrite` schedules remain outside
-this control protocol.
+
+The [commit checks](mongo80/server_commit.py) exercise the
+[primary write control](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3380-L3396)
+on a private replica member. An unnumbered insert leaves the point
+armed. For a numbered increment, read from a separate socket after
+the disconnect and before retrying. Require the old value when
+`failBeforeCommitExceptionCode` is set and the new value when
+it is absent. Retry with the same session and transaction number.
+Both paths must return the original preimage and leave exactly one
+increment. With `closeConnection` false a successful commit returns
+its reply on the original connection.
+
+Apply the [batch rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L15-L63)
+to the C programs. Count each eligible new commit attempt, excluding
+replayed statements, skipped attempts and multi-document operations.
+An insert group may commit together. Updates and deletes advance
+the schedule per statement. Observe the paired command failure
+without attributing a reply to the lost attempt. The retried
+command must return the complete logical result, including any
+remaining suffix. On exhausted retries require only the successful
+prefix in storage.
 
 For the [change stream cases](mongo80/server_watch.py), install a
 `getMore` failure before opening the watch. The feature cases use

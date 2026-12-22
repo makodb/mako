@@ -3,14 +3,15 @@
 import select
 import time
 
-from mongo80 import fail_points
+from mongo80 import fail_points, server_faults
 from mongo80.terms import Long, Violation, check
 import wire
 
 
 class Connections:
     def __init__(self, sockets, port, plan):
-        if (type(port) is not int or not 0 < port < 65536 or plan not in fail_points.histories()):
+        if (type(port) is not int or not 0 < port < 65536 or
+                plan != server_faults.bootstrap() and plan not in fail_points.histories()):
             raise ValueError("unknown server test schedule")
         self.sockets = sockets
         self.port = port
