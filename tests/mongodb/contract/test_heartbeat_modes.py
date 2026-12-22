@@ -38,6 +38,11 @@ class HeartbeatModes(unittest.TestCase):
     def test_second_start_must_follow_the_mode(self):
         for i in (0, 2, 4):
             plan = model.history(i)
+            event, = plan.steps[4].expect.fields["events"]
+            started = {"name": "ping", "database": model.DATABASE, "operationId": Long(12), "command": {"ping": 1}}
+            check(event, started, {})
+            with self.assertRaises(Violation):
+                check(event, {**started, "operationId": 12}, {})
             wait = plan.steps[-2]
             self.assertEqual(wait.request["prefix"], 3)
             sequence = [{model.START: False}, {model.SUCCESS: False}, {model.START: i != 4}]

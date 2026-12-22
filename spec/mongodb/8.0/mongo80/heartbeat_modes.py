@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from . import stable_client, topology_events
 from .client import Call, ClientHistory
-from .terms import Contains, ElapsedMillis, ok, require
+from .terms import Contains, ElapsedMillis, Kind, ok, require
 
 
 SUITE = topology_events.ROOT + "serverMonitoringMode"
@@ -28,7 +28,7 @@ class Monitor(ClientHistory):
 def ping():
     command = {"ping": 1}
     request = {"api": "mongoc_database_command_simple", "database": DATABASE, "command": command}
-    started = {"name": "ping", "database": DATABASE, "command": Contains(command)}
+    started = {"name": "ping", "database": DATABASE, "operationId": Kind.INT64, "command": Contains(command)}
     result = Contains({"success": True, "events": [started], "logs": [], "reply": ok()}, ("error",))
     return stable_client.annotate(Call(("client.monitor", COMMAND), "ping", request, result), None)
 
