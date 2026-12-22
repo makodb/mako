@@ -323,3 +323,73 @@ fn receiver_rejects_a_name_collision_and_an_altered_retry() -> Result<()> {
         Ok(())
     })
 }
+
+#[test]
+fn successive_rounds_move_one_interval_and_never_reoffer_retained_rows() -> Result<()> {
+    let store = Store::in_memory_config()?;
+    let mut worker = store.attach_worker()?;
+    let uuid = store.transaction(&mut worker, |tx| {
+        setup(tx)?;
+        let mut map = ChunkMap::load(tx, "shop.items", false)?;
+        tx.split_at(&mut map, 0, &[doc! {"_id":0}, doc! {"_id":5}])?;
+        tx.drain_config_shard(LOCAL, PEER)?;
+        tx.set_balancing(true)?;
+        round::uuid(&map.row)
+    })?;
+    let mut offers = Vec::new();
+    for (i, expected) in [-3, 4, 5].into_iter().enumerate() {
+        let plan =
+            store.read_transaction(&mut worker, |tx| Ok(tx.evacuation(LOCAL, PEER)?.unwrap()))?;
+        assert_eq!(plan.image.previous.len(), i);
+        assert_eq!(plan.image.rows.len(), 1);
+        assert_eq!(
+            codec::decode(&plan.image.rows[0])?.get_i32("_id"),
+            Ok(expected)
+        );
+        offers.push(plan.image()?);
+        store.transaction(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &plan, 900_000)
+        })?;
+        let retry = store.transaction(&mut worker, |tx| {
+            tx.publish_evacuation(LOCAL, PEER, &plan, 900_000)
+        });
+        assert_eq!(retry.unwrap_err().code, 117);
+        store.read_transaction(&mut worker, |tx| {
+            assert_eq!(tx.pending_retirements(Some(uuid))?, (i + 1) as i64);
+            let map = ChunkMap::load(tx, "shop.items", false)?;
+            for (position, row) in map.chunks.iter().enumerate() {
+                let owner = if position <= i { "east" } else { "config" };
+                assert_eq!(row.get_str("shard"), Ok(owner));
+            }
+            if i < 2 {
+                assert_eq!(tx.bounded_rows("shop", "items")?.len(), 2 - i);
+                assert!(tx.get("shop", "items", &expected.into())?.is_none());
+            } else {
+                assert!(tx.lookup_collection("shop", "items")?.is_none());
+                assert!(tx.evacuation(LOCAL, PEER)?.is_none());
+            }
+            Ok(())
+        })?;
+    }
+    std::thread::spawn(move || {
+        let store = Store::in_memory()?;
+        let mut worker = store.attach_worker()?;
+        for (i, offer) in offers.into_iter().enumerate() {
+            let image = Image::parse(&offer)?;
+            for _ in 0..2 {
+                store.transaction(&mut worker, |tx| tx.receive_evacuation(&image))?;
+            }
+            store.read_transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.lookup_collection("shop", "items")?.unwrap().uuid.bytes(),
+                    uuid
+                );
+                assert_eq!(tx.bounded_rows("shop", "items")?.len(), i + 1);
+                Ok::<_, Error>(())
+            })?;
+        }
+        Ok::<_, Error>(())
+    })
+    .join()
+    .unwrap()
+}

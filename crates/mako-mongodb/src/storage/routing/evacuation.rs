@@ -5,6 +5,7 @@ use crate::{codec, router::chunk::ChunkMap};
 
 pub(crate) struct Plan {
     map: ChunkMap,
+    index: usize,
     owner: String,
     image: Image,
 }
@@ -71,15 +72,19 @@ impl DocumentTransaction<'_> {
             let ns = row.get_str("_id").map_err(|_| invalid())?.to_owned();
             let (db, coll) = ns.split_once('.').ok_or_else(invalid)?;
             let chunks = self.routing_chunks(&row)?;
-            if chunks.len() != 1
-                || chunks[0].get_str("shard") != Ok("config")
-                || chunks[0].get_bool("jumbo") == Ok(true)
-                || !self.zones(&ns)?.is_empty()
-            {
+            let Some(index) = chunks.iter().position(|c| {
+                c.get_str("shard") == Ok("config") && c.get_bool("jumbo") != Ok(true)
+            }) else {
+                continue;
+            };
+            if chunks.len() > movement::COPY_ROWS || !self.zones(&ns)?.is_empty() {
                 continue;
             }
             let map = ChunkMap::from_sorted(row, chunks)?;
-            partition::validate(&map)?;
+            match partition::validate(&map) {
+                Err(e) if e.code == 115 => continue,
+                result => result?,
+            }
             let source = movement::Source {
                 db,
                 coll,
@@ -96,16 +101,26 @@ impl DocumentTransaction<'_> {
             if uuid.bytes() != round::uuid(&map.row)? {
                 return Err(invalid());
             }
-            let rows = match self.bounded_rows(db, coll) {
-                Err(e) if e.code == 115 => continue,
-                result => result?,
+            let contents = if map.chunks.len() == 1 {
+                self.bounded_rows(db, coll).map(|rows| (Vec::new(), rows))
+            } else {
+                self.range_contents(
+                    &source,
+                    &map,
+                    index,
+                    map.point(index, "min")?,
+                    map.point(index, "max")?,
+                )
             };
-            let image = match Image::transfer(&ns, &meta, Vec::new(), rows) {
+            let image = match contents
+                .and_then(|(previous, rows)| Image::transfer(&ns, &meta, previous, rows))
+            {
                 Err(e) if e.code == 115 => continue,
                 result => result?,
             };
             return Ok(Some(Plan {
                 map,
+                index,
                 owner: owner.into(),
                 image,
             }));
@@ -189,41 +204,23 @@ impl DocumentTransaction<'_> {
         let mut fresh = self.evacuation(local, peer)?.ok_or_else(changed)?;
         if fresh.map.row != plan.map.row
             || fresh.map.chunks != plan.map.chunks
+            || fresh.index != plan.index
             || fresh.owner != plan.owner
             || fresh.image != plan.image
         {
             return Err(changed());
         }
-        let ns = &plan.image.ns;
-        let (db, coll) = ns.split_once('.').ok_or_else(invalid)?;
-        let meta = self.lookup_collection(db, coll)?.ok_or_else(changed)?;
-        let at = self.clock.timestamp()?;
-        let major = fresh.map.version.time.checked_add(1).ok_or_else(invalid)?;
-        let chunk = &mut fresh.map.chunks[0];
-        chunk.insert("shard", &plan.owner);
-        chunk.insert(
-            "lastmod",
-            Timestamp {
-                time: major,
-                increment: 0,
-            },
-        );
-        chunk.insert("onCurrentShardSince", at);
-        chunk
-            .get_array_mut("history")
-            .map_err(|_| invalid())?
-            .insert(
-                0,
-                Bson::Document(doc! {"validAfter":at,"shard":&plan.owner}),
-            );
-        self.update_routing_row("chunks", chunk)?;
-        self.record_owner(ns, plan.map.row.get("uuid"), at, Some(&plan.owner))?;
         let due = bson::DateTime::now()
             .timestamp_millis()
             .checked_add(delay_ms)
             .ok_or_else(invalid)?;
-        self.defer_retirement(&meta, due)?;
-        self.detach_physical(db, coll, &meta)
+        self.publish_interval(
+            &mut fresh.map,
+            fresh.index,
+            &fresh.owner,
+            &fresh.image,
+            Some(due),
+        )
     }
 }
 
