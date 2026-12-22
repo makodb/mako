@@ -1,8 +1,8 @@
 """Public CMAP witnesses for sites with a separate libmongoc program."""
 
-from . import monitor_recovery as recovery, runner_cases
+from . import monitor_recovery as recovery, overload, primary_change, replica, runner_cases
 from .pool_events import Check, Program, pair
-from .terms import Bind, Kind, Labels, Ref, require
+from .terms import Bind, DifferentFrom, Kind, Labels, Ref, require
 
 READY = "connectionReadyEvent"
 TAKE = "connectionCheckedOutEvent"
@@ -14,6 +14,8 @@ APPLICATION = "client.pool_application"
 ORDER = "client.pool_before_return"
 HANDSHAKE = "client.pool_checkout"
 LABELS = ("SystemOverloadedError", "RetryableError")
+RETURN = "client.pool_return_retry"
+ELECTION = "client.pool_election"
 RUNNER = ((runner_cases.IDLE, 0), (runner_cases.CMAP, 0), (runner_cases.TYPE, 0), (runner_cases.TYPE, 1))
 
 
@@ -99,5 +101,37 @@ def recoveries():
     return [network(s) for s in (*recovery.APPLICATION, *recovery.CHECKOUT)]
 
 
+def retries():
+    # There is no requirement to allocate a new connection for a retry.
+    # Bind a fresh variable for each borrow and only compare within the pair.
+    events = []
+    for i in range(3):
+        name = "borrow" + str(i)
+        events.extend([{TAKE: {"id": Bind(name, Kind.POSITIVE)}}, {GIVE: {"id": Ref(name, Kind.POSITIVE)}}])
+    request = {"database": overload.POOL, "collection": "coll", "query": {}, "intercept": "find",
+               "fault": {"errorCode": 2, "errorLabels": list(overload.LABELS)}, "options": {}}
+    expected = {"faults": 3, "code": 2, "labels": Labels(overload.LABELS), "cmap": events,
+                "commands": pair("find", False) * 3}
+    return Program("pool-overload-checkin", (Check("find", request, (RETURN,), expected),),
+                   "replica", overload.PREFIX + overload.POOL, 0)
+
+
+def election():
+    fixture = primary_change.history(30)
+    request = {"database": primary_change.DATABASE, "collection": "test-replSetStepDown",
+               "initial": fixture.steps[0].request["documents"], "before": fixture.steps[5].request["documents"],
+               "unfreeze": fixture.steps[7].request["command"], "stepDown": fixture.steps[8].request["command"],
+               "timeoutMS": fixture.steps[9].request["timeoutMS"], "after": fixture.steps[10].request["documents"],
+               "options": {"appname": fixture.application, "heartbeatFrequencyMS": fixture.heartbeat_ms,
+                           "serverSelectionTimeoutMS": fixture.selection_ms, "w": "majority"}}
+    old = Ref("original", Kind.POSITIVE)
+    new = Ref("replacement", Kind.POSITIVE)
+    expected = {"before": Bind(old.name, old.kind), "after": Bind(new.name, DifferentFrom(old)),
+                "servers": [old, new], "commands": pair("insert", True) * 2,
+                "cmap": [], "outcome": fixture.steps[-1].expect.fields["rows"]}
+    return Program("pool-primary-change", (Check("replSetStepDown", request, (ELECTION,), expected),),
+                   replica.VOTERS, primary_change.SUITE, 0)
+
+
 def histories():
-    return [runner(*key) for key in RUNNER] + recoveries()
+    return [runner(*key) for key in RUNNER] + recoveries() + [retries(), election()]

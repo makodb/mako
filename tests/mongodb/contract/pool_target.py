@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 
-from mongo80 import pool_events as model, pool_supplement as extra
+from mongo80 import pool_events as model, pool_supplement as extra, primary_change, replica
 from mongo80.terms import Violation
 import pool_relay
 import sources
@@ -47,10 +47,12 @@ class Recording:
         self.during = False
         self.borrowed = 0
         self.capture_inserts = capture_inserts
+        self.inserts = []
+        self.primary = None
 
-    def wait(self, predicate, description):
+    def wait(self, predicate, description, *, timeout=10):
         with self.changed:
-            if not self.changed.wait_for(predicate, timeout=10):
+            if not self.changed.wait_for(predicate, timeout=timeout):
                 raise Violation(f"missing {description} before pool deadline")
 
     def connection(self, name, event):
@@ -74,6 +76,8 @@ class Recording:
             if event.command_name in ("find", "update"):
                 self.active = event.request_id if phase == "Started" else None
             fields = {"commandName": event.command_name}
+            if phase == "Started" and event.command_name == "insert":
+                self.inserts.append(event.connection_id)
             if self.capture_inserts and phase == "Started" and event.command_name == "insert":
                 fields["command"] = {k: event.command[k] for k in ("insert", "documents") if k in event.command}
             self.commands.append({"command" + phase + "Event": fields})
@@ -255,7 +259,7 @@ def runner(port, req):
         if "control" in req:
             with log.changed:
                 initial = log.borrowed
-            reply = client.admin.command(req["control"])
+            reply = client.admin.command(dict(req["control"]))
             with log.changed:
                 return {"before": initial, "control": reply.get("ok") == 1,
                         "activity": log.events(extra.TAKE, extra.GIVE), "after": log.borrowed}
@@ -267,16 +271,91 @@ def runner(port, req):
             return result
 
 
+def retries(client, log, schedule, req):
+    from pymongo.errors import OperationFailure
+
+    schedule.enable(True)
+    try:
+        list(client[req["database"]][req["collection"]].find(req["query"]))
+    except OperationFailure as error:
+        labels = [label for label in req["fault"]["errorLabels"] if error.has_error_label(label)]
+        with log.changed:
+            return {"code": error.code, "labels": labels, "commands": list(log.commands),
+                    "cmap": log.events(extra.TAKE, extra.GIVE)}
+    raise Violation("overload retry attempts escaped the selected find fault")
+
+
+def election(ports, req):
+    from pymongo import MongoClient, ReadPreference, monitoring
+
+    log = Recording()
+    owned = {("localhost", port) for port in ports}
+
+    class Topology(monitoring.TopologyListener):
+        def opened(self, event):
+            pass
+
+        closed = opened
+
+        def description_changed(self, event):
+            snapshot = event.new_description
+            primary = None
+            if snapshot.topology_type_name == primary_change.TYPE:
+                for address, server in snapshot.server_descriptions().items():
+                    if server.server_type_name == "RSPrimary" and address in owned:
+                        primary = address
+            with log.changed:
+                log.primary = primary
+                log.changed.notify_all()
+
+    def insert(client, key):
+        collection = client[req["database"]][req["collection"]]
+        if not collection.insert_many([dict(d) for d in req[key]]).acknowledged:
+            raise Violation("unacknowledged election insert")
+
+    seeds = [f"localhost:{port}" for port in ports]
+    opts = {"replicaSet": replica.SET_NAME, "socketTimeoutMS": 45000}
+    with MongoClient(seeds, serverSelectionTimeoutMS=10000, w="majority", **opts) as setup:
+        insert(setup, "initial")
+        with MongoClient(seeds, event_listeners=[*listeners(log), Topology()], **opts, **req["options"]) as client:
+            insert(client, "before")
+            log.wait(lambda: log.primary is not None, "initial primary")
+            with log.changed:
+                original = log.primary
+            setup.admin.command(dict(req["unfreeze"]), read_preference=ReadPreference.SECONDARY)
+            setup.admin.command(dict(req["stepDown"]))
+            # A polling operation on the measured client would alter server selection.
+            log.wait(lambda: log.primary is not None and log.primary != original, "replacement primary",
+                     timeout=req["timeoutMS"] / 1000)
+            with log.changed:
+                replacement = log.primary
+            insert(client, "after")
+            with log.changed:
+                if any(address not in owned for address in log.inserts):
+                    raise Violation("unexpected election write endpoint")
+                result = {"before": original[1], "after": replacement[1],
+                          "servers": [port for _, port in log.inserts], "commands": list(log.commands),
+                          "cmap": log.events(extra.CLEAR)}
+        result["outcome"] = list(setup[req["database"]][req["collection"]].find({}).sort("_id", 1))
+        return result
+
+
 def observe(port, plan):
-    if (type(port) is not int or not 0 < port < 65536
-            or type(plan) is not model.Program or plan not in model.histories() + extra.histories()):
+    if type(plan) is not model.Program or plan not in model.histories() + extra.histories():
         raise ValueError("unreviewed observer input")
+    voting = plan.profile == replica.VOTERS
+    ports = port if voting else (port,)
+    if (type(ports) is not tuple or len(ports) != (3 if voting else 1)
+            or any(type(p) is not int or not 0 < p < 65536 for p in ports) or len(set(ports)) != len(ports)):
+        raise ValueError("unexpected observer ports")
     from pymongo import MongoClient
     from pymongo.errors import PyMongoError
 
     step, = plan.steps
     req = step.request
     try:
+        if voting:
+            return election(port, req)
         if plan.suite.startswith("unified/"):
             return runner(port, req)
         log = Recording()
@@ -286,18 +365,23 @@ def observe(port, plan):
                    "socketTimeoutMS": 12000, **req["options"]}
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
-            if "collection" in req:
+            if "initial" in req or "filter" in req:
                 collection = setup[model.DATABASE].create_collection(req["collection"])
                 if "initial" in req and not collection.insert_many([dict(d) for d in req["initial"]]).acknowledged:
                     raise Violation("unacknowledged initial pool documents")
             with pool_relay.relay(port, plan) as (seed, schedule):
                 with MongoClient("127.0.0.1", seed, directConnection=True, connect=True,
                                  event_listeners=listeners(log), **options) as client:
-                    run = network if "intercept" in req else interrupted if "filter" in req else population
+                    if extra.RETURN in step.rules:
+                        run = retries
+                    elif "intercept" in req:
+                        run = network
+                    else:
+                        run = interrupted if "filter" in req else population
                     result = run(client, log, schedule, req)
                     schedule.enable(False)
             result["faults"] = schedule.applied
-            if "collection" in req:
+            if "initial" in req or "filter" in req:
                 result["outcome"] = list(collection.find({}).sort("_id", 1))
             return result
     except PyMongoError as error:

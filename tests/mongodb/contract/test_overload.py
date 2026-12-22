@@ -90,9 +90,11 @@ class Overload(unittest.TestCase):
                     self.assertEqual(kill["name"], "killCursors")
                     self.assertEqual(kill["command"].fields["cursors"][0].name, batch["id"].name)
 
-    def test_pool_notifications_stay_open(self):
+    def test_pool_notifications_have_their_own_observer(self):
         entry, = (s for s in sources.rows("assertions") if s["suite"] == model.PREFIX + model.POOL + ".json")
-        self.assertEqual([s["status"] for s in entry["sites"] if s.get("channel") == "cmap"], ["open"] * 7)
+        self.assertEqual([s["observerHistory"] for s in entry["sites"] if s.get("channel") == "cmap"],
+                         ["pool-overload-checkin"] * 7)
+        self.assertTrue(all("observerHistory" not in s for s in entry["sites"] if "channel" not in s))
 
     def test_catalog_scope_and_options_survive_reselection(self):
         for index in (0, 2, 8, 10, 12, 31, 33):

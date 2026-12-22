@@ -150,7 +150,7 @@ def audit(row, plan, test):
         pair = [{"connectionCheckedOutEvent": {}}, {"connectionCheckedInEvent": {}}]
         if test["expectEvents"] != [{"client": row["client"], "eventType": "cmap", "events": pair * 3}]:
             raise ValueError("unreviewed pool assertions")
-        # The runner skips CMAP. Keep those sites open.
+        # Public CMAP evidence has a separate observer history.
         return assertions
     events = []
     for item in result["attemptEvents"]:

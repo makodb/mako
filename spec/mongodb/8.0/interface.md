@@ -2062,7 +2062,11 @@ destroying it. A successful empty first batch binds the cursor, namespace
 and session for cleanup. An exhausted command exposes the supplied server
 failure and leaves no cursor to kill. The pool case constrains the repeated
 find and its final error. The [C runner skips CMAP events](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L1495-L1501).
-The checkout group and all six notifications remain open.
+Use the public pool observer for the checkout group. Require three
+failed finds and three checkout/checkin pairs in strict order.
+Each checkin returns the connection borrowed in that attempt.
+The next borrow may use the same connection. Require error code
+2 and both published labels on the terminal error.
 
 The relay consumes only the specified command attempts, after setup.
 It leaves the server's failpoint configuration untouched. The ledger
@@ -4001,7 +4005,13 @@ and request unforced stepdown on the primary. The original pool has
 [15 seconds](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2522-L2539)
 to report a primary with a different server ID. Check that the second
 batch goes to that server. A fresh client must read all six keys.
-An empty pool-clear event count still lacks a public CMAP witness.
+The [public observer](mongo80/pool_supplement.py) executes the
+equal-period case separately. A passive topology listener records
+the primary before and after stepdown. Both must belong to the
+three private members. Match the two insert destinations to the
+recorded primaries and count zero pool clears from construction
+through the second write. Count no setup events. The same period
+question applies to `client.pool_election`.
 
 **Open source question for `client.primary_equal`.** The
 [8.0 command manual](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/)

@@ -205,3 +205,38 @@ class PoolObserverTests(unittest.TestCase):
                         {"labels": ["RetryableError"]}, {"cmap": ["poolClearedEvent"]}):
                 with self.assertRaises(Violation):
                     check(expected, {**observed, **bad}, {})
+
+    def test_three_retry_checkins_allow_reuse_but_no_leaked_borrower(self):
+        from mongo80 import pool_supplement as extra
+        step, = extra.retries().steps
+        pairs = [{label: {"id": key}} for key in [1, 2, 2] for label in [extra.TAKE, extra.GIVE]]
+        check(step.expect["cmap"], pairs, {})
+        wrong = deepcopy(pairs)
+        wrong[1][extra.GIVE]["id"] = 2
+        for bad in (wrong, pairs[:-1], pairs[:2] + pairs, pairs[::-1]):
+            with self.assertRaises(Violation):
+                check(step.expect["cmap"], bad, {})
+        req = step.request
+        document = {"find": req["collection"], "filter": {}, "$db": req["database"]}
+        message = pool_relay.overloaded(wire.frame(71, document), req, 3)
+        reply = wire.reply(message, 71)
+        self.assertEqual(reply["code"], 2)
+        check(step.expect["labels"], reply["errorLabels"], {})
+        for change in ({"filter": {"x": 1}}, {"$db": "other"}, {"find": "wrong"}):
+            with self.assertRaises(Violation):
+                pool_relay.overloaded(wire.frame(71, {**document, **change}), req, 3)
+
+    def test_election_needs_a_new_primary_and_no_pool_clear_on_the_application_client(self):
+        from mongo80 import pool_supplement as extra
+        plan = extra.election()
+        step, = plan.steps
+        self.assertEqual(set(contract.mandatory_reviews([plan], contract.rulebook())), {extra.ELECTION})
+        for ports in (1, (1, 2), (1, 1, 2), (1, 2, 0), ("localhost", 2, 3)):
+            with self.assertRaises(ValueError):
+                pool_target.observe(ports, plan)
+        observed = {"before": 1, "after": 2, "servers": [1, 2], "commands": model.pair("insert", True) * 2,
+                    "cmap": [], "outcome": [{"_id": i} for i in range(1, 7)]}
+        check(step.expect, observed, {})
+        for bad in ({"after": 1, "servers": [1, 1]}, {"servers": [1, 3]}, {"cmap": [{extra.CLEAR: {}}]}):
+            with self.assertRaises(Violation):
+                check(step.expect, {**observed, **bad}, {})

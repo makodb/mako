@@ -1,9 +1,10 @@
 """Bind extra public CMAP observations to exact sites of an audited source case."""
 
 from dataclasses import dataclass
+from functools import cache
 import json
 
-from mongo80 import monitor_recovery as recovery, pool_supplement as model, runner_cases
+from mongo80 import monitor_recovery as recovery, overload, pool_supplement as model, primary_change, runner_cases
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,38 @@ def network(plan, data=None):
     return Witness(primary.name, sites)
 
 
+def retries(plan, data=None):
+    import published_overload
+    req = plan.steps[0].request
+    if data is not None:
+        row = published_overload.inputs(data, overload.POOL, 0)
+        primary = overload.compile_program(row)
+        published_overload.audit(row, primary, data["tests"][0])
+        exact(row["fault"], {"configureFailPoint": "failCommand", "mode": "alwaysOn",
+                             "data": {"failCommands": [req["intercept"]], **req["fault"]}})
+        exact([row["arguments"], row["options"], row["suite"], row["documents"]],
+              [{"filter": req["query"]}, req["options"], req["database"], []])
+        exact(data["createEntities"][-1]["collection"]["collectionName"], req["collection"])
+        exact(primary.name, "driver-overload_checkout")
+    return Witness("driver-overload_checkout", group(0, "client", [model.TAKE, model.GIVE] * 3))
+
+
+def election(plan, data=None):
+    import published_primary
+    primary = primary_change.history(30)
+    if data is not None:
+        published_primary.audit(data, primary)
+        req = plan.steps[0].request
+        ops = [op["arguments"] for op in data["tests"][0]["operations"]]
+        exact([ops[0]["entities"][0]["client"]["uriOptions"], ops[1]["documents"], ops[4]["command"],
+               ops[5]["command"], ops[6]["timeoutMS"], ops[7]["documents"]],
+              [req[k] for k in ("options", "before", "unfreeze", "stepDown", "timeoutMS", "after")])
+        exact(data["initialData"], [{"databaseName": req["database"], "collectionName": req["collection"],
+                                     "documents": req["initial"]}])
+        exact(ops[8], {"client": "client", "count": 0, "event": {model.CLEAR: {}}})
+    return Witness(primary.name, operation(8, "assertEventCount"))
+
+
 def registered():
     plans = model.histories()
     result = {(p.suite + ".json", p.index): p for p in plans}
@@ -104,7 +137,8 @@ def registered():
 
 
 def describe(plan, row, data=None):
-    witness = (runner if plan.suite.startswith("unified/") else network)(plan, data)
+    audit = {model.RETURN: retries, model.ELECTION: election, model.SUBSCRIBE: runner, model.IDLE: runner}
+    witness = audit.get(plan.steps[0].rules[0], network)(plan, data)
     if (row.get("history") != witness.primary or row["gate"] != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (plan.suite + ".json", plan.index)):
         raise ValueError("missing primary CMAP source witness")
@@ -125,8 +159,13 @@ def validate(row, program, deployed, peers):
         raise ValueError("invalid supplemental CMAP deployment")
 
 
+@cache
+def _site_registry():
+    return registered()
+
+
 def selected(row):
-    program = registered().get((row["suite"], row["testIndex"]))
+    program = _site_registry().get((row["suite"], row["testIndex"]))
     if program is None:
         raise ValueError("unregistered supplemental CMAP source")
     binding, shapes = describe(program, row)

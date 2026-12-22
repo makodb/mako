@@ -43,7 +43,7 @@ class Schedule:
         step, = program.steps
         self.request = step.request
         self.verb = step.command
-        self.app = self.request["options"]["appname"]
+        self.app = self.request["options"].get("appname")
         self.armed = "skip" in self.request
         self.skipped = self.applied = 0
         self.lock = threading.Lock()
@@ -71,6 +71,20 @@ class Schedule:
             self.armed = value
 
 
+def overloaded(msg, request, sequence):
+    from driver_model import reply
+    size, _, previous, opcode, flags = struct.unpack_from("<iiiiI", msg)
+    if size != len(msg) or previous or opcode != wire.OP_MSG or flags or msg[20] != 0:
+        raise Violation("expected an ordinary find in the overload scenario")
+    body = bsoncodec.decode(msg[21:])
+    if (body.get("find") != request["collection"] or body.get("$db") != request["database"]
+            or body.get("filter") != request["query"]):
+        raise Violation("unexpected overload find")
+    fault = request["fault"]
+    return reply(msg, sequence, {"ok": 0.0, "code": fault["errorCode"],
+                                 "errorLabels": fault["errorLabels"], "errmsg": "controlled find error"})
+
+
 class Connection(socketserver.BaseRequestHandler):
     def handle(self):
         schedule = self.server.schedule
@@ -88,6 +102,9 @@ class Connection(socketserver.BaseRequestHandler):
                         schedule.application(name)
                         fault = schedule.next_fault(name)
                     if fault:
+                        if "errorLabels" in fault:
+                            self.request.sendall(overloaded(msg, schedule.request, schedule.applied))
+                            continue
                         if "errorCode" in fault:
                             self.request.sendall(monitor_relay.error_reply(msg, fault["errorCode"]))
                             return
@@ -110,7 +127,7 @@ class Connection(socketserver.BaseRequestHandler):
 @contextmanager
 def relay(port, plan):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not pool_events.Program
-            or plan not in pool_events.histories() + pool_supplement.recoveries()):
+            or plan not in pool_events.histories() + pool_supplement.recoveries() + [pool_supplement.retries()]):
         raise ValueError("expected a reviewed pool schedule and a private port")
     schedule = Schedule(plan)
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:

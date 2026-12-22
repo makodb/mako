@@ -92,7 +92,8 @@ def execute(target, plans, deployment, report, adapter):
             if type(plan) is pool_events.Program:
                 import pool_target
                 index = 1
-                check(step.expect, pool_target.observe(deployment.port, plan), env, "pool")
+                port = deployment.ports if multi else deployment.port
+                check(step.expect, pool_target.observe(port, plan), env, "pool")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif "api" in step.request:

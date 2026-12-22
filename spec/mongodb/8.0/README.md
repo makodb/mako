@@ -199,6 +199,9 @@ nor `driver-model` executes it. The history manifest and source ledger
 include these cases. Keep their verdict and driver identity separate
 from the main deployment numbers. Each interruption example gets a
 fresh replica and a separate connection for its final read.
+The primary change example uses three private voters and runs only
+on durable Mako and MongoDB. Its [period question](interface.md#rediscovery-after-primary-stepdown)
+keeps those runs under source review even when every observation passes.
 
 ### Published driver cases
 

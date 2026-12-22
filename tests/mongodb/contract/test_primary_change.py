@@ -22,9 +22,10 @@ class PrimaryChange(unittest.TestCase):
         row, = (r for r in sources.rows("unified") if r["suite"] == model.SUITE + ".json")
         self.assertEqual(row["history"], published.name)
         with self.assertRaisesRegex(ValueError, "invalid primary change profile"):
-            unified.validate_links([row], {published.name: "replica"}, set())
+            unified.validate_links([row], {published.name: "replica", "pool-primary-change": "voters"}, set())
         entry, = (a for a in sources.rows("assertions") if a["suite"] == row["suite"])
-        self.assertEqual([s["subject"] for s in entry["sites"] if s["status"] == "open"], ["assertEventCount"])
+        self.assertEqual([s["subject"] for s in entry["sites"] if s.get("observerHistory") == "pool-primary-change"],
+                         ["assertEventCount"])
 
     def test_stepdown_gets_its_own_three_voters_and_administrator(self):
         groups = list(run.deployments(run.selected("primary-change", None)))

@@ -26,7 +26,8 @@ class PublishedAssertionTests(unittest.TestCase):
         for row in self.rows:
             count.update(row["expectations"])
         self.assertEqual(Counter(s["kind"] for s in self.sites), count)
-        self.assertEqual({s["status"] for s in self.sites}, set(obligations.STATES))
+        self.assertEqual({s["status"] for s in self.sites}, set(obligations.STATES) - {"open"})
+        self.assertEqual(summary["total"].get("open", 0), 0)
 
     def test_thread_and_transaction_pointers_address_the_nested_operation(self):
         for parent, suffix in (("runOnThread", "/arguments/operation"),
