@@ -6189,6 +6189,24 @@ seconds. MongoDB 8.0.38 passed 24/24 histories and 708/708 steps in
 12.857 seconds. Both runs completed cleanup. The delays provide no
 evidence of where the commit stopped.
 
+### Commit boundaries with one surviving member
+
+Commit `3b613ba2b` froze [the three stop points](interface.md#known-commit-boundaries-on-durable-mako)
+for both-member, config-only and data-only interruptions on contract
+`8570e098a4f75ed3`. All 1,515 offline tests from 259 modules passed.
+Harness `6a7d18bcf2f65030` ran 18/18 schedules and passed all 1,038
+public steps in 6.840 seconds. Each run used the private coordinator
+`976f6de762342165` at startup and the ordinary durable process
+`683b13a7d74aad47` for data and all replacements.
+
+Four stops before a decision interrupted the coordinator and required
+both original balances. Eight later coordinator interruptions required
+a completed transfer. In the six data-only restarts the coordinator
+remained paused while its peer reopened. Each schedule continued
+through the remaining notifications and required the completed
+transfer. These checks provide additional Mako durability evidence
+outside ordinary deployment totals.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
