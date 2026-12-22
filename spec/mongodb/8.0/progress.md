@@ -6133,6 +6133,21 @@ getter on three deployment types with default and versioned clients.
 Each suite includes its own setup. Cleanup observations establish
 which IDs were sent. No server reply is exposed by the destructor.
 
+### Legacy client database enumeration
+
+The combined offline schedule rejected a shared disposable database
+in `affde6f2e` before either program ran. Commit `dc616ec3f` reserves
+one database per program on contract `90d2f45848e12d9d`. The source
+gate verified 1,903 source bounds. Two seeds reproduced 3,223
+histories and all 1,504 offline tests passed.
+
+The three [direct database programs](interface.md#direct-database-calls)
+passed all 33 steps on memory Mako in 1.163 seconds, durable Mako
+in 1.052 seconds and MongoDB 8.0.38 in 2.140 seconds. The legacy
+cursor and names helpers each observe a database before and after
+its removal. The public C ledger includes 36/45 client declarations
+and 459/769 overall.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
