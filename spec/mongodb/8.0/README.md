@@ -1013,6 +1013,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite col
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite collection-move
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite move-recovery
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite partitions
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite partition-moves --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite intervals
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite partition-batches
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite partition-loss
@@ -1243,6 +1244,8 @@ The durable suite also flushes and restarts the two members on either side of a 
 The `collection-move` and `move-recovery` suites
 exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.
+Run `partition-moves` for [successive moves](interface.md#successive-blocking-chunk-moves),
+including an index repair and a restart before moving the last chunk.
 Run `metadata-indexes` for [cross-shard index diagnostics](interface.md#cross-shard-index-diagnostics)
 and repair on fresh private members.
 Run `partition-growth` for [distributed reads after additional writes](interface.md#growth-after-a-range-move)

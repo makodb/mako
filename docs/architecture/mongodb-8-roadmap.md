@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `32d4e6788c65147a`, all 910 ordinary 8.0 candidates and four conditional
+On contract `d836301a4402e372`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -129,8 +129,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    For [indivisible ranges](../../spec/mongodb/8.0/interface.md#oversized-ranges-with-neighboring-records),
    check the document limit against the collection average and verify
    status under a range size change. Keep the integer field requirement
-   under review. Extend the placement checks to shared ownership when
-   a peer already contains records.
+   under review. Check [successive blocking chunk moves](../../spec/mongodb/8.0/interface.md#successive-blocking-chunk-moves)
+   into a populated peer. Preserve its existing rows, UUID and ready indexes.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

@@ -48,7 +48,7 @@ from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
 from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
-from mongo80 import partition_atomic, partition_reduce
+from mongo80 import partition_atomic, partition_moves, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -423,6 +423,7 @@ def paired_schedules(layer):
                 *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
+                *partition_moves.histories(), partition_moves.recovery(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1155,7 +1156,8 @@ def validate(plans, rules, layer="wire"):
                                                      *dedicated_auto.recovery(),
                                                      *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
-                                                     collection_move.move(restart=True), partition_reduce.history(reopen=True)):
+                                                     collection_move.move(restart=True), partition_moves.recovery(),
+                                                     partition_reduce.history(reopen=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
@@ -1191,7 +1193,7 @@ def validate(plans, rules, layer="wire"):
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
                                             or {transfer_restart.SETTLED, transfer_restart.SETTLED_ONE}.intersection(step.rules)
                                             and plan in interrupted_commits()
-                                            or {"owners.restart", dedicated.RESTART,
+                                            or {"owners.restart", dedicated.RESTART, "partition.reopen",
                                                 transfer_restart.RESTART_ONE}.intersection(step.rules)
                                             and type(step) is owners.DataStep
                                             and step.command == "hello"):
@@ -1742,6 +1744,8 @@ def _suites():
     plans.extend(mixed)
     growth = partition_growth.histories()
     plans.extend(growth)
+    successive_moves = partition_moves.histories()
+    plans.extend(successive_moves)
     routed_atomic = partition_atomic.history()
     plans.append(routed_atomic)
     distributed_reads = partition_reduce.history()
@@ -1818,6 +1822,8 @@ def _suites():
     storage.extend(member_restarts)
     reads_restart = partition_reduce.history(reopen=True)
     storage.append(reads_restart)
+    successive_restart = partition_moves.recovery()
+    storage.append(successive_restart)
     move_restart = collection_move.move(restart=True)
     storage.append(move_restart)
     rejoin = outage.loss(restore=True)
@@ -2293,6 +2299,7 @@ def _suites():
             "partition-batches": mixed + mixed_clients,
             "intervals": intervals + [interval_client],
             "partition-growth": growth + [grown_client],
+            partition_moves.SUITE: [owners.bootstrap(), *successive_moves, successive_restart],
             "partition-atomic": [routed_atomic, atomic_owner],
             "partition-results": [distributed_reads, reduce_client, reads_restart],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],

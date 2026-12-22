@@ -816,6 +816,34 @@ union. Check a descending interval, a projected sort with global
 skip and limit, and a cursor with three batches in ascending order.
 Tie breaks use the unique identifier. Repeat after writes.
 
+### Successive blocking chunk moves
+
+The [successive transfers](mongo80/partition_moves.py) start with one
+chunk or the three intervals above. Use [moveChunk](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+on the router with an equality on the shard key and `_waitForDelete`
+enabled. Keep balancing stopped. The first transfer into an empty
+namespace uses only the identifier index. A populated recipient must
+keep all its existing rows when it receives a neighboring range.
+
+* Move the two outer intervals in either order after moving the
+  interior. At each step, check the complete map, sorted resident rows
+  and their routed union. Each current owner must expose the original
+  [collection UUID](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/).
+* With no application writes, create a secondary index on each owner
+  separately. The negative case tries the move while only the donor
+  has this index. The command's index requirement calls for failure,
+  an unchanged map and unchanged rows. Build the same index on the
+  existing recipient and repeat the identical command. Require success.
+* Flush and reopen both members after two moves in the recovery case.
+  Reuse the original UUID. Recheck placement and indexes before the
+  last move. Once east owns all chunks, update a row there while config
+  remains primary. [Move the database primary](https://www.mongodb.com/docs/v8.0/reference/command/movePrimary/)
+  and check an insert. No local physical copy is required when all
+  of a shard's ranges have moved.
+
+The schedules do not include concurrent writes, reverse transfers,
+replica elections or a change to the shard key.
+
 ### Moving a range inside an existing chunk
 
 The [interval histories](mongo80/interval_moves.py) instantiate
