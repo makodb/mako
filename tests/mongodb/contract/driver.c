@@ -971,8 +971,8 @@ int main(int argc, char **argv) {
     if (argc != 2 && !pooled && !error_api && !x509_client) {
         return 2;
     }
-    if (argc == 2 && !strcmp(argv[1], "--driver-runtime")) {
-        return driver_runtime_main();
+    if (argc == 2 && (!strcmp(argv[1], "--driver-runtime") || !strcmp(argv[1], "--log-settings"))) {
+        return driver_runtime_main(!strcmp(argv[1], "--log-settings"));
     }
     mongoc_init();
     if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {

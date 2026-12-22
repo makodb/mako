@@ -600,6 +600,10 @@ and its process lifetime. Deployment runs that use the C adapter also
 record a separate `driverRuntime` preflight with the release, history
 name, digest and call count.
 
+Use `driver-model --offline --suite log-settings` for the
+[structured logging settings](interface.md#local-structured-logging-settings)
+with process-local environment inputs and no database connection.
+
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite all`
 to check the local cases and all private peers in one invocation. The
 runner compiles the contract once, verifies the entire selected manifest

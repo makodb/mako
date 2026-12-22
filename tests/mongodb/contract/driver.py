@@ -181,6 +181,17 @@ def invoke_runtime(binary, plan):
     return _invoke_direct(binary, expected, "--driver-runtime", "driver runtime")
 
 
+def invoke_log_settings(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import log_settings
+    expected = next((p for p in log_settings.histories() if p.name == plan.name), None)
+    if expected is None or canonical(term(expected)) != canonical(term(plan)):
+        raise ValueError("unregistered C log settings")
+    env = {k: v for k, v in build_driver.env().items() if not k.startswith("MONGODB_LOG_")}
+    env.update(expected.environment)
+    return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
+
+
 def invoke_parser(binary, plan):
     """The parser mode has no clients, sockets, or URI argument."""
     import contract
@@ -212,9 +223,10 @@ def invoke_tls(binary, plan):
         return _invoke_direct(Path(binary).resolve(), registered, "--tls-pair", "TLS stream adapter", cwd=root)
 
 
-def _invoke_direct(binary, plan, mode, label, *, cwd=None):
+def _invoke_direct(binary, plan, mode, label, *, cwd=None, env=None):
     try:
-        result = subprocess.run([binary, mode], env=build_driver.env(), input=b"".join(inputs(plan)),
+        result = subprocess.run([binary, mode], env=build_driver.env() if env is None else env,
+                                input=b"".join(inputs(plan)),
                                 capture_output=True, timeout=10, **({"cwd": cwd} if cwd else {}))
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"{label} did not finish") from error

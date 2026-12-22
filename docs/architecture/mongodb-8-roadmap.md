@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `332be7247b4365ed`, all 910 ordinary 8.0 candidates and four conditional
+On contract `04eb770d7eb64168`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -219,6 +219,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
 
    Check the [loaded driver release](../../spec/mongodb/8.0/interface.md#c-driver-runtime-and-release)
    against the verified archive before using the C adapter in deployments.
+   For [local structured logging](../../spec/mongodb/8.0/interface.md#local-structured-logging-settings),
+   check name resolution, initial state, explicit overrides and environment
+   reload independently of server activity.
    The [local URI suites](../../spec/mongodb/8.0/interface.md#local-connection-string-parser)
    cover 313 published cases and 88 [settings programs](../../spec/mongodb/8.0/interface.md#uri-settings-and-copies).
    They select 47 public URI functions. The client owner programs exercise

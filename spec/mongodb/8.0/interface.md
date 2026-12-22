@@ -3682,6 +3682,33 @@ digest and check the compiled adapter in a separate process before
 starting the deployment. A mismatch stops setup. This precondition
 gets its own report entry and contributes no server steps or witnesses.
 
+### Local structured logging settings
+
+The [local programs](mongo80/log_settings.py) run in fresh processes.
+Remove inherited `MONGODB_LOG_*` entries and inject only the settings
+in the verified program. No log path or client is configured. Initialize
+each [level](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_structured_log_get_named_level.rst#L14-L26)
+and [component](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_structured_log_get_named_component.rst#L14-L26)
+lookup with a known output value. Unknown names return false and
+preserve that value. Check all canonical names and the aliases
+`off`, `warn` and `info` without regard to ASCII case.
+
+Observe all four components and the document limit at construction,
+after an explicit override and after calling both environment readers.
+The [level reader](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-structured-log.c#L336-L366)
+applies the global setting before component overrides. In this pinned
+release the [internal lookup](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-structured-log.c#L196-L214)
+also returns false for an absent variable. Require a true result only
+when all five levels parse. Valid settings still take effect.
+
+The [length reader](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-structured-log.c#L296-L334)
+leaves the value unchanged on absence or invalid input. Only absence
+succeeds in those two cases. Check zero, decimal lengths, the maximum
+of 2,147,479,551, its successor and mixed-case `unlimited`. This
+limit concerns logging in the pinned library. No document of that
+size is allocated. These checks make no claim about warning delivery
+or server-side logs.
+
 ### Local connection string parser
 
 The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L382-L486)

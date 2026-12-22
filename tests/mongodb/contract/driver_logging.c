@@ -65,6 +65,10 @@ bool invoke_logging(mongoc_client_t *client, command_log_t *probe, const bson_t 
         if (ok) probe->installed = !clear;
     } else if (!probe->options) {
         exit(2);
+    } else if (!client && !strcmp(api, "mongoc_structured_log_opts_set_max_levels_from_env")) {
+        ok = mongoc_structured_log_opts_set_max_levels_from_env(probe->options);
+    } else if (!client && !strcmp(api, "mongoc_structured_log_opts_set_max_document_length_from_env")) {
+        ok = mongoc_structured_log_opts_set_max_document_length_from_env(probe->options);
     } else if (!strcmp(api, "mongoc_structured_log_opts_set_handler")) {
         mongoc_structured_log_opts_set_handler(probe->options, capture_entry, probe);
     } else if (!strcmp(api, "mongoc_structured_log_opts_set_max_level_for_all_components")) {
